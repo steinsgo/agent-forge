@@ -68,3 +68,22 @@ describe("memory: auto", () => {
     expect(parseAgentDefinition("---\nname: a\nmemory: true\n---\nx").memory).toBe(true);
   });
 });
+
+describe("review fixes (definition scalars)", () => {
+  const def = (front: string) => parseAgentDefinition(`---\nname: a\n${front}\n---\nDo things.`);
+
+  it("reads a scalar mcp/skills value as a list, like tools and delegates", () => {
+    expect(def("mcp: github").mcp).toEqual(["github"]);
+    expect(def('mcp: "no"').mcp).toEqual(["no"]);
+    expect(def("skills: code-review, docs").skills).toEqual(["code-review", "docs"]);
+    expect(def("tools: read_file").tools).toEqual(["read_file"]);
+  });
+
+  it("keeps booleans as all/none and rejects unknown memory modes", () => {
+    expect(def("mcp: true").mcp).toBe(true);
+    expect(def("skills: false").skills).toBe(false);
+    expect(def("").mcp).toBe(false);
+    expect(def("memory: auto").memory).toBe("auto");
+    expect(() => def("memory: sometimes")).toThrow(/"memory" must be true, false or auto/);
+  });
+});

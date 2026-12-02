@@ -43,6 +43,12 @@ export interface AgentDefinition {
 const EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
 const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
+function memoryMode(v: unknown, where: string): boolean | "auto" {
+  if (v === undefined || v === null) return false;
+  if (typeof v === "boolean" || v === "auto") return v;
+  throw new ValidationError(`agent definition${where}: "memory" must be true, false or auto`);
+}
+
 export function parseAgentDefinition(text: string, file?: string): AgentDefinition {
   const where = file ? ` (${file})` : "";
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text);
@@ -67,6 +73,13 @@ export function parseAgentDefinition(text: string, file?: string): AgentDefiniti
     if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v as string[];
     throw new ValidationError(`agent definition${where}: "${key}" must be a list of strings`);
   };
+  // `true`/`false` mean all/none; a string or list names specific entries (`mcp: github` is one server, not all).
+  const allOrList = (key: string): boolean | string[] => {
+    const v = f[key];
+    if (v === undefined || v === null) return false;
+    if (typeof v === "boolean") return v;
+    return strList(key);
+  };
   const posInt = (key: string): number | undefined => {
     const v = f[key];
     if (v === undefined) return undefined;
@@ -78,9 +91,9 @@ export function parseAgentDefinition(text: string, file?: string): AgentDefiniti
     name,
     instructions,
     tools: strList("tools"),
-    skills: f["skills"] === undefined ? false : Array.isArray(f["skills"]) ? strList("skills") : Boolean(f["skills"]),
-    memory: f["memory"] === "auto" ? "auto" : Boolean(f["memory"] ?? false),
-    mcp: f["mcp"] === undefined ? false : Array.isArray(f["mcp"]) ? strList("mcp") : Boolean(f["mcp"]),
+    skills: allOrList("skills"),
+    memory: memoryMode(f["memory"], where),
+    mcp: allOrList("mcp"),
     delegates: strList("delegates"),
   };
   if (typeof f["description"] === "string") def.description = f["description"];
