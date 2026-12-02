@@ -51,6 +51,9 @@ describe("cli", () => {
     const io = testIo(dir);
     expect(await main(["init"], io)).toBe(0);
     expect(io.stdout.join("\n")).toContain("created .forge/agents/assistant.md");
+    const { readFile } = await import("node:fs/promises");
+    const ignored = (await readFile(join(dir, ".forge", ".gitignore"), "utf8")).split("\n");
+    for (const runtimeData of ["ledger.jsonl", "runs.jsonl", "traces/", "memory/", "checkpoints/"]) expect(ignored).toContain(runtimeData);
     const io2 = testIo(dir);
     expect(await main(["agents"], io2)).toBe(0);
     expect(io2.stdout.join("\n")).toContain("assistant");

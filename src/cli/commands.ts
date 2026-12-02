@@ -55,11 +55,12 @@ const DEFAULT_BUDGETS = {
   ],
 };
 
-const FORGE_GITIGNORE = `# runtime data (keep agents/, skills/, budgets.json under version control)
+const FORGE_GITIGNORE = `# runtime data (keep agents/, skills/, workflows/, budgets.json, mcp.json under version control)
 ledger.jsonl
 runs.jsonl
 traces/
 memory/
+checkpoints/
 *.state.json
 `;
 
