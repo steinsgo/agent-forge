@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import {
   AgentRuntime,
   AnthropicProvider,
+  CostLedger,
   EventBus,
   ScriptedProvider,
   TraceRecorder,
@@ -73,6 +74,7 @@ export async function runResearchTeam(provider: ModelProvider, root = ROOT) {
   const paths = await ensureWorkspace(workspacePaths(root));
   const bus = new EventBus();
   const recorder = new TraceRecorder(paths).attach(bus);
+  const ledger = new CostLedger(paths.ledgerFile).attach(bus);
   const runtime = new AgentRuntime({ provider, bus });
   const readOnly = fsTools({ root });
 
@@ -97,6 +99,7 @@ export async function runResearchTeam(provider: ModelProvider, root = ROOT) {
 
   const result = await runSupervisor(runtime, lead, [cartographer, auditor], "Give me a quick orientation report on this repository.");
   recorder.detach();
+  ledger.detach();
   return result;
 }
 
