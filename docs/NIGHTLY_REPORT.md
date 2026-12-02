@@ -5,8 +5,8 @@
 ## 一句话总结
 
 从空仓库做出了一个可运行的 agent 操作平台 **agent-forge**：TypeScript 库 + `forge` 命令行 + 本地可视化面板。
-ROADMAP 共 54 项全部勾选：P0–P3 是原计划，P4（第 19–52 项）是按“对真实使用者的价值”自行追加的，Blocked 小节只剩“需要真实 API key 的在线验证”；
-共 109 个小提交直接推送到 `main`，每次提交前都跑了类型检查和全部测试，GitHub Actions（Node 22 / 24：typecheck、test、build）在所有已完成的运行上全绿。
+ROADMAP 共 55 项全部勾选：P0–P3 是原计划，P4（第 19–53 项）是按“对真实使用者的价值”自行追加的，Blocked 小节只剩“需要真实 API key 的在线验证”；
+共 114 个小提交直接推送到 `main`，每次提交前都跑了类型检查和全部测试，GitHub Actions（Node 22 / 24：typecheck、test、build）在所有已完成的运行上全绿。
 
 ## 做了什么
 
@@ -19,12 +19,12 @@ ROADMAP 共 54 项全部勾选：P0–P3 是原计划，P4（第 19–52 项）�
 | **预算与成本账本** | 按模型的价格表（输入/输出/缓存读/5m 与 1h 缓存写）；`ledger.jsonl` 成本账本；BudgetGuard（run / trace / agent / 天 等作用域，预警与硬上限，子 agent 与压缩、记忆抽取的花费计入所属 agent）；`forge ledger`、`forge budget`、`forge run --budget-usd`。 |
 | **可视化面板** | `forge dashboard`：总览、运行列表、trace 时间线、skills、记忆、预算、agents/工作流页面；SSE 实时刷新；零构建原生 JS，明暗主题与手机布局。控制面（`--allow-runs`）可从面板直接发起 run 和工作流：每次启动的随机 token + 同源检查 + Host 白名单（防 DNS rebinding），只读模式下隐藏表单。 |
 | **安全** | 文件工具限制在工作区内（防符号链接逃逸）；`run_command` 无 shell、超时、输出上限、剔除凭据环境变量；有副作用的工具默认拒绝（交互确认或 `--yes`，并行调用逐个询问）；MCP 服务器只在用到时启动、只拿到白名单环境变量（密钥需在配置里显式传入），且仓库里的 `.mcp.json` 必须先被信任（CLI 询问或 `forge mcp trust`，信任记录在仓库外、按内容哈希，改动后重新询问）；面板只监听 127.0.0.1，Host 白名单 + 控制面 token + 同源检查。 |
-| **可靠性与体验（收尾阶段追加）** | `repo_map` 工具（Aider 风格代码地图）：在 token 预算内列出源文件及其顶层函数/类/类型（TS/JS、Python、Go、Rust、Java/Kotlin/C#、Ruby，正则提取、不依赖解析器），可按 query 用 BM25 排序（标识符会拆词，`BudgetGuard` 能匹配 “budget”）；本仓库整张地图约 4.4k token，查询 “budget enforcement” 会把 `src/budget/*` 排在最前；默认 assistant 与团队模板的 researcher 已启用。JSONL 日志在崩溃留下半行后，下一条记录不再被“粘”到坏行上一起丢失（账本、trace、记忆都受益）；工作流 trace 以用户输入的任务为标题（新增 `workflow.start` 事件）；`forge doctor` 报告 MCP 配置是否已信任；README 增加“安全默认值”一节；按 README 快速上手步骤从构建产物完整走了一遍（离线 provider）。 |
+| **可靠性与体验（收尾阶段追加）** | `repo_map` 工具（Aider 风格代码地图）：在 token 预算内列出源文件及其顶层函数/类/类型（TS/JS、Python、Go、Rust、Java/Kotlin/C#、Ruby，正则提取、不依赖解析器），可按 query 用 BM25 排序（标识符会拆词，`BudgetGuard` 能匹配 “budget”）；本仓库整张地图约 4.4k token，查询 “budget enforcement” 会把 `src/budget/*` 排在最前；默认 assistant 与团队模板的 researcher 已启用。JSONL 日志在崩溃留下半行后，下一条记录不再被“粘”到坏行上一起丢失（账本、trace、记忆都受益）；工作流 trace 以用户输入的任务为标题（新增 `workflow.start` 事件）；`forge doctor` 和面板的 Agents 页都会报告 MCP 配置是否已信任（面板发起的运行不会弹出询问，未信任时会明确提示哪些 agent 将缺少 MCP 工具）；README 增加“安全默认值”一节；按 README 快速上手步骤从构建产物完整走了一遍（离线 provider）。 |
 | **其他** | Anthropic provider（流式、拒答回退 beta、服务端 context editing beta、1h 缓存、重试）；离线 ScriptedProvider/EchoProvider + 提示缓存模拟器；stdio MCP 客户端与插件；OpenTelemetry（OTLP/JSON）导出；`forge prune` 清理旧 trace；`forge doctor`。 |
 
 ## 验证结果
 
-- **测试**：`npm run check` → 53 个测试文件、460 个测试全部通过，`tsc --noEmit` 无错误。
+- **测试**：`npm run check` → 53 个测试文件、461 个测试全部通过，`tsc --noEmit` 无错误。
 - **覆盖率**（`npm run coverage`）：语句 92.5%、分支 84.0%、函数 93.4%、行 95.5%。
 - **CI**：GitHub Actions 每个已完成的提交都是 success。
 - **面板端到端**：`scripts/e2e-dashboard.mts` 用 Chromium 打开每个页面：无 console 错误、无 HTTP 错误、无横向溢出、实时刷新正常；控制面 UI 在桌面/手机、明/暗主题下针对 echo、只读、慢速、未配置四种服务器逐项检查（发起 run、发起工作流、400/403/429 错误提示、运行中 trace 实时增长）。
