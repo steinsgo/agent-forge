@@ -105,7 +105,8 @@ skipped with a warning). Verified against the official
 `@modelcontextprotocol/server-filesystem` 2.4.1 (14 tools listed; reads, listings and
 its access-denied errors flow through an agent run; servers stop on close) and
 `@modelcontextprotocol/server-everything` 2.4.0 (text, images, structured content,
-resource links, long-running operations). Servers start only when an agent that
+resource links, long-running operations) and `server-memory` 1.0.0 (an agent run that
+creates and searches knowledge-graph entities through the trust gate). Servers start only when an agent that
 uses them runs (`forge mcp list` without `--connect` never spawns them) and get the
 environment **without** credential-like variables: pass a secret explicitly, e.g.
 `"env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}`. A repository's `.mcp.json` is code, so

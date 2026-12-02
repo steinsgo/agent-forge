@@ -30,7 +30,7 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
 - **面板端到端**：`scripts/e2e-dashboard.mts` 用 Chromium 打开每个页面：无 console 错误、无 HTTP 错误、无横向溢出、实时刷新正常；控制面 UI 在桌面/手机、明/暗主题下针对 echo、只读、慢速、未配置四种服务器逐项检查（发起 run、发起工作流、400/403/429 错误提示、运行中 trace 实时增长）。
 - **真实世界兼容性**：
   - 公开仓库 anthropics/skills 的 20 个 skill 全部能解析、安装、加载（其中一个官方 skill 的 description 超过 1024 字符，会给出警告但不阻止安装）。
-  - 官方 MCP 服务器 `@modelcontextprotocol/server-filesystem` 2.4.1（14 个工具、读取/列目录/拒绝访问错误、关闭）和 `server-everything` 2.4.0（文本、图片、结构化内容、资源链接、长任务）均通过。这一测试发现了一个真实漏洞：MCP 子进程继承了全部环境变量（`get-env` 能打印出 `ANTHROPIC_API_KEY`），已修复并复测为不泄露。
+  - 官方 MCP 服务器 `@modelcontextprotocol/server-filesystem` 2.4.1（14 个工具、读取/列目录/拒绝访问错误、关闭）、`server-everything` 2.4.0（文本、图片、结构化内容、资源链接、长任务）和 `server-memory` 1.0.0（经过信任确认后，agent 运行中创建并检索知识图谱实体）均通过。这一测试发现了一个真实漏洞：MCP 子进程继承了全部环境变量（`get-env` 能打印出 `ANTHROPIC_API_KEY`），已修复并复测为不泄露。
   - `npm pack` → 全局安装到临时前缀 → `forge init --template team`、doctor、run、workflow、skills list、dashboard 都能从安装包运行。
 - **两轮独立代码审查**（只读子 agent，每条问题都写了复现脚本）：
   - 第一轮 10 个问题，全部修复并加了回归测试（符号链接逃逸、thinking 块重放、拒答回退映射、关闭时压缩记忆会丢数据、hook 抛错、Host 头、预算作用域、CLI 数字校验、面板记忆缓存等）。
