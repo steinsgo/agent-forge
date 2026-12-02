@@ -1,5 +1,7 @@
 # agent-forge
 
+[中文说明](README.zh-CN.md)
+
 **An agent operations platform that takes the best ideas from today's agent
 stacks and makes them cheap, observable and composable** — one dependency-light
 TypeScript package with a library, a `forge` CLI and a local dashboard.
