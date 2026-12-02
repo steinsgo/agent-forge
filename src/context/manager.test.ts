@@ -6,7 +6,7 @@ import type { Message } from "../core/types.js";
 import { assistantMessage, toolResult, userMessage } from "../core/types.js";
 import { ScriptedProvider } from "../providers/scripted.js";
 import { estimatePrompt } from "../tokens/estimate.js";
-import { CONTEXT_PRESETS, ContextManager, extractiveSummary, llmSummarizer, presetContextPolicy } from "./index.js";
+import { CONTEXT_PRESETS, ContextManager, extractiveSummary, llmSummarizer, presetContextPolicy, stripThinkingAfterEdit } from "./index.js";
 
 function setup() {
   const bus = new EventBus();
@@ -177,5 +177,48 @@ describe("presetContextPolicy", () => {
     expect(compacts().map((e) => e.strategy)).toEqual(["clear", "summarize"]);
     expect(JSON.stringify(out[0])).toContain("extractive summary");
     expect(promptTokens(out)).toBeLessThan(promptTokens(before) / 4);
+  });
+});
+
+describe("stripThinkingAfterEdit (history-editing check)", () => {
+  const think = (t: string) => ({ type: "thinking" as const, thinking: "", signature: `sig-${t}` });
+  const msgs = (): Message[] => [
+    { role: "user", content: [{ type: "text", text: "task" }] },
+    { role: "assistant", content: [think("a1"), { type: "tool_use", id: "t1", name: "read", input: {} }] },
+    { role: "user", content: [{ type: "tool_result", toolUseId: "t1", content: "old result" }] },
+    { role: "assistant", content: [think("a2"), { type: "tool_use", id: "t2", name: "read", input: {} }] },
+    { role: "user", content: [{ type: "tool_result", toolUseId: "t2", content: "new result" }] },
+  ];
+
+  it("strips thinking from every message after the first edited one", () => {
+    const before = msgs();
+    const after = structuredClone(before);
+    (after[2]!.content[0] as { content: string }).content = "[cleared]";
+    const out = stripThinkingAfterEdit(before, after);
+    expect(out[1]!.content.some((b) => b.type === "thinking")).toBe(true); // before the edit: still valid
+    expect(out[3]!.content.some((b) => b.type === "thinking")).toBe(false); // after the edit: stripped
+    expect(out[3]!.content.some((b) => b.type === "tool_use")).toBe(true);
+  });
+
+  it("keeps all thinking when only the newest message changed", () => {
+    const before = msgs();
+    const after = structuredClone(before);
+    (after[4]!.content[0] as { content: string }).content = "truncated";
+    const out = stripThinkingAfterEdit(before, after);
+    expect(out.filter((m) => m.content.some((b) => b.type === "thinking"))).toHaveLength(2);
+  });
+
+  it("is applied by ContextManager when old results are cleared", async () => {
+    const big = "x ".repeat(4000);
+    const history: Message[] = [{ role: "user", content: [{ type: "text", text: "go" }] }];
+    for (let i = 0; i < 6; i++) {
+      history.push({ role: "assistant", content: [think(`t${i}`), { type: "tool_use", id: `u${i}`, name: "read", input: { i } }] });
+      history.push({ role: "user", content: [{ type: "tool_result", toolUseId: `u${i}`, content: `${i} ${big}` }] });
+    }
+    const cm = new ContextManager({ maxContextTokens: 3000, keepLastToolResults: 2, truncateToolResultTokens: 0, dedupe: false });
+    const out = await cm.prepare(history, setup().info);
+    const firstCleared = out.findIndex((m) => m.content.some((b) => b.type === "tool_result" && b.content.startsWith("[cleared")));
+    expect(firstCleared).toBeGreaterThan(0);
+    for (let i = firstCleared + 1; i < out.length; i++) expect(out[i]!.content.some((b) => b.type === "thinking")).toBe(false);
   });
 });

@@ -120,8 +120,13 @@ All files are append-only JSONL where possible; readers skip a torn last line.
 - Token estimates are heuristic (±15–20%); use the Anthropic counter for exact
   numbers. Prompt-cache behaviour in offline mode is simulated.
 - Server-side tool blocks (web search etc.) are not modelled in history yet.
-- Client-side compaction edits history; on models with preserved thinking the API
-  may drop thinking blocks around edited turns (we strip thinking from edited
-  turns ourselves).
+- Client-side compaction edits history. Claude Opus 5.5 (and newer) bind each
+  thinking block to the exact conversation prefix ("history-editing check",
+  enforced for accounts created on/after 2026-08-31): after an earlier message
+  changes, later thinking blocks are rejected with a 400. `ContextManager` therefore
+  strips thinking from every message after the first edited one (a trailing run,
+  which the API accepts); edits confined to the newest unsent tool result strip
+  nothing. The model loses its earlier reasoning after a compaction pass — the
+  price of client-side compaction. Not verified against the live API.
 - Live Anthropic calls were not exercised in CI (no credentials); the adapter is
   covered by mapping tests against a fake client.

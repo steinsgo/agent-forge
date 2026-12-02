@@ -133,8 +133,41 @@ export class ContextManager implements ContextPolicy {
         }
       }
     }
-    return current === messages ? [...messages] : current;
+    if (current === messages) return [...messages];
+    return stripThinkingAfterEdit(messages, current);
   }
+}
+
+/**
+ * Keep a rewritten history valid under the Claude API's history-editing check
+ * ("preserved thinking"): a thinking block is bound to the exact conversation
+ * prefix that produced it, so once an earlier message changes, every later
+ * thinking block would be rejected (HTTP 400 on enforced accounts). Removing a
+ * trailing run of thinking blocks is allowed, so strip thinking from every
+ * message after the first one that differs. Edits confined to the newest,
+ * not-yet-sent message (e.g. truncating a fresh tool result) strip nothing.
+ */
+export function stripThinkingAfterEdit(before: readonly Message[], after: Message[]): Message[] {
+  let first = -1;
+  const n = Math.min(before.length, after.length);
+  for (let i = 0; i < n; i++) {
+    if (before[i] !== after[i] && JSON.stringify(before[i]) !== JSON.stringify(after[i])) {
+      first = i;
+      break;
+    }
+  }
+  if (first === -1) {
+    if (before.length === after.length) return after;
+    first = n; // pure truncation/extension: nothing after the common prefix is affected
+  }
+  let changed = false;
+  const out = after.map((m, i) => {
+    if (i <= first || m.role !== "assistant" || !m.content.some((b) => b.type === "thinking")) return m;
+    changed = true;
+    const content = m.content.filter((b) => b.type !== "thinking");
+    return { ...m, content: content.length > 0 ? content : [{ type: "text" as const, text: "(reasoning omitted)" }] };
+  });
+  return changed ? out : after;
 }
 
 function emptyStats(): ContextManagerStats {
