@@ -61,15 +61,17 @@ An agent reads 48 files one per turn (~2.5k tokens each, two ~12k-token files, e
 
 ## Memory recall vs replaying previous sessions
 
-40 facts were stated across 8 earlier sessions (with chit-chat). 14 follow-up questions are paraphrased (e.g. "Which git branch does the billing service deploy from?"). Replay sends the whole history each time; memory injects the 5 best BM25 matches.
+40 facts per language were stated across 8 earlier sessions (with chit-chat). A third of them are asked again, paraphrased (e.g. "Which git branch does the billing service deploy from?" / "计费服务是从哪个 git 分支部署的？"). Replay sends the whole history each time; memory injects the 5 best BM25 matches.
 
-| Variant | Model calls | Prompt tokens (Σ) | Δ tokens | Peak prompt | Cost | Δ cost | questions | answer in prompt |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **replay full history** (baseline) | 14 | 187k | – | 13k | $0.936 | – | 14 | 100% |
-| memory recall (top-5) | 14 | 2.3k | −99% | 173 | $0.0100 | −99% | 14 | 100% |
+| Setup | Variant | Model calls | Prompt tokens (Σ) | Δ tokens | Peak prompt | Cost | Δ cost | questions | answer in prompt |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| English | **replay full history** (baseline) | 14 | 186k | – | 13k | $0.933 | – | 14 | 100% |
+| English | memory recall (top-5) | 14 | 2.3k | −99% | 173 | $0.0099 | −99% | 14 | 100% |
+| 中文 | **replay full history** (baseline) | 14 | 217k | – | 15k | $1.09 | – | 14 | 100% |
+| 中文 | memory recall (top-5) | 14 | 2.3k | −99% | 171 | $0.0099 | −99% | 14 | 100% |
 
 - 'answer in prompt' checks whether the exact answer string reached the model — a recall-quality guard, not just a token count.
-- Lexical recall can miss paraphrases with no shared words; the light stemmer and CJK bigrams help, embeddings would help more.
+- Chinese recall relies on CJK character bigrams (no segmenter); English uses a light stemmer. Paraphrases with no shared words would need embeddings.
 
 ## Prompt caching: stable prefix + tail breakpoint
 

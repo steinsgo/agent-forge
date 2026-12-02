@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T18:58:12.617Z",
+  "generatedAt": "2026-12-02T19:18:39.112Z",
   "model": "claude-opus-5-5",
   "scale": "full",
   "scenarios": [
@@ -233,37 +233,65 @@
     {
       "id": "memory",
       "title": "Memory recall vs replaying previous sessions",
-      "measures": "40 facts were stated across 8 earlier sessions (with chit-chat). 14 follow-up questions are paraphrased (e.g. \"Which git branch does the billing service deploy from?\"). Replay sends the whole history each time; memory injects the 5 best BM25 matches.",
+      "measures": "40 facts per language were stated across 8 earlier sessions (with chit-chat). A third of them are asked again, paraphrased (e.g. \"Which git branch does the billing service deploy from?\" / \"计费服务是从哪个 git 分支部署的？\"). Replay sends the whole history each time; memory injects the 5 best BM25 matches.",
       "baseline": "replay full history",
       "variants": [
         {
           "variant": "replay full history",
           "calls": 14,
-          "promptTokens": 186958,
-          "peakPromptTokens": 13356,
+          "promptTokens": 186398,
+          "peakPromptTokens": 13316,
           "outputTokens": 42,
-          "costUsd": 0.93563,
+          "costUsd": 0.93283,
           "extra": {
             "questions": 14,
             "answer in prompt": "100%"
-          }
+          },
+          "group": "English"
         },
         {
           "variant": "memory recall (top-5)",
           "calls": 14,
-          "promptTokens": 2288,
+          "promptTokens": 2271,
           "peakPromptTokens": 173,
           "outputTokens": 42,
-          "costUsd": 0.009992000000000003,
+          "costUsd": 0.009924000000000002,
           "extra": {
             "questions": 14,
             "answer in prompt": "100%"
-          }
+          },
+          "group": "English"
+        },
+        {
+          "variant": "replay full history",
+          "calls": 14,
+          "promptTokens": 216918,
+          "peakPromptTokens": 15496,
+          "outputTokens": 42,
+          "costUsd": 1.0854300000000001,
+          "extra": {
+            "questions": 14,
+            "answer in prompt": "100%"
+          },
+          "group": "中文"
+        },
+        {
+          "variant": "memory recall (top-5)",
+          "calls": 14,
+          "promptTokens": 2262,
+          "peakPromptTokens": 171,
+          "outputTokens": 42,
+          "costUsd": 0.009888000000000001,
+          "extra": {
+            "questions": 14,
+            "answer in prompt": "100%"
+          },
+          "group": "中文"
         }
       ],
       "notes": [
         "'answer in prompt' checks whether the exact answer string reached the model — a recall-quality guard, not just a token count.",
-        "Lexical recall can miss paraphrases with no shared words; the light stemmer and CJK bigrams help, embeddings would help more."
+        "Chinese recall relies on CJK character bigrams (no segmenter); English uses a light stemmer. Paraphrases with no shared words would need embeddings."
       ]
     },
     {

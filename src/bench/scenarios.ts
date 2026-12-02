@@ -10,7 +10,7 @@ import { delegateTool } from "../orchestration/patterns.js";
 import { DEFAULT_MODEL } from "../pricing/models.js";
 import { ScriptedProvider, type ScriptedReply } from "../providers/scripted.js";
 import { bundledSkillsDir, createSkill, SkillRegistry, skillsPlugin } from "../skills/index.js";
-import { fillerSentence, mulberry32, syntheticFacts, syntheticSkill, syntheticSource } from "./synthetic.js";
+import { fillerSentence, fillerSentenceZh, mulberry32, syntheticFacts, syntheticFactsZh, syntheticSkill, syntheticSource } from "./synthetic.js";
 
 /**
  * Offline, deterministic token-savings benchmarks. Every scenario runs the real
@@ -320,64 +320,67 @@ async function delegationScenario(scale: BenchScale, model: string): Promise<Sce
 // ---------------------------------------------------------------------------
 
 async function memoryScenario(scale: BenchScale, model: string): Promise<ScenarioResult> {
-  const facts = syntheticFacts(scale === "quick" ? 12 : 40);
+  const count = scale === "quick" ? 12 : 40;
   const sessions = scale === "quick" ? 3 : 8;
-  const rand = mulberry32(7);
-  const history: Message[] = [];
-  facts.forEach((f, i) => {
-    const filler = Array.from({ length: 6 }, () => fillerSentence(rand)).join(" ");
-    history.push({ role: "user", content: [{ type: "text", text: `Session ${i % sessions}: note for later — ${f.text} ${filler}` }] });
-    history.push({ role: "assistant", content: [{ type: "text", text: `Got it. ${filler}` }] });
-  });
-  const questions = facts.filter((_, i) => i % 3 === 0);
   const variants: VariantResult[] = [];
+  const languages = [
+    { group: "English", facts: syntheticFacts(count), filler: fillerSentence, note: (i: number, t: string, f: string) => `Session ${i % sessions}: note for later — ${t} ${f}` },
+    { group: "中文", facts: syntheticFactsZh(count), filler: fillerSentenceZh, note: (i: number, t: string, f: string) => `第 ${i % sessions} 次会话：请记住——${t}${f}` },
+  ];
+  for (const lang of languages) {
+    const rand = mulberry32(7);
+    const history: Message[] = [];
+    lang.facts.forEach((f, i) => {
+      const filler = Array.from({ length: 6 }, () => lang.filler(rand)).join(" ");
+      history.push({ role: "user", content: [{ type: "text", text: lang.note(i, f.text, filler) }] });
+      history.push({ role: "assistant", content: [{ type: "text", text: `OK. ${filler}` }] });
+    });
+    const questions = lang.facts.filter((_, i) => i % 3 === 0);
 
-  {
-    const bus = new EventBus();
-    const m = meter(bus);
-    const provider = new ScriptedProvider(["(answer)"]);
-    const runtime = new AgentRuntime({ provider, bus });
-    for (const q of questions) {
-      await runtime.run({ name: "assistant", instructions: "Answer from what you know about our services.", model }, q.question, { history });
+    {
+      const bus = new EventBus();
+      const m = meter(bus);
+      const runtime = new AgentRuntime({ provider: new ScriptedProvider(["(answer)"]), bus });
+      for (const q of questions) {
+        await runtime.run({ name: "assistant", instructions: "Answer from what you know about our services.", model }, q.question, { history });
+      }
+      variants.push({ ...m.result("replay full history", { questions: questions.length, "answer in prompt": "100%" }), group: lang.group });
     }
-    variants.push(m.result("replay full history", { questions: questions.length, "answer in prompt": "100%" }));
-  }
-
-  {
-    const store = new InMemoryStore();
-    for (const f of facts) await store.add({ text: f.text, scope: "project", kind: "fact" });
-    const bus = new EventBus();
-    const m = meter(bus);
-    const provider = new ScriptedProvider(["(answer)"]);
-    const runtime = new AgentRuntime({ provider, bus });
-    let found = 0;
-    for (const q of questions) {
-      const before = provider.calls.length;
-      await runtime.run(
-        {
-          name: "assistant",
-          instructions: "Answer from what you know about our services.",
-          model,
-          plugins: [memoryPlugin(store, { readScopes: ["project"], autoRecall: 5, tools: false })],
-        },
-        q.question,
-      );
-      const sys = provider.calls[before]?.system.map((s) => s.text).join("\n") ?? "";
-      if (sys.includes(q.answer)) found++;
+    {
+      const store = new InMemoryStore();
+      for (const f of lang.facts) await store.add({ text: f.text, scope: "project", kind: "fact" });
+      const bus = new EventBus();
+      const m = meter(bus);
+      const provider = new ScriptedProvider(["(answer)"]);
+      const runtime = new AgentRuntime({ provider, bus });
+      let found = 0;
+      for (const q of questions) {
+        const before = provider.calls.length;
+        await runtime.run(
+          {
+            name: "assistant",
+            instructions: "Answer from what you know about our services.",
+            model,
+            plugins: [memoryPlugin(store, { readScopes: ["project"], autoRecall: 5, tools: false })],
+          },
+          q.question,
+        );
+        const sys = provider.calls[before]?.system.map((b) => b.text).join("\n") ?? "";
+        if (sys.includes(q.answer)) found++;
+      }
+      const rate = `${Math.round((found / questions.length) * 100)}%`;
+      variants.push({ ...m.result("memory recall (top-5)", { questions: questions.length, "answer in prompt": rate }), group: lang.group });
     }
-    const rate = `${Math.round((found / questions.length) * 100)}%`;
-    variants.push(m.result("memory recall (top-5)", { questions: questions.length, "answer in prompt": rate }));
   }
-
   return {
     id: "memory",
     title: "Memory recall vs replaying previous sessions",
-    measures: `${facts.length} facts were stated across ${sessions} earlier sessions (with chit-chat). ${questions.length} follow-up questions are paraphrased (e.g. "Which git branch does the billing service deploy from?"). Replay sends the whole history each time; memory injects the 5 best BM25 matches.`,
+    measures: `${count} facts per language were stated across ${sessions} earlier sessions (with chit-chat). A third of them are asked again, paraphrased (e.g. "Which git branch does the billing service deploy from?" / "计费服务是从哪个 git 分支部署的？"). Replay sends the whole history each time; memory injects the 5 best BM25 matches.`,
     baseline: "replay full history",
     variants,
     notes: [
       "'answer in prompt' checks whether the exact answer string reached the model — a recall-quality guard, not just a token count.",
-      "Lexical recall can miss paraphrases with no shared words; the light stemmer and CJK bigrams help, embeddings would help more.",
+      "Chinese recall relies on CJK character bigrams (no segmenter); English uses a light stemmer. Paraphrases with no shared words would need embeddings.",
     ],
   };
 }

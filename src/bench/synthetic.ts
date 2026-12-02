@@ -119,3 +119,30 @@ export function syntheticFacts(count: number): SyntheticFact[] {
 export function fillerSentence(rand: () => number): string {
   return `We also discussed the ${pick(rand, WORDS)} ${pick(rand, WORDS)} cleanup and agreed to revisit the ${pick(rand, WORDS)} dashboard next sprint.`;
 }
+
+const SERVICES_ZH = ["计费", "搜索", "结算", "认证", "通知", "分析", "库存", "物流", "支付", "报表"];
+const ATTRS_ZH: { values: string[]; q: (s: string) => string; t: (s: string, v: string) => string }[] = [
+  { values: ["release-7", "main", "stable-2026", "hotfix-12", "trunk"], q: (s) => `${s}服务是从哪个 git 分支部署的？`, t: (s, v) => `${s}服务从 ${v} 分支部署。` },
+  { values: ["Postgres 16", "MySQL 8.4", "DynamoDB", "SQLite", "CockroachDB"], q: (s) => `${s}服务用的是什么数据库？`, t: (s, v) => `${s}服务的数据存放在 ${v} 数据库中。` },
+  { values: ["田中爱子", "张伟", "李娜", "王芳", "佐藤健"], q: (s) => `谁负责${s}服务的值班？`, t: (s, v) => `${v}负责${s}服务的值班轮换。` },
+  { values: ["ap-northeast-1", "us-east-2", "eu-west-1", "ap-southeast-2", "us-west-2"], q: (s) => `${s}服务托管在哪个云区域？`, t: (s, v) => `${s}服务托管在 ${v} 区域。` },
+];
+
+/** Chinese counterparts of syntheticFacts (CJK recall check). */
+export function syntheticFactsZh(count: number): SyntheticFact[] {
+  const rand = mulberry32(43);
+  const facts: SyntheticFact[] = [];
+  for (let i = 0; facts.length < count; i++) {
+    const service = SERVICES_ZH[i % SERVICES_ZH.length] as string;
+    const a = ATTRS_ZH[Math.floor(i / SERVICES_ZH.length) % ATTRS_ZH.length];
+    if (!a) break;
+    const value = pick(rand, a.values);
+    facts.push({ id: `zh-${facts.length}`, text: a.t(service, value), question: a.q(service), answer: value });
+  }
+  return facts;
+}
+
+export function fillerSentenceZh(rand: () => number): string {
+  const topics = ["看板清理", "告警降噪", "依赖升级", "日志归档", "权限梳理", "成本复盘"];
+  return `我们还讨论了${pick(rand, topics)}的问题，决定下个迭代再处理${pick(rand, topics)}。`;
+}

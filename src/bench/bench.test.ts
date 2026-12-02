@@ -33,8 +33,10 @@ describe("token-savings benchmark (quick scale)", () => {
     expect(delegated.promptTokens).toBeLessThan(single.promptTokens);
 
     const mem = byId["memory"] as ScenarioResult;
-    expect(find(mem, "memory recall (top-5)").promptTokens).toBeLessThan(find(mem, "replay full history").promptTokens / 5);
-    expect(find(mem, "memory recall (top-5)").extra["answer in prompt"]).toBe("100%");
+    for (const lang of ["English", "中文"]) {
+      expect(find(mem, "memory recall (top-5)", lang).promptTokens).toBeLessThan(find(mem, "replay full history", lang).promptTokens / 5);
+      expect(find(mem, "memory recall (top-5)", lang).extra["answer in prompt"]).toBe("100%");
+    }
 
     const cache = byId["caching"] as ScenarioResult;
     expect(find(cache, "cache breakpoints (default)").costUsd).toBeLessThan(find(cache, "no caching").costUsd / 2);
