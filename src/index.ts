@@ -8,3 +8,4 @@ export * from "./agents/index.js";
 export * from "./orchestration/index.js";
 export * from "./tools/index.js";
 export * from "./budget/index.js";
+export * from "./skills/index.js";

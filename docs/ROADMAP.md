@@ -15,7 +15,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 
 ## P1 — Pillars
 
-- [ ] 6. Skills: SKILL.md parser/validator, multi-root registry with precedence,
+- [x] 6. Skills: SKILL.md parser/validator, multi-root registry with precedence,
       progressive disclosure (L1 index → L2 body → L3 resources) as tools,
       relevance ranking, per-level token report
 - [ ] 7. Context engineering: token-budgeted `ContextBuilder`, compaction
