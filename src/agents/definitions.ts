@@ -28,6 +28,7 @@ export interface AgentDefinition {
   effort?: Effort;
   maxTurns?: number;
   maxTokens?: number;
+  cacheTtl?: "5m" | "1h";
   tools: string[];
   skills: boolean | string[];
   memory: boolean;
@@ -90,6 +91,10 @@ export function parseAgentDefinition(text: string, file?: string): AgentDefiniti
   if (maxTurns !== undefined) def.maxTurns = maxTurns;
   const maxTokens = posInt("maxTokens");
   if (maxTokens !== undefined) def.maxTokens = maxTokens;
+  if (f["cacheTtl"] !== undefined) {
+    if (f["cacheTtl"] !== "5m" && f["cacheTtl"] !== "1h") throw new ValidationError(`agent definition${where}: "cacheTtl" must be 5m or 1h`);
+    def.cacheTtl = f["cacheTtl"];
+  }
   if (file) def.file = file;
   return def;
 }

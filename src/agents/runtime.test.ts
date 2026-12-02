@@ -209,3 +209,13 @@ describe("timeouts", () => {
     expect(r.status).toBe("ok");
   });
 });
+
+describe("cache TTL", () => {
+  it("marks the system breakpoint and the tail with a 1h TTL when requested", async () => {
+    const provider = new ScriptedProvider(["ok"]);
+    await new AgentRuntime({ provider }).run(defineAgent({ name: "c", instructions: "i", cacheTtl: "1h" }), "go");
+    const req = provider.calls[0];
+    expect(req?.system[0]?.cacheControl).toEqual({ type: "ephemeral", ttl: "1h" });
+    expect(req?.cacheTtl).toBe("1h");
+  });
+});

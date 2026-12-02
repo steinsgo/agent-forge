@@ -89,6 +89,8 @@ export interface ModelRequest {
   stopSequences?: string[];
   /** Ask the provider to cache the growing conversation tail (Anthropic auto-caching). */
   cacheTail?: boolean;
+  /** TTL for the tail cache entry (must match or be shorter than earlier markers). */
+  cacheTtl?: "5m" | "1h";
   signal?: AbortSignal;
   /** Free-form tags for tracing (run id, agent name...). Never sent to the model. */
   metadata?: Record<string, string>;
@@ -108,6 +110,8 @@ export interface Usage {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** Part of cacheWriteTokens written with the 1-hour TTL (priced at 2x input). */
+  cacheWrite1hTokens?: number;
 }
 
 export interface ModelResponse {
@@ -125,12 +129,16 @@ export function emptyUsage(): Usage {
 }
 
 export function addUsage(a: Usage, b: Usage): Usage {
-  return {
+  const sum: Usage = {
     inputTokens: a.inputTokens + b.inputTokens,
     outputTokens: a.outputTokens + b.outputTokens,
     cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
     cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
   };
+  if (a.cacheWrite1hTokens !== undefined || b.cacheWrite1hTokens !== undefined) {
+    sum.cacheWrite1hTokens = (a.cacheWrite1hTokens ?? 0) + (b.cacheWrite1hTokens ?? 0);
+  }
+  return sum;
 }
 
 /** Total prompt-side tokens (uncached + cache read + cache write). */

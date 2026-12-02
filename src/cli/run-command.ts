@@ -26,6 +26,7 @@ export const runCommand: Command = {
     quiet: { type: "boolean", short: "q" },
     "allow-write": { type: "boolean" },
     yes: { type: "boolean", short: "y" },
+    "cache-ttl": { type: "string" },
     timeout: { type: "string" },
   },
   async run(args, io) {
@@ -56,6 +57,11 @@ export const runCommand: Command = {
     const forge = await Forge.open(opts);
     for (const e of forge.definitionErrors) io.err(`warning: ${e.file}: ${e.message}`);
     const spec = forge.agent((args.values["agent"] as string | undefined) ?? "assistant");
+    const ttl = args.values["cache-ttl"];
+    if (ttl !== undefined) {
+      if (ttl !== "5m" && ttl !== "1h") throw new ValidationError("--cache-ttl must be 5m or 1h");
+      spec.cacheTtl = ttl;
+    }
     if (allowWrite && !(spec.tools ?? []).some((t) => t.spec.name === "write_file")) {
       const write = forge.builtinTools().get("write_file");
       if (write) spec.tools = [...(spec.tools ?? []), write];

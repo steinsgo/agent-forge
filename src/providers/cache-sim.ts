@@ -42,6 +42,7 @@ export class PromptCacheSimulator {
     });
 
     const t = this.now();
+    const ttl = req.cacheTtl === "1h" ? 60 * 60_000 : this.ttlMs;
     for (const [k, exp] of this.entries) if (exp < t) this.entries.delete(k);
 
     // Reads: like the API, look back up to LOOKBACK blocks before each breakpoint
@@ -52,7 +53,7 @@ export class PromptCacheSimulator {
         const p = prefixes[j];
         if (p && this.entries.has(p.key)) {
           read = Math.max(read, p.tokens);
-          this.entries.set(p.key, t + this.ttlMs);
+          this.entries.set(p.key, Math.max(this.entries.get(p.key) ?? 0, t + ttl));
           break;
         }
       }
@@ -61,7 +62,7 @@ export class PromptCacheSimulator {
     for (const b of breakpointIdx) {
       const p = prefixes[b];
       if (!p || p.tokens < this.minCacheableTokens) continue;
-      this.entries.set(p.key, t + this.ttlMs);
+      this.entries.set(p.key, Math.max(this.entries.get(p.key) ?? 0, t + ttl));
       if (p.tokens > read) write = Math.max(write, p.tokens - read);
     }
     return {
@@ -69,6 +70,7 @@ export class PromptCacheSimulator {
       outputTokens,
       cacheReadTokens: read,
       cacheWriteTokens: write,
+      ...(req.cacheTtl === "1h" && write > 0 ? { cacheWrite1hTokens: write } : {}),
     };
   }
 

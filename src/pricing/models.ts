@@ -123,11 +123,13 @@ export function costBreakdown(modelId: string, usage: Usage, opts: CostOptions =
   const inRate = long?.inputPerMTok ?? p.inputPerMTok;
   const outRate = long?.outputPerMTok ?? p.outputPerMTok;
   const readRate = long?.cacheReadPerMTok ?? p.cacheReadPerMTok;
-  const writeMultiplier = opts.cacheTtl === "1h" ? 2 : 1.25;
+  // 1h writes cost 2x input, 5m writes 1.25x. Use the provider's split when present.
+  const writes1h = opts.cacheTtl === "1h" ? usage.cacheWriteTokens : Math.min(usage.cacheWriteTokens, usage.cacheWrite1hTokens ?? 0);
+  const writes5m = usage.cacheWriteTokens - writes1h;
   const input = (usage.inputTokens * inRate) / 1e6;
   const output = (usage.outputTokens * outRate) / 1e6;
   const cacheRead = (usage.cacheReadTokens * readRate) / 1e6;
-  const cacheWrite = (usage.cacheWriteTokens * inRate * writeMultiplier) / 1e6;
+  const cacheWrite = (writes5m * inRate * 1.25 + writes1h * inRate * 2) / 1e6;
   return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite, priced: true };
 }
 

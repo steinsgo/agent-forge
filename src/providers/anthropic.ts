@@ -140,7 +140,7 @@ export function toAnthropicParams(req: ModelRequest): Anthropic.MessageCreatePar
   if (req.tools && req.tools.length > 0) params.tools = req.tools.map(toToolParam);
   if (req.effort) params.output_config = { effort: req.effort };
   if (req.stopSequences && req.stopSequences.length > 0) params.stop_sequences = req.stopSequences;
-  if (req.cacheTail) params.cache_control = { type: "ephemeral" };
+  if (req.cacheTail) params.cache_control = req.cacheTtl === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
   return params;
 }
 
@@ -194,6 +194,7 @@ export function fromAnthropicMessage(msg: Anthropic.Message, latencyMs?: number)
       outputTokens: u.output_tokens,
       cacheReadTokens: u.cache_read_input_tokens ?? 0,
       cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
+      ...(u.cache_creation?.ephemeral_1h_input_tokens ? { cacheWrite1hTokens: u.cache_creation.ephemeral_1h_input_tokens } : {}),
     },
   };
   if (latencyMs !== undefined) response.latencyMs = latencyMs;

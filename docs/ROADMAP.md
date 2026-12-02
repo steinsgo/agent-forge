@@ -82,6 +82,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       (validated before install; nothing from the source is executed)
 - [x] 31. `forge context [trace]`: per-call context composition, cache hit rate,
       compaction effect and concrete savings suggestions
+- [x] 32. 1-hour prompt-cache TTL (`cacheTtl` in agent specs/definitions, `--cache-ttl 1h`
+      on run/chat) with 1h/5m write split priced correctly in the ledger
 
 ## Later / ideas
 

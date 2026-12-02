@@ -70,6 +70,7 @@ export const chatCommand: Command = {
     context: { type: "string" },
     "allow-write": { type: "boolean" },
     yes: { type: "boolean", short: "y" },
+    "cache-ttl": { type: "string" },
   },
   async run(args, io) {
     const chatIo = io as ChatIo;
@@ -86,6 +87,11 @@ export const chatCommand: Command = {
     if (hooks) opts.hooks = hooks;
     const forge = await Forge.open(opts);
     const spec = forge.agent((args.values["agent"] as string | undefined) ?? "assistant");
+    const ttl = args.values["cache-ttl"];
+    if (ttl !== undefined) {
+      if (ttl !== "5m" && ttl !== "1h") throw new ValidationError("--cache-ttl must be 5m or 1h");
+      spec.cacheTtl = ttl;
+    }
     if (allowWrite && !(spec.tools ?? []).some((t) => t.spec.name === "write_file")) {
       const w = forge.builtinTools().get("write_file");
       if (w) spec.tools = [...(spec.tools ?? []), w];

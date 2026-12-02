@@ -159,12 +159,13 @@ export class AgentRuntime {
 
         const req: ModelRequest = {
           model,
-          system: caching ? markCachePrefix(system, this.volatileLabels) : system,
+          system: caching ? markCachePrefix(system, this.volatileLabels, agent.cacheTtl) : system,
           messages,
           maxTokens: agent.maxTokens ?? DEFAULT_MAX_TOKENS,
           ...(toolSpecs.length > 0 ? { tools: toolSpecs } : {}),
           ...(agent.effort ? { effort: agent.effort } : {}),
           ...(caching ? { cacheTail: true } : {}),
+          ...(caching && agent.cacheTtl === "1h" ? { cacheTtl: "1h" as const } : {}),
           ...(opts.signal ? { signal: opts.signal } : {}),
           metadata: { runId, agent: agent.name },
         };
@@ -360,13 +361,13 @@ export class AgentRuntime {
  * Order blocks as stable prefix then volatile blocks, and put one cache
  * breakpoint on the last stable block. Pure; returns new objects.
  */
-export function markCachePrefix(system: SystemBlock[], volatileLabels: Set<string>): SystemBlock[] {
+export function markCachePrefix(system: SystemBlock[], volatileLabels: Set<string>, ttl?: "5m" | "1h"): SystemBlock[] {
   const stable = system.filter((b) => !volatileLabels.has(b.label ?? ""));
   const volatile = system.filter((b) => volatileLabels.has(b.label ?? ""));
   const ordered = [...stable, ...volatile].map((b) => ({ ...b }));
   const lastStable = stable.length - 1;
   const target = ordered[lastStable];
-  if (target && !ordered.some((b) => b.cacheControl)) target.cacheControl = { type: "ephemeral" };
+  if (target && !ordered.some((b) => b.cacheControl)) target.cacheControl = ttl === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
   return ordered;
 }
 

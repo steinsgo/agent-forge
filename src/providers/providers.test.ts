@@ -141,6 +141,26 @@ describe("Anthropic mapping", () => {
     expect(params.messages[2]?.content).toEqual([{ type: "tool_result", tool_use_id: "tu1", content: "bad", is_error: true }]);
   });
 
+  it("maps 1h TTL tail caching and the 1h write split", () => {
+    const params = toAnthropicParams({ model: "m", maxTokens: 10, system: [], messages: [userMessage("x")], cacheTail: true, cacheTtl: "1h" });
+    expect(params.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+    const msg = {
+      id: "m", type: "message", role: "assistant", model: "claude-opus-5-5", stop_reason: "end_turn", stop_sequence: null,
+      content: [{ type: "text", text: "x" }],
+      usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 100, cache_creation: { ephemeral_1h_input_tokens: 60, ephemeral_5m_input_tokens: 40 } },
+    } as unknown as Anthropic.Message;
+    expect(fromAnthropicMessage(msg).usage).toMatchObject({ cacheWriteTokens: 100, cacheWrite1hTokens: 60 });
+  });
+
+  it("keeps 1h simulated cache entries alive across a 10 minute gap", () => {
+    let now = 0;
+    const sim = new PromptCacheSimulator(10, 5 * 60_000, () => now);
+    const req = baseReq({ system: [{ text: "stable ".repeat(300), cacheControl: { type: "ephemeral", ttl: "1h" } }], cacheTtl: "1h" });
+    expect(sim.usageFor(req, 1).cacheWrite1hTokens).toBeGreaterThan(0);
+    now = 10 * 60_000;
+    expect(sim.usageFor(req, 1).cacheReadTokens).toBeGreaterThan(0);
+  });
+
   it("maps SDK messages back, including usage and cache fields", () => {
     const msg = {
       id: "msg_1",

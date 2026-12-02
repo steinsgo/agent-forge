@@ -23,6 +23,8 @@ export interface AgentSpec {
   context?: ContextPolicy;
   /** Add prompt-cache breakpoints (default true). */
   promptCaching?: boolean;
+  /** Cache entry lifetime: "5m" (default) or "1h" for sessions with long pauses. */
+  cacheTtl?: "5m" | "1h";
   /** Execute multiple tool calls from one response concurrently (default true). */
   parallelTools?: boolean;
 }

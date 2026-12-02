@@ -44,3 +44,12 @@ describe("pricing", () => {
     expect(formatUsd(12.345)).toBe("$12.35");
   });
 });
+
+describe("1h cache writes", () => {
+  it("prices the provider's 1h write split at 2x input", () => {
+    const u = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 1_000_000, cacheWrite1hTokens: 400_000 };
+    // 600k at 1.25 * $4 + 400k at 2 * $4 = 3 + 3.2
+    expect(costBreakdown("claude-opus-5-5", u).cacheWrite).toBeCloseTo(6.2);
+    expect(costBreakdown("claude-opus-5-5", { ...u, cacheWrite1hTokens: 5_000_000 }).cacheWrite).toBeCloseTo(8);
+  });
+});
