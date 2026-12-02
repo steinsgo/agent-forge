@@ -33,6 +33,13 @@ https://github.com/anthropics/skills` + `forge skills list`):
 | Memory recall vs history replay | 14 questions about 40 earlier facts (answer reached the model in 14/14) | −99% | −99% |
 | Prompt-cache layout | same 49-call session | ±0% | −90% |
 
+Code navigation on this repository (measured tool outputs, not modeled agent
+behaviour; `npx tsx scripts/navigation-sizes.mts`): `list_files` hits its
+200-entry cap at ~1.3k tokens without covering the tree, while `repo_map` maps
+all 216 files with their symbols in ~4.4k tokens, and `repo_map` with
+`query: "budget enforcement"` returns the budget modules first in ~570 tokens
+(reading one of them costs ~1.9k).
+
 ## Quick start
 
 ```bash
