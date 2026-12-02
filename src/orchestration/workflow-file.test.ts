@@ -120,3 +120,23 @@ describe("review fixes (checkpoint failures)", () => {
     expect(ok.checkpointError).toBeUndefined();
   });
 });
+
+describe("workflow.start event", () => {
+  it("records the task the user gave, once, before any node runs", async () => {
+    const { AgentRuntime, defineAgent } = await import("../agents/index.js");
+    const { EventBus } = await import("../core/events.js");
+    const bus = new EventBus();
+    const types: string[] = [];
+    let start: unknown;
+    bus.on("*", (e) => {
+      types.push(e.type);
+      if (e.type === "workflow.start") start = e;
+    });
+    const def = parseWorkflowFile("name: wf\nnodes:\n  - id: a\n    agent: a\n    prompt: 'Step one of {{task}}'\n  - id: b\n    agent: a\n    deps: [a]\n");
+    const wf = buildWorkflow(def, (n) => defineAgent({ name: n, instructions: "x" }));
+    await wf.run(new AgentRuntime({ provider: new ScriptedProvider(["out"]), bus }), "Q3 churn");
+    expect(start).toMatchObject({ workflow: "wf", task: "Q3 churn", nodes: ["a", "b"] });
+    expect(types.indexOf("workflow.start")).toBe(0);
+    expect(types.filter((t) => t === "workflow.start")).toHaveLength(1);
+  });
+});

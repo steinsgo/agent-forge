@@ -71,6 +71,7 @@ export type ForgeEventBody =
   | { type: "budget.exceeded"; scope: string; metric: BudgetMetric; used: number; limit: number }
   | { type: "agent.delegate"; from: string; to: string; task: string; childRunId: string }
   | { type: "agent.handoff"; from: string; to: string; reason?: string }
+  | { type: "workflow.start"; workflow: string; task: string; nodes: string[] }
   | {
       type: "workflow.node";
       workflow: string;

@@ -93,6 +93,8 @@ export class Workflow {
     const traceId = opts.traceId ?? newId("trace");
     const meter = new TraceMeter(runtime.bus, traceId);
     const events = runtime.bus.withContext({ traceId, agent: `workflow:${this.name}` });
+    // Carries the task the user gave: node runs only see their rendered prompts.
+    events.emit({ type: "workflow.start", workflow: this.name, task, nodes: [...this.nodes.keys()] });
     return this.execute(runtime, task, traceId, events, opts).then(
       (r) => {
         const t = meter.stop();

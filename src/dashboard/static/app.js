@@ -1668,7 +1668,10 @@ function renderTrace(pg, resp) {
   const running = T.runs.some((r) => r.status === "running");
   // Prefer the in-progress state for the headline while anything still runs.
   const worst = (running ? roots.find((r) => r.status === "running") : null) ?? roots.find((r) => r.status !== "ok") ?? lead;
-  const workflow = T.events.find((e) => e.type === "workflow.node" && e.workflow)?.workflow;
+  const wfStart = T.events.find((e) => e.type === "workflow.start");
+  const workflow = wfStart?.workflow ?? T.events.find((e) => e.type === "workflow.node" && e.workflow)?.workflow;
+  // A workflow trace is titled by the task the user gave, not the first node's rendered prompt.
+  const title = (typeof wfStart?.task === "string" && wfStart.task) || lead?.task || `Trace ${T.traceId}`;
   // While in progress the last event can be seconds old (a model call in flight): tick the clock.
   // A run whose process died never logs run.end; after a long silence, stop pretending it is live.
   const quietMs = Date.now() - T.t1;
@@ -1687,7 +1690,7 @@ function renderTrace(pg, resp) {
     "section",
     { class: "card" },
     crumbs,
-    h("h1", { class: "trace-title", title: lead?.task }, lead?.task || `Trace ${T.traceId}`),
+    h("h1", { class: "trace-title", title }, title),
     h(
       "div",
       { class: "trace-chips" },
@@ -2302,6 +2305,14 @@ function eventRow(pg, T, it) {
         ),
       );
     }
+    case "workflow.start":
+      return evRow(
+        T,
+        "other",
+        e.ts,
+        "workflow",
+        h("div", null, h("div", { class: "ev-line" }, h("span", { class: "ev-title" }, `${e.workflow} started`), h("span", { class: "muted" }, ` · ${Array.isArray(e.nodes) ? e.nodes.length : 0} nodes`)), e.task ? h("p", { class: "ev-text" }, e.task) : null),
+      );
     case "workflow.node": {
       const tone = { start: "info", ok: "good", error: "critical", skipped: "neutral" }[e.status] ?? "neutral";
       return evRow(

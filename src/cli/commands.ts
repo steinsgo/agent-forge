@@ -206,6 +206,8 @@ export function describeEvent(e: ForgeEvent): string {
       return `  ⇢ delegate ${e.from} → ${e.to}: ${truncate(e.task, 60)}`;
     case "agent.handoff":
       return `  ⇄ handoff ${e.from} → ${e.to}${e.reason ? ` (${e.reason})` : ""}`;
+    case "workflow.start":
+      return `  ▣ workflow ${e.workflow} (${e.nodes.length} nodes): ${truncate(e.task, 60)}`;
     case "workflow.node":
       return `  ▢ node ${e.workflow}/${e.node} ${e.status}${e.detail ? ` ${e.detail}` : ""}`;
     case "log":
