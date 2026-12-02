@@ -69,6 +69,11 @@ forge workflow show report        # execution steps (parallel layers)
 forge workflow run report "Q3 churn drivers"
 ```
 
+Progress is checkpointed after every node (`.forge/checkpoints/`). If a run
+fails, `forge workflow run report "Q3 churn drivers" --resume` re-uses the nodes
+that already succeeded — they are not re-run or re-billed. A successful run
+deletes its checkpoint.
+
 Rules: node ids and workflow names match `[A-Za-z0-9_-]`; `deps` must exist and
 form no cycle; `{{task}}` and `{{<dep id>}}` are substituted (unknown
 placeholders are left as-is); `when` supports `contains` / `notContains` on one

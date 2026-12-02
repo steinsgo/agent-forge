@@ -27,6 +27,8 @@ export type NodeStatus = "ok" | "error" | "skipped";
 
 export interface NodeResult {
   status: NodeStatus;
+  /** True when the result came from a checkpoint instead of a fresh run. */
+  restored?: boolean;
   output?: string;
   error?: string;
   runId?: string;
@@ -48,6 +50,14 @@ export interface WorkflowRunOptions {
   signal?: AbortSignal;
   /** Keep running independent branches after a node fails (default true). */
   continueOnError?: boolean;
+  /** Persist node results as they finish; on resume, successful nodes are not re-run. */
+  checkpoint?: WorkflowCheckpoint;
+}
+
+/** Storage for node results so an interrupted or failed workflow can resume. */
+export interface WorkflowCheckpoint {
+  load(): Promise<Record<string, NodeResult> | undefined>;
+  save(nodes: Record<string, NodeResult>): Promise<void>;
 }
 
 /**
@@ -102,6 +112,26 @@ export class Workflow {
   ): Promise<WorkflowResult> {
     const results: Record<string, NodeResult> = {};
     const pending = new Set(this.nodes.keys());
+    // Restore successful nodes from a checkpoint (their dependencies must be restored too).
+    const restored = (await opts.checkpoint?.load()) ?? {};
+    for (const layer of this.layers) {
+      for (const id of layer) {
+        const prev = restored[id];
+        const deps = this.nodes.get(id)?.deps ?? [];
+        if (prev?.status === "ok" && deps.every((d) => results[d]?.status === "ok")) {
+          results[id] = { ...prev, restored: true };
+          pending.delete(id);
+          events.emit({ type: "workflow.node", workflow: this.name, node: id, status: "ok", detail: "restored from checkpoint" });
+        }
+      }
+    }
+    let saving: Promise<void> = Promise.resolve();
+    const persist = () => {
+      if (!opts.checkpoint) return;
+      const snapshot = structuredClone(results);
+      const cp = opts.checkpoint;
+      saving = saving.then(() => cp.save(snapshot)).catch(() => undefined);
+    };
     const running = new Map<string, Promise<void>>();
     const limit = Math.max(1, opts.concurrency ?? 4);
     const continueOnError = opts.continueOnError ?? true;
@@ -112,6 +142,13 @@ export class Workflow {
       events.emit({ type: "workflow.node", workflow: this.name, node, status, ...(detail !== undefined ? { detail } : {}) });
 
     const runNode = async (id: string): Promise<void> => {
+      try {
+        await runNodeInner(id);
+      } finally {
+        persist();
+      }
+    };
+    const runNodeInner = async (id: string): Promise<void> => {
       const node = this.nodes.get(id) as WorkflowNode;
       const deps = node.deps ?? [];
       const started = Date.now();
@@ -169,6 +206,7 @@ export class Workflow {
       await Promise.race(running.values());
     }
 
+    await saving;
     const dependedOn = new Set([...this.nodes.values()].flatMap((n) => n.deps ?? []));
     const sinks = [...this.nodes.keys()].filter((id) => !dependedOn.has(id));
     const output = sinks

@@ -220,3 +220,41 @@ describe("helpers", () => {
     expect(clipTokens("short", 100)).toBe("short");
   });
 });
+
+describe("Workflow checkpoints", () => {
+  it("resumes from the last successful nodes without re-running them", async () => {
+    const { mkdtemp, rm, readFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { fileCheckpoint, checkpointPath } = await import("./checkpoint.js");
+    const dir = await mkdtemp(join(tmpdir(), "forge-cp-"));
+    try {
+      let aRuns = 0;
+      let bRuns = 0;
+      const build = () =>
+        new Workflow("cp", [
+          { id: "a", fn: () => `A${++aRuns}` },
+          { id: "b", deps: ["a"], fn: (inp) => { bRuns++; if (bRuns === 1) throw new Error("transient"); return `B(${inp["a"]})`; } },
+        ]);
+      const { runtime } = router({});
+      const file = checkpointPath(dir, "cp", "task one");
+      const cp = fileCheckpoint(file, { workflow: "cp", task: "task one" });
+      const first = await build().run(runtime, "task one", { checkpoint: cp });
+      expect(first.status).toBe("error");
+      expect(JSON.parse(await readFile(file, "utf8")).nodes.a.status).toBe("ok");
+
+      const second = await build().run(runtime, "task one", { checkpoint: cp });
+      expect(second.status).toBe("ok");
+      expect(second.nodes["a"]).toMatchObject({ status: "ok", restored: true, output: "A1" });
+      expect(second.output).toBe("B(A1)");
+      expect(aRuns).toBe(1);
+
+      const other = fileCheckpoint(file, { workflow: "cp", task: "another task" });
+      expect(await other.load()).toBeUndefined();
+      await cp.clear();
+      expect(await cp.load()).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

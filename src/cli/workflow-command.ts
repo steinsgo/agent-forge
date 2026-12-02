@@ -1,16 +1,19 @@
 import { join } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import { Forge, type ForgeOptions } from "../forge.js";
+import { checkpointPath, fileCheckpoint } from "../orchestration/checkpoint.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { formatUsd } from "../pricing/models.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, style, table, truncate } from "./format.js";
 
 export const workflowCommand: Command = {
-  usage: 'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|echo] [--concurrency N]',
+  usage: 'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|echo] [--concurrency N] [--resume]',
   summary: "Run declarative multi-agent workflows from .forge/workflows/*.yaml",
-  help: "Nodes reference agents from .forge/agents (or the built-in assistant). Prompts may use {{task}} and {{<node id>}}.",
-  options: { provider: { type: "string" }, concurrency: { type: "string" } },
+  help:
+    "Nodes reference agents from .forge/agents (or the built-in assistant). Prompts may use {{task}} and {{<node id>}}.\n" +
+    "Progress is checkpointed per (workflow, task); --resume re-uses nodes that already succeeded.",
+  options: { provider: { type: "string" }, concurrency: { type: "string" }, resume: { type: "boolean" } },
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const [action = "list", name, ...taskParts] = args.positionals;
@@ -45,7 +48,11 @@ export const workflowCommand: Command = {
       const task = taskParts.join(" ").trim();
       if (!task) throw new ValidationError('workflow run needs a task, e.g. forge workflow run report "Q3 churn"');
       const concurrency = Number(args.values["concurrency"] ?? def.concurrency ?? 4);
-      const r = await wf.run(forge.runtime, task, { concurrency });
+      const checkpoint = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task });
+      if (!args.values["resume"]) await checkpoint.clear();
+      const r = await wf.run(forge.runtime, task, { concurrency, checkpoint });
+      if (r.status === "ok") await checkpoint.clear();
+      else io.err(`progress saved — rerun with --resume to skip the ${Object.values(r.nodes).filter((n) => n.status === "ok").length} finished node(s)`);
       if (args.values["json"]) {
         printJson(io, { status: r.status, output: r.output, nodes: r.nodes, traceId: r.traceId, costUsd: r.totalCostUsd, modelCalls: r.modelCalls });
       } else {

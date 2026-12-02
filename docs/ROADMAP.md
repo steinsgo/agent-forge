@@ -71,11 +71,15 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 24. `forge doctor`: Node version, credentials, workspace, agents, skills, budgets
 - [x] 25. Declarative workflows: `.forge/workflows/*.yaml` (nodes = agents + deps +
       prompt templates) with `forge workflow list|show|run`
+- [x] 26. Workflow checkpoints: node results saved as they finish; `forge workflow run
+      --resume` re-uses successful nodes (no repeat spend after a failure)
 
 ## Later / ideas
 
 - OpenAI-compatible provider adapter
 - SQLite storage backend for large ledgers
+- Embedding-based memory recall (lexical BM25 misses paraphrases with no shared words)
+- Repository map (Aider-style) as a skill/tool for code navigation
 - Skill marketplace install (`forge skills add <git-url>`)
 
 ## Blocked
