@@ -23,7 +23,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       dedupe, LLM summary of old turns), prompt-cache breakpoint planner
 - [ ] 8. Memory: scoped persistent store (JSONL), BM25 recall, memory tools
       (remember / recall / forget), budgeted auto-injection
-- [ ] 9. Budget & ledger: JSONL cost ledger for every model call, aggregation
+- [x] 9. Budget & ledger: JSONL cost ledger for every model call, aggregation
       (run / agent / model / day), budget policies with warn + hard stop
 - [ ] 10. Agent runner: tool loop with hooks, parallel tool calls, max turns,
       budget enforcement, context management, skills + memory wiring, tracing
