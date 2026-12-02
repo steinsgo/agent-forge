@@ -1,0 +1,266 @@
+import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { ParseArgsConfig } from "node:util";
+import { loadAgentDefinitions } from "../agents/definitions.js";
+import type { ForgeEvent } from "../core/events.js";
+import { totalInputTokens } from "../core/types.js";
+import { formatUsd, listPricing } from "../pricing/models.js";
+import { ensureWorkspace, findWorkspaceRoot, workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
+import { listRuns, readTrace, type RunSummary } from "../tracing/recorder.js";
+import { formatDuration, formatTokens, style, table, truncate, type Io } from "./format.js";
+
+export interface CommandArgs {
+  values: Record<string, unknown>;
+  positionals: string[];
+}
+
+export interface Command {
+  usage: string;
+  summary: string;
+  help?: string;
+  options?: ParseArgsConfig["options"];
+  run(args: CommandArgs, io: Io): Promise<number>;
+}
+
+export function resolvePaths(args: CommandArgs, io: Io): WorkspacePaths {
+  const root = typeof args.values["root"] === "string" ? (args.values["root"] as string) : findWorkspaceRoot(io.cwd);
+  return workspacePaths(root);
+}
+
+export function printJson(io: Io, value: unknown): void {
+  io.out(JSON.stringify(value, null, 2));
+}
+
+const DEFAULT_AGENT = `---
+name: assistant
+description: General-purpose assistant for this workspace
+tools: [read_file, list_files, search_text]
+skills: true
+memory: true
+maxTurns: 20
+---
+You are a careful, concise assistant working inside this project's workspace.
+Use the file tools to ground answers in the actual files; cite paths you used.
+Load a skill with load_skill before doing a task one of the listed skills covers.
+Use remember for durable facts or preferences the user states; use recall when
+earlier knowledge could help.
+`;
+
+const DEFAULT_BUDGETS = {
+  limits: [
+    { id: "per-run", scope: "run", maxUsd: 1, warnAt: 0.8 },
+    { id: "daily", scope: "global", window: "day", maxUsd: 20, warnAt: 0.8 },
+  ],
+};
+
+const FORGE_GITIGNORE = `# runtime data (keep agents/, skills/, budgets.json under version control)
+ledger.jsonl
+runs.jsonl
+traces/
+memory/
+*.state.json
+`;
+
+export const initCommand: Command = {
+  usage: "init [--force]",
+  summary: "Create .forge/ (agents, skills, budgets) in the current directory",
+  options: { force: { type: "boolean" } },
+  async run(args, io) {
+    const root = typeof args.values["root"] === "string" ? (args.values["root"] as string) : io.cwd;
+    const paths = await ensureWorkspace(workspacePaths(root));
+    const force = Boolean(args.values["force"]);
+    const created: string[] = [];
+    const put = async (file: string, content: string) => {
+      if (existsSync(file) && !force) return;
+      await writeFile(file, content, "utf8");
+      created.push(file);
+    };
+    await mkdir(join(paths.forgeDir, "agents"), { recursive: true });
+    await put(join(paths.forgeDir, "agents", "assistant.md"), DEFAULT_AGENT);
+    await put(paths.budgetsFile, JSON.stringify(DEFAULT_BUDGETS, null, 2) + "\n");
+    await put(join(paths.forgeDir, ".gitignore"), FORGE_GITIGNORE);
+    io.out(`Initialized agent-forge workspace at ${paths.forgeDir}`);
+    for (const f of created) io.out(`  created ${f.slice(paths.root.length + 1)}`);
+    io.out(`\nNext: forge run "summarize this project"   (needs ANTHROPIC_API_KEY, or add --provider echo)`);
+    return 0;
+  },
+};
+
+export const modelsCommand: Command = {
+  usage: "models",
+  summary: "List known models and prices (USD per million tokens)",
+  async run(args, io) {
+    const rows = listPricing();
+    if (args.values["json"]) {
+      printJson(io, rows);
+      return 0;
+    }
+    io.out(
+      table(
+        ["model", "input", "output", "cache read", "cache write 5m", "context"],
+        rows.map((p) => [
+          p.id,
+          `$${p.inputPerMTok}`,
+          `$${p.outputPerMTok}`,
+          `$${p.cacheReadPerMTok}`,
+          `$${p.cacheWrite5mPerMTok}`,
+          formatTokens(p.contextWindow),
+        ]),
+      ),
+    );
+    return 0;
+  },
+};
+
+function statusText(io: Io, status: string): string {
+  const s = status === "ok" ? "green" : status === "error" || status === "budget_exceeded" ? "red" : "yellow";
+  return style(io, s, status);
+}
+
+export const runsCommand: Command = {
+  usage: "runs [--limit N] [--all]",
+  summary: "List recent runs (root runs; --all includes sub-agents)",
+  options: { limit: { type: "string" }, all: { type: "boolean" } },
+  async run(args, io) {
+    const paths = resolvePaths(args, io);
+    const limit = Number(args.values["limit"] ?? 20);
+    const runs = await listRuns(paths, { limit, rootOnly: !args.values["all"] });
+    if (args.values["json"]) {
+      printJson(io, runs);
+      return 0;
+    }
+    if (runs.length === 0) {
+      io.out("No runs yet. Try: forge run \"hello\"");
+      return 0;
+    }
+    io.out(
+      table(
+        ["started", "trace", "agent", "status", "turns", "tokens", "cost", "time", "task"],
+        runs.map((r) => [
+          r.startedAt.slice(5, 19).replace("T", " "),
+          r.traceId,
+          r.parentRunId ? `↳ ${r.agent}` : r.agent,
+          statusText(io, r.status),
+          String(r.turns),
+          formatTokens(totalInputTokens(r.usage) + r.usage.outputTokens),
+          formatUsd(r.costUsd),
+          formatDuration(r.durationMs),
+          truncate(r.task, 48),
+        ]),
+      ),
+    );
+    return 0;
+  },
+};
+
+export function describeEvent(e: ForgeEvent): string {
+  switch (e.type) {
+    case "run.start":
+      return `run.start   ${e.agent} — ${truncate(e.task, 80)}`;
+    case "run.end":
+      return `run.end     ${e.agent} ${e.status} · ${e.turns} turns · ${formatUsd(e.costUsd)} · ${formatDuration(e.durationMs)}`;
+    case "model.request":
+      return `  → model   turn ${e.turn} · ~${formatTokens(e.estInputTokens)} tokens (est.)`;
+    case "model.response":
+      return `  ← model   ${e.stopReason} · in ${formatTokens(e.usage.inputTokens)} + cache r/w ${formatTokens(e.usage.cacheReadTokens)}/${formatTokens(e.usage.cacheWriteTokens)} · out ${formatTokens(e.usage.outputTokens)} · ${formatUsd(e.costUsd)}`;
+    case "tool.call":
+      return `  ⚙ ${e.tool}(${truncate(JSON.stringify(e.input), 70)})`;
+    case "tool.result":
+      return `    ${e.isError ? "✗" : "✓"} ${e.tool} · ~${formatTokens(e.estTokens)} tokens · ${formatDuration(e.durationMs)}`;
+    case "context.compact":
+      return `  ⇣ compact ${e.strategy}: ${formatTokens(e.beforeTokens)} → ${formatTokens(e.afterTokens)}`;
+    case "skill.load":
+      return `  ★ skill   ${e.skill} L${e.level}${e.resource ? ` ${e.resource}` : ""} (~${formatTokens(e.estTokens)})`;
+    case "memory.recall":
+      return `  ◇ recall  "${truncate(e.query, 40)}" → ${e.hits} hits`;
+    case "memory.write":
+      return `  ◆ remember ${e.memoryId} (${e.scope})`;
+    case "budget.warn":
+    case "budget.exceeded":
+      return `  ! ${e.type} ${e.scope} ${e.used.toFixed(4)}/${e.limit} ${e.metric}`;
+    case "agent.delegate":
+      return `  ⇢ delegate ${e.from} → ${e.to}: ${truncate(e.task, 60)}`;
+    case "agent.handoff":
+      return `  ⇄ handoff ${e.from} → ${e.to}${e.reason ? ` (${e.reason})` : ""}`;
+    case "workflow.node":
+      return `  ▢ node ${e.workflow}/${e.node} ${e.status}${e.detail ? ` ${e.detail}` : ""}`;
+    case "log":
+      return `  [${e.level}] ${e.message}`;
+  }
+}
+
+export const traceCommand: Command = {
+  usage: "trace <traceId|latest>",
+  summary: "Show the event timeline of a trace",
+  async run(args, io) {
+    const paths = resolvePaths(args, io);
+    let id = args.positionals[0] ?? "latest";
+    if (id === "latest") {
+      const [last] = await listRuns(paths, { limit: 1, rootOnly: true });
+      if (!last) {
+        io.err("No runs recorded yet.");
+        return 1;
+      }
+      id = last.traceId;
+    }
+    const events = await readTrace(paths, id);
+    if (args.values["json"]) {
+      printJson(io, events);
+      return 0;
+    }
+    if (events.length === 0) {
+      io.err(`No events for trace ${id}`);
+      return 1;
+    }
+    io.out(style(io, "bold", `trace ${id}`));
+    const depth = new Map<string, number>();
+    for (const e of events) {
+      if (e.type === "run.start" && e.runId) depth.set(e.runId, e.parentRunId ? (depth.get(e.parentRunId) ?? 0) + 1 : 0);
+      const indent = "    ".repeat(e.runId ? (depth.get(e.runId) ?? 0) : 0);
+      io.out(indent + describeEvent(e));
+    }
+    return 0;
+  },
+};
+
+export const agentsCommand: Command = {
+  usage: "agents",
+  summary: "List agent definitions in .forge/agents",
+  async run(args, io) {
+    const paths = resolvePaths(args, io);
+    const { agents, errors } = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
+    if (args.values["json"]) {
+      printJson(io, { agents, errors });
+      return 0;
+    }
+    if (agents.length === 0) io.out("No agents defined. Run `forge init` to create a default one.");
+    else
+      io.out(
+        table(
+          ["name", "model", "tools", "skills", "memory", "delegates", "description"],
+          agents.map((a) => [
+            a.name,
+            a.model ?? "(default)",
+            a.tools.join(",") || "-",
+            a.skills === true ? "all" : a.skills === false ? "-" : a.skills.join(","),
+            a.memory ? "yes" : "-",
+            a.delegates.join(",") || "-",
+            truncate(a.description ?? "", 40),
+          ]),
+        ),
+      );
+    for (const e of errors) io.err(`${e.file}: ${e.message}`);
+    return errors.length ? 1 : 0;
+  },
+};
+
+export const COMMANDS: Record<string, Command> = {
+  init: initCommand,
+  agents: agentsCommand,
+  runs: runsCommand,
+  trace: traceCommand,
+  models: modelsCommand,
+};
+
+export type { RunSummary };

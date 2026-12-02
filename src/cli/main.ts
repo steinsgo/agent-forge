@@ -1,0 +1,76 @@
+import { parseArgs, type ParseArgsConfig } from "node:util";
+import { errorMessage } from "../core/errors.js";
+import { processIo, type Io } from "./format.js";
+import { COMMANDS, type Command } from "./commands.js";
+
+export const VERSION = "0.1.0";
+
+function usage(): string {
+  const lines = [
+    `forge ${VERSION} — agent operations platform`,
+    "",
+    "Usage: forge <command> [options]",
+    "",
+    "Commands:",
+    ...Object.values(COMMANDS).map((c) => `  ${c.usage.padEnd(38)} ${c.summary}`),
+    "",
+    "Global options: --root <dir> (workspace, default: nearest dir with .forge/), --json, --help",
+    "Run `forge <command> --help` for details.",
+  ];
+  return lines.join("\n");
+}
+
+/** CLI entry point. Returns the process exit code. */
+export async function main(argv: string[], io: Io = processIo()): Promise<number> {
+  const [name, ...rest] = argv;
+  if (!name || name === "help" || name === "--help" || name === "-h") {
+    io.out(usage());
+    return 0;
+  }
+  if (name === "--version" || name === "-v" || name === "version") {
+    io.out(VERSION);
+    return 0;
+  }
+  const cmd: Command | undefined = COMMANDS[name];
+  if (!cmd) {
+    io.err(`Unknown command "${name}".\n`);
+    io.err(usage());
+    return 2;
+  }
+  let parsed: { values: Record<string, unknown>; positionals: string[] };
+  try {
+    parsed = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      strict: true,
+      options: {
+        root: { type: "string" },
+        json: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+        ...cmd.options,
+      } as ParseArgsConfig["options"],
+    });
+  } catch (err) {
+    io.err(`forge ${name}: ${errorMessage(err)}`);
+    io.err(`usage: forge ${cmd.usage}`);
+    return 2;
+  }
+  if (parsed.values["help"]) {
+    io.out(`usage: forge ${cmd.usage}\n\n${cmd.summary}${cmd.help ? `\n\n${cmd.help}` : ""}`);
+    return 0;
+  }
+  try {
+    return await cmd.run({ values: parsed.values, positionals: parsed.positionals }, io);
+  } catch (err) {
+    io.err(`forge ${name}: ${errorMessage(err)}`);
+    return 1;
+  }
+}
+
+// Run when executed directly (tsx src/cli/main.ts …).
+const invokedDirectly = process.argv[1] !== undefined && import.meta.url === new URL(`file://${process.argv[1]}`).href;
+if (invokedDirectly) {
+  main(process.argv.slice(2)).then((code) => {
+    process.exitCode = code;
+  });
+}
