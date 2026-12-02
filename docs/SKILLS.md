@@ -1,0 +1,107 @@
+# Writing skills for agent-forge
+
+A **skill** is a folder that teaches an agent how to do one kind of task. agent-forge
+uses the Anthropic Agent Skills format, so skills written for Claude Code or the
+Claude API work here unchanged.
+
+```
+my-skill/
+  SKILL.md              # required: YAML frontmatter + instructions
+  references/*.md       # optional: long material, loaded only when needed
+  scripts/*             # optional: helper scripts the instructions mention
+  assets/*              # optional: templates, examples
+```
+
+## Progressive disclosure — why skills are cheap
+
+| Level | What | When it costs tokens |
+|-------|------|----------------------|
+| L1 | `- name: description` line in the system prompt | every model call |
+| L2 | the SKILL.md body, returned by the `load_skill` tool | once, when the agent decides it needs the skill |
+| L3 | files under the skill folder, via `read_skill_resource` | only for the files the body points to |
+
+With 100 skills installed, a task that needs one skill sends ~4.5k tokens of
+skill index instead of ~71k tokens of inlined bodies (see `docs/BENCHMARKS.md`).
+A repeated `load_skill` for the same skill in the same run returns a short
+reminder instead of the body again; `load_skill {name, reload: true}` forces a
+resend (useful after context compaction cleared the earlier copy).
+
+## SKILL.md
+
+```markdown
+---
+name: invoice-extraction            # required: lowercase letters, digits, hyphens; ≤ 64 chars
+description: Extract invoice fields (number, dates, totals, line items) from PDFs or text into JSON. Use when the user asks to read, parse or reconcile invoices.
+tags: [finance, extraction]         # optional (agent-forge): improves search_skills ranking
+version: "1.2"                      # optional
+license: MIT                        # optional
+allowed-tools: read_file            # optional, informational
+---
+# Invoice extraction
+
+1. …step-by-step instructions…
+2. For the full field list see `references/fields.md`.
+```
+
+Rules checked by `forge skills validate`:
+
+| Code | Level | Rule |
+|------|-------|------|
+| `name-format` / `name-too-long` | error | `^[a-z0-9]+(-[a-z0-9]+)*$`, ≤ 64 chars |
+| `name-mismatch` | warning | `name` should equal the folder name |
+| `name-reserved` | warning | avoid "anthropic"/"claude" in names |
+| `description-missing` / `-too-long` | error | required, ≤ 1024 chars |
+| `description-too-short` | warning | < 20 chars rarely says *when* to use the skill |
+| `body-empty` | warning | instructions are the point of a skill |
+| `body-too-long` | warning | > 5000 tokens — move detail into `references/` |
+| `broken-link` | warning | relative links in the body must point to files in the folder |
+
+## Writing good descriptions
+
+The description is the only thing the model sees until it loads the skill, so it
+decides whether the skill gets used at all.
+
+- Say **what** it does and **when** to use it ("Use when the user asks to…").
+- Use the words users actually type (file types, tool names, task verbs).
+  Ranking (`search_skills`, index truncation) is lexical BM25 with light
+  stemming and CJK bigrams.
+- Keep it to one or two sentences; every description is paid for on every call.
+
+## Where skills live (precedence)
+
+| Root | Precedence | Notes |
+|------|------------|-------|
+| added in code (`registry.add`) | 100 | wins every tie |
+| `.forge/skills/<name>/` | 30 | project skills — commit them |
+| `~/.forge/skills/<name>/` | 20 | personal skills across projects |
+| bundled `skills/` | 10 | shipped with agent-forge |
+
+A higher-precedence skill with the same name shadows the lower one.
+
+## CLI
+
+```bash
+forge skills list                 # catalog with L1/L2/L3 token cost per skill
+forge skills show code-review     # what load_skill returns (L2)
+forge skills new deploy-checklist --description "…"   # scaffold in .forge/skills
+forge skills validate             # all skills; or: forge skills validate path/to/skill
+forge skills disable meeting-notes  # persisted in .forge/skills.state.json
+```
+
+## Using skills from code
+
+```ts
+import { AgentRuntime, defineAgent, openWorkspaceSkills, skillsPlugin } from "agent-forge";
+
+const skills = await openWorkspaceSkills(process.cwd());
+const agent = defineAgent({
+  name: "writer",
+  instructions: "You write release notes.",
+  plugins: [skillsPlugin(skills, { include: ["commit-*", "research-report"], maxIndexTokens: 1500 })],
+});
+```
+
+`skillsPlugin` options: `mode` (`"progressive"` default, or `"eager"`),
+`include`/`exclude` (globs), `preload` (bodies to put in the system prompt up
+front), `maxIndexTokens` (keep only the most task-relevant index lines and add a
+`search_skills` hint).
