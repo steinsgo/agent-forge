@@ -1,0 +1,124 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
+import { errorMessage, ValidationError } from "../core/errors.js";
+import type { Effort } from "../core/types.js";
+
+/**
+ * Agents defined as Markdown files with YAML frontmatter (the format Claude
+ * Code uses for subagents), e.g. `.forge/agents/researcher.md`:
+ *
+ * ---
+ * name: researcher
+ * description: Finds facts in the codebase
+ * model: claude-sonnet-5-5
+ * tools: [read_file, list_files, search_text]
+ * skills: true            # or a list of skill names
+ * memory: true
+ * delegates: [summarizer] # agents it may delegate to
+ * maxTurns: 15
+ * effort: medium
+ * ---
+ * You are a meticulous researcher...
+ */
+export interface AgentDefinition {
+  name: string;
+  description?: string;
+  model?: string;
+  effort?: Effort;
+  maxTurns?: number;
+  maxTokens?: number;
+  tools: string[];
+  skills: boolean | string[];
+  memory: boolean;
+  delegates: string[];
+  instructions: string;
+  file?: string;
+}
+
+const EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
+const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function parseAgentDefinition(text: string, file?: string): AgentDefinition {
+  const where = file ? ` (${file})` : "";
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text);
+  if (!m) throw new ValidationError(`agent definition${where} must start with YAML frontmatter between --- lines`);
+  let fm: unknown;
+  try {
+    fm = parseYaml(m[1] as string);
+  } catch (err) {
+    throw new ValidationError(`agent definition${where}: invalid YAML: ${errorMessage(err)}`);
+  }
+  if (!fm || typeof fm !== "object" || Array.isArray(fm)) throw new ValidationError(`agent definition${where}: frontmatter must be a mapping`);
+  const f = fm as Record<string, unknown>;
+  const name = f["name"];
+  if (typeof name !== "string" || !NAME_RE.test(name)) throw new ValidationError(`agent definition${where}: "name" must match ${NAME_RE}`);
+  const instructions = (m[2] as string).trim();
+  if (!instructions) throw new ValidationError(`agent definition${where}: body (instructions) is empty`);
+
+  const strList = (key: string): string[] => {
+    const v = f[key];
+    if (v === undefined || v === null) return [];
+    if (typeof v === "string") return v.split(",").map((s) => s.trim()).filter(Boolean);
+    if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v as string[];
+    throw new ValidationError(`agent definition${where}: "${key}" must be a list of strings`);
+  };
+  const posInt = (key: string): number | undefined => {
+    const v = f[key];
+    if (v === undefined) return undefined;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1) throw new ValidationError(`agent definition${where}: "${key}" must be a positive integer`);
+    return v;
+  };
+
+  const def: AgentDefinition = {
+    name,
+    instructions,
+    tools: strList("tools"),
+    skills: f["skills"] === undefined ? false : Array.isArray(f["skills"]) ? strList("skills") : Boolean(f["skills"]),
+    memory: Boolean(f["memory"] ?? false),
+    delegates: strList("delegates"),
+  };
+  if (typeof f["description"] === "string") def.description = f["description"];
+  if (typeof f["model"] === "string") def.model = f["model"];
+  if (f["effort"] !== undefined) {
+    if (typeof f["effort"] !== "string" || !EFFORTS.includes(f["effort"])) {
+      throw new ValidationError(`agent definition${where}: "effort" must be one of ${EFFORTS.join(", ")}`);
+    }
+    def.effort = f["effort"] as Effort;
+  }
+  const maxTurns = posInt("maxTurns");
+  if (maxTurns !== undefined) def.maxTurns = maxTurns;
+  const maxTokens = posInt("maxTokens");
+  if (maxTokens !== undefined) def.maxTokens = maxTokens;
+  if (file) def.file = file;
+  return def;
+}
+
+export interface LoadedDefinitions {
+  agents: AgentDefinition[];
+  errors: { file: string; message: string }[];
+}
+
+/** Load every `*.md` agent definition in a directory (missing dir = none). */
+export async function loadAgentDefinitions(dir: string): Promise<LoadedDefinitions> {
+  const out: LoadedDefinitions = { agents: [], errors: [] };
+  let names: string[];
+  try {
+    names = (await readdir(dir)).filter((n) => n.endsWith(".md")).sort();
+  } catch {
+    return out;
+  }
+  const seen = new Set<string>();
+  for (const n of names) {
+    const file = join(dir, n);
+    try {
+      const def = parseAgentDefinition(await readFile(file, "utf8"), file);
+      if (seen.has(def.name)) throw new ValidationError(`duplicate agent name "${def.name}"`);
+      seen.add(def.name);
+      out.agents.push(def);
+    } catch (err) {
+      out.errors.push({ file, message: errorMessage(err) });
+    }
+  }
+  return out;
+}
