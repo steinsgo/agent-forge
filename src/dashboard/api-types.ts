@@ -147,6 +147,8 @@ export interface AgentsResponse {
   runsEnabled: boolean;
   /** Model provider the server would use for new runs ("anthropic", "echo", …). */
   provider: string;
+  /** The workspace's MCP config, if any: dashboard runs never prompt, so untrusted servers do not start. */
+  mcp?: { file: string; servers: string[]; trusted: boolean; error?: string };
 }
 
 /** GET /api/workflows */

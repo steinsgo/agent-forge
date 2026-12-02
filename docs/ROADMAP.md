@@ -140,6 +140,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       credential filter (docs: not a sandbox), skill link text must stay inside the skill
 - [x] 52. `repo_map` built-in tool (Aider-style): files with top-level symbols for TS/JS,
       Python, Go, Rust, Java/Kotlin/C#, Ruby within a token budget, ranked by a query
+- [x] 53. Dashboard shows MCP trust status: `/api/agents` reports the config's trust, and
+      the Agents page warns which agents will run without MCP tools (runs there never prompt)
 
 ## Later / ideas
 

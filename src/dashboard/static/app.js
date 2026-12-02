@@ -1112,6 +1112,31 @@ function providerTag(provider) {
 }
 
 /** Warn before a run is started that it cannot reach a model. */
+/** Dashboard runs never prompt: an untrusted MCP config means MCP agents run without their tools. */
+function mcpTrustWarning(mcp, agents) {
+  if (!mcp || typeof mcp !== "object" || (mcp.trusted && !mcp.error)) return null;
+  const users = agents.filter((a) => a.mcp === true || (Array.isArray(a.mcp) && a.mcp.length > 0)).map((a) => a.name);
+  return h(
+    "div",
+    { class: "callout tone-warning" },
+    h("span", { class: "chip-dot" }, icon("bang")),
+    h(
+      "div",
+      null,
+      h("strong", null, `MCP config ${String(mcp.file ?? "")} is not trusted`),
+      h(
+        "p",
+        null,
+        mcp.error ? `${mcp.error}. ` : "",
+        users.length ? `${users.join(", ")} will run without MCP tools here. ` : "Its servers will not start for runs started here. ",
+        "Review the commands, then run ",
+        h("code", null, "forge mcp trust"),
+        " in the workspace.",
+      ),
+    ),
+  );
+}
+
 function providerWarning(provider) {
   if (provider !== "unconfigured") return null;
   return h(
@@ -2857,6 +2882,7 @@ function renderAgents(pg, d) {
   const status = enabled
     ? [h("div", { class: "nr-meta page-meta" }, providerTag(provider), h("span", { class: "muted small" }, "Start a single agent from ", h("a", { href: "#/runs" }, "Runs"), ", or a workflow below.")), providerWarning(provider)]
     : [readOnlyNote()];
+  status.push(mcpTrustWarning(A.mcp, agents));
   return [head, ...status, agentsCard, flowsCard, errCard];
 }
 

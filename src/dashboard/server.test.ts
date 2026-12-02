@@ -211,3 +211,23 @@ describe("review fixes (control plane races)", () => {
     expect((await post(`${dash.url}/api/runs`, { task: "x" }, { "x-forge-token": dash.token })).status).toBe(202);
   });
 });
+
+describe("MCP trust status", () => {
+  it("reports whether the workspace's MCP config is trusted", async () => {
+    const { vi } = await import("vitest");
+    const { fileMcpTrustStore, mcpConfigDigest } = await import("../mcp/index.js");
+    const text = JSON.stringify({ mcpServers: { gh: { command: "npx", args: ["-y", "gh-mcp"] } } });
+    await writeFile(join(dir, ".mcp.json"), text);
+    vi.stubEnv("FORGE_HOME", join(dir, "forge-home"));
+    try {
+      dash = await startDashboard({ root: dir, port: 0 });
+      const before = (await (await fetch(`${dash.url}/api/agents`)).json()) as { mcp?: { file: string; servers: string[]; trusted: boolean } };
+      expect(before.mcp).toEqual({ file: ".mcp.json", servers: ["gh"], trusted: false });
+      await fileMcpTrustStore().trust(join(dir, ".mcp.json"), mcpConfigDigest(text));
+      const after = (await (await fetch(`${dash.url}/api/agents`)).json()) as { mcp?: { trusted: boolean } };
+      expect(after.mcp?.trusted).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});

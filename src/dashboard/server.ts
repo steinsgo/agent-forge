@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BudgetGuard, CostLedger, loadBudgetPolicy, summarizeLedger, type LedgerEntry, type LedgerRow } from "../budget/index.js";
 import { randomBytes } from "node:crypto";
@@ -14,6 +14,7 @@ import type { ModelProvider } from "../providers/provider.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
 import { listTraces, listRuns, readTrace } from "../tracing/recorder.js";
 import { FileMemoryStore, type MemoryStore } from "../memory/index.js";
+import { fileMcpTrustStore, mcpConfigDigest, parseMcpConfigText } from "../mcp/index.js";
 import { openWorkspaceSkills, SkillRegistry, skillTokenReport, validateSkill } from "../skills/index.js";
 import { workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
 import type {
@@ -347,7 +348,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
         if (!agents.some((a) => a.name === "assistant")) {
           agents.unshift({ name: "assistant", description: "Built-in general-purpose assistant", tools: ["read_file", "list_files", "search_text", "repo_map"], skills: true, memory: true, mcp: false, delegates: [] });
         }
-        return sendJson(res, 200, { agents, errors: loaded.errors, runsEnabled, provider: providerName() });
+        return sendJson(res, 200, { agents, errors: loaded.errors, runsEnabled, provider: providerName(), ...(await mcpStatus(paths)) });
       }
       if (p === "/api/workflows") {
         const loaded = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
@@ -438,6 +439,21 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
       }
     },
   };
+}
+
+/** Trust status of the workspace's MCP config (same rules as Forge.open and `forge doctor`). */
+async function mcpStatus(paths: WorkspacePaths): Promise<{ mcp?: { file: string; servers: string[]; trusted: boolean; error?: string } }> {
+  const file = [join(paths.forgeDir, "mcp.json"), join(paths.root, ".mcp.json")].find((f) => existsSync(f));
+  if (!file) return {};
+  const shown = relative(paths.root, file) || file;
+  try {
+    if ((await lstat(file)).isSymbolicLink()) return { mcp: { file: shown, servers: [], trusted: false, error: "the config is a symlink and is not loaded" } };
+    const text = await readFile(file, "utf8");
+    const servers = parseMcpConfigText(text, file).servers.map((s) => s.name);
+    return { mcp: { file: shown, servers, trusted: servers.length === 0 || (await fileMcpTrustStore().isTrusted(file, mcpConfigDigest(text))) } };
+  } catch (err) {
+    return { mcp: { file: shown, servers: [], trusted: false, error: errorMessage(err) } };
+  }
 }
 
 async function readJsonBody(req: IncomingMessage, limit = 64 * 1024): Promise<Record<string, unknown>> {
