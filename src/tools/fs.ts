@@ -20,7 +20,7 @@ export interface FsToolOptions {
   maxFileBytes?: number;
 }
 
-const DEFAULT_IGNORE = ["node_modules", ".git", "dist", ".forge", "coverage", ".next", "__pycache__", ".venv"];
+export const DEFAULT_IGNORE = ["node_modules", ".git", "dist", ".forge", "coverage", ".next", "__pycache__", ".venv"];
 
 function assertInside(base: string, candidate: string, userPath: string): void {
   const rel = relative(base, candidate);
@@ -72,7 +72,8 @@ function toPosix(p: string): string {
   return p.split(sep).join("/");
 }
 
-async function* walk(dir: string, root: string, ignore: Set<string>, depth: number): AsyncGenerator<{ path: string; isDir: boolean }> {
+/** Walk a directory without following symlinks (shared by the file tools and repo_map). */
+export async function* walk(dir: string, root: string, ignore: Set<string>, depth: number): AsyncGenerator<{ path: string; isDir: boolean }> {
   if (depth < 0) return;
   let entries;
   try {

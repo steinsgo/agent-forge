@@ -90,7 +90,10 @@ You are a meticulous researcher. Cite file paths for every claim.
 ```
 
 Built-in tools are confined to the workspace (no `..` or symlink escapes) and
-size-capped. Side-effecting tools — `write_file` and `run_command` (no shell,
+size-capped: `read_file`, `list_files`, `search_text`, and `repo_map` — each source
+file with its top-level functions/classes/types within a token budget, optionally
+ranked by a query (this repository maps in ~4.4k tokens; `query: "budget
+enforcement"` puts `src/budget/*` first). Side-effecting tools — `write_file` and `run_command` (no shell,
 timeout, output cap, credentials removed from the child environment) — are added
 with `--allow-write` / `--allow-exec` and every call needs approval (interactive
 prompt, or `--yes`); without an approver they are denied, even when an agent

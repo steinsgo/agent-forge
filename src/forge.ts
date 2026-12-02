@@ -23,6 +23,7 @@ import { openWorkspaceSkills, SkillRegistry, skillsPlugin } from "./skills/index
 import { ensureWorkspace, findWorkspaceRoot, workspacePaths, type WorkspacePaths } from "./storage/workspace.js";
 import { execTool } from "./tools/exec.js";
 import { fsTools } from "./tools/fs.js";
+import { repoMapTool } from "./tools/repomap.js";
 import { TraceRecorder } from "./tracing/recorder.js";
 import type { Usage } from "./core/types.js";
 
@@ -214,7 +215,7 @@ export class Forge {
 
   /** Built-in tool registry available to agent definitions by name. */
   builtinTools(): Map<string, Tool> {
-    const tools = [...fsTools({ root: this.paths.root, allowWrite: true }), execTool({ root: this.paths.root })];
+    const tools = [...fsTools({ root: this.paths.root, allowWrite: true }), execTool({ root: this.paths.root }), repoMapTool({ root: this.paths.root })];
     return new Map(tools.map((t) => [t.spec.name, t]));
   }
 

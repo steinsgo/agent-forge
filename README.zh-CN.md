@@ -70,7 +70,7 @@ forge dashboard                         # http://127.0.0.1:4317
 name: researcher
 description: 在代码库里查找事实并给出文件路径
 model: claude-sonnet-5-5
-tools: [read_file, list_files, search_text]
+tools: [read_file, list_files, search_text, repo_map]   # repo_map：在 token 预算内列出源文件及其顶层函数/类/类型，可按 query 排序
 skills: [token-efficient-exploration]
 memory: true
 delegates: [summarizer]

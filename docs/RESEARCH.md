@@ -20,6 +20,7 @@ implementation, not a port.
 | Summarizing old turns | Claude Code compaction, server-side compaction | `summarizeOldTurns` with safe cut points, LLM or extractive summarizer | ✅ |
 | Truncating huge observations, condensing history | SWE-agent, OpenHands condensers | `truncateToolResults` (head+tail), `dedupeToolResults` | ✅ |
 | Line-ranged, size-capped file tools | Claude Code, SWE-agent ACI | `read_file` (ranges, caps), `list_files`, `search_text`, opt-in `write_file`, traversal-safe | ✅ |
+| Repository map within a token budget | Aider repo map | `repo_map`: files + top-level symbols (regex per language, no parser), BM25 ranking by query over split identifiers, budget-capped | ✅ (no call-graph ranking) |
 | Persistent memory with recall instead of history replay | Letta/MemGPT, Mem0, Claude memory tool | `memory/` store with scopes, dedupe/merge, BM25 recall, `remember`/`recall`/`forget`, auto-injection | ✅ (lexical, no embeddings) |
 | Budgets per run/team/day with hard stops | LiteLLM budgets, provider spend limits | `BudgetGuard` (run, trace, agent, global; day/month windows; warn + stop) | ✅ |
 | Cost ledger and per-call tracing | Langfuse, Helicone, LangSmith | `CostLedger`, `TraceRecorder`, `forge ledger`, dashboard | ✅ |

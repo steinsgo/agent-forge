@@ -138,13 +138,14 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       (no symlink borrowing), full untruncated review of what will be spawned, one
       prompt queue for trust + approvals, `forge mcp` hang, MCP env allowlist + wider
       credential filter (docs: not a sandbox), skill link text must stay inside the skill
+- [x] 52. `repo_map` built-in tool (Aider-style): files with top-level symbols for TS/JS,
+      Python, Go, Rust, Java/Kotlin/C#, Ruby within a token budget, ranked by a query
 
 ## Later / ideas
 
 - OpenAI-compatible provider adapter
 - SQLite storage backend for large ledgers
 - Embedding-based memory recall (lexical BM25 misses paraphrases with no shared words)
-- Repository map (Aider-style) as a skill/tool for code navigation
 
 ## Blocked
 
