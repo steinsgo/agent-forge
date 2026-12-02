@@ -1,0 +1,23 @@
+{
+  "name": "agent-forge",
+  "version": "0.1.0",
+  "description": "Agent operations platform: cross-vendor skills, token-efficient context, multi-agent orchestration, cost ledger, dashboard.",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22.18" },
+  "bin": { "forge": "./bin/forge.mjs" },
+  "scripts": {
+    "forge": "node src/cli.ts",
+    "test": "node --test --test-reporter=spec \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test",
+    "serve": "node src/cli.ts serve"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^7.0.2"
+  }
+}
