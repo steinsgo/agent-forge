@@ -121,7 +121,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 45. MCP safety: servers get a credential-scrubbed environment (secrets only via the
       config's `env`), start only when an agent that uses them is run, and `forge mcp`
       neither spawns servers nor prints expanded `${VAR}` secrets
-- [ ] 46. Fix findings of the second independent review (12 issues: dashboard concurrency
+- [x] 46. Fix findings of the second independent review (12 issues: dashboard concurrency
       and shutdown races, parallel approval prompts, CLI cleanup on errors, agent-definition
       scalars, workflow node ids like `constructor`, skill symlinks, 1h cache pricing on
       fallback turns)

@@ -22,7 +22,7 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
 
 ## 验证结果
 
-- **测试**：`npm run check` → 49 个测试文件、430 个测试全部通过，`tsc --noEmit` 无错误。
+- **测试**：`npm run check` → 49 个测试文件、439 个测试全部通过，`tsc --noEmit` 无错误。
 - **覆盖率**（`npm run coverage`）：语句 92.2%、分支 83.4%、函数 93.2%、行 95.1%。
 - **CI**：GitHub Actions 每个提交都是 success（最新：`7458620`）。
 - **面板端到端**：`scripts/e2e-dashboard.mts` 用 Chromium 打开每个页面：无 console 错误、无 HTTP 错误、无横向溢出、实时刷新正常；控制面 UI 在桌面/手机、明/暗主题下针对 echo、只读、慢速、未配置四种服务器逐项检查（发起 run、发起工作流、400/403/429 错误提示、运行中 trace 实时增长）。
@@ -32,7 +32,7 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
   - `npm pack` → 全局安装到临时前缀 → `forge init --template team`、doctor、run、workflow、skills list、dashboard 都能从安装包运行。
 - **两轮独立代码审查**（只读子 agent，每条问题都写了复现脚本）：
   - 第一轮 10 个问题，全部修复并加了回归测试（符号链接逃逸、thinking 块重放、拒答回退映射、关闭时压缩记忆会丢数据、hook 抛错、Host 头、预算作用域、CLI 数字校验、面板记忆缓存等）。
-  - 第二轮 12 个问题，已修复：有副作用工具默认拒绝、MCP 只在需要时启动且不继承凭据、`forge mcp` 不再打印展开后的密钥、并行审批提示串行化、CLI 出错时清理进程、超长 `--timeout` 溢出。其余见下文“没做完的”。
+  - 第二轮 12 个问题 + 2 个小问题，全部修复，每个修复都有回归测试，并确认测试在修复前会失败：有副作用工具默认拒绝；MCP 只在用到它的 agent 运行时启动且不继承凭据；`forge mcp` 不再打印展开后的密钥；并行审批提示逐个询问、终端里提前敲的行不会被当成回答；CLI 出错时一定释放 MCP 和 stdin；面板控制面的并发上限竞态、关闭竞态、`Forge.open` 失败被永久缓存；agent 定义里标量 `mcp:`/`skills:` 被当成“全部”；工作流节点 id 为 `constructor` 时被误判；安装 skill 时符号链接被改写；拒答回退轮次的 1h 缓存计价；超长 `--timeout` 溢出；检查点保存失败却提示“已保存”。
 
 ## 实测的 token 节省
 
@@ -50,7 +50,6 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
 ## 没做完的 / 未验证的
 
 - **所有需要真实 API key 的功能都未在线验证**：夜间环境没有 `ANTHROPIC_API_KEY`。包括请求映射、流式、工具循环、缓存字段、`count_tokens`、**默认开启的服务端拒答回退**（beta `server-side-fallback-2026-07-01`）、服务端 context editing、1h 缓存 TTL、thinking 块剥离在真实 API 上的表现。`examples/live-smoke.ts` 已就绪（无 key 时打印 SKIPPED）。已记录在 ROADMAP 的 Blocked 小节。
-- **第二轮审查尚未修复的问题**（均有复现脚本）：面板控制面的并发上限竞态、关闭时的竞态、`Forge.open` 失败被永久缓存；agent 定义里标量 `mcp:`/`skills:` 被当成 `true`；工作流节点 id 为 `constructor` 等原型属性名时被误判；安装 skill 时相对符号链接被改写成绝对路径；拒答回退轮次的 1h 缓存写入计价偏低；检查点保存失败时 CLI 仍提示“已保存”。
 - 仓库里的 `.mcp.json` 等同于代码：在不可信仓库里运行使用 MCP 的 agent 会执行其中的命令。尚未实现“首次信任确认”。
 - token 数字是启发式估算，未用 `count_tokens` 校准。
 - 没有选择开源许可证（需要仓库主人决定），所以还没有 LICENSE 文件，也没有发布到 npm。
@@ -62,8 +61,7 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
 ## 建议下一步
 
 1. 用真实 key 跑 `npx tsx examples/live-smoke.ts`，重点确认拒答回退（默认开启）和 `--context server` 的服务端 context editing；不符合预期时可用 `refusalFallback: false` 关闭。
-2. 修完第二轮审查剩下的问题（复现脚本可直接改成回归测试）。
-3. 为项目 `.mcp.json` 增加首次信任确认（记录在用户目录而不是仓库里）。
-4. 选定许可证并发布 npm 包（`npm pack` 安装流程已验证）。
-5. 有 key 之后用 `count_tokens` 校准估算器，并在 `docs/BENCHMARKS.md` 里补一组真实 API 的对照数据。
-6. 更远：基于 embedding 的记忆召回（BM25 无法覆盖没有共同词的改写）、OpenAI 兼容 provider、SQLite 账本后端。
+2. 为项目 `.mcp.json` 增加首次信任确认（记录在用户目录而不是仓库里）。
+3. 选定许可证并发布 npm 包（`npm pack` 安装流程已验证）。
+4. 有 key 之后用 `count_tokens` 校准估算器，并在 `docs/BENCHMARKS.md` 里补一组真实 API 的对照数据。
+5. 更远：基于 embedding 的记忆召回（BM25 无法覆盖没有共同词的改写）、OpenAI 兼容 provider、SQLite 账本后端。
