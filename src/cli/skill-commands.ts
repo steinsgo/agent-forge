@@ -4,6 +4,9 @@ import { join, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import {
   hasSkillErrors,
+  installSkills,
+  isGitUrl,
+  removeSkill,
   openWorkspaceSkills,
   renderSkillBody,
   skillStateFile,
@@ -36,12 +39,12 @@ Describe what the result should look like. Move long reference material into
 `;
 
 export const skillsCommand: Command = {
-  usage: "skills [list|show <name>|validate [dir]|new <name>|enable <name>|disable <name>]",
+  usage: "skills [list|show <name>|validate [dir]|new <name>|add <path|git-url>|remove <name>|enable <name>|disable <name>]",
   summary: "Manage skills and see their token cost per disclosure level",
   help:
     "Skills are discovered from .forge/skills (project), ~/.forge/skills (user) and the bundled skills/ directory.\n" +
     "L1 = index line always in the prompt, L2 = SKILL.md body (loaded on demand), L3 = resource files.",
-  options: { description: { type: "string" }, all: { type: "boolean" } },
+  options: { description: { type: "string" }, all: { type: "boolean" }, only: { type: "string" }, force: { type: "boolean" } },
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const [action = "list", name] = args.positionals;
@@ -55,6 +58,28 @@ export const skillsCommand: Command = {
       await writeFile(join(dir, "SKILL.md"), SKILL_TEMPLATE(name, description), "utf8");
       io.out(`Created ${join(dir, "SKILL.md")}`);
       return 0;
+    }
+
+    if (action === "add") {
+      if (!name) throw new ValidationError("skills add needs a directory or git URL");
+      const only = typeof args.values["only"] === "string" ? (args.values["only"] as string).split(",").map((x) => x.trim()) : undefined;
+      const report = await installSkills(isGitUrl(name) ? name : resolve(io.cwd, name), paths.skillsDir, {
+        ...(only ? { only } : {}),
+        force: Boolean(args.values["force"]),
+      });
+      if (args.values["json"]) printJson(io, report);
+      else {
+        for (const i of report.installed) io.out(`installed ${i.name} → ${i.dir}${i.warnings ? ` (${i.warnings} warnings: forge skills validate)` : ""}`);
+        for (const s of report.skipped) io.err(`skipped ${s.name}: ${s.reason}`);
+      }
+      return report.installed.length > 0 ? 0 : 1;
+    }
+
+    if (action === "remove") {
+      if (!name) throw new ValidationError("skills remove needs a name");
+      const ok = await removeSkill(name, paths.skillsDir);
+      io.out(ok ? `Removed project skill ${name}` : `No project skill named ${name} (bundled/user skills can only be disabled)`);
+      return ok ? 0 : 1;
     }
 
     if (action === "validate" && name) {

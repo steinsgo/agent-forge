@@ -86,6 +86,9 @@ forge skills show code-review     # what load_skill returns (L2)
 forge skills new deploy-checklist --description "…"   # scaffold in .forge/skills
 forge skills validate             # all skills; or: forge skills validate path/to/skill
 forge skills disable meeting-notes  # persisted in .forge/skills.state.json
+forge skills add ./path/to/skills   # copy validated skills into .forge/skills
+forge skills add https://github.com/org/skills --only pdf,xlsx   # shallow git clone
+forge skills remove pdf             # project skills only (others: disable)
 ```
 
 ## Using skills from code

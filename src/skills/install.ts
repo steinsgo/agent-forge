@@ -1,0 +1,117 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { cp, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { ValidationError } from "../core/errors.js";
+import { SKILL_FILE, SKILL_NAME_RE, type SkillIssue } from "./types.js";
+import { validateSkillDir } from "./validate.js";
+
+const run = promisify(execFile);
+
+export interface InstallOptions {
+  /** Only install these skill names (when the source holds several). */
+  only?: string[];
+  /** Install even when validation reports errors, and overwrite existing skills. */
+  force?: boolean;
+}
+
+export interface InstallReport {
+  installed: { name: string; dir: string; warnings: number }[];
+  skipped: { name: string; reason: string }[];
+}
+
+export function isGitUrl(source: string): boolean {
+  return /^(https?:\/\/|git@|ssh:\/\/|git:\/\/)/.test(source) || source.endsWith(".git");
+}
+
+/** Directories under `root` (depth ≤ 3) that contain a SKILL.md. */
+export async function findSkillDirs(root: string): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (dir: string, depth: number) => {
+    if (existsSync(join(dir, SKILL_FILE))) {
+      out.push(dir);
+      return; // a skill's own subfolders are its resources
+    }
+    if (depth <= 0) return;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (e.isDirectory() && !e.name.startsWith(".") && e.name !== "node_modules") await walk(join(dir, e.name), depth - 1);
+    }
+  };
+  await walk(root, 3);
+  return out;
+}
+
+/**
+ * Install skills from a local directory or a git repository into `targetDir`
+ * (normally `.forge/skills`). Each skill is validated first; skills with
+ * errors are skipped unless `force`. Nothing from the source is executed.
+ */
+export async function installSkills(source: string, targetDir: string, opts: InstallOptions = {}): Promise<InstallReport> {
+  let root = source;
+  let cleanup: string | undefined;
+  if (isGitUrl(source)) {
+    cleanup = await mkdtemp(join(tmpdir(), "forge-skill-src-"));
+    try {
+      await run("git", ["clone", "--depth", "1", "--quiet", "--", source, cleanup], { timeout: 120_000 });
+    } catch (err) {
+      await rm(cleanup, { recursive: true, force: true });
+      throw new ValidationError(`git clone failed for ${source}: ${(err as Error).message.split("\n")[0]}`);
+    }
+    root = cleanup;
+  } else {
+    root = resolve(source);
+    if (!existsSync(root) || !(await stat(root)).isDirectory()) throw new ValidationError(`${source} is not a directory or git URL`);
+  }
+  try {
+    const dirs = await findSkillDirs(root);
+    if (dirs.length === 0) throw new ValidationError(`no ${SKILL_FILE} found in ${source}`);
+    const report: InstallReport = { installed: [], skipped: [] };
+    for (const dir of dirs) {
+      const { skill, issues } = await validateSkillDir(dir);
+      const name = skill?.name ?? basename(dir);
+      if (opts.only && !opts.only.includes(name)) continue;
+      const errors = issues.filter((i: SkillIssue) => i.level === "error");
+      if (!skill || !SKILL_NAME_RE.test(name)) {
+        report.skipped.push({ name, reason: errors[0]?.message ?? "could not parse SKILL.md" });
+        continue;
+      }
+      if (errors.length > 0 && !opts.force) {
+        report.skipped.push({ name, reason: `validation errors: ${errors.map((e) => e.code).join(", ")} (use --force)` });
+        continue;
+      }
+      const dest = join(targetDir, name);
+      if (existsSync(dest)) {
+        if (!opts.force) {
+          report.skipped.push({ name, reason: "already installed (use --force to overwrite)" });
+          continue;
+        }
+        await rm(dest, { recursive: true, force: true });
+      }
+      await cp(dir, dest, {
+        recursive: true,
+        filter: (src) => !/(^|[\\/])(\.git|node_modules)([\\/]|$)/.test(src.slice(dir.length)),
+      });
+      report.installed.push({ name, dir: dest, warnings: issues.filter((i) => i.level === "warning").length });
+    }
+    return report;
+  } finally {
+    if (cleanup) await rm(cleanup, { recursive: true, force: true });
+  }
+}
+
+/** Remove a project skill directory (only directly under `targetDir`). */
+export async function removeSkill(name: string, targetDir: string): Promise<boolean> {
+  if (!SKILL_NAME_RE.test(name)) throw new ValidationError(`invalid skill name "${name}"`);
+  const dir = join(targetDir, name);
+  if (!existsSync(join(dir, SKILL_FILE))) return false;
+  await rm(dir, { recursive: true, force: true });
+  return true;
+}

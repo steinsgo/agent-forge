@@ -1,0 +1,65 @@
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { findSkillDirs, installSkills, isGitUrl, removeSkill } from "./install.js";
+
+let src: string;
+let target: string;
+const skill = (name: string, description = `Does ${name} things. Use when the user asks about ${name}.`) =>
+  `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\nInstructions.\n`;
+
+beforeEach(async () => {
+  src = await mkdtemp(join(tmpdir(), "forge-skill-src-"));
+  target = await mkdtemp(join(tmpdir(), "forge-skill-dst-"));
+  await mkdir(join(src, "pack", "alpha", "references"), { recursive: true });
+  await mkdir(join(src, "pack", "beta"), { recursive: true });
+  await mkdir(join(src, "pack", "broken"), { recursive: true });
+  await writeFile(join(src, "pack", "alpha", "SKILL.md"), skill("alpha"));
+  await writeFile(join(src, "pack", "alpha", "references", "more.md"), "detail");
+  await writeFile(join(src, "pack", "beta", "SKILL.md"), skill("beta"));
+  await writeFile(join(src, "pack", "broken", "SKILL.md"), "---\nname: Broken Name\ndescription: x\n---\nbody");
+});
+afterEach(async () => {
+  await rm(src, { recursive: true, force: true });
+  await rm(target, { recursive: true, force: true });
+});
+
+describe("skill installation", () => {
+  it("finds skills, installs valid ones with resources and skips invalid ones", async () => {
+    expect((await findSkillDirs(src)).map((d) => d.slice(src.length + 1))).toEqual(["pack/alpha", "pack/beta", "pack/broken"]);
+    const r = await installSkills(src, target);
+    expect(r.installed.map((i) => i.name)).toEqual(["alpha", "beta"]);
+    expect(r.skipped.map((s) => s.name)).toEqual(["Broken Name"]);
+    expect(existsSync(join(target, "alpha", "references", "more.md"))).toBe(true);
+
+    const again = await installSkills(src, target, { only: ["alpha"] });
+    expect(again.installed).toEqual([]);
+    expect(again.skipped[0]?.reason).toContain("already installed");
+    expect((await installSkills(src, target, { only: ["alpha"], force: true })).installed.map((i) => i.name)).toEqual(["alpha"]);
+
+    expect(await removeSkill("alpha", target)).toBe(true);
+    expect(await removeSkill("alpha", target)).toBe(false);
+    await expect(removeSkill("../etc", target)).rejects.toThrow(/invalid skill name/);
+  });
+
+  it("installs from a git repository", async () => {
+    const repo = join(src, "pack");
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    execFileSync("git", ["add", "."], { cwd: repo });
+    execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "skills"], { cwd: repo });
+    expect(isGitUrl("https://github.com/org/skills")).toBe(true);
+    expect(isGitUrl("git@github.com:org/skills.git")).toBe(true);
+    expect(isGitUrl("./local/dir")).toBe(false);
+    const viaGit = await installSkills(`${repo}/.git`, target, { only: ["beta"] });
+    expect(viaGit.installed.map((i) => i.name)).toEqual(["beta"]);
+    expect(existsSync(join(target, "beta", ".git"))).toBe(false);
+  });
+
+  it("rejects sources without skills", async () => {
+    await expect(installSkills(target, join(target, "x"))).rejects.toThrow(/no SKILL.md/);
+    await expect(installSkills(join(src, "missing"), target)).rejects.toThrow(/not a directory/);
+  });
+});

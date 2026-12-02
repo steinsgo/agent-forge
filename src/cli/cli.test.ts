@@ -296,3 +296,21 @@ describe("init --template team", () => {
     expect(JSON.parse(run.stdout.join("\n")).status).toBe("ok");
   });
 });
+
+describe("skills add/remove", () => {
+  it("installs a skill folder into the project and removes it", async () => {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await main(["init"], testIo(dir));
+    const srcDir = join(dir, "incoming", "release-notes");
+    await mkdir(srcDir, { recursive: true });
+    await writeFile(join(srcDir, "SKILL.md"), "---\nname: release-notes\ndescription: Write release notes from merged PRs. Use when preparing a release.\n---\n# Release notes\nSteps.\n");
+    const add = testIo(dir);
+    expect(await main(["skills", "add", "incoming"], add)).toBe(0);
+    expect(add.stdout.join("\n")).toContain("installed release-notes");
+    const list = testIo(dir);
+    await main(["skills", "list", "--json"], list);
+    expect(JSON.parse(list.stdout.join("\n")).rows.find((r: { name: string }) => r.name === "release-notes").source).toBe("project");
+    expect(await main(["skills", "remove", "release-notes"], testIo(dir))).toBe(0);
+    expect(await main(["skills", "remove", "code-review"], testIo(dir))).toBe(1);
+  });
+});

@@ -78,6 +78,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       workflow, runnable immediately
 - [x] 29. Live-API hardening from the Claude API guide: strip thinking after history
       edits (history-editing check), default-on server-side refusal fallback
+- [x] 30. `forge skills add <dir|git-url> [--only a,b] [--force]` / `forge skills remove`
+      (validated before install; nothing from the source is executed)
 
 ## Later / ideas
 
@@ -85,7 +87,6 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - SQLite storage backend for large ledgers
 - Embedding-based memory recall (lexical BM25 misses paraphrases with no shared words)
 - Repository map (Aider-style) as a skill/tool for code navigation
-- Skill marketplace install (`forge skills add <git-url>`)
 
 ## Blocked
 
