@@ -123,7 +123,10 @@ exact file content — editing the file asks again; the dashboard never prompts.
 - `run_command` runs one program without a shell, with a timeout, an output cap and
   no credential-like environment variables.
 - MCP servers from a repository's config start only after you trust that exact config
-  (`forge mcp trust` or the prompt) and never see your keys unless the config passes them.
+  (`forge mcp trust` or the prompt, which shows every command, argument, cwd and env
+  entry) and get an allowlisted environment: keys only if the config passes them.
+- None of this is a sandbox: child processes run as you, and on Linux can read the
+  forge process's initial environment via `/proc`. Use a container for untrusted code.
 - The dashboard listens on 127.0.0.1; starting runs from it needs `--allow-runs` and a
   per-start token. `forge doctor` reports credentials, budgets and MCP trust.
 - Keys are read from the environment only; they are not written to traces, the ledger

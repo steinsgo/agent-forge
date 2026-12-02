@@ -117,13 +117,19 @@ Statuses: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted`.
   (`*KEY*`, `*TOKEN*`, `*SECRET*`, …) removed from the child environment.
 - **MCP servers** are spawned only when an agent that uses them runs (opening a
   workspace, `forge mcp list`, `forge workflow show` never execute configured
-  commands), with credential-like variables removed from their environment;
-  secrets reach a server only through the config's explicit `env` entries.
+  commands) and get an allowlisted environment (PATH, HOME, locale, temp dirs,
+  proxy/CA and npm settings, minus anything credential-like); secrets reach a
+  server only through the config's explicit `env` entries.
   `forge mcp list` prints `${VAR}` templates, not expanded values. A config file
   starts only once trusted: `McpManager({ authorize })` runs before any spawn and
   `Forge` checks a trust store outside the workspace (path + sha256 of content;
   `forge mcp trust`, or the CLI prompt / `--yes`). Edited configs ask again;
   untrusted ones leave the run going without MCP tools and log a warning.
+- **Not a sandbox.** Environment scrubbing keeps keys out of child processes'
+  environment variables, nothing more: a child runs as your user, can read
+  what you can read and, on Linux, the forge process's initial environment via
+  `/proc`. Run untrusted agents, commands or MCP servers in a container, and
+  keep long-lived secrets out of the environment you start them from.
 - **Dashboard** binds 127.0.0.1, only answers requests whose Host header names
   the server (DNS-rebinding guard), and its control plane (`--allow-runs`)
   requires a per-start token header plus a same-origin check.

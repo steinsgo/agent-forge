@@ -1,15 +1,57 @@
 /** Environment variable names that look like credentials (API keys, tokens, passwords…). */
 export const SECRET_ENV_PATTERN = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)/i;
+/** Credential words that only count as whole name segments (DB_PASS, GITHUB_PAT — not PATH). */
+const SECRET_SEGMENT = /(^|_)(PASS|PAT|JWT|DSN|COOKIE)(_|$)/i;
+/** URLs with a password in them: scheme://user:pass@host (DATABASE_URL, REDIS_URL, proxies…). */
+const CREDENTIAL_URL = /^[a-z][a-z0-9+.-]*:\/\/[^/\s@]*:[^/\s@]*@/i;
+
+/** True for variables that look like they hold a credential, by name or by value. */
+export function isSecretEnv(name: string, value: string | undefined): boolean {
+  return SECRET_ENV_PATTERN.test(name) || SECRET_SEGMENT.test(name) || (value !== undefined && CREDENTIAL_URL.test(value));
+}
 
 /**
  * A copy of `env` without credential-like variables, for child processes the
- * model can influence (commands, MCP servers): they must not be able to print
- * or exfiltrate the parent's secrets. `extra` names more variables to drop.
+ * model can influence (`run_command`). `extra` names more variables to drop.
+ * This keeps keys out of the child's environment; it is not a sandbox: on
+ * Linux a process running as the same user can still read the parent's
+ * initial environment from /proc.
  */
 export function scrubbedEnv(env: NodeJS.ProcessEnv, extra: string[] = []): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(env)) {
-    if (SECRET_ENV_PATTERN.test(k) || extra.includes(k)) continue;
+    if (isSecretEnv(k, v) || extra.includes(k)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+const MCP_ENV_NAMES = new Set(
+  [
+    // POSIX basics (the MCP SDK's default inheritance) + locale, temp dirs, XDG dirs
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "COLORTERM", "LANG", "LANGUAGE", "TZ", "TMPDIR", "TEMP", "TMP",
+    "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
+    // Windows basics
+    "APPDATA", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "PROCESSOR_ARCHITECTURE", "SYSTEMDRIVE", "SYSTEMROOT",
+    "USERNAME", "USERPROFILE", "PROGRAMFILES", "PROGRAMDATA", "COMSPEC", "PATHEXT", "WINDIR",
+    // network plumbing so `npx`/`uvx` can fetch servers behind proxies and custom CAs
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+    "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NIX_SSL_CERT_FILE",
+  ].map((n) => n.toUpperCase()),
+);
+const MCP_ENV_PREFIXES = ["LC_", "NPM_CONFIG_"];
+
+/**
+ * Environment for MCP servers: an allowlist (what a server needs to start and
+ * fetch packages), minus anything credential-like. Everything else — keys
+ * included — reaches a server only through the config's explicit `env`.
+ */
+export function mcpServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    const upper = k.toUpperCase();
+    if (!MCP_ENV_NAMES.has(upper) && !MCP_ENV_PREFIXES.some((p) => upper.startsWith(p))) continue;
+    if (isSecretEnv(k, v)) continue;
     out[k] = v;
   }
   return out;

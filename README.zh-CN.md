@@ -86,7 +86,8 @@ maxTurns: 15
 
 - 文件工具只能访问工作区（符号链接也逃不出去）；`write_file` 和 `run_command` 默认拒绝，需要交互确认（并行调用逐个询问）或 `--yes`；工作流和面板从不自动批准。
 - `run_command` 不经过 shell，带超时和输出上限，子进程拿不到凭据类环境变量。
-- 仓库里的 MCP 配置必须先被信任（`forge mcp trust` 或运行时的询问）才会启动，服务器也拿不到你的密钥，除非配置里显式传入。
+- 仓库里的 MCP 配置必须先被信任（`forge mcp trust` 或运行时的询问，会完整列出命令、参数、工作目录和 env）才会启动；服务器只拿到白名单环境变量，密钥只有在配置里显式传入时才会给它。
+- 以上都不是沙箱：子进程以你的身份运行，在 Linux 上还能通过 `/proc` 读到 forge 进程启动时的环境变量。不可信的代码请放进容器里运行。
 - 面板只监听 127.0.0.1；从面板发起运行需要 `--allow-runs` 和每次启动生成的 token。`forge doctor` 会检查凭据、预算和 MCP 信任状态。
 - 密钥只从环境变量读取，不会写进 trace、账本或日志。详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model)。
 

@@ -24,7 +24,7 @@ async function stats(client: McpStdioClient): Promise<Record<string, unknown>> {
 }
 
 describe("McpStdioClient environment", () => {
-  it("keeps the parent's credentials out of the server unless the config passes them", async () => {
+  it("passes only allowlisted variables, never credentials, unless the config passes them", async () => {
     vi.stubEnv("FORGE_TEST_API_KEY", "parent-secret");
     vi.stubEnv("FORGE_TEST_PLAIN", "visible");
     try {
@@ -32,7 +32,7 @@ describe("McpStdioClient environment", () => {
       await client.connect();
       const keys = (await stats(client))["envKeys"] as string[];
       expect(keys).not.toContain("FORGE_TEST_API_KEY");
-      expect(keys).toContain("FORGE_TEST_PLAIN");
+      expect(keys).not.toContain("FORGE_TEST_PLAIN"); // not on the allowlist either
       expect(keys).toContain("EXPLICIT_TOKEN");
       expect(keys).toContain("PATH");
     } finally {
