@@ -42,6 +42,8 @@ export interface WorkflowResult {
   output: string;
   nodes: Record<string, NodeResult>;
   order: string[][];
+  /** Set when the last checkpoint save failed: progress on disk is stale or missing. */
+  checkpointError?: string;
 }
 
 export interface WorkflowRunOptions {
@@ -127,11 +129,22 @@ export class Workflow {
       }
     }
     let saving: Promise<void> = Promise.resolve();
+    let checkpointError: string | undefined;
     const persist = () => {
       if (!opts.checkpoint) return;
       const snapshot = structuredClone(results);
       const cp = opts.checkpoint;
-      saving = saving.then(() => cp.save(snapshot)).catch(() => undefined);
+      saving = saving
+        .then(() => cp.save(snapshot))
+        .then(
+          () => {
+            checkpointError = undefined;
+          },
+          (err: unknown) => {
+            checkpointError = errorMessage(err);
+            events.emit({ type: "log", level: "warn", message: `workflow ${this.name}: checkpoint save failed: ${checkpointError}` });
+          },
+        );
     };
     const running = new Map<string, Promise<void>>();
     const limit = Math.max(1, opts.concurrency ?? 4);
@@ -216,7 +229,7 @@ export class Workflow {
       .map((r) => r.output ?? "")
       .join("\n\n");
     const status = Object.values(results).some((r) => r.status === "error") ? "error" : "ok";
-    return { status, output, nodes: results, order: this.layers };
+    return { status, output, nodes: results, order: this.layers, ...(checkpointError !== undefined ? { checkpointError } : {}) };
   }
 }
 

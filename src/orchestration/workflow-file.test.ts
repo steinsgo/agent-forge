@@ -102,3 +102,21 @@ describe("review fixes (workflow node ids)", () => {
     expect(provider.calls).toHaveLength(2);
   });
 });
+
+describe("review fixes (checkpoint failures)", () => {
+  it("reports a failed checkpoint save instead of claiming progress was saved", async () => {
+    const { AgentRuntime, defineAgent } = await import("../agents/index.js");
+    const def = parseWorkflowFile("name: wf\nnodes:\n  - id: a\n    agent: a\n");
+    const wf = buildWorkflow(def, (n) => defineAgent({ name: n, instructions: "x" }));
+    const checkpoint = {
+      load: async () => undefined,
+      save: async () => {
+        throw new Error("disk full");
+      },
+    };
+    const r = await wf.run(new AgentRuntime({ provider: new ScriptedProvider(["out"]) }), "task", { checkpoint });
+    expect(r.checkpointError).toBe("disk full");
+    const ok = await wf.run(new AgentRuntime({ provider: new ScriptedProvider(["out"]) }), "task", { checkpoint: { load: async () => undefined, save: async () => {} } });
+    expect(ok.checkpointError).toBeUndefined();
+  });
+});

@@ -56,6 +56,7 @@ export const workflowCommand: Command = {
       if (!args.values["resume"]) await checkpoint.clear();
       const r = await wf.run(forge.runtime, task, { concurrency, checkpoint });
       if (r.status === "ok") await checkpoint.clear();
+      else if (r.checkpointError) io.err(`could not save progress (${r.checkpointError}); --resume will start over`);
       else io.err(`progress saved — rerun with --resume to skip the ${Object.values(r.nodes).filter((n) => n.status === "ok").length} finished node(s)`);
       if (args.values["json"]) {
         printJson(io, { status: r.status, output: r.output, nodes: r.nodes, traceId: r.traceId, costUsd: r.totalCostUsd, modelCalls: r.modelCalls });
