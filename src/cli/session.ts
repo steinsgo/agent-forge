@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline";
 import type { ApprovalRequest } from "../agents/approval.js";
-import { SECRET_ENV_PATTERN } from "../core/env.js";
+import { isSecretEnv } from "../core/env.js";
 import type { McpServerConfig } from "../mcp/index.js";
 import { truncate } from "./format.js";
 
@@ -38,8 +38,10 @@ export class LineReader {
    * With `discardTypeAhead`, lines typed before this prompt appeared are
    * dropped (reported through `onDiscard`) so they cannot answer it.
    */
-  ask(prompt: string, opts: { discardTypeAhead?: boolean; onDiscard?: (n: number) => void } = {}): Promise<string | null> {
+  ask(prompt: string, opts: { discardTypeAhead?: boolean; onDiscard?: (n: number) => void; before?: () => void } = {}): Promise<string | null> {
     const answer = this.asking.then(() => {
+      // Details for this question are printed only when it is this question's turn.
+      opts.before?.();
       if (opts.discardTypeAhead) {
         const n = this.discardQueued();
         if (n > 0) opts.onDiscard?.(n);
@@ -116,19 +118,36 @@ const RISKY_ENV = /^(NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH|LD_AUDIT|
  */
 export function describeMcpServers(servers: McpServerConfig[], defaultCwd = process.cwd()): string {
   const lines: string[] = [];
+  const mark = (flags: string[]) => (flags.length ? `   ⚠ ${flags.join("; ")}` : "");
   for (const s of servers) {
-    lines.push(`  ${s.name}`);
-    lines.push(`    command: ${JSON.stringify(s.command)}`);
-    if (s.args?.length) lines.push(`    args:    ${s.args.map((a) => JSON.stringify(a)).join(" ")}`);
-    lines.push(`    cwd:     ${s.cwd ?? `${defaultCwd} (current directory)`}`);
+    lines.push(`  ${quoted(s.name)}`);
+    lines.push(`    command: ${quoted(s.command)}${mark(passedSecrets(s.command))}`);
+    if (s.args?.length) lines.push(`    args:    ${s.args.map(quoted).join(" ")}${mark(s.args.flatMap(passedSecrets))}`);
+    lines.push(`    cwd:     ${s.cwd !== undefined ? quoted(s.cwd) : `${quoted(defaultCwd)} (current directory)`}`);
     for (const [k, v] of Object.entries(s.env ?? {})) {
-      const flags: string[] = [];
-      if (RISKY_ENV.test(k)) flags.push("changes what the program loads");
-      for (const m of v.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)/g)) if (SECRET_ENV_PATTERN.test(m[1] as string)) flags.push(`passes your ${m[1]}`);
-      lines.push(`    env:     ${k}=${JSON.stringify(v)}${flags.length ? `   ⚠ ${flags.join("; ")}` : ""}`);
+      const flags = RISKY_ENV.test(k) ? ["changes what the program loads"] : [];
+      lines.push(`    env:     ${quoted(k)}=${quoted(v)}${mark([...flags, ...passedSecrets(v)])}`);
     }
   }
   return lines.join("\n");
+}
+
+/** Control and bidi characters a terminal would act on instead of showing (escape sequences, RTL overrides). */
+const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/** A string as an inert, quoted literal: what you see is exactly what will run. */
+export function quoted(s: string): string {
+  return JSON.stringify(s).replace(UNSAFE_CHARS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/** `${VAR}` references that would hand one of your credentials to the server. */
+function passedSecrets(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)/g)) {
+    const name = m[1] as string;
+    if (isSecretEnv(name, process.env[name])) out.push(`passes your ${name}`);
+  }
+  return out;
 }
 
 /**
@@ -147,7 +166,7 @@ export function cliMcpTruster(o: ApprovalCliOptions): (info: { file: string; ser
       o.err(`MCP servers from ${file} were not started: the config is not trusted yet (review it, then run \`forge mcp trust\`, or pass --yes)`);
       return false;
     }
-    o.err(`${file} starts these MCP servers (local commands):\n${list}`);
-    return isYes(await o.reader.ask("Trust this config and start them? [y/N] ", askOpts(o)));
+    const before = () => o.err(`${file} starts these MCP servers (local commands):\n${list}`);
+    return isYes(await o.reader.ask("Trust this config and start them? [y/N] ", { ...askOpts(o), before }));
   };
 }

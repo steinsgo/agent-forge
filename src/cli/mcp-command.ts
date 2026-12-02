@@ -16,7 +16,7 @@ export const mcpCommand: Command = {
     const action = args.positionals[0] ?? "list";
     if (action !== "list" && action !== "trust") throw new ValidationError(`unknown mcp action "${action}" (list or trust)`);
     const reader = !args.values["yes"] && process.stdin.isTTY ? new LineReader(process.stdin, process.stderr) : undefined;
-    const trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err });
+    const trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err, discardTypeAhead: Boolean(reader) });
     let forge: Forge | undefined;
     try {
       // Inside try: a malformed config must not leave stdin (the prompt reader) holding the process open.

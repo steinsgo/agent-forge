@@ -142,6 +142,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       Python, Go, Rust, Java/Kotlin/C#, Ruby within a token budget, ranked by a query
 - [x] 53. Dashboard shows MCP trust status: `/api/agents` reports the config's trust, and
       the Agents page warns which agents will run without MCP tools (runs there never prompt)
+- [x] 54. Fix findings of a fourth review (6 issues): terminal escape/bidi characters can
+      no longer fake the MCP trust listing (every field printed as an inert literal, such
+      server names rejected), the listing prints only when its question is on screen,
+      type-ahead never answers a trust prompt, symlink text is checked where the link
+      will live, credential URLs parsed like a browser, credentials flagged in args too
 
 ## Later / ideas
 

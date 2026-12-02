@@ -72,7 +72,7 @@ export const runCommand: Command = {
     const tty = Boolean(process.stdin.isTTY);
     const reader = !args.values["yes"] && tty ? new LineReader(process.stdin, process.stderr) : undefined;
     opts.approve = cliApprover({ yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err, discardTypeAhead: tty });
-    opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err });
+    opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err, discardTypeAhead: tty });
     let forge: Forge | undefined;
     let streamed = false;
     let result: Awaited<ReturnType<Forge["run"]>>;

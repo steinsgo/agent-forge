@@ -108,3 +108,16 @@ describe("review fixes (skill symlinks, lexical)", () => {
     expect(existsSync(join(target, "foo", "config.env"))).toBe(false);
   });
 });
+
+describe("review fixes (skill symlinks, destination)", () => {
+  it("checks link text where the link will live, not where it lives in the source", async () => {
+    const { mkdir: mk, symlink, writeFile: wf } = await import("node:fs/promises");
+    const skillDir = join(src, "a", "b", "notes");
+    await mk(skillDir, { recursive: true });
+    await wf(join(skillDir, "SKILL.md"), skill("helper")); // installed as "helper", not "notes"
+    await wf(join(skillDir, "dummy.txt"), "x");
+    await symlink(join("..", "..", "..", "a", "b", "notes", "dummy.txt"), join(skillDir, "ref"));
+    const r = await installSkills(skillDir, target);
+    expect(r.installed[0]?.droppedLinks).toEqual(["ref"]);
+  });
+});

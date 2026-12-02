@@ -2,12 +2,24 @@
 export const SECRET_ENV_PATTERN = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)/i;
 /** Credential words that only count as whole name segments (DB_PASS, GITHUB_PAT — not PATH). */
 const SECRET_SEGMENT = /(^|_)(PASS|PAT|JWT|DSN|COOKIE)(_|$)/i;
-/** URLs with a password in them: scheme://user:pass@host (DATABASE_URL, REDIS_URL, proxies…). */
-const CREDENTIAL_URL = /^[a-z][a-z0-9+.-]*:\/\/[^/\s@]*:[^/\s@]*@/i;
+/**
+ * URLs carrying a credential: any password (scheme://user:pass@host — DATABASE_URL,
+ * REDIS_URL, proxies), or a bare username on http(s) (https://TOKEN@github.com).
+ * Parsed like a browser would (`me@corp:pw@proxy` has user "me@corp").
+ */
+function isCredentialUrl(value: string): boolean {
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return false;
+  try {
+    const u = new URL(value);
+    return u.password !== "" || (u.username !== "" && /^https?:$/.test(u.protocol));
+  } catch {
+    return /:\/\/[^/\s]*@/.test(value); // unparseable but has userinfo: assume the worst
+  }
+}
 
 /** True for variables that look like they hold a credential, by name or by value. */
 export function isSecretEnv(name: string, value: string | undefined): boolean {
-  return SECRET_ENV_PATTERN.test(name) || SECRET_SEGMENT.test(name) || (value !== undefined && CREDENTIAL_URL.test(value));
+  return SECRET_ENV_PATTERN.test(name) || SECRET_SEGMENT.test(name) || (value !== undefined && isCredentialUrl(value));
 }
 
 /**

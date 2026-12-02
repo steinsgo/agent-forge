@@ -77,6 +77,9 @@ export function parseMcpConfig(raw: unknown, opts: McpConfigOptions = {}): McpCo
 
   const out: McpConfigFile = { servers: [], skipped: [], warnings: [] };
   for (const [name, def] of Object.entries(entries)) {
+    if (/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(name)) {
+      fail(`server name ${JSON.stringify(name)} contains control or bidi characters`);
+    }
     const where = /^[A-Za-z0-9_-]+$/.test(name) ? `${key}.${name}` : `${key}[${JSON.stringify(name)}]`;
     if (name.trim() === "") fail(`${key} contains a server with an empty name`);
     if (!isRecord(def)) fail(`${where} must be an object`);

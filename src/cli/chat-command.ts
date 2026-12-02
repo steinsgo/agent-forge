@@ -93,7 +93,7 @@ export const chatCommand: Command = {
     if (provider) opts.provider = provider as "anthropic" | "echo";
     if (typeof args.values["model"] === "string") opts.defaultModel = args.values["model"] as string;
     opts.approve = approve;
-    opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), reader, err: io.err });
+    opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), reader, err: io.err, discardTypeAhead: !chatIo.input && Boolean(process.stdin.isTTY) });
     let forge: Forge | undefined;
     let summary: Awaited<ReturnType<typeof chatLoop>>;
     try {

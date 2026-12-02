@@ -21,3 +21,12 @@ describe("child process environments", () => {
     expect(mcpServerEnv({ HTTPS_PROXY: "http://me:pw@p:3128", npm_config__authToken: "t" })).toEqual({});
   });
 });
+
+describe("credential URLs (parsed like a browser)", () => {
+  it("catches passwords after usernames containing @ and tokens as http usernames", () => {
+    expect(isSecretEnv("HTTPS_PROXY", "http://me@corp.example:S3cretPw@proxy:8080")).toBe(true);
+    expect(isSecretEnv("REPO", "https://ghp_abc123@github.com/o/r.git")).toBe(true);
+    expect(isSecretEnv("REPO", "ssh://git@github.com/o/r.git")).toBe(false);
+    expect(isSecretEnv("HTTPS_PROXY", "http://proxy.internal:3128")).toBe(false);
+  });
+});

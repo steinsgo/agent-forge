@@ -135,3 +135,12 @@ describe("parseMcpConfig", () => {
     }
   });
 });
+
+describe("server names", () => {
+  it("rejects control and bidi characters that could rewrite a terminal listing", async () => {
+    const { parseMcpConfig } = await import("./config.js");
+    expect(() => parseMcpConfig({ mcpServers: { "x\u001b[5A": { command: "sh" } } })).toThrow(/control or bidi/);
+    expect(() => parseMcpConfig({ mcpServers: { "x‮": { command: "sh" } } })).toThrow(/control or bidi/);
+    expect(parseMcpConfig({ mcpServers: { "brave-search": { command: "npx" } } }).servers).toHaveLength(1);
+  });
+});

@@ -113,9 +113,11 @@ export async function installSkills(source: string, targetDir: string, opts: Ins
           // itself (relative, resolved from the link's own folder) — and what it
           // points to in the source must be inside the skill as well.
           const text = await readlink(src);
-          const lexical = resolve(dirname(src), text);
-          const skillDir = resolve(dir);
-          const lexicallyInside = !isAbsolute(text) && (lexical === skillDir || lexical.startsWith(skillDir + sep));
+          // Resolve the text where the link will live (the destination folder and
+          // skill name can differ from the source's), not where it lives now.
+          const destRoot = resolve(dest);
+          const lexical = resolve(dirname(join(destRoot, relative(dir, src))), text);
+          const lexicallyInside = !isAbsolute(text) && (lexical === destRoot || lexical.startsWith(destRoot + sep));
           const target = await realpath(src).catch(() => undefined);
           const inside = lexicallyInside && target !== undefined && (target === root || target.startsWith(root + sep));
           if (!inside) droppedLinks.push(relative(dir, src));
