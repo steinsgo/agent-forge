@@ -336,7 +336,8 @@ export class AgentRuntime {
         } else {
           try {
             const out = normalizeToolOutput(await tool.run(use.input ?? {}, ctx));
-            content = out.content;
+            // Empty text is rejected by the Messages API; keep results non-empty.
+            content = out.content === "" ? "(no output)" : out.content;
             isError = out.isError ?? false;
             control = out.control;
           } catch (err) {

@@ -272,3 +272,12 @@ describe("review fixes", () => {
     expect(sent[1]?.content).toEqual([{ type: "text", text: "a1" }]);
   });
 });
+
+describe("empty tool output", () => {
+  it("is sent as a non-empty placeholder", async () => {
+    const silent = defineTool({ name: "silent", description: "returns nothing" }, () => "");
+    const provider = new ScriptedProvider([{ content: [toolUse("s", "silent")] }, "ok"]);
+    await new AgentRuntime({ provider }).run(defineAgent({ name: "e", instructions: "i", tools: [silent] }), "go");
+    expect((provider.calls[1]?.messages.at(-1)?.content as ToolResultBlock[])[0]?.content).toBe("(no output)");
+  });
+});

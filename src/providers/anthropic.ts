@@ -64,7 +64,8 @@ export class AnthropicProvider implements ModelProvider {
       new Anthropic({
         ...(opts.apiKey !== undefined ? { apiKey: opts.apiKey } : {}),
         ...(opts.baseURL !== undefined ? { baseURL: opts.baseURL } : {}),
-        ...(opts.maxRetries !== undefined ? { maxRetries: opts.maxRetries } : {}),
+        // Agent runs make many calls; ride out transient 429/5xx a bit longer than the SDK default (2).
+        maxRetries: opts.maxRetries ?? 4,
       });
     this.stream = opts.stream ?? true;
     this.refusalFallback = opts.refusalFallback ?? true;
