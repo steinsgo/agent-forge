@@ -50,7 +50,6 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
 ## 没做完的 / 未验证的
 
 - **所有需要真实 API key 的功能都未在线验证**：夜间环境没有 `ANTHROPIC_API_KEY`。包括请求映射、流式、工具循环、缓存字段、`count_tokens`、**默认开启的服务端拒答回退**（beta `server-side-fallback-2026-07-01`）、服务端 context editing、1h 缓存 TTL、thinking 块剥离在真实 API 上的表现。`examples/live-smoke.ts` 已就绪（无 key 时打印 SKIPPED）。已记录在 ROADMAP 的 Blocked 小节。
-- 仓库里的 `.mcp.json` 等同于代码：在不可信仓库里运行使用 MCP 的 agent 会执行其中的命令。尚未实现“首次信任确认”。
 - token 数字是启发式估算，未用 `count_tokens` 校准。
 - 没有选择开源许可证（需要仓库主人决定），所以还没有 LICENSE 文件，也没有发布到 npm。
 - `npm audit --omit=dev`：2 个中危，来自 `@anthropic-ai/sdk` 的间接依赖 `standardwebhooks` → `@stablelib/ed25519`（签名可塑性），本项目不使用 webhook 验证，暂未处理。
@@ -61,7 +60,6 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
 ## 建议下一步
 
 1. 用真实 key 跑 `npx tsx examples/live-smoke.ts`，重点确认拒答回退（默认开启）和 `--context server` 的服务端 context editing；不符合预期时可用 `refusalFallback: false` 关闭。
-2. 为项目 `.mcp.json` 增加首次信任确认（记录在用户目录而不是仓库里）。
-3. 选定许可证并发布 npm 包（`npm pack` 安装流程已验证）。
+2. 选定许可证并发布 npm 包（`npm pack` 安装流程已验证）。
 4. 有 key 之后用 `count_tokens` 校准估算器，并在 `docs/BENCHMARKS.md` 里补一组真实 API 的对照数据。
 5. 更远：基于 embedding 的记忆召回（BM25 无法覆盖没有共同词的改写）、OpenAI 兼容 provider、SQLite 账本后端。
