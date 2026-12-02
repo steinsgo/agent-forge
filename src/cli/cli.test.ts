@@ -241,3 +241,20 @@ describe("more cli coverage", () => {
     expect(style({ color: true }, "red", "x")).toBe("\u001b[31mx\u001b[39m");
   });
 });
+
+describe("doctor", () => {
+  it("reports workspace health and fails on broken config", async () => {
+    const io = testIo(dir);
+    expect(await main(["doctor", "--json"], io)).toBe(0);
+    const before = JSON.parse(io.stdout.join("\n"));
+    expect(before.find((c: { name: string }) => c.name === "workspace").status).toBe("warn");
+    expect(before.find((c: { name: string }) => c.name === "credentials").status).toBe("warn");
+    await main(["init"], testIo(dir));
+    const io2 = testIo(dir);
+    expect(await main(["doctor"], io2)).toBe(0);
+    expect(io2.stdout.join("\n")).toContain("✓ workspace");
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(join(dir, ".forge", "budgets.json"), "{ not json");
+    expect(await main(["doctor"], testIo(dir))).toBe(1);
+  });
+});

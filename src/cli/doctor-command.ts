@@ -1,0 +1,63 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { loadAgentDefinitions } from "../agents/definitions.js";
+import { loadBudgetPolicy } from "../budget/index.js";
+import { errorMessage } from "../core/errors.js";
+import { hasAnthropicCredentials } from "../providers/anthropic.js";
+import { openWorkspaceSkills, validateSkill } from "../skills/index.js";
+import { printJson, resolvePaths, type Command } from "./commands.js";
+import { style } from "./format.js";
+
+export interface DoctorCheck {
+  name: string;
+  status: "ok" | "warn" | "fail";
+  detail: string;
+}
+
+export const doctorCommand: Command = {
+  usage: "doctor",
+  summary: "Check Node, credentials, workspace, agents, skills and budgets",
+  async run(args, io) {
+    const paths = resolvePaths(args, io);
+    const checks: DoctorCheck[] = [];
+    const add = (name: string, status: DoctorCheck["status"], detail: string) => checks.push({ name, status, detail });
+
+    const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
+    add("node", major > 22 || (major === 22 && minor >= 6) ? "ok" : "fail", `v${process.versions.node} (need >= 22.6)`);
+    add(
+      "credentials",
+      hasAnthropicCredentials(io.env) ? "ok" : "warn",
+      hasAnthropicCredentials(io.env) ? "ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN set" : "no Anthropic credentials — only --provider echo (offline) will work",
+    );
+    add("workspace", existsSync(paths.forgeDir) ? "ok" : "warn", existsSync(paths.forgeDir) ? paths.forgeDir : `no .forge/ under ${paths.root} — run forge init`);
+
+    const defs = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
+    if (defs.errors.length) add("agents", "fail", defs.errors.map((e) => `${e.file}: ${e.message}`).join("; "));
+    else add("agents", defs.agents.length ? "ok" : "warn", defs.agents.length ? defs.agents.map((a) => a.name).join(", ") : "none defined (built-in assistant is used)");
+
+    try {
+      const skills = await openWorkspaceSkills(paths.root);
+      const list = skills.list({ includeDisabled: true });
+      const errors = list.flatMap((s) => validateSkill(s).filter((i) => i.level === "error").map((i) => `${s.name}: ${i.message}`));
+      errors.push(...skills.errors.map((e) => `${e.dir}: ${e.message}`));
+      add("skills", errors.length ? "fail" : "ok", errors.length ? errors.join("; ") : `${list.length} skills (${skills.list().length} enabled)`);
+    } catch (err) {
+      add("skills", "fail", errorMessage(err));
+    }
+
+    try {
+      const policy = await loadBudgetPolicy(paths.budgetsFile);
+      add("budgets", policy.limits.length ? "ok" : "warn", policy.limits.length ? `${policy.limits.length} limits` : "no budget limits — runs are uncapped");
+    } catch (err) {
+      add("budgets", "fail", errorMessage(err));
+    }
+
+    if (args.values["json"]) printJson(io, checks);
+    else
+      for (const c of checks) {
+        const mark = c.status === "ok" ? style(io, "green", "✓") : c.status === "warn" ? style(io, "yellow", "!") : style(io, "red", "✗");
+        io.out(`${mark} ${c.name.padEnd(12)} ${c.detail}`);
+      }
+    return checks.some((c) => c.status === "fail") ? 1 : 0;
+  },
+};
