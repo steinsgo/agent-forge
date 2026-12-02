@@ -131,7 +131,11 @@ export class AgentRuntime {
     let output = "";
     let error: string | undefined;
     let handoff: RunResult["handoff"];
-    let messages: Message[] = [...(opts.history ?? []), userMessage(task)];
+    // Thinking blocks are bound to the exact system prompt, tools and prefix that
+    // produced them. A new run rebuilds system/tools (memory recall, another
+    // agent after a handoff), so replaying earlier thinking could be rejected by
+    // the API's history-editing check. Dropping all of them is always valid.
+    let messages: Message[] = [...withoutThinking(opts.history ?? []), userMessage(task)];
 
     try {
       const system = await this.collectSystem(agent, run);
@@ -303,9 +307,23 @@ export class AgentRuntime {
       let content: string;
       let isError = false;
       let control: ToolControl | undefined;
-      const denied = await this.hooks.beforeTool?.({ name: use.name, input: use.input, id: use.id }, run);
+      // Hooks may throw (e.g. an approval prompt whose input closed): that must
+      // still produce a tool_result for this tool_use, or the conversation
+      // becomes invalid for the next request.
+      let denied: void | string = undefined;
+      let hookError: string | undefined;
+      if (!truncatedInputs) {
+        try {
+          denied = await this.hooks.beforeTool?.({ name: use.name, input: use.input, id: use.id }, run);
+        } catch (err) {
+          hookError = `Tool call blocked: the beforeTool hook failed (${errorMessage(err)})`;
+        }
+      }
       if (truncatedInputs) {
         content = "Tool input was cut off (max_tokens reached). Retry with a smaller input.";
+        isError = true;
+      } else if (hookError !== undefined) {
+        content = hookError;
         isError = true;
       } else if (typeof denied === "string") {
         content = denied;
@@ -337,7 +355,11 @@ export class AgentRuntime {
         durationMs,
         preview: content.slice(0, PREVIEW_CHARS),
       });
-      await this.hooks.afterTool?.({ name: use.name, id: use.id, content, isError }, run);
+      try {
+        await this.hooks.afterTool?.({ name: use.name, id: use.id, content, isError }, run);
+      } catch (err) {
+        events.emit({ type: "log", level: "warn", message: `afterTool hook failed for ${use.name}: ${errorMessage(err)}` });
+      }
       const block: ToolResultBlock = isError
         ? { type: "tool_result", toolUseId: use.id, content, isError: true }
         : { type: "tool_result", toolUseId: use.id, content };
@@ -369,6 +391,15 @@ export function markCachePrefix(system: SystemBlock[], volatileLabels: Set<strin
   const target = ordered[lastStable];
   if (target && !ordered.some((b) => b.cacheControl)) target.cacheControl = ttl === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
   return ordered;
+}
+
+/** Remove thinking blocks from every message (keeps a placeholder for emptied turns). */
+export function withoutThinking(messages: readonly Message[]): Message[] {
+  return messages.map((m) => {
+    if (!m.content.some((b) => b.type === "thinking")) return m;
+    const content = m.content.filter((b) => b.type !== "thinking");
+    return { ...m, content: content.length ? content : [{ type: "text" as const, text: "(reasoning omitted)" }] };
+  });
 }
 
 function lastAssistantText(messages: Message[]): string {

@@ -219,3 +219,56 @@ describe("cache TTL", () => {
     expect(req?.cacheTtl).toBe("1h");
   });
 });
+
+describe("review fixes", () => {
+  it("turns a throwing beforeTool hook into an error result and keeps the conversation valid", async () => {
+    let slowDone = false;
+    const slow = defineTool({ name: "slow", description: "s" }, async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      slowDone = true;
+      return "ok";
+    });
+    const gated = defineTool({ name: "gated", description: "g" }, () => "never");
+    const provider = new ScriptedProvider([{ content: [toolUse("a", "slow"), toolUse("b", "gated")] }, "final"]);
+    const runtime = new AgentRuntime({
+      provider,
+      hooks: {
+        beforeTool: (call) => {
+          if (call.name === "gated") throw new Error("approval UI crashed");
+        },
+        afterTool: () => {
+          throw new Error("after hook broke");
+        },
+      },
+    });
+    const r = await runtime.run(defineAgent({ name: "h", instructions: "i", tools: [slow, gated] }), "go");
+    expect(r.status).toBe("ok");
+    expect(slowDone).toBe(true);
+    const results = provider.calls[1]?.messages.at(-1)?.content as ToolResultBlock[];
+    expect(results.map((b) => b.toolUseId)).toEqual(["a", "b"]);
+    expect(results[1]).toMatchObject({ isError: true });
+    expect(results[1]?.content).toContain("approval UI crashed");
+  });
+
+  it("does not call approval hooks for tool calls cut off at max_tokens", async () => {
+    let asked = 0;
+    const provider = new ScriptedProvider([{ content: [toolUse("t", "add", { a: 1 })], stopReason: "max_tokens" }, "done"]);
+    const runtime = new AgentRuntime({ provider, hooks: { beforeTool: () => void asked++ } });
+    await runtime.run(defineAgent({ name: "m", instructions: "i", tools: [add] }), "go");
+    expect(asked).toBe(0);
+  });
+
+  it("drops thinking blocks from carried-over history", async () => {
+    const provider = new ScriptedProvider(["second"]);
+    const runtime = new AgentRuntime({ provider });
+    await runtime.run(defineAgent({ name: "c", instructions: "i" }), "q2", {
+      history: [
+        { role: "user", content: [{ type: "text", text: "q1" }] },
+        { role: "assistant", content: [{ type: "thinking", thinking: "", signature: "sig" }, { type: "text", text: "a1" }] },
+      ],
+    });
+    const sent = provider.calls[0]?.messages ?? [];
+    expect(sent.flatMap((m) => m.content).some((b) => b.type === "thinking")).toBe(false);
+    expect(sent[1]?.content).toEqual([{ type: "text", text: "a1" }]);
+  });
+});
