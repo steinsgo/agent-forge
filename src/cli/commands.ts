@@ -36,13 +36,14 @@ export function printJson(io: Io, value: unknown): void {
 const DEFAULT_AGENT = `---
 name: assistant
 description: General-purpose assistant for this workspace
-tools: [read_file, list_files, search_text]
+tools: [read_file, list_files, search_text, repo_map]
 skills: true
 memory: true
 maxTurns: 20
 ---
 You are a careful, concise assistant working inside this project's workspace.
 Use the file tools to ground answers in the actual files; cite paths you used.
+Start with repo_map to see where things live before reading files.
 Load a skill with load_skill before doing a task one of the listed skills covers.
 Use remember for durable facts or preferences the user states; use recall when
 earlier knowledge could help.

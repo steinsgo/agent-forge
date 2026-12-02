@@ -44,7 +44,7 @@ describe("Forge (all modules wired together)", () => {
     const first = provider.calls[0] as ModelRequest;
     expect(first.system.map((s) => s.label)).toEqual(["instructions", "skills-index"]);
     expect(first.tools?.map((t) => t.name)).toEqual([
-      "read_file", "list_files", "search_text", "load_skill", "read_skill_resource", "search_skills", "remember", "recall", "forget",
+      "read_file", "list_files", "search_text", "repo_map", "load_skill", "read_skill_resource", "search_skills", "remember", "recall", "forget",
     ]);
     expect(events.some((e) => e.type === "skill.load" && e.skill === "commit-message" && e.level === 2)).toBe(true);
     expect(events.some((e) => e.type === "memory.write")).toBe(true);

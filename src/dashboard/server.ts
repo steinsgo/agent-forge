@@ -345,7 +345,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
           delegates: a.delegates,
         }));
         if (!agents.some((a) => a.name === "assistant")) {
-          agents.unshift({ name: "assistant", description: "Built-in general-purpose assistant", tools: ["read_file", "list_files", "search_text"], skills: true, memory: true, mcp: false, delegates: [] });
+          agents.unshift({ name: "assistant", description: "Built-in general-purpose assistant", tools: ["read_file", "list_files", "search_text", "repo_map"], skills: true, memory: true, mcp: false, delegates: [] });
         }
         return sendJson(res, 200, { agents, errors: loaded.errors, runsEnabled, provider: providerName() });
       }

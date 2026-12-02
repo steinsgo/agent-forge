@@ -226,8 +226,9 @@ export class Forge {
       description: "General-purpose assistant for this workspace",
       instructions:
         "You are a careful, concise assistant working inside this project's workspace. Ground answers in the actual files and cite paths. " +
+        "Start with repo_map to see where things live before reading files. " +
         "Load a skill with load_skill before doing a task one of the listed skills covers.",
-      tools: ["read_file", "list_files", "search_text"],
+      tools: ["read_file", "list_files", "search_text", "repo_map"],
       skills: true,
       memory: true,
       mcp: false,

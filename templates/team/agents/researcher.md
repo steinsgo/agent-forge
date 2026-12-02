@@ -1,7 +1,7 @@
 ---
 name: researcher
 description: Reads the workspace and reports facts with file paths
-tools: [read_file, list_files, search_text]
+tools: [read_file, list_files, search_text, repo_map]
 skills: [token-efficient-exploration, research-report]
 maxTurns: 25
 effort: medium
