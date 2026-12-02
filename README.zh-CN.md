@@ -92,9 +92,12 @@ maxTurns: 15
 
 ## 现状与如实说明
 
-v0.1，一夜之间完成。上面列出的功能均已实现，并有离线测试覆盖（约 390 个测试，语句覆盖率约 93%）。
-**尚未在真实 Claude API 上验证**——构建环境没有 API key；有 key 时运行
-`npx tsx examples/live-smoke.ts` 可验证请求映射、工具循环、缓存字段和 `count_tokens`。
+v0.1，一夜之间完成。上面列出的功能均已实现，并有离线测试覆盖（约 450 个测试，语句覆盖率约 92%）；
+能用真实对象验证的都验证过：anthropics/skills 的 20 个公开 skill、官方 MCP 服务器
+`server-filesystem` 与 `server-everything`、Chromium 里的每个面板页面、`npm pack` 后全局安装的 CLI。
+**尚未在真实 Claude API 上验证**——构建环境没有 API key。包括请求映射、流式、工具循环、缓存字段、
+`count_tokens`、默认开启的服务端拒答回退（可用 `refusalFallback: false` 关闭）、服务端 context editing
+（`--context server`）和 1h 缓存 TTL。有 key 时运行 `npx tsx examples/live-smoke.ts` 验证。
 本地计算的 token 数是启发式估算。后续计划见 `docs/ROADMAP.md`，本次夜间工作总结见
 `docs/NIGHTLY_REPORT.md`。
 

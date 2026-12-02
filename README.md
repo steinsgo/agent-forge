@@ -146,11 +146,18 @@ Lower-level building blocks (`AgentRuntime`, `skillsPlugin`, `memoryPlugin`,
 ## Status and honesty notes
 
 v0.1, built in one night. Everything listed is implemented and covered by
-offline tests (≈300 tests, ~93% statement coverage). **Not verified against the
-live Claude API** — the build environment had no API key; run
-`npx tsx examples/live-smoke.ts` with a key to check request mapping, tool use,
-cache fields and `count_tokens`. Token numbers computed locally are heuristic
-estimates. See `docs/ROADMAP.md` for what is next.
+offline tests (≈450 tests, ~92% statement coverage), and checked against real
+things where possible: the 20 public anthropics/skills skills, the official MCP
+`server-filesystem` and `server-everything` servers, every dashboard page in
+Chromium, and an `npm pack` → global install of the CLI.
+
+**Not verified against the live Claude API** — the build environment had no API
+key. That covers request mapping, streaming, tool use, cache fields,
+`count_tokens`, the server-side refusal fallback (on by default; disable with
+`refusalFallback: false`), server-side context editing (`--context server`) and
+the 1h cache TTL. Run `npx tsx examples/live-smoke.ts` with a key to check them.
+Token numbers computed locally are heuristic estimates. See `docs/ROADMAP.md`
+for what is next and `docs/NIGHTLY_REPORT.md` for the build log.
 
 ## Development
 
