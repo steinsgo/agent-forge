@@ -53,8 +53,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       script (skips without `ANTHROPIC_API_KEY`)
 - [ ] 16. Docs: README quickstart, `docs/ARCHITECTURE.md`, `docs/SKILLS.md`
       authoring guide, research notes (which product inspired which feature)
-- [ ] 17. Bundled example skills under `skills/`
-- [ ] 18. CI workflow (GitHub Actions: typecheck + test on Node 22)
+- [x] 17. Bundled example skills under `skills/`
+- [x] 18. CI workflow (GitHub Actions: typecheck + test on Node 22)
 
 ## Later / ideas
 
