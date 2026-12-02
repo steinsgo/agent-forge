@@ -59,7 +59,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 ## P4 — Self-directed (added during the nightly build, by value to real users)
 
 - [x] 19. MCP stdio client: tools from MCP servers via `.forge/mcp.json`
-      (`mcpServers` format), agent definitions can opt in with `mcp: [...]`
+      (`mcpServers` format), agent definitions can opt in with `mcp: [...]` — verified
+      against the official server-filesystem 2.4.1 (list, read, error, shutdown)
 - [x] 20. `forge chat` (multi-turn session in one trace) and write access with
       approval (`--allow-write`, interactive confirm, `--yes` to pre-approve)
 - [x] 21. Dashboard end-to-end check in a real browser (Playwright) against a
