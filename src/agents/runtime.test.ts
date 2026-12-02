@@ -1,0 +1,194 @@
+import { describe, expect, it } from "vitest";
+import { BudgetExceededError } from "../core/errors.js";
+import { EventBus, type ForgeEvent } from "../core/events.js";
+import type { AgentPlugin, BudgetGate, ContextPolicy } from "../core/plugin.js";
+import { defineTool } from "../core/tool.js";
+import type { ContentBlock, ToolResultBlock } from "../core/types.js";
+import { ScriptedProvider } from "../providers/scripted.js";
+import { AgentRuntime, defineAgent, markCachePrefix } from "./index.js";
+
+const toolUse = (id: string, name: string, input: Record<string, unknown> = {}): ContentBlock => ({ type: "tool_use", id, name, input });
+
+function setup(steps: ConstructorParameters<typeof ScriptedProvider>[0], extra: Partial<ConstructorParameters<typeof AgentRuntime>[0]> = {}) {
+  const provider = new ScriptedProvider(steps);
+  const bus = new EventBus();
+  const events: ForgeEvent[] = [];
+  bus.on("*", (e) => events.push(e));
+  const runtime = new AgentRuntime({ provider, bus, ...extra });
+  return { provider, bus, events, runtime };
+}
+
+const add = defineTool(
+  { name: "add", description: "Add two numbers", inputSchema: { type: "object", properties: { a: { type: "number" }, b: { type: "number" } } } },
+  (input) => String(Number(input["a"]) + Number(input["b"])),
+);
+
+describe("defineAgent", () => {
+  it("validates names and instructions", () => {
+    expect(() => defineAgent({ name: "bad name", instructions: "x" })).toThrow();
+    expect(() => defineAgent({ name: "ok", instructions: "  " })).toThrow();
+    expect(() => defineAgent({ name: "ok", instructions: "x", maxTurns: 0 })).toThrow();
+    expect(defineAgent({ name: "ok-1", instructions: "x" }).name).toBe("ok-1");
+  });
+});
+
+describe("AgentRuntime", () => {
+  it("answers directly and emits the run lifecycle", async () => {
+    const { runtime, events } = setup(["Hello there"]);
+    const r = await runtime.run(defineAgent({ name: "greeter", instructions: "Be nice." }), "hi");
+    expect(r.status).toBe("ok");
+    expect(r.output).toBe("Hello there");
+    expect(r.turns).toBe(1);
+    expect(r.costUsd).toBeGreaterThan(0);
+    expect(r.traceId).toBe(r.runId);
+    expect(events.map((e) => e.type)).toEqual(["run.start", "model.request", "model.response", "run.end"]);
+    expect(events.every((e) => e.runId === r.runId && e.agent === "greeter")).toBe(true);
+  });
+
+  it("runs tools (in parallel, results in order) and loops back", async () => {
+    const { runtime, provider, events } = setup([
+      { content: [{ type: "text", text: "Let me add." }, toolUse("t1", "add", { a: 1, b: 2 }), toolUse("t2", "add", { a: 3, b: 4 })] },
+      "The sums are 3 and 7.",
+    ]);
+    const r = await runtime.run(defineAgent({ name: "calc", instructions: "Use tools.", tools: [add] }), "add stuff");
+    expect(r.output).toBe("The sums are 3 and 7.");
+    expect(r.turns).toBe(2);
+    const second = provider.calls[1];
+    const last = second?.messages[second.messages.length - 1];
+    expect(last?.role).toBe("user");
+    expect((last?.content as ToolResultBlock[]).map((b) => [b.toolUseId, b.content])).toEqual([["t1", "3"], ["t2", "7"]]);
+    expect(second?.tools?.map((t) => t.name)).toEqual(["add"]);
+    expect(events.filter((e) => e.type === "tool.result")).toHaveLength(2);
+  });
+
+  it("turns unknown tools and thrown errors into error results", async () => {
+    const boom = defineTool({ name: "boom", description: "fails" }, () => {
+      throw new Error("kaput");
+    });
+    const { runtime, provider } = setup([{ content: [toolUse("a", "nope"), toolUse("b", "boom")] }, "ok"]);
+    const r = await runtime.run(defineAgent({ name: "x", instructions: "i", tools: [boom], parallelTools: false }), "go");
+    expect(r.status).toBe("ok");
+    const results = provider.calls[1]?.messages.at(-1)?.content as ToolResultBlock[];
+    expect(results[0]).toMatchObject({ isError: true });
+    expect(results[0]?.content).toContain('Unknown tool "nope"');
+    expect(results[1]).toMatchObject({ isError: true, content: "Error: kaput" });
+  });
+
+  it("stops at maxTurns", async () => {
+    const { runtime } = setup([{ content: [{ type: "text", text: "again" }, toolUse("t", "add", { a: 1, b: 1 })] }]);
+    const r = await runtime.run(defineAgent({ name: "loop", instructions: "i", tools: [add], maxTurns: 3 }), "go");
+    expect(r.status).toBe("max_turns");
+    expect(r.turns).toBe(3);
+    expect(r.output).toBe("again");
+  });
+
+  it("stops with budget_exceeded when the gate throws", async () => {
+    let calls = 0;
+    const budget: BudgetGate = {
+      check: () => {
+        calls++;
+        if (calls > 1) throw new BudgetExceededError("run", 0.01, 0.02, "usd");
+      },
+    };
+    const { runtime } = setup([{ content: [toolUse("t", "add", { a: 1, b: 1 })] }, "done"], { budget });
+    const r = await runtime.run(defineAgent({ name: "b", instructions: "i", tools: [add] }), "go");
+    expect(r.status).toBe("budget_exceeded");
+    expect(r.error).toMatch(/Budget exceeded/);
+    expect(r.turns).toBe(2);
+  });
+
+  it("wires plugins: system blocks, tools and onRunEnd", async () => {
+    const ended: string[] = [];
+    const plugin: AgentPlugin = {
+      name: "p",
+      systemBlocks: (run) => [{ text: `memory for ${run.agent}`, label: "memory" }, { text: "skills index", label: "skills-index" }],
+      tools: () => [defineTool({ name: "ping", description: "pong" }, () => "pong")],
+      onRunEnd: (_run, outcome) => {
+        ended.push(outcome.status);
+      },
+    };
+    const { runtime, provider } = setup([{ content: [toolUse("t", "ping")] }, "fin"]);
+    const r = await runtime.run(defineAgent({ name: "pl", instructions: "base", plugins: [plugin] }), "go");
+    expect(r.output).toBe("fin");
+    const sys = provider.calls[0]?.system ?? [];
+    expect(sys.map((s) => s.label)).toEqual(["instructions", "skills-index", "memory"]);
+    expect(sys[1]?.cacheControl).toEqual({ type: "ephemeral" });
+    expect(sys[2]?.cacheControl).toBeUndefined();
+    expect(provider.calls[0]?.cacheTail).toBe(true);
+    expect(ended).toEqual(["ok"]);
+  });
+
+  it("applies the context policy before every call and keeps its result", async () => {
+    const seen: number[] = [];
+    const policy: ContextPolicy = {
+      prepare: async (messages, info) => {
+        seen.push(info.turn);
+        return messages.length > 2 ? messages.slice(-2).map((m, i) => (i === 0 ? { ...m, role: "user" as const } : m)) : messages;
+      },
+    };
+    const { runtime, provider } = setup([{ content: [toolUse("t", "add", { a: 1, b: 2 })] }, "done"], { context: policy });
+    await runtime.run(defineAgent({ name: "c", instructions: "i", tools: [add] }), "go");
+    expect(seen).toEqual([1, 2]);
+    expect(provider.calls[1]?.messages).toHaveLength(2);
+  });
+
+  it("lets hooks deny tools", async () => {
+    const { runtime, provider } = setup([{ content: [toolUse("t", "add", { a: 1, b: 2 })] }, "done"], {
+      hooks: { beforeTool: (call) => (call.name === "add" ? "denied by policy" : undefined) },
+    });
+    await runtime.run(defineAgent({ name: "h", instructions: "i", tools: [add] }), "go");
+    expect((provider.calls[1]?.messages.at(-1)?.content as ToolResultBlock[])[0]).toMatchObject({ content: "denied by policy", isError: true });
+  });
+
+  it("ends the run on a handoff control", async () => {
+    const transfer = defineTool({ name: "transfer_to_billing", description: "handoff" }, () => ({
+      content: "Transferring to billing.",
+      control: { type: "handoff", to: "billing", reason: "billing question" },
+    }));
+    const { runtime } = setup([{ content: [toolUse("t", "transfer_to_billing")] }, "unused"]);
+    const r = await runtime.run(defineAgent({ name: "triage", instructions: "i", tools: [transfer] }), "refund?");
+    expect(r.handoff).toEqual({ to: "billing", reason: "billing question" });
+    expect(r.turns).toBe(1);
+    expect(r.messages.at(-1)?.role).toBe("user");
+  });
+
+  it("handles provider errors, refusals and aborts", async () => {
+    const failing = new AgentRuntime({
+      provider: { name: "bad", complete: async () => { throw new Error("network down"); } },
+    });
+    const r1 = await failing.run(defineAgent({ name: "e", instructions: "i" }), "go");
+    expect(r1).toMatchObject({ status: "error", error: "network down" });
+
+    const { runtime } = setup([{ content: [], stopReason: "refusal" }]);
+    expect((await runtime.run(defineAgent({ name: "r", instructions: "i" }), "go")).status).toBe("error");
+
+    const ac = new AbortController();
+    ac.abort();
+    const aborted = await runtime.run(defineAgent({ name: "a", instructions: "i" }), "go", { signal: ac.signal });
+    expect(aborted.status).toBe("aborted");
+  });
+
+  it("continues history and propagates trace/parent ids", async () => {
+    const { runtime, provider, events } = setup(["second answer"]);
+    const r = await runtime.run(defineAgent({ name: "chat", instructions: "i" }), "q2", {
+      traceId: "tr_x",
+      parentRunId: "run_parent",
+      history: [{ role: "user", content: [{ type: "text", text: "q1" }] }, { role: "assistant", content: [{ type: "text", text: "a1" }] }],
+    });
+    expect(r.traceId).toBe("tr_x");
+    expect(provider.calls[0]?.messages).toHaveLength(3);
+    expect(events[0]).toMatchObject({ traceId: "tr_x", parentRunId: "run_parent" });
+  });
+});
+
+describe("markCachePrefix", () => {
+  it("orders volatile blocks last and marks the stable tail once", () => {
+    const out = markCachePrefix(
+      [{ text: "a", label: "instructions" }, { text: "m", label: "memory" }, { text: "s", label: "skills-index" }],
+      new Set(["memory"]),
+    );
+    expect(out.map((b) => b.label)).toEqual(["instructions", "skills-index", "memory"]);
+    expect(out.filter((b) => b.cacheControl)).toHaveLength(1);
+    expect(out[1]?.cacheControl).toBeDefined();
+  });
+});

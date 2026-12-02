@@ -11,9 +11,13 @@ export interface ToolContext {
   signal?: AbortSignal;
 }
 
+/** Out-of-band signal from a tool to the runner (e.g. hand the conversation off). */
+export type ToolControl = { type: "handoff"; to: string; reason?: string } | { type: "stop"; reason?: string };
+
 export interface ToolResultValue {
   content: string;
   isError?: boolean;
+  control?: ToolControl;
 }
 
 export type ToolOutput = string | ToolResultValue;

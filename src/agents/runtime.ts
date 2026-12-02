@@ -1,0 +1,359 @@
+import { BudgetExceededError, errorMessage } from "../core/errors.js";
+import { EventBus, type ContextEmitter, type RunStatus } from "../core/events.js";
+import { newId } from "../core/ids.js";
+import type { BudgetGate, ContextPolicy, RunInfo, RunOutcome, RunnerHooks } from "../core/plugin.js";
+import { normalizeToolOutput, type Tool, type ToolContext, type ToolControl } from "../core/tool.js";
+import {
+  addUsage,
+  emptyUsage,
+  textOf,
+  toolUsesOf,
+  userMessage,
+  type ContentBlock,
+  type Message,
+  type ModelRequest,
+  type SystemBlock,
+  type ToolResultBlock,
+  type ToolSpec,
+  type ToolUseBlock,
+  type Usage,
+} from "../core/types.js";
+import { costOf, DEFAULT_MODEL } from "../pricing/models.js";
+import type { ModelProvider } from "../providers/provider.js";
+import { estimatePrompt, estimateTokens } from "../tokens/estimate.js";
+import type { AgentSpec } from "./agent.js";
+
+export interface RuntimeOptions {
+  provider: ModelProvider;
+  bus?: EventBus;
+  budget?: BudgetGate;
+  /** Default context policy (agents may override). */
+  context?: ContextPolicy;
+  hooks?: RunnerHooks;
+  defaultModel?: string;
+  /** System-block labels that vary between runs; placed after the cached prefix. */
+  volatileLabels?: string[];
+}
+
+export interface RunOptions {
+  traceId?: string;
+  parentRunId?: string;
+  /** Prior conversation to continue (multi-turn chat, handoffs). */
+  history?: Message[];
+  signal?: AbortSignal;
+  onText?: (delta: string) => void;
+}
+
+export interface RunResult extends RunOutcome {
+  runId: string;
+  traceId: string;
+  agent: string;
+  durationMs: number;
+  error?: string;
+  /** Set when a tool requested a handoff to another agent. */
+  handoff?: { to: string; reason?: string };
+}
+
+const DEFAULT_MAX_TOKENS = 16_000;
+const DEFAULT_MAX_TURNS = 20;
+const PREVIEW_CHARS = 240;
+
+/**
+ * Executes agents: the model ↔ tool loop with plugins (skills, memory),
+ * context policy, budget gate, hooks and full event tracing.
+ */
+export class AgentRuntime {
+  readonly provider: ModelProvider;
+  readonly bus: EventBus;
+  readonly budget: BudgetGate | undefined;
+  readonly context: ContextPolicy | undefined;
+  readonly hooks: RunnerHooks;
+  readonly defaultModel: string;
+  private readonly volatileLabels: Set<string>;
+
+  constructor(opts: RuntimeOptions) {
+    this.provider = opts.provider;
+    this.bus = opts.bus ?? new EventBus();
+    this.budget = opts.budget;
+    this.context = opts.context;
+    this.hooks = opts.hooks ?? {};
+    this.defaultModel = opts.defaultModel ?? DEFAULT_MODEL;
+    this.volatileLabels = new Set(opts.volatileLabels ?? ["memory"]);
+  }
+
+  async run(agent: AgentSpec, task: string, opts: RunOptions = {}): Promise<RunResult> {
+    const started = Date.now();
+    const runId = newId("run");
+    const traceId = opts.traceId ?? runId;
+    const model = agent.model ?? this.defaultModel;
+    const events = this.bus.withContext({
+      traceId,
+      runId,
+      agent: agent.name,
+      ...(opts.parentRunId ? { parentRunId: opts.parentRunId } : {}),
+    });
+    const run: RunInfo = {
+      traceId,
+      runId,
+      agent: agent.name,
+      task,
+      model,
+      events,
+      ...(opts.parentRunId ? { parentRunId: opts.parentRunId } : {}),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    };
+    events.emit({ type: "run.start", task, model });
+
+    let usage: Usage = emptyUsage();
+    let costUsd = 0;
+    let turns = 0;
+    let status: RunStatus = "ok";
+    let output = "";
+    let error: string | undefined;
+    let handoff: RunResult["handoff"];
+    let messages: Message[] = [...(opts.history ?? []), userMessage(task)];
+
+    try {
+      const system = await this.collectSystem(agent, run);
+      const tools = this.collectTools(agent, run, events);
+      const toolSpecs: ToolSpec[] = [...tools.values()].map((t) => t.spec);
+      const policy = agent.context ?? this.context;
+      const caching = agent.promptCaching ?? true;
+      const maxTurns = agent.maxTurns ?? DEFAULT_MAX_TURNS;
+
+      for (;;) {
+        if (opts.signal?.aborted) {
+          status = "aborted";
+          break;
+        }
+        if (turns >= maxTurns) {
+          status = "max_turns";
+          output = lastAssistantText(messages);
+          break;
+        }
+        turns++;
+        if (policy) messages = await policy.prepare(messages, { run, system, tools: toolSpecs, turn: turns });
+
+        const req: ModelRequest = {
+          model,
+          system: caching ? markCachePrefix(system, this.volatileLabels) : system,
+          messages,
+          maxTokens: agent.maxTokens ?? DEFAULT_MAX_TOKENS,
+          ...(toolSpecs.length > 0 ? { tools: toolSpecs } : {}),
+          ...(agent.effort ? { effort: agent.effort } : {}),
+          ...(caching ? { cacheTail: true } : {}),
+          ...(opts.signal ? { signal: opts.signal } : {}),
+          metadata: { runId, agent: agent.name },
+        };
+        const estimate = estimatePrompt(req);
+        events.emit({ type: "model.request", model, turn: turns, segments: estimate.segments, estInputTokens: estimate.total });
+        this.budget?.check({ traceId, runId, agent: agent.name }, estimate.total, model);
+        await this.hooks.beforeModel?.({ system: req.system, messages, tools: toolSpecs, turn: turns }, run);
+
+        const res = await this.provider.complete(req, opts.onText ? { onText: opts.onText } : undefined);
+        const callCost = costOf(res.model || model, res.usage);
+        usage = addUsage(usage, res.usage);
+        costUsd += callCost;
+        const replyText = textOf(res.content);
+        events.emit({
+          type: "model.response",
+          model: res.model || model,
+          turn: turns,
+          usage: res.usage,
+          costUsd: callCost,
+          stopReason: res.stopReason,
+          latencyMs: res.latencyMs ?? 0,
+          ...(replyText ? { text: replyText.slice(0, 2000) } : {}),
+        });
+        await this.hooks.afterModel?.(res, run);
+
+        if (res.content.length > 0) messages = [...messages, { role: "assistant", content: res.content }];
+
+        const toolUses = toolUsesOf(res.content);
+        if (res.stopReason === "refusal") {
+          status = "error";
+          error = "model refused the request";
+          output = replyText;
+          break;
+        }
+        if (res.stopReason === "pause_turn") continue;
+        if (toolUses.length === 0) {
+          output = replyText;
+          if (res.stopReason === "max_tokens") {
+            events.emit({ type: "log", level: "warn", message: "response hit max_tokens; output may be truncated" });
+          }
+          break;
+        }
+
+        const truncatedInputs = res.stopReason === "max_tokens";
+        const results = await this.executeTools(toolUses, tools, run, events, truncatedInputs, agent.parallelTools ?? true);
+        messages = [...messages, { role: "user", content: results.blocks }];
+        const control = results.controls[0];
+        if (control) {
+          output = control.reason ?? replyText;
+          if (control.type === "handoff") handoff = control.reason !== undefined ? { to: control.to, reason: control.reason } : { to: control.to };
+          break;
+        }
+      }
+    } catch (err) {
+      if (err instanceof BudgetExceededError) {
+        status = "budget_exceeded";
+        error = err.message;
+        output = lastAssistantText(messages);
+      } else if (opts.signal?.aborted) {
+        status = "aborted";
+        error = errorMessage(err);
+      } else {
+        status = "error";
+        error = errorMessage(err);
+      }
+    }
+
+    const outcome: RunOutcome = { status, output, messages, usage, costUsd, turns };
+    for (const plugin of agent.plugins ?? []) {
+      if (!plugin.onRunEnd) continue;
+      try {
+        await plugin.onRunEnd(run, outcome);
+      } catch (err) {
+        events.emit({ type: "log", level: "warn", message: `plugin ${plugin.name} onRunEnd failed: ${errorMessage(err)}` });
+      }
+    }
+    const durationMs = Date.now() - started;
+    events.emit({
+      type: "run.end",
+      status,
+      output,
+      usage,
+      costUsd,
+      turns,
+      durationMs,
+      ...(error !== undefined ? { error } : {}),
+    });
+    const result: RunResult = { ...outcome, runId, traceId, agent: agent.name, durationMs };
+    if (error !== undefined) result.error = error;
+    if (handoff) result.handoff = handoff;
+    return result;
+  }
+
+  private async collectSystem(agent: AgentSpec, run: RunInfo): Promise<SystemBlock[]> {
+    const blocks: SystemBlock[] = [{ text: agent.instructions, label: "instructions" }];
+    for (const plugin of agent.plugins ?? []) {
+      if (!plugin.systemBlocks) continue;
+      const contributed = await plugin.systemBlocks(run);
+      for (const b of contributed) if (b.text.trim()) blocks.push(b);
+    }
+    return blocks;
+  }
+
+  private collectTools(agent: AgentSpec, run: RunInfo, events: ContextEmitter): Map<string, Tool> {
+    const tools = new Map<string, Tool>();
+    const add = (t: Tool, origin: string) => {
+      if (tools.has(t.spec.name)) {
+        events.emit({ type: "log", level: "warn", message: `tool "${t.spec.name}" from ${origin} overrides an earlier tool` });
+      }
+      tools.set(t.spec.name, t);
+    };
+    for (const t of agent.tools ?? []) add(t, "agent");
+    for (const plugin of agent.plugins ?? []) for (const t of plugin.tools?.(run) ?? []) add(t, `plugin ${plugin.name}`);
+    return tools;
+  }
+
+  private async executeTools(
+    uses: ToolUseBlock[],
+    tools: Map<string, Tool>,
+    run: RunInfo,
+    events: ContextEmitter,
+    truncatedInputs: boolean,
+    parallel: boolean,
+  ): Promise<{ blocks: ToolResultBlock[]; controls: ToolControl[] }> {
+    const ctx: ToolContext = {
+      traceId: run.traceId,
+      runId: run.runId,
+      agent: run.agent,
+      events,
+      ...(run.signal ? { signal: run.signal } : {}),
+    };
+    const one = async (use: ToolUseBlock): Promise<{ block: ToolResultBlock; control?: ToolControl }> => {
+      const started = Date.now();
+      events.emit({ type: "tool.call", tool: use.name, toolUseId: use.id, input: use.input });
+      let content: string;
+      let isError = false;
+      let control: ToolControl | undefined;
+      const denied = await this.hooks.beforeTool?.({ name: use.name, input: use.input, id: use.id }, run);
+      if (truncatedInputs) {
+        content = "Tool input was cut off (max_tokens reached). Retry with a smaller input.";
+        isError = true;
+      } else if (typeof denied === "string") {
+        content = denied;
+        isError = true;
+      } else {
+        const tool = tools.get(use.name);
+        if (!tool) {
+          content = `Unknown tool "${use.name}". Available tools: ${[...tools.keys()].join(", ") || "(none)"}`;
+          isError = true;
+        } else {
+          try {
+            const out = normalizeToolOutput(await tool.run(use.input ?? {}, ctx));
+            content = out.content;
+            isError = out.isError ?? false;
+            control = out.control;
+          } catch (err) {
+            content = `Error: ${errorMessage(err)}`;
+            isError = true;
+          }
+        }
+      }
+      const durationMs = Date.now() - started;
+      events.emit({
+        type: "tool.result",
+        tool: use.name,
+        toolUseId: use.id,
+        isError,
+        estTokens: estimateTokens(content),
+        durationMs,
+        preview: content.slice(0, PREVIEW_CHARS),
+      });
+      await this.hooks.afterTool?.({ name: use.name, id: use.id, content, isError }, run);
+      const block: ToolResultBlock = isError
+        ? { type: "tool_result", toolUseId: use.id, content, isError: true }
+        : { type: "tool_result", toolUseId: use.id, content };
+      return control ? { block, control } : { block };
+    };
+
+    const results: { block: ToolResultBlock; control?: ToolControl }[] = [];
+    if (parallel) {
+      results.push(...(await Promise.all(uses.map(one))));
+    } else {
+      for (const u of uses) results.push(await one(u));
+    }
+    return {
+      blocks: results.map((r) => r.block),
+      controls: results.flatMap((r) => (r.control ? [r.control] : [])),
+    };
+  }
+}
+
+/**
+ * Order blocks as stable prefix then volatile blocks, and put one cache
+ * breakpoint on the last stable block. Pure; returns new objects.
+ */
+export function markCachePrefix(system: SystemBlock[], volatileLabels: Set<string>): SystemBlock[] {
+  const stable = system.filter((b) => !volatileLabels.has(b.label ?? ""));
+  const volatile = system.filter((b) => volatileLabels.has(b.label ?? ""));
+  const ordered = [...stable, ...volatile].map((b) => ({ ...b }));
+  const lastStable = stable.length - 1;
+  const target = ordered[lastStable];
+  if (target && !ordered.some((b) => b.cacheControl)) target.cacheControl = { type: "ephemeral" };
+  return ordered;
+}
+
+function lastAssistantText(messages: Message[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m && m.role === "assistant") {
+      const t = textOf(m.content as ContentBlock[]);
+      if (t) return t;
+    }
+  }
+  return "";
+}
