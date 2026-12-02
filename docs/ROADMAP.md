@@ -69,7 +69,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       — fixed cache-hostile dedupe (cost now tracks tokens); measured that presets already
       batch history rewrites (2 passes in a 49-call session); extra batching gave no gain
 - [x] 24. `forge doctor`: Node version, credentials, workspace, agents, skills, budgets
-- [ ] 25. Declarative workflows: `.forge/workflows/*.yaml` (nodes = agents + deps +
+- [x] 25. Declarative workflows: `.forge/workflows/*.yaml` (nodes = agents + deps +
       prompt templates) with `forge workflow list|show|run`
 
 ## Later / ideas

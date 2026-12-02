@@ -258,3 +258,22 @@ describe("doctor", () => {
     expect(await main(["doctor"], testIo(dir))).toBe(1);
   });
 });
+
+describe("workflow command", () => {
+  it("lists, shows and runs a workflow offline", async () => {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await main(["init"], testIo(dir));
+    await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+    await writeFile(join(dir, ".forge", "workflows", "echo.yaml"), "name: echo2\nnodes:\n  - id: a\n    agent: assistant\n  - id: b\n    agent: assistant\n    deps: [a]\n    prompt: 'again: {{a}}'\n");
+    const list = testIo(dir);
+    expect(await main(["workflow", "list"], list)).toBe(0);
+    expect(list.stdout.join("\n")).toContain("echo2");
+    const show = testIo(dir);
+    expect(await main(["workflow", "show", "echo2"], show)).toBe(0);
+    expect(show.stdout.join("\n")).toContain("step 2: b (assistant)");
+    const run = testIo(dir);
+    expect(await main(["workflow", "run", "echo2", "hello", "--provider", "echo", "--json"], run)).toBe(0);
+    expect(JSON.parse(run.stdout.join("\n")).output).toBe("echo: again: echo: hello");
+    expect(await main(["workflow", "run", "nope", "x"], testIo(dir))).toBe(1);
+  });
+});

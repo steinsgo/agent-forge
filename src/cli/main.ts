@@ -9,9 +9,10 @@ import { dashboardCommand } from "./dashboard-command.js";
 import { doctorCommand } from "./doctor-command.js";
 import { memoryCommand } from "./memory-commands.js";
 import { runCommand } from "./run-command.js";
+import { workflowCommand } from "./workflow-command.js";
 import { skillsCommand } from "./skill-commands.js";
 
-registerCommands({ run: runCommand, chat: chatCommand, skills: skillsCommand, memory: memoryCommand, ledger: ledgerCommand, budget: budgetCommand, dashboard: dashboardCommand, bench: benchCommand, doctor: doctorCommand });
+registerCommands({ run: runCommand, chat: chatCommand, skills: skillsCommand, memory: memoryCommand, ledger: ledgerCommand, budget: budgetCommand, dashboard: dashboardCommand, bench: benchCommand, doctor: doctorCommand, workflow: workflowCommand });
 
 export const VERSION = "0.1.0";
 

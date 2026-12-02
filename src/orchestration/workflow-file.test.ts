@@ -1,0 +1,90 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Forge } from "../forge.js";
+import { textOf, type ModelRequest } from "../core/types.js";
+import { ScriptedProvider } from "../providers/scripted.js";
+import { buildWorkflow, loadWorkflowFiles, parseWorkflowFile, renderTemplate } from "./workflow-file.js";
+
+const YAML = `
+name: report
+description: research then write
+concurrency: 2
+nodes:
+  - id: research
+    agent: researcher
+    prompt: "Collect facts for: {{task}}"
+  - id: critique
+    agent: critic
+    deps: [research]
+    prompt: "Find gaps in: {{research}}"
+  - id: write
+    agent: writer
+    deps: [research, critique]
+    when: { node: critique, notContains: "BLOCKER" }
+    prompt: "Write about {{task}} using {{research}} and {{critique}} {{unknown}}"
+`;
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "forge-wf-"));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe("workflow files", () => {
+  it("parses and renders templates", () => {
+    const wf = parseWorkflowFile(YAML, "report.yaml");
+    expect(wf.nodes.map((n) => n.id)).toEqual(["research", "critique", "write"]);
+    expect(wf.nodes[2]?.when).toEqual({ node: "critique", notContains: "BLOCKER" });
+    expect(renderTemplate("a {{task}} b {{ x }} c {{y}}", "T", { x: "X" })).toBe("a T b X c {{y}}");
+  });
+
+  it("rejects invalid definitions precisely", () => {
+    expect(() => parseWorkflowFile("name: x")).toThrow(/nodes/);
+    expect(() => parseWorkflowFile("name: bad name\nnodes: [{id: a, agent: b}]")).toThrow(/name/);
+    expect(() => parseWorkflowFile("name: x\nnodes: [{id: a}]")).toThrow(/agent/);
+    expect(() => parseWorkflowFile("name: x\nnodes: [{id: a, agent: b, deps: c}]")).toThrow(/deps/);
+    expect(() => parseWorkflowFile("name: x\nnodes: [{id: a, agent: b, when: {node: z, contains: q}}]")).toThrow(/when.node/);
+    expect(() => parseWorkflowFile("name: x\nnodes: [{id: a, agent: b, deps: [c], when: {node: c}}]")).toThrow(/exactly one/);
+    expect(() => parseWorkflowFile(": : :")).toThrow(/YAML|mapping/);
+  });
+
+  it("runs through Forge with agents from definition files, honoring when-conditions", async () => {
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+    for (const a of ["researcher", "critic", "writer"]) {
+      await writeFile(join(dir, ".forge", "agents", `${a}.md`), `---\nname: ${a}\n---\n[${a}] You are the ${a}.`);
+    }
+    await writeFile(join(dir, ".forge", "workflows", "report.yaml"), YAML);
+    await writeFile(join(dir, ".forge", "workflows", "broken.yaml"), "name: broken\nnodes: []");
+    const loaded = await loadWorkflowFiles(join(dir, ".forge", "workflows"));
+    expect(loaded.workflows.map((w) => w.name)).toEqual(["report"]);
+    expect(loaded.errors).toHaveLength(1);
+
+    const prompts: Record<string, string> = {};
+    const provider = new ScriptedProvider((req: ModelRequest) => {
+      const who = /^\[(\w+)\]/.exec(req.system[0]?.text ?? "")?.[1] ?? "?";
+      prompts[who] = textOf(req.messages[0] ?? { role: "user", content: [] });
+      return who === "researcher" ? "FACTS" : who === "critic" ? "looks fine" : "FINAL REPORT";
+    });
+    const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false });
+    const def = loaded.workflows[0];
+    if (!def) throw new Error("missing workflow");
+    const r = await buildWorkflow(def, (n) => forge.agent(n)).run(forge.runtime, "churn");
+    await forge.close();
+    expect(r.status).toBe("ok");
+    expect(r.output).toBe("FINAL REPORT");
+    expect(prompts["researcher"]).toBe("Collect facts for: churn");
+    expect(prompts["critic"]).toBe("Find gaps in: FACTS");
+    expect(prompts["writer"]).toBe("Write about churn using FACTS and looks fine {{unknown}}");
+
+    const blocked = new ScriptedProvider((req: ModelRequest) => (/^\[critic\]/.test(req.system[0]?.text ?? "") ? "BLOCKER: no data" : "x"));
+    const forge2 = await Forge.open({ root: dir, provider: blocked, userSkills: false, bundledSkills: false });
+    const r2 = await buildWorkflow(def, (n) => forge2.agent(n)).run(forge2.runtime, "churn");
+    await forge2.close();
+    expect(r2.nodes["write"]?.status).toBe("skipped");
+  });
+});
