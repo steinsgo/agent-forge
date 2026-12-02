@@ -24,17 +24,18 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
 
 ## 验证结果
 
-- **测试**：`npm run check` → 51 个测试文件、449 个测试全部通过，`tsc --noEmit` 无错误。
-- **覆盖率**（`npm run coverage`）：语句 92.2%、分支 83.4%、函数 93.2%、行 95.1%。
+- **测试**：`npm run check` → 52 个测试文件、457 个测试全部通过，`tsc --noEmit` 无错误。
+- **覆盖率**（`npm run coverage`）：语句 92.6%、分支 84.0%、函数 93.5%、行 95.5%。
 - **CI**：GitHub Actions 每个提交都是 success（最新：`7458620`）。
 - **面板端到端**：`scripts/e2e-dashboard.mts` 用 Chromium 打开每个页面：无 console 错误、无 HTTP 错误、无横向溢出、实时刷新正常；控制面 UI 在桌面/手机、明/暗主题下针对 echo、只读、慢速、未配置四种服务器逐项检查（发起 run、发起工作流、400/403/429 错误提示、运行中 trace 实时增长）。
 - **真实世界兼容性**：
   - 公开仓库 anthropics/skills 的 20 个 skill 全部能解析、安装、加载（其中一个官方 skill 的 description 超过 1024 字符，会给出警告但不阻止安装）。
   - 官方 MCP 服务器 `@modelcontextprotocol/server-filesystem` 2.4.1（14 个工具、读取/列目录/拒绝访问错误、关闭）、`server-everything` 2.4.0（文本、图片、结构化内容、资源链接、长任务）和 `server-memory` 1.0.0（经过信任确认后，agent 运行中创建并检索知识图谱实体）均通过。这一测试发现了一个真实漏洞：MCP 子进程继承了全部环境变量（`get-env` 能打印出 `ANTHROPIC_API_KEY`），已修复并复测为不泄露。
   - `npm pack` → 全局安装到临时前缀 → `forge init --template team`、doctor、run、workflow、skills list、dashboard 都能从安装包运行。
-- **两轮独立代码审查**（只读子 agent，每条问题都写了复现脚本）：
+- **三轮独立代码审查**（只读子 agent，每条问题都写了复现脚本）：
   - 第一轮 10 个问题，全部修复并加了回归测试（符号链接逃逸、thinking 块重放、拒答回退映射、关闭时压缩记忆会丢数据、hook 抛错、Host 头、预算作用域、CLI 数字校验、面板记忆缓存等）。
   - 第二轮 12 个问题 + 2 个小问题，全部修复，每个修复都有回归测试，并确认测试在修复前会失败：有副作用工具默认拒绝；MCP 只在用到它的 agent 运行时启动且不继承凭据；`forge mcp` 不再打印展开后的密钥；并行审批提示逐个询问、终端里提前敲的行不会被当成回答；CLI 出错时一定释放 MCP 和 stdin；面板控制面的并发上限竞态、关闭竞态、`Forge.open` 失败被永久缓存；agent 定义里标量 `mcp:`/`skills:` 被当成“全部”；工作流节点 id 为 `constructor` 时被误判；安装 skill 时符号链接被改写；拒答回退轮次的 1h 缓存计价；超长 `--timeout` 溢出；检查点保存失败却提示“已保存”。
+  - 第三轮专门审查当晚后半段的安全加固，发现 7 个问题（都在新写的 MCP 信任与 CLI 代码里），全部修复并加回归测试：信任检查改为针对“实际解析的那份字节”（之前存在先检查磁盘文件、再启动早先解析内容的时间差）；信任按加载路径记录，符号链接形式的配置不再加载（之前可借用别处已信任配置的信任）；信任确认会完整列出命令、全部参数、工作目录和 env，并标出 `NODE_OPTIONS` 之类会注入代码的变量和被传入的凭据（之前只显示截断的命令行）；信任询问与工具审批共用同一个提问队列并丢弃提前敲入的行；`forge mcp` 在配置损坏时卡住的问题；MCP 子进程改为白名单环境变量、凭据过滤扩展到 `*_PASS`/`*_PAT`/`*_JWT`/`*_DSN` 和带密码的 URL；skill 安装时符号链接的“链接文本本身”也必须留在 skill 内。
 
 ## 实测的 token 节省
 
@@ -53,6 +54,7 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
 
 - **所有需要真实 API key 的功能都未在线验证**：夜间环境没有 `ANTHROPIC_API_KEY`。包括请求映射、流式、工具循环、缓存字段、`count_tokens`、**默认开启的服务端拒答回退**（beta `server-side-fallback-2026-07-01`）、服务端 context editing、1h 缓存 TTL、thinking 块剥离在真实 API 上的表现。`examples/live-smoke.ts` 已就绪（无 key 时打印 SKIPPED）。已记录在 ROADMAP 的 Blocked 小节。
 - token 数字是启发式估算，未用 `count_tokens` 校准。
+- 环境变量过滤不是沙箱：子进程以当前用户身份运行，在 Linux 上仍可通过 `/proc` 读取 forge 进程启动时的环境。运行不可信的 agent、命令或 MCP 服务器请用容器（文档已如实说明）。
 - 没有选择开源许可证（需要仓库主人决定），所以还没有 LICENSE 文件，也没有发布到 npm。
 - `npm audit --omit=dev`：2 个中危，来自 `@anthropic-ai/sdk` 的间接依赖 `standardwebhooks` → `@stablelib/ed25519`（签名可塑性），本项目不使用 webhook 验证，暂未处理。
 - 过程中的意外：

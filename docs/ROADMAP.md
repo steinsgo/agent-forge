@@ -133,6 +133,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       are titled by it (not the first node's rendered prompt); shown in `forge trace`
 - [x] 50. JSONL durability: after a torn write (crash mid-append) the next record starts on
       a fresh line instead of being glued to the torn one and lost (ledger, traces, memory)
+- [x] 51. Fix findings of a third independent review (7 issues, all in tonight's MCP/CLI
+      hardening): trust checked against the exact parsed bytes and the path as loaded
+      (no symlink borrowing), full untruncated review of what will be spawned, one
+      prompt queue for trust + approvals, `forge mcp` hang, MCP env allowlist + wider
+      credential filter (docs: not a sandbox), skill link text must stay inside the skill
 
 ## Later / ideas
 
