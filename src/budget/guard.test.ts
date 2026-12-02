@@ -301,3 +301,12 @@ describe("BudgetGuard lifecycle", () => {
     expect(budgetWindowKey("month", at)).toBe("2027-01");
   });
 });
+
+describe("helper spend attribution", () => {
+  it("counts <agent>:compactor spend toward the agent's budget", () => {
+    const guard = new BudgetGuard({ limits: [{ id: "a", scope: "agent", agent: "writer", maxUsd: 1 }] });
+    guard.record({ agent: "writer:compactor", runId: "r", traceId: "t", usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0.4 });
+    const row = guard.status({ agent: "writer" }).find((s) => s.limitId === "a" && s.metric === "usd");
+    expect(row?.used).toBeCloseTo(0.4);
+  });
+});

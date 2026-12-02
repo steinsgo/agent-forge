@@ -221,7 +221,8 @@ export class BudgetGuard implements BudgetGate {
   }
 
   private addWindowed(agent: string | undefined, windowKey: string, amount: Spend): void {
-    if (agent !== undefined) this.add(agentKey(agent, windowKey), amount);
+    // Helper calls made on an agent's behalf (e.g. "<agent>:compactor") count toward that agent.
+    if (agent !== undefined) this.add(agentKey(agent.replace(/:[a-z]+$/, ""), windowKey), amount);
     this.add(`global:${windowKey}`, amount);
   }
 
