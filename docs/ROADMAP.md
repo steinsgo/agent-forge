@@ -103,6 +103,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       < 500 lines); install blocks only on unloadable skills
 - [x] 39. Mem0-style automatic memory extraction (`memory: auto` in agent definitions,
       `memoryPlugin({ extract })`): one model call after successful runs, cost tracked
+- [x] 40. OpenTelemetry export (`forge export <trace> [--endpoint …/v1/traces]`): run, model
+      and tool spans with gen_ai semantic-convention attributes (OTLP/JSON)
 
 ## Later / ideas
 

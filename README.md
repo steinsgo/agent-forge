@@ -68,6 +68,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge dashboard` | local web dashboard (binds 127.0.0.1) |
 | `forge bench [--quick]` | offline token-savings benchmark |
 | `forge context [trace]` | where the prompt tokens went, with savings suggestions |
+| `forge export <trace> [--endpoint url]` | OpenTelemetry (OTLP/JSON) spans for Jaeger, Tempo, Langfuse… |
 | `forge mcp list [--connect]` | MCP servers from `.forge/mcp.json` and their tools |
 | `forge doctor` / `forge models` | health check / model price table |
 
