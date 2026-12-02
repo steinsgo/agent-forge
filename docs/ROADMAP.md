@@ -27,7 +27,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       (run / agent / model / day), budget policies with warn + hard stop
 - [ ] 10. Agent runner: tool loop with hooks, parallel tool calls, max turns,
       budget enforcement, context management, skills + memory wiring, tracing
-- [ ] 11. Orchestration: pipeline, parallel fan-out/aggregate, supervisor with
+- [x] 11. Orchestration: pipeline, parallel fan-out/aggregate, supervisor with
       `delegate` tool (isolated sub-context, condensed result), handoff,
       evaluator–optimizer loop, DAG workflow engine
 

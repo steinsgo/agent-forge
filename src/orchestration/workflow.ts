@@ -1,0 +1,214 @@
+import { errorMessage, ValidationError } from "../core/errors.js";
+import type { ContextEmitter } from "../core/events.js";
+import { newId } from "../core/ids.js";
+import type { AgentSpec } from "../agents/agent.js";
+import type { AgentRuntime } from "../agents/runtime.js";
+import { TraceMeter } from "./meter.js";
+import type { PatternTotals } from "./patterns.js";
+
+/** Inputs of a node: outputs of its dependencies keyed by node id. */
+export type NodeInputs = Record<string, string>;
+
+export interface WorkflowNode {
+  id: string;
+  deps?: string[];
+  /** Agent node: runs this agent with `prompt(inputs, task)` (default: task + dep outputs). */
+  agent?: AgentSpec;
+  prompt?: (inputs: NodeInputs, task: string) => string;
+  /** Function node (deterministic glue: parsing, routing, formatting). */
+  fn?: (inputs: NodeInputs, ctx: { task: string; events: ContextEmitter }) => string | Promise<string>;
+  /** Skip the node (and propagate "skipped") when this returns false. */
+  when?: (inputs: NodeInputs) => boolean;
+  /** Extra attempts after a failure (default 0). */
+  retries?: number;
+}
+
+export type NodeStatus = "ok" | "error" | "skipped";
+
+export interface NodeResult {
+  status: NodeStatus;
+  output?: string;
+  error?: string;
+  runId?: string;
+  attempts: number;
+  durationMs: number;
+}
+
+export interface WorkflowResult {
+  status: "ok" | "error";
+  /** Output of the sink nodes (nodes nobody depends on), joined. */
+  output: string;
+  nodes: Record<string, NodeResult>;
+  order: string[][];
+}
+
+export interface WorkflowRunOptions {
+  traceId?: string;
+  concurrency?: number;
+  signal?: AbortSignal;
+  /** Keep running independent branches after a node fails (default true). */
+  continueOnError?: boolean;
+}
+
+/**
+ * DAG of agent and function nodes (LangGraph-style, minus the ceremony).
+ * Nodes run as soon as their dependencies finish, up to `concurrency` at once.
+ */
+export class Workflow {
+  readonly nodes: Map<string, WorkflowNode>;
+  /** Topological layers; nodes in a layer are independent. */
+  readonly layers: string[][];
+
+  constructor(
+    readonly name: string,
+    nodes: WorkflowNode[],
+  ) {
+    this.nodes = new Map();
+    for (const n of nodes) {
+      if (this.nodes.has(n.id)) throw new ValidationError(`workflow ${name}: duplicate node id "${n.id}"`);
+      if (!n.agent === !n.fn) throw new ValidationError(`workflow ${name}: node "${n.id}" needs exactly one of agent or fn`);
+      this.nodes.set(n.id, n);
+    }
+    for (const n of nodes) {
+      for (const d of n.deps ?? []) {
+        if (!this.nodes.has(d)) throw new ValidationError(`workflow ${name}: node "${n.id}" depends on unknown "${d}"`);
+      }
+    }
+    this.layers = topoLayers(nodes, name);
+  }
+
+  run(runtime: AgentRuntime, task: string, opts: WorkflowRunOptions = {}): Promise<WorkflowResult & PatternTotals> {
+    const traceId = opts.traceId ?? newId("trace");
+    const meter = new TraceMeter(runtime.bus, traceId);
+    const events = runtime.bus.withContext({ traceId, agent: `workflow:${this.name}` });
+    return this.execute(runtime, task, traceId, events, opts).then(
+      (r) => {
+        const t = meter.stop();
+        return { ...r, traceId, totalCostUsd: t.costUsd, totalUsage: t.usage, modelCalls: t.calls };
+      },
+      (err: unknown) => {
+        meter.stop();
+        throw err;
+      },
+    );
+  }
+
+  private async execute(
+    runtime: AgentRuntime,
+    task: string,
+    traceId: string,
+    events: ContextEmitter,
+    opts: WorkflowRunOptions,
+  ): Promise<WorkflowResult> {
+    const results: Record<string, NodeResult> = {};
+    const pending = new Set(this.nodes.keys());
+    const running = new Map<string, Promise<void>>();
+    const limit = Math.max(1, opts.concurrency ?? 4);
+    const continueOnError = opts.continueOnError ?? true;
+    let failed = false;
+
+    const ready = (id: string) => (this.nodes.get(id)?.deps ?? []).every((d) => results[d] !== undefined);
+    const emit = (node: string, status: "start" | "ok" | "error" | "skipped", detail?: string) =>
+      events.emit({ type: "workflow.node", workflow: this.name, node, status, ...(detail !== undefined ? { detail } : {}) });
+
+    const runNode = async (id: string): Promise<void> => {
+      const node = this.nodes.get(id) as WorkflowNode;
+      const deps = node.deps ?? [];
+      const started = Date.now();
+      const inputs: NodeInputs = {};
+      for (const d of deps) inputs[d] = results[d]?.output ?? "";
+      if (deps.some((d) => results[d]?.status !== "ok") || (failed && !continueOnError)) {
+        results[id] = { status: "skipped", attempts: 0, durationMs: 0, error: "dependency did not succeed" };
+        emit(id, "skipped", "dependency did not succeed");
+        return;
+      }
+      if (node.when && !node.when(inputs)) {
+        results[id] = { status: "skipped", attempts: 0, durationMs: 0 };
+        emit(id, "skipped", "condition false");
+        return;
+      }
+      emit(id, "start");
+      const attemptsAllowed = 1 + Math.max(0, node.retries ?? 0);
+      let lastError = "";
+      for (let attempt = 1; attempt <= attemptsAllowed; attempt++) {
+        if (opts.signal?.aborted) {
+          lastError = "aborted";
+          break;
+        }
+        try {
+          if (node.fn) {
+            const output = await node.fn(inputs, { task, events });
+            results[id] = { status: "ok", output, attempts: attempt, durationMs: Date.now() - started };
+          } else {
+            const agent = node.agent as AgentSpec;
+            const prompt = node.prompt ? node.prompt(inputs, task) : defaultPrompt(task, inputs);
+            const r = await runtime.run(agent, prompt, { traceId, ...(opts.signal ? { signal: opts.signal } : {}) });
+            if (r.status !== "ok") throw new Error(`${agent.name} ended with ${r.status}${r.error ? `: ${r.error}` : ""}`);
+            results[id] = { status: "ok", output: r.output, runId: r.runId, attempts: attempt, durationMs: Date.now() - started };
+          }
+          emit(id, "ok");
+          return;
+        } catch (err) {
+          lastError = errorMessage(err);
+        }
+      }
+      failed = true;
+      results[id] = { status: "error", error: lastError, attempts: attemptsAllowed, durationMs: Date.now() - started };
+      emit(id, "error", lastError);
+    };
+
+    while (pending.size > 0 || running.size > 0) {
+      for (const id of [...pending]) {
+        if (running.size >= limit) break;
+        if (!ready(id)) continue;
+        pending.delete(id);
+        const p = runNode(id).finally(() => running.delete(id));
+        running.set(id, p);
+      }
+      if (running.size === 0) break; // nothing runnable (should not happen for a valid DAG)
+      await Promise.race(running.values());
+    }
+
+    const dependedOn = new Set([...this.nodes.values()].flatMap((n) => n.deps ?? []));
+    const sinks = [...this.nodes.keys()].filter((id) => !dependedOn.has(id));
+    const output = sinks
+      .map((id) => results[id])
+      .filter((r): r is NodeResult => r?.status === "ok")
+      .map((r) => r.output ?? "")
+      .join("\n\n");
+    const status = Object.values(results).some((r) => r.status === "error") ? "error" : "ok";
+    return { status, output, nodes: results, order: this.layers };
+  }
+}
+
+function defaultPrompt(task: string, inputs: NodeInputs): string {
+  const parts = Object.entries(inputs).map(([k, v]) => `### Result of ${k}\n${v}`);
+  return parts.length ? `${task}\n\n${parts.join("\n\n")}` : task;
+}
+
+function topoLayers(nodes: WorkflowNode[], name: string): string[][] {
+  const indeg = new Map<string, number>();
+  const children = new Map<string, string[]>();
+  for (const n of nodes) {
+    indeg.set(n.id, (n.deps ?? []).length);
+    for (const d of n.deps ?? []) children.set(d, [...(children.get(d) ?? []), n.id]);
+  }
+  const layers: string[][] = [];
+  let frontier = nodes.filter((n) => (n.deps ?? []).length === 0).map((n) => n.id);
+  let seen = 0;
+  while (frontier.length > 0) {
+    layers.push(frontier);
+    seen += frontier.length;
+    const next: string[] = [];
+    for (const id of frontier) {
+      for (const c of children.get(id) ?? []) {
+        const left = (indeg.get(c) ?? 0) - 1;
+        indeg.set(c, left);
+        if (left === 0) next.push(c);
+      }
+    }
+    frontier = next;
+  }
+  if (seen !== nodes.length) throw new ValidationError(`workflow ${name}: dependency cycle detected`);
+  return layers;
+}

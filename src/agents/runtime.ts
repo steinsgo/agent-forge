@@ -36,6 +36,8 @@ export interface RuntimeOptions {
 }
 
 export interface RunOptions {
+  /** Pre-assigned run id (lets callers reference the run before it starts). */
+  runId?: string;
   traceId?: string;
   parentRunId?: string;
   /** Prior conversation to continue (multi-turn chat, handoffs). */
@@ -83,7 +85,7 @@ export class AgentRuntime {
 
   async run(agent: AgentSpec, task: string, opts: RunOptions = {}): Promise<RunResult> {
     const started = Date.now();
-    const runId = newId("run");
+    const runId = opts.runId ?? newId("run");
     const traceId = opts.traceId ?? runId;
     const model = agent.model ?? this.defaultModel;
     const events = this.bus.withContext({
