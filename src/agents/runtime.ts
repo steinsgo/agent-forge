@@ -43,6 +43,8 @@ export interface RunOptions {
   /** Prior conversation to continue (multi-turn chat, handoffs). */
   history?: Message[];
   signal?: AbortSignal;
+  /** Abort the run after this many milliseconds (status "aborted"). */
+  timeoutMs?: number;
   onText?: (delta: string) => void;
 }
 
@@ -83,7 +85,23 @@ export class AgentRuntime {
     this.volatileLabels = new Set(opts.volatileLabels ?? ["memory"]);
   }
 
-  async run(agent: AgentSpec, task: string, opts: RunOptions = {}): Promise<RunResult> {
+  async run(agent: AgentSpec, task: string, runOpts: RunOptions = {}): Promise<RunResult> {
+    let timer: NodeJS.Timeout | undefined;
+    let opts = runOpts;
+    if (runOpts.timeoutMs !== undefined && runOpts.timeoutMs > 0) {
+      const controller = new AbortController();
+      timer = setTimeout(() => controller.abort(new Error(`run timed out after ${runOpts.timeoutMs}ms`)), runOpts.timeoutMs);
+      const signal = runOpts.signal ? AbortSignal.any([runOpts.signal, controller.signal]) : controller.signal;
+      opts = { ...runOpts, signal };
+    }
+    try {
+      return await this.runInner(agent, task, opts);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  private async runInner(agent: AgentSpec, task: string, opts: RunOptions): Promise<RunResult> {
     const started = Date.now();
     const runId = opts.runId ?? newId("run");
     const traceId = opts.traceId ?? runId;
@@ -126,6 +144,9 @@ export class AgentRuntime {
       for (;;) {
         if (opts.signal?.aborted) {
           status = "aborted";
+          const reason: unknown = opts.signal.reason;
+          error = reason instanceof Error ? reason.message : "aborted";
+          output = lastAssistantText(messages);
           break;
         }
         if (turns >= maxTurns) {
@@ -204,7 +225,7 @@ export class AgentRuntime {
         output = lastAssistantText(messages);
       } else if (opts.signal?.aborted) {
         status = "aborted";
-        error = errorMessage(err);
+        error = opts.signal.reason instanceof Error ? opts.signal.reason.message : errorMessage(err);
       } else {
         status = "error";
         error = errorMessage(err);

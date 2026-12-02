@@ -192,3 +192,20 @@ describe("markCachePrefix", () => {
     expect(out[1]?.cacheControl).toBeDefined();
   });
 });
+
+describe("timeouts", () => {
+  it("aborts a run that exceeds timeoutMs", async () => {
+    const provider = new ScriptedProvider([{ content: [{ type: "tool_use", id: "t", name: "add", input: { a: 1, b: 1 } }] }], { latencyMs: 40 });
+    const runtime = new AgentRuntime({ provider });
+    const r = await runtime.run(defineAgent({ name: "slow", instructions: "i", tools: [add], maxTurns: 50 }), "go", { timeoutMs: 60 });
+    expect(r.status).toBe("aborted");
+    expect(r.error).toBe("run timed out after 60ms");
+    expect(r.turns).toBeLessThan(5);
+  });
+
+  it("does not affect runs that finish in time", async () => {
+    const runtime = new AgentRuntime({ provider: new ScriptedProvider(["quick"]) });
+    const r = await runtime.run(defineAgent({ name: "fast", instructions: "i" }), "go", { timeoutMs: 5000 });
+    expect(r.status).toBe("ok");
+  });
+});

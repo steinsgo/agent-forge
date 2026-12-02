@@ -10,7 +10,7 @@ import { cliApprovalHooks, LineReader } from "./session.js";
 const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive"];
 
 export const runCommand: Command = {
-  usage: 'run "<task>" [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--budget-usd n] [--max-turns n] [--allow-write [--yes]] [--quiet]',
+  usage: 'run "<task>" [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--budget-usd n] [--max-turns n] [--allow-write [--yes]] [--timeout sec] [--quiet]',
   summary: "Run an agent on a task with skills, memory, budgets and tracing",
   help:
     "Agents come from .forge/agents/*.md (default: a built-in 'assistant' with read-only file tools, skills and memory).\n" +
@@ -26,6 +26,7 @@ export const runCommand: Command = {
     quiet: { type: "boolean", short: "q" },
     "allow-write": { type: "boolean" },
     yes: { type: "boolean", short: "y" },
+    timeout: { type: "string" },
   },
   async run(args, io) {
     const task = args.positionals.join(" ").trim();
@@ -70,7 +71,10 @@ export const runCommand: Command = {
       });
     }
     let streamed = false;
+    const timeoutSec = args.values["timeout"] !== undefined ? Number(args.values["timeout"]) : undefined;
+    if (timeoutSec !== undefined && !(timeoutSec > 0)) throw new ValidationError("--timeout must be a positive number of seconds");
     const result = await forge.run(spec, task, {
+      ...(timeoutSec !== undefined ? { timeoutMs: timeoutSec * 1000 } : {}),
       ...(json
         ? {}
         : {
