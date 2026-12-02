@@ -1,0 +1,225 @@
+import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ValidationError } from "../core/errors.js";
+import { EventBus } from "../core/events.js";
+import type { Usage } from "../core/types.js";
+import {
+  CostLedger,
+  cacheSavingsOf,
+  filterLedger,
+  summarizeLedger,
+  type LedgerEntry,
+  type LedgerFilter,
+  type LedgerGroupBy,
+} from "./index.js";
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "forge-ledger-"));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+function usage(inputTokens: number, outputTokens: number, cacheReadTokens = 0, cacheWriteTokens = 0): Usage {
+  return { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens };
+}
+
+function entry(over: Partial<LedgerEntry> = {}): LedgerEntry {
+  return {
+    ts: "2026-12-02T10:00:00.000Z",
+    model: "claude-opus-5-5",
+    usage: usage(100, 10),
+    costUsd: 0.001,
+    latencyMs: 100,
+    turn: 1,
+    stopReason: "end_turn",
+    ...over,
+  };
+}
+
+describe("CostLedger", () => {
+  it("records every model.response with its run context, and stops on detach", async () => {
+    const file = join(dir, ".forge", "ledger.jsonl");
+    const bus = new EventBus();
+    const ledger = new CostLedger(file).attach(bus);
+    const lead = bus.withContext({ traceId: "tr_1", runId: "run_1", agent: "lead" });
+    const worker = lead.child({ runId: "run_2", parentRunId: "run_1", agent: "worker" });
+
+    lead.emit({ type: "model.request", model: "claude-opus-5-5", turn: 1, segments: { base: 10 }, estInputTokens: 10 });
+    lead.emit({
+      type: "model.response", model: "claude-opus-5-5", turn: 1, usage: usage(1_000, 200, 5_000, 300),
+      costUsd: 0.0123, stopReason: "tool_use", latencyMs: 850, text: "confidential answer", ts: "2026-12-02T10:00:00.000Z",
+    });
+    worker.emit({
+      type: "model.response", model: "claude-haiku-4-5", turn: 2, usage: usage(50, 20),
+      costUsd: 0.00015, stopReason: "end_turn", latencyMs: 120,
+    });
+    lead.emit({ type: "log", level: "info", message: "not a model call" });
+    ledger.detach();
+    lead.emit({ type: "model.response", model: "claude-opus-5-5", turn: 3, usage: usage(1, 1), costUsd: 1, stopReason: "end_turn", latencyMs: 1 });
+
+    const entries = await ledger.read();
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toEqual({
+      ts: "2026-12-02T10:00:00.000Z", traceId: "tr_1", runId: "run_1", agent: "lead", model: "claude-opus-5-5",
+      usage: usage(1_000, 200, 5_000, 300), costUsd: 0.0123, latencyMs: 850, turn: 1, stopReason: "tool_use",
+    });
+    expect(entries[1]).toMatchObject({
+      traceId: "tr_1", runId: "run_2", parentRunId: "run_1", agent: "worker", model: "claude-haiku-4-5", turn: 2,
+    });
+    expect(Date.parse(entries[1]?.ts ?? "")).not.toBeNaN();
+    const raw = await readFile(file, "utf8");
+    expect(raw.trim().split("\n")).toHaveLength(2);
+    expect(raw).not.toContain("confidential answer");
+  });
+
+  it("filters by time range (since inclusive, until exclusive), agent, model, trace and run", async () => {
+    const ledger = new CostLedger(join(dir, "ledger.jsonl"));
+    const entries = [
+      entry({ ts: "2026-12-01T09:00:00.000Z", agent: "a", model: "claude-opus-5-5", traceId: "t1", runId: "r1" }),
+      entry({ ts: "2026-12-01T23:59:59.999Z", agent: "b", model: "claude-haiku-4-5", traceId: "t1", runId: "r2" }),
+      entry({ ts: "2026-12-02T00:00:00.000Z", agent: "a", model: "claude-haiku-4-5", traceId: "t2", runId: "r3" }),
+      entry({ ts: "2026-12-03T12:00:00.000Z", agent: "b", model: "claude-opus-5-5", traceId: "t3", runId: "r4" }),
+    ];
+    for (const e of entries) ledger.record(e);
+    const runs = async (filter: LedgerFilter): Promise<Array<string | undefined>> =>
+      (await ledger.read(filter)).map((e) => e.runId);
+
+    expect(await runs({})).toEqual(["r1", "r2", "r3", "r4"]);
+    expect(await runs({ since: "2026-12-02" })).toEqual(["r3", "r4"]);
+    expect(await runs({ until: "2026-12-02" })).toEqual(["r1", "r2"]);
+    expect(await runs({ since: new Date("2026-12-01T12:00:00Z"), until: new Date("2026-12-03T12:00:00Z") })).toEqual(["r2", "r3"]);
+    // Bounds are compared as instants: 01:00+02:00 is 23:00Z on the previous day.
+    expect(await runs({ since: "2026-12-02T01:00:00+02:00" })).toEqual(["r2", "r3", "r4"]);
+    expect(await runs({ agent: "a" })).toEqual(["r1", "r3"]);
+    expect(await runs({ model: "claude-haiku-4-5" })).toEqual(["r2", "r3"]);
+    expect(await runs({ agent: "b", model: "claude-opus-5-5" })).toEqual(["r4"]);
+    expect(await runs({ traceId: "t1" })).toEqual(["r1", "r2"]);
+    expect(await runs({ runId: "r3" })).toEqual(["r3"]);
+    expect(await runs({ agent: "nobody" })).toEqual([]);
+    expect(filterLedger(entries, { since: "2026-12-03", agent: "b" }).map((e) => e.runId)).toEqual(["r4"]);
+
+    await expect(ledger.read({ since: "last tuesday" })).rejects.toThrow(ValidationError);
+    expect(() => filterLedger(entries, { until: new Date("nope") })).toThrow(/invalid until date/);
+  });
+
+  it("returns [] for a missing file and skips unusable lines", async () => {
+    const file = join(dir, "ledger.jsonl");
+    const ledger = new CostLedger(file);
+    expect(await ledger.read()).toEqual([]);
+
+    ledger.record(entry({ runId: "kept" }));
+    await appendFile(
+      file,
+      [
+        '"not an object"',
+        '{"ts":"not a date","model":"m","usage":{},"costUsd":1}',
+        '{"ts":"2026-12-02T00:00:00Z","model":"m","costUsd":1}',
+        '{"ts":"2026-12-02T00:00:00Z","model":"m","usage":{},"costUsd":"1"}',
+        // Hand-written / imported line: missing counters default to 0.
+        '{"ts":"2026-12-02T11:00:00Z","model":"claude-opus-5-5","usage":{"inputTokens":5},"costUsd":0.5,"agent":"imported"}',
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    await appendFile(file, '{"ts":"2026-12-02T12:00:00Z","model":', "utf8"); // torn last line
+
+    const read = await ledger.read();
+    expect(read.map((e) => e.runId ?? e.agent)).toEqual(["kept", "imported"]);
+    expect(read[1]).toEqual({
+      ts: "2026-12-02T11:00:00Z", agent: "imported", model: "claude-opus-5-5", usage: usage(5, 0),
+      costUsd: 0.5, latencyMs: 0, turn: 0, stopReason: "end_turn",
+    });
+  });
+
+  it("summarizes straight from the file", async () => {
+    const ledger = new CostLedger(join(dir, "ledger.jsonl"));
+    ledger.record(entry({ agent: "a", costUsd: 0.25 }));
+    ledger.record(entry({ agent: "b", costUsd: 0.5, ts: "2026-12-03T00:00:00.000Z" }));
+    const summary = await ledger.summarize("agent", { until: "2026-12-03" });
+    expect(summary.rows.map((r) => r.key)).toEqual(["a"]);
+    expect(summary.totals.costUsd).toBe(0.25);
+  });
+});
+
+describe("summarizeLedger", () => {
+  // Opus 5.5: input $4/MTok, cache read $0.20/MTok. Haiku 4.5: $1 / $0.10.
+  const entries: LedgerEntry[] = [
+    entry({
+      ts: "2026-12-02T10:15:00.000Z", agent: "lead", model: "claude-opus-5-5", traceId: "t1", runId: "r1",
+      usage: usage(1_000, 500, 9_000, 0), costUsd: 0.02, latencyMs: 1_000,
+    }),
+    entry({
+      ts: "2026-12-02T10:45:00.000Z", agent: "lead", model: "claude-opus-5-5", traceId: "t1", runId: "r1",
+      usage: usage(2_000, 500, 0, 2_000), costUsd: 0.03, latencyMs: 3_000,
+    }),
+    entry({
+      ts: "2026-12-02T11:05:00.000Z", agent: "worker", model: "claude-haiku-4-5", traceId: "t1", runId: "r2",
+      usage: usage(500, 100, 500, 0), costUsd: 0.001, latencyMs: 200,
+    }),
+    // No agent/trace/run, unpriced model, and a local offset that is still Dec 1 in UTC.
+    entry({ ts: "2026-12-02T01:30:00+03:00", model: "local-llama", usage: usage(100, 10, 1_000, 0), costUsd: 0, latencyMs: 50 }),
+  ];
+
+  it("groups by agent with cost-desc rows, cache hit rate, savings and latency", () => {
+    const { rows, totals } = summarizeLedger(entries, "agent");
+    expect(rows.map((r) => r.key)).toEqual(["lead", "worker", "(none)"]);
+
+    const [lead, worker, none] = rows;
+    expect(lead).toMatchObject({ calls: 2, usage: usage(3_000, 1_000, 9_000, 2_000), avgLatencyMs: 2_000 });
+    expect(lead?.costUsd).toBeCloseTo(0.05, 10);
+    expect(lead?.cacheHitRate).toBeCloseTo(9_000 / 14_000, 10);
+    expect(lead?.cacheSavingsUsd).toBeCloseTo((9_000 * (4 - 0.2)) / 1e6, 12); // $0.0342
+    expect(worker?.cacheHitRate).toBeCloseTo(0.5, 10);
+    expect(worker?.cacheSavingsUsd).toBeCloseTo((500 * (1 - 0.1)) / 1e6, 12);
+    expect(none).toMatchObject({ calls: 1, costUsd: 0, cacheSavingsUsd: 0 });
+    expect(none?.cacheHitRate).toBeCloseTo(1_000 / 1_100, 10);
+
+    expect(totals).toMatchObject({ key: "total", calls: 4, usage: usage(3_600, 1_110, 10_500, 2_000), avgLatencyMs: 1_062.5 });
+    expect(totals.costUsd).toBeCloseTo(0.051, 10);
+    expect(totals.cacheSavingsUsd).toBeCloseTo(0.0342 + 0.00045, 12);
+    expect(totals.cacheHitRate).toBeCloseTo(10_500 / 16_100, 10);
+  });
+
+  it("groups by model, trace and run", () => {
+    expect(summarizeLedger(entries, "model").rows.map((r) => [r.key, r.calls])).toEqual([
+      ["claude-opus-5-5", 2], ["claude-haiku-4-5", 1], ["local-llama", 1],
+    ]);
+    expect(summarizeLedger(entries, "trace").rows.map((r) => [r.key, r.calls])).toEqual([["t1", 3], ["(none)", 1]]);
+    expect(summarizeLedger(entries, "run").rows.map((r) => [r.key, r.calls])).toEqual([["r1", 2], ["r2", 1], ["(none)", 1]]);
+  });
+
+  it("groups by UTC day and hour in chronological order", () => {
+    const days = summarizeLedger(entries, "day").rows;
+    expect(days.map((r) => [r.key, r.calls])).toEqual([["2026-12-01", 1], ["2026-12-02", 3]]);
+    expect(days[1]?.costUsd).toBeCloseTo(0.051, 10);
+    expect(summarizeLedger(entries, "hour").rows.map((r) => [r.key, r.calls])).toEqual([
+      ["2026-12-01T22", 1], ["2026-12-02T10", 2], ["2026-12-02T11", 1],
+    ]);
+  });
+
+  it("handles empty input and rejects unknown groupings", () => {
+    expect(summarizeLedger([], "agent")).toEqual({
+      rows: [],
+      totals: { key: "total", calls: 0, usage: usage(0, 0), costUsd: 0, cacheHitRate: 0, cacheSavingsUsd: 0, avgLatencyMs: 0 },
+    });
+    expect(() => summarizeLedger(entries, "week" as unknown as LedgerGroupBy)).toThrow(ValidationError);
+  });
+});
+
+describe("cacheSavingsOf", () => {
+  it("prices cache reads against full input for claude-opus-5-5", () => {
+    expect(cacheSavingsOf("claude-opus-5-5", usage(0, 0, 1_000_000))).toBeCloseTo(3.8, 10);
+    expect(cacheSavingsOf("us.anthropic.claude-opus-5-5", usage(0, 0, 1_000_000))).toBeCloseTo(3.8, 10);
+    expect(cacheSavingsOf("claude-opus-5-5", usage(1_000, 0, 0, 1_000))).toBe(0);
+    expect(cacheSavingsOf("some-unpriced-model", usage(0, 0, 1_000_000))).toBe(0);
+  });
+
+  it("uses the long-context tier when the prompt crosses its threshold", () => {
+    // Haiku 5.5: $0.10 / $0.01 up to 100K prompt tokens, $0.50 / $0.05 above.
+    expect(cacheSavingsOf("claude-haiku-5-5", usage(0, 0, 100_000))).toBeCloseTo(0.009, 12);
+    expect(cacheSavingsOf("claude-haiku-5-5", usage(1, 0, 100_000))).toBeCloseTo(0.045, 12);
+  });
+});

@@ -1,0 +1,283 @@
+import { ValidationError } from "../core/errors.js";
+import type { EventBus, EventOf } from "../core/events.js";
+import { addUsage, emptyUsage, totalInputTokens, type StopReason, type Usage } from "../core/types.js";
+import { getPricing } from "../pricing/models.js";
+import { appendJsonlSync, readJsonl } from "../storage/jsonl.js";
+
+/**
+ * Cost ledger: one JSONL line per model call (`.forge/ledger.jsonl`), fed by
+ * `model.response` events, plus aggregation for the CLI and dashboard (per
+ * agent / model / trace / run / day / hour, with prompt-cache efficiency).
+ */
+
+/** One model call: the `model.response` payload plus the run context it ran in. */
+export interface LedgerEntry {
+  ts: string;
+  traceId?: string;
+  runId?: string;
+  parentRunId?: string;
+  agent?: string;
+  model: string;
+  usage: Usage;
+  costUsd: number;
+  latencyMs: number;
+  turn: number;
+  stopReason: StopReason;
+}
+
+export interface LedgerFilter {
+  /** Keep entries at or after this instant (ISO string or Date). */
+  since?: string | Date;
+  /** Keep entries strictly before this instant, so consecutive ranges never overlap. */
+  until?: string | Date;
+  agent?: string;
+  model?: string;
+  traceId?: string;
+  runId?: string;
+}
+
+export const LEDGER_GROUP_BYS = ["agent", "model", "day", "trace", "run", "hour"] as const;
+export type LedgerGroupBy = (typeof LEDGER_GROUP_BYS)[number];
+
+export interface LedgerRow {
+  key: string;
+  calls: number;
+  usage: Usage;
+  costUsd: number;
+  /** cacheRead / (input + cacheRead + cacheWrite), 0..1. */
+  cacheHitRate: number;
+  /**
+   * USD the cache reads saved versus paying the full input price for those
+   * tokens (cache-write premiums are not subtracted). 0 for unpriced models.
+   */
+  cacheSavingsUsd: number;
+  avgLatencyMs: number;
+}
+
+export interface LedgerSummary {
+  /** Sorted by cost (desc); for "day"/"hour" chronologically (key asc). */
+  rows: LedgerRow[];
+  totals: LedgerRow;
+}
+
+/** Group key for entries that lack the grouped-by field (no agent, trace...). */
+const NONE = "(none)";
+const CONTEXT_KEYS = ["traceId", "runId", "parentRunId", "agent"] as const;
+type ContextKey = (typeof CONTEXT_KEYS)[number];
+
+export class CostLedger {
+  private unsubscribe: (() => void) | undefined;
+
+  constructor(readonly file: string) {}
+
+  /** Record every `model.response` on the bus (replaces a previous attachment). */
+  attach(bus: EventBus): this {
+    this.detach();
+    this.unsubscribe = bus.on("model.response", (event) => this.record(ledgerEntryFromEvent(event)));
+    return this;
+  }
+
+  detach(): void {
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+  }
+
+  /** Synchronous append: on-disk order matches call order, nothing lost on crash. */
+  record(entry: LedgerEntry): void {
+    appendJsonlSync(this.file, entry);
+  }
+
+  /** Entries in file order. Missing file → []; unusable lines are skipped. */
+  async read(filter: LedgerFilter = {}): Promise<LedgerEntry[]> {
+    const keep = compileFilter(filter);
+    const out: LedgerEntry[] = [];
+    for (const raw of await readJsonl<unknown>(this.file)) {
+      const entry = parseLedgerEntry(raw);
+      if (entry && keep(entry)) out.push(entry);
+    }
+    return out;
+  }
+
+  async summarize(groupBy: LedgerGroupBy, filter: LedgerFilter = {}): Promise<LedgerSummary> {
+    return summarizeLedger(await this.read(filter), groupBy);
+  }
+}
+
+/** Ledger entry for a `model.response` event. The response text is not kept. */
+export function ledgerEntryFromEvent(event: EventOf<"model.response">): LedgerEntry {
+  const u = event.usage;
+  return {
+    ts: event.ts,
+    ...contextOf(event),
+    model: event.model,
+    usage: {
+      inputTokens: u.inputTokens,
+      outputTokens: u.outputTokens,
+      cacheReadTokens: u.cacheReadTokens,
+      cacheWriteTokens: u.cacheWriteTokens,
+    },
+    costUsd: event.costUsd,
+    latencyMs: event.latencyMs,
+    turn: event.turn,
+    stopReason: event.stopReason,
+  };
+}
+
+export function filterLedger(entries: readonly LedgerEntry[], filter: LedgerFilter = {}): LedgerEntry[] {
+  return entries.filter(compileFilter(filter));
+}
+
+export function summarizeLedger(entries: readonly LedgerEntry[], groupBy: LedgerGroupBy): LedgerSummary {
+  if (!(LEDGER_GROUP_BYS as readonly string[]).includes(groupBy)) {
+    throw new ValidationError(`cannot group ledger by "${String(groupBy)}" (use ${LEDGER_GROUP_BYS.join(", ")})`);
+  }
+  const groups = new Map<string, RowAccumulator>();
+  const totals = new RowAccumulator("total");
+  for (const entry of entries) {
+    const key = groupKey(entry, groupBy);
+    let group = groups.get(key);
+    if (!group) groups.set(key, (group = new RowAccumulator(key)));
+    const savings = cacheSavingsOf(entry.model, entry.usage);
+    group.add(entry, savings);
+    totals.add(entry, savings);
+  }
+  const rows = [...groups.values()].map((g) => g.row());
+  const chronological = groupBy === "day" || groupBy === "hour";
+  rows.sort((a, b) => (chronological ? 0 : b.costUsd - a.costUsd) || compareKeys(a.key, b.key));
+  return { rows, totals: totals.row() };
+}
+
+/**
+ * USD saved by one call's cache reads: cacheRead × (input − cacheRead price),
+ * using the long-context tier when the call's prompt crossed its threshold
+ * (same tier rule as `costOf`). 0 when the model has no known price.
+ */
+export function cacheSavingsOf(model: string, usage: Usage): number {
+  if (usage.cacheReadTokens <= 0) return 0;
+  const p = getPricing(model);
+  if (!p) return 0;
+  const long = p.longContext && totalInputTokens(usage) > p.longContext.thresholdTokens ? p.longContext : undefined;
+  const inputRate = long?.inputPerMTok ?? p.inputPerMTok;
+  const readRate = long?.cacheReadPerMTok ?? p.cacheReadPerMTok;
+  return (usage.cacheReadTokens * (inputRate - readRate)) / 1e6;
+}
+
+class RowAccumulator {
+  private calls = 0;
+  private usage = emptyUsage();
+  private costUsd = 0;
+  private savingsUsd = 0;
+  private latencyMs = 0;
+
+  constructor(private readonly key: string) {}
+
+  add(entry: LedgerEntry, savingsUsd: number): void {
+    this.calls += 1;
+    this.usage = addUsage(this.usage, entry.usage);
+    this.costUsd += entry.costUsd;
+    this.savingsUsd += savingsUsd;
+    this.latencyMs += entry.latencyMs;
+  }
+
+  row(): LedgerRow {
+    const prompt = totalInputTokens(this.usage);
+    return {
+      key: this.key,
+      calls: this.calls,
+      usage: this.usage,
+      costUsd: this.costUsd,
+      cacheHitRate: prompt > 0 ? this.usage.cacheReadTokens / prompt : 0,
+      cacheSavingsUsd: this.savingsUsd,
+      avgLatencyMs: this.calls > 0 ? this.latencyMs / this.calls : 0,
+    };
+  }
+}
+
+function groupKey(entry: LedgerEntry, groupBy: LedgerGroupBy): string {
+  switch (groupBy) {
+    case "agent":
+      return entry.agent ?? NONE;
+    case "model":
+      return entry.model;
+    case "trace":
+      return entry.traceId ?? NONE;
+    case "run":
+      return entry.runId ?? NONE;
+    case "day":
+    case "hour": {
+      // Bucket by UTC regardless of the offset the timestamp was written with.
+      const t = Date.parse(entry.ts);
+      return Number.isNaN(t) ? NONE : new Date(t).toISOString().slice(0, groupBy === "day" ? 10 : 13);
+    }
+  }
+}
+
+function compareKeys(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compileFilter(filter: LedgerFilter): (entry: LedgerEntry) => boolean {
+  const since = filter.since === undefined ? undefined : instant(filter.since, "since");
+  const until = filter.until === undefined ? undefined : instant(filter.until, "until");
+  return (e) => {
+    if (filter.agent !== undefined && e.agent !== filter.agent) return false;
+    if (filter.model !== undefined && e.model !== filter.model) return false;
+    if (filter.traceId !== undefined && e.traceId !== filter.traceId) return false;
+    if (filter.runId !== undefined && e.runId !== filter.runId) return false;
+    if (since === undefined && until === undefined) return true;
+    // Compare instants, not strings: timestamps may carry different offsets.
+    const t = Date.parse(e.ts);
+    return !Number.isNaN(t) && (since === undefined || t >= since) && (until === undefined || t < until);
+  };
+}
+
+function instant(value: string | Date, name: "since" | "until"): number {
+  const t = value instanceof Date ? value.getTime() : Date.parse(value);
+  if (Number.isNaN(t)) throw new ValidationError(`ledger filter: invalid ${name} date ${JSON.stringify(String(value))}`);
+  return t;
+}
+
+/**
+ * Validate one parsed ledger line. Lines without a timestamp, model, cost or
+ * usage object are skipped; missing counters default to 0 so hand-written or
+ * imported entries still aggregate.
+ */
+function parseLedgerEntry(raw: unknown): LedgerEntry | undefined {
+  if (!isRecord(raw)) return undefined;
+  const { ts, model, costUsd, usage } = raw;
+  if (typeof ts !== "string" || Number.isNaN(Date.parse(ts))) return undefined;
+  if (typeof model !== "string" || typeof costUsd !== "number" || !Number.isFinite(costUsd)) return undefined;
+  if (!isRecord(usage)) return undefined;
+  return {
+    ts,
+    ...contextOf(raw),
+    model,
+    usage: {
+      inputTokens: num(usage.inputTokens),
+      outputTokens: num(usage.outputTokens),
+      cacheReadTokens: num(usage.cacheReadTokens),
+      cacheWriteTokens: num(usage.cacheWriteTokens),
+    },
+    costUsd,
+    latencyMs: num(raw.latencyMs),
+    turn: num(raw.turn),
+    stopReason: typeof raw.stopReason === "string" ? (raw.stopReason as StopReason) : "end_turn",
+  };
+}
+
+function contextOf(src: Partial<Record<ContextKey, unknown>>): Partial<Record<ContextKey, string>> {
+  const ctx: Partial<Record<ContextKey, string>> = {};
+  for (const key of CONTEXT_KEYS) {
+    const value = src[key];
+    if (typeof value === "string") ctx[key] = value;
+  }
+  return ctx;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function num(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}

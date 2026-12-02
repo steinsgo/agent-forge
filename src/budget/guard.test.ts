@@ -1,0 +1,303 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { BudgetExceededError, ValidationError } from "../core/errors.js";
+import { EventBus, type EventOf } from "../core/events.js";
+import type { BudgetGate, BudgetScope } from "../core/plugin.js";
+import type { Usage } from "../core/types.js";
+import { BudgetGuard, CostLedger, budgetWindowKey, type BudgetPolicy } from "./index.js";
+
+/** Claude Opus 5.5 input is $4/MTok, so 1,000 prompt tokens are estimated at $0.004. */
+const OPUS = "claude-opus-5-5";
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "forge-budget-guard-"));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+type BudgetEvent = EventOf<"budget.warn"> | EventOf<"budget.exceeded">;
+
+function watch(bus: EventBus): BudgetEvent[] {
+  const events: BudgetEvent[] = [];
+  bus.on("budget.warn", (e) => events.push(e));
+  bus.on("budget.exceeded", (e) => events.push(e));
+  return events;
+}
+
+function usage(inputTokens: number, outputTokens: number, cacheReadTokens = 0, cacheWriteTokens = 0): Usage {
+  return { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens };
+}
+
+function scope(runId = "run_1", agent = "lead", traceId = "tr_1"): BudgetScope {
+  return { traceId, runId, agent };
+}
+
+/** Emit a `model.response` the way the runner does: through a context emitter. */
+function respond(bus: EventBus, s: BudgetScope, costUsd: number, u: Usage = usage(100, 10), ts?: string): void {
+  bus.withContext(s).emit({ type: "model.response", model: OPUS, turn: 1, usage: u, costUsd, stopReason: "end_turn", latencyMs: 5, ts });
+}
+
+function thrown(fn: () => void): unknown {
+  try {
+    fn();
+  } catch (err) {
+    return err;
+  }
+  return undefined;
+}
+
+describe("BudgetGuard.check", () => {
+  it("stops a run on the call after its budget is spent", () => {
+    const bus = new EventBus();
+    const events = watch(bus);
+    const gate: BudgetGate = new BudgetGuard({ limits: [{ id: "per-run", scope: "run", maxUsd: 0.05 }] }, { bus });
+
+    gate.check(scope(), 1_000, OPUS); // $0 spent + $0.004 estimated
+    respond(bus, scope(), 0.06);
+    const err = thrown(() => gate.check(scope(), 1_000, OPUS));
+    expect(err).toBeInstanceOf(BudgetExceededError);
+    expect(err).toMatchObject({ code: "budget_exceeded", scope: "run:run_1", limit: 0.05 });
+    expect((err as BudgetExceededError).actual).toBeCloseTo(0.064, 10);
+    expect((err as Error).message).toBe("Budget exceeded for run:run_1: 0.0640 usd > limit 0.05 usd");
+
+    expect(() => gate.check(scope(), 1_000, OPUS)).toThrow(BudgetExceededError); // keeps refusing...
+    expect(events).toHaveLength(1); // ...but reports once
+    expect(events[0]).toMatchObject({
+      type: "budget.exceeded", scope: "run:run_1", metric: "usd", limit: 0.05, traceId: "tr_1", runId: "run_1", agent: "lead",
+    });
+    expect(() => gate.check(scope("run_2"), 1_000, OPUS)).not.toThrow(); // other runs have their own budget
+  });
+
+  it("refuses a call whose estimated prompt cost alone would cross the limit", () => {
+    const guard = new BudgetGuard({ limits: [{ scope: "run", maxUsd: 0.5 }] });
+    // 100K prompt tokens on Opus 5.5 ≈ $0.40, 150K ≈ $0.60.
+    expect(() => guard.check(scope(), 100_000, OPUS)).not.toThrow();
+    expect(() => guard.check(scope(), 150_000, OPUS)).toThrow("Budget exceeded for run:run_1: 0.6000 usd > limit 0.5 usd");
+    expect(() => guard.check(scope("run_2"), 150_000, "claude-haiku-4-5")).not.toThrow(); // $0.15 at $1/MTok
+    expect(() => guard.check(scope("run_3"), 10_000_000, "unpriced-model")).not.toThrow(); // only recorded spend counts
+    expect(() => guard.check(scope("run_4"), Number.NaN, OPUS)).not.toThrow();
+  });
+
+  it("enforces token limits on prompt (incl. cache) + output tokens across a trace", () => {
+    const bus = new EventBus();
+    const events = watch(bus);
+    const guard = new BudgetGuard({ limits: [{ scope: "trace", maxTokens: 10_000 }] }, { bus });
+    respond(bus, scope("run_1"), 0.001, usage(1_000, 1_000, 5_000, 1_000)); // 8,000 tokens
+
+    expect(() => guard.check(scope("run_2"), 2_000, OPUS)).not.toThrow(); // landing exactly on the limit is allowed
+    expect(events).toEqual([
+      expect.objectContaining({ type: "budget.warn", scope: "trace:tr_1", metric: "tokens", used: 8_000, limit: 10_000, runId: "run_2" }),
+    ]);
+    expect(() => guard.check(scope("run_2"), 2_001, OPUS)).toThrow(
+      "Budget exceeded for trace:tr_1: 10001 tokens > limit 10000 tokens",
+    );
+    expect(() => guard.check(scope("run_3", "lead", "tr_2"), 9_000, OPUS)).not.toThrow(); // another trace
+  });
+
+  it("warns once per limit and bucket; agent limits without `agent` apply to each agent", () => {
+    const bus = new EventBus();
+    const events = watch(bus);
+    const guard = new BudgetGuard({ limits: [{ id: "agent-cap", scope: "agent", maxUsd: 1, warnAt: 0.5 }] }, { bus });
+
+    respond(bus, scope("run_1", "lead"), 0.4);
+    guard.check(scope("run_1", "lead"), 0, OPUS);
+    expect(events).toEqual([]);
+    respond(bus, scope("run_1", "lead"), 0.2);
+    guard.check(scope("run_1", "lead"), 0, OPUS);
+    guard.check(scope("run_1", "lead"), 0, OPUS);
+    respond(bus, scope("run_2", "lead"), 0.1);
+    guard.check(scope("run_2", "lead"), 0, OPUS); // same agent bucket: no second warning
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "budget.warn", scope: "agent:lead:all", metric: "usd", limit: 1, traceId: "tr_1", runId: "run_1", agent: "lead",
+    });
+    expect(events[0]?.used).toBeCloseTo(0.6, 10);
+
+    respond(bus, scope("run_3", "worker"), 0.55);
+    guard.check(scope("run_3", "worker"), 0, OPUS);
+    expect(events.map((e) => `${e.type} ${e.scope}`)).toEqual(["budget.warn agent:lead:all", "budget.warn agent:worker:all"]);
+  });
+
+  it("resets a per-agent daily window when the injected clock reaches the next UTC day", () => {
+    const bus = new EventBus();
+    let now = new Date("2026-12-02T23:00:00.000Z");
+    const guard = new BudgetGuard(
+      {
+        limits: [
+          { id: "writer-daily", scope: "agent", agent: "writer", maxUsd: 1, window: "day" },
+          { id: "writer-total", scope: "agent", agent: "writer", maxUsd: 5 },
+        ],
+      },
+      { bus, now: () => now },
+    );
+    const writer = scope("run_1", "writer");
+    respond(bus, writer, 0.9);
+    // $0.90 spent today + 50K prompt tokens × $4/MTok = $1.10 > $1.
+    expect(() => guard.check(writer, 50_000, OPUS)).toThrow("Budget exceeded for agent:writer:2026-12-02: 1.1000 usd > limit 1 usd");
+    expect(() => guard.check(scope("run_2", "editor"), 50_000, OPUS)).not.toThrow(); // limits name the writer only
+
+    now = new Date("2026-12-03T01:00:00.000Z"); // yesterday's spend no longer counts
+    expect(() => guard.check(scope("run_3", "writer"), 50_000, OPUS)).not.toThrow();
+    respond(bus, scope("run_3", "writer"), 0.3);
+    const rows = guard.status({ agent: "writer" });
+    expect(rows.map((r) => [r.limitId, r.key, r.state])).toEqual([
+      ["writer-daily", "agent:writer:2026-12-03", "ok"],
+      ["writer-total", "agent:writer:all", "ok"],
+    ]);
+    expect(rows[0]?.used).toBeCloseTo(0.3, 10);
+    expect(rows[1]?.used).toBeCloseTo(1.2, 10); // the lifetime window spans both days
+    expect(guard.status({ agent: "editor" })).toEqual([]);
+  });
+});
+
+describe("BudgetGuard.seed", () => {
+  it("restores agent/global windows from the ledger, counting only the current window", async () => {
+    const ledger = new CostLedger(join(dir, "ledger.jsonl"));
+    const write = (ts: string, agent: string, runId: string, costUsd: number): void =>
+      ledger.record({
+        ts, agent, runId, traceId: `t_${runId}`, model: OPUS, usage: usage(1_000, 100), costUsd, latencyMs: 10, turn: 1, stopReason: "end_turn",
+      });
+    write("2026-11-30T10:00:00.000Z", "lead", "r0", 3); // last month
+    write("2026-12-01T10:00:00.000Z", "lead", "r1", 2); // yesterday
+    write("2026-12-02T09:00:00.000Z", "lead", "r2", 0.5); // today
+    write("2026-12-02T10:00:00.000Z", "worker", "r3", 0.25); // today
+
+    const guard = new BudgetGuard(
+      {
+        limits: [
+          { id: "daily", scope: "global", maxUsd: 1, window: "day" },
+          { id: "monthly", scope: "global", maxUsd: 10, window: "month" },
+          { id: "lifetime", scope: "global", maxUsd: 100, maxTokens: 1_000_000 },
+          { id: "lead-daily", scope: "agent", agent: "lead", maxUsd: 0.6, window: "day" },
+          { id: "per-run", scope: "run", maxUsd: 0.4 },
+        ],
+      },
+      { now: () => new Date("2026-12-02T12:00:00.000Z") },
+    ).seed(await ledger.read());
+
+    // Run buckets are not seeded, so there are no per-run rows yet.
+    expect(guard.status().map((r) => [r.limitId, r.key, r.metric, r.used])).toEqual([
+      ["daily", "global:2026-12-02", "usd", 0.75],
+      ["monthly", "global:2026-12", "usd", 2.75],
+      ["lifetime", "global:all", "usd", 5.75],
+      ["lifetime", "global:all", "tokens", 4_400],
+      ["lead-daily", "agent:lead:2026-12-02", "usd", 0.5],
+    ]);
+    // r2 spent $0.50 > its $0.40 run cap before the restart, but run budgets are per process.
+    expect(() => guard.check({ traceId: "t_r2", runId: "r2", agent: "lead" }, 0, OPUS)).not.toThrow();
+    // Today's $0.75 + 70K tokens × $4/MTok ($0.28) crosses the $1 daily cap.
+    expect(() => guard.check({ traceId: "t9", runId: "r9", agent: "worker" }, 70_000, OPUS)).toThrow(
+      "Budget exceeded for global:2026-12-02: 1.0300 usd > limit 1 usd",
+    );
+  });
+
+  it("agrees with a live guard that saw the same calls", async () => {
+    const bus = new EventBus();
+    const now = (): Date => new Date("2026-12-02T12:00:00.000Z");
+    const policy: BudgetPolicy = {
+      limits: [
+        { scope: "agent", maxUsd: 10, window: "day" },
+        { scope: "global", maxTokens: 100_000 },
+      ],
+    };
+    const ledger = new CostLedger(join(dir, ".forge", "ledger.jsonl")).attach(bus);
+    const live = new BudgetGuard(policy, { bus, now });
+    respond(bus, scope("run_1", "lead"), 0.3, usage(2_000, 300, 10_000), "2026-12-02T11:00:00.000Z");
+    respond(bus, scope("run_2", "worker"), 0.1, usage(500, 50), "2026-12-02T11:30:00.000Z");
+    ledger.detach();
+
+    const restarted = new BudgetGuard(policy, { now }).seed(await ledger.read());
+    expect(live.status()).toHaveLength(3);
+    expect(restarted.status()).toEqual(live.status());
+  });
+});
+
+describe("BudgetGuard.status", () => {
+  it("lists one row per limit, bucket and metric", () => {
+    const bus = new EventBus();
+    const guard = new BudgetGuard(
+      {
+        limits: [
+          { id: "run-cap", scope: "run", maxUsd: 1, maxTokens: 50_000 },
+          { scope: "agent", maxUsd: 2, window: "month" },
+          { scope: "global", maxTokens: 1_000_000, warnAt: 0.5 },
+        ],
+      },
+      { bus, now: () => new Date("2026-12-02T12:00:00.000Z") },
+    );
+    respond(bus, scope("run_1", "lead"), 0.85, usage(10_000, 2_000));
+    respond(bus, scope("run_2", "worker"), 0.1, usage(1_000, 500));
+
+    const rows = guard.status();
+    expect(rows.map((r) => `${r.limitId} ${r.key} ${r.metric} ${r.state}`)).toEqual([
+      "run-cap run:run_1 usd warn",
+      "run-cap run:run_1 tokens ok",
+      "run-cap run:run_2 usd ok",
+      "run-cap run:run_2 tokens ok",
+      "agent#1 agent:lead:2026-12 usd ok",
+      "agent#1 agent:worker:2026-12 usd ok",
+      "global#2 global:all tokens ok",
+    ]);
+    expect(rows[0]).toMatchObject({ scope: "run", used: 0.85, limit: 1 });
+    expect(rows[0]?.pct).toBeCloseTo(85, 10);
+    expect(rows[1]).toMatchObject({ used: 12_000, limit: 50_000 });
+    expect(rows[1]?.pct).toBeCloseTo(24, 10);
+    expect(rows[6]).toMatchObject({ scope: "global", used: 13_500, limit: 1_000_000 });
+
+    // A partial scope narrows the dimensions it names; unseen buckets read as zero.
+    expect(guard.status({ runId: "run_2", agent: "worker" }).map((r) => `${r.key} ${r.metric}`)).toEqual([
+      "run:run_2 usd", "run:run_2 tokens", "agent:worker:2026-12 usd", "global:all tokens",
+    ]);
+    expect(guard.status({ runId: "run_9" }).slice(0, 2)).toEqual([
+      { limitId: "run-cap", scope: "run", key: "run:run_9", metric: "usd", used: 0, limit: 1, pct: 0, state: "ok" },
+      { limitId: "run-cap", scope: "run", key: "run:run_9", metric: "tokens", used: 0, limit: 50_000, pct: 0, state: "ok" },
+    ]);
+
+    // A refused call marks its bucket exceeded even though recorded spend is below the cap.
+    expect(() => guard.check(scope("run_2", "worker"), 60_000, OPUS)).toThrow(BudgetExceededError);
+    expect(guard.status({ runId: "run_2" }).filter((r) => r.scope === "run").map((r) => [r.metric, r.state])).toEqual([
+      ["usd", "ok"],
+      ["tokens", "exceeded"],
+    ]);
+  });
+});
+
+describe("BudgetGuard lifecycle", () => {
+  it("attaches via options and stops tracking and reporting on detach", () => {
+    const bus = new EventBus();
+    const events = watch(bus);
+    const guard = new BudgetGuard({ limits: [{ scope: "run", maxUsd: 1 }] }, { bus });
+    respond(bus, scope(), 0.5);
+    guard.detach();
+    respond(bus, scope(), 0.7); // not seen
+    expect(guard.status()[0]?.used).toBe(0.5);
+
+    guard.record({ runId: "run_1", usage: usage(0, 0), costUsd: 0.4 }); // manual attribution still works
+    expect(() => guard.check(scope(), 0, OPUS)).not.toThrow();
+    expect(guard.status()[0]?.state).toBe("warn");
+    expect(events).toEqual([]); // detached: nothing emitted
+
+    guard.attach(bus);
+    guard.attach(bus); // re-attaching replaces the subscription instead of double counting
+    expect(bus.listenerCount("model.response")).toBe(1);
+    respond(bus, scope(), 0.2);
+    expect(() => guard.check(scope(), 0, OPUS)).toThrow(BudgetExceededError);
+    expect(events.map((e) => e.type)).toEqual(["budget.exceeded"]);
+  });
+
+  it("validates the policy it is given", () => {
+    expect(() => new BudgetGuard({ limits: [{ scope: "run" }] })).toThrow(ValidationError);
+    expect(() => new BudgetGuard({ limits: [{ scope: "global", maxUsd: -1 }] })).toThrow(/maxUsd must be a positive number/);
+  });
+
+  it("derives UTC window keys", () => {
+    const at = new Date("2026-12-31T23:30:00-05:00"); // 2027-01-01T04:30Z
+    expect(budgetWindowKey("all", at)).toBe("all");
+    expect(budgetWindowKey("day", at)).toBe("2027-01-01");
+    expect(budgetWindowKey("month", at)).toBe("2027-01");
+  });
+});
