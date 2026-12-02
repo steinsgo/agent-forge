@@ -4,3 +4,4 @@ export * from "./errors.js";
 export * from "./events.js";
 export * from "./tool.js";
 export * from "./plugin.js";
+export * from "./bm25.js";
