@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T18:45:47.486Z",
+  "generatedAt": "2026-12-02T18:58:12.617Z",
   "model": "claude-opus-5-5",
   "scale": "full",
   "scenarios": [
@@ -34,6 +34,18 @@
           "group": "6 skills"
         },
         {
+          "variant": "progressive + auto-preload",
+          "calls": 4,
+          "promptTokens": 7986,
+          "peakPromptTokens": 2337,
+          "outputTokens": 65,
+          "costUsd": 0.0141148,
+          "extra": {
+            "system tokens (call 1)": 887
+          },
+          "group": "6 skills"
+        },
+        {
           "variant": "eager",
           "calls": 4,
           "promptTokens": 83210,
@@ -54,6 +66,18 @@
           "costUsd": 0.020848,
           "extra": {
             "system tokens (call 1)": 1549
+          },
+          "group": "30 skills"
+        },
+        {
+          "variant": "progressive + auto-preload",
+          "calls": 4,
+          "promptTokens": 12014,
+          "peakPromptTokens": 3344,
+          "outputTokens": 65,
+          "costUsd": 0.019754,
+          "extra": {
+            "system tokens (call 1)": 1894
           },
           "group": "30 skills"
         },
@@ -80,10 +104,23 @@
             "system tokens (call 1)": 4485
           },
           "group": "100 skills"
+        },
+        {
+          "variant": "progressive + auto-preload",
+          "calls": 4,
+          "promptTokens": 23758,
+          "peakPromptTokens": 6280,
+          "outputTokens": 65,
+          "costUsd": 0.036195599999999994,
+          "extra": {
+            "system tokens (call 1)": 4830
+          },
+          "group": "100 skills"
         }
       ],
       "notes": [
         "Progressive costs one extra model call (the load_skill round trip) but the system prompt stays small as the catalog grows.",
+        "Auto-preload puts the single clearly-best-matching skill (BM25 score ≥ 1.5 and ≥ 1.5× the runner-up) into the prompt up front, removing that round trip.",
         "Eager prompt size grows linearly with catalog size even though the task needs one skill."
       ]
     },
@@ -214,10 +251,10 @@
         {
           "variant": "memory recall (top-5)",
           "calls": 14,
-          "promptTokens": 2286,
-          "peakPromptTokens": 174,
+          "promptTokens": 2288,
+          "peakPromptTokens": 173,
           "outputTokens": 42,
-          "costUsd": 0.009984000000000002,
+          "costUsd": 0.009992000000000003,
           "extra": {
             "questions": 14,
             "answer in prompt": "100%"

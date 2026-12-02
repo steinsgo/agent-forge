@@ -105,6 +105,8 @@ const agent = defineAgent({
 ```
 
 `skillsPlugin` options: `mode` (`"progressive"` default, or `"eager"`),
+`autoPreload` (preload the single clearly-best-matching skill and skip the
+`load_skill` round trip — one model call fewer in `docs/BENCHMARKS.md`),
 `include`/`exclude` (globs), `preload` (bodies to put in the system prompt up
 front), `maxIndexTokens` (keep only the most task-relevant index lines and add a
 `search_skills` hint).

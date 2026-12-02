@@ -84,6 +84,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       compaction effect and concrete savings suggestions
 - [x] 32. 1-hour prompt-cache TTL (`cacheTtl` in agent specs/definitions, `--cache-ttl 1h`
       on run/chat) with 1h/5m write split priced correctly in the ledger
+- [x] 33. Skills `autoPreload`: preload a clearly-best-matching skill (BM25 margin) to
+      save the load_skill round trip — measured −1 model call, −5…11 pts tokens
 
 ## Later / ideas
 

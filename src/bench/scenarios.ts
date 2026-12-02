@@ -127,7 +127,7 @@ async function skillsScenario(scale: BenchScale, model: string): Promise<Scenari
       const s = syntheticSkill(i, 700);
       registry.add(createSkill({ name: s.name, description: s.description, body: s.body, source: "synthetic" }));
     }
-    for (const mode of ["eager", "progressive"] as const) {
+    for (const mode of ["eager", "progressive", "progressive + auto-preload"] as const) {
       const bus = new EventBus();
       const m = meter(bus);
       let firstSystem = 0;
@@ -136,8 +136,10 @@ async function skillsScenario(scale: BenchScale, model: string): Promise<Scenari
       });
       const provider = new ScriptedProvider((req) => {
         const n = toolResultsIn(req);
-        if (mode === "progressive" && n === 0) return toolUse("s0", "load_skill", { name: "commit-message" });
-        const work = mode === "progressive" ? n - 1 : n;
+        const preloaded = req.system.some((b) => b.text.includes('<skill name="commit-message"'));
+        const needsLoad = mode !== "eager" && !preloaded;
+        if (needsLoad && n === 0) return toolUse("s0", "load_skill", { name: "commit-message" });
+        const work = needsLoad ? n - 1 : n;
         if (work < 3) return toolUse(`d${n}`, "show_diff", {});
         return "fix(http): retry idempotent requests with exponential backoff";
       });
@@ -146,7 +148,7 @@ async function skillsScenario(scale: BenchScale, model: string): Promise<Scenari
         instructions: "You write excellent commit messages for the staged changes.",
         model,
         tools: [diff],
-        plugins: [skillsPlugin(registry, { mode })],
+        plugins: [skillsPlugin(registry, mode === "eager" ? { mode: "eager" } : { mode: "progressive", autoPreload: mode !== "progressive" })],
       };
       await new AgentRuntime({ provider, bus }).run(agent, "Write a commit message for the staged change (adds HTTP retries).");
       variants.push({ ...m.result(mode, { "system tokens (call 1)": firstSystem }), group: `${size} skills` });
@@ -160,6 +162,7 @@ async function skillsScenario(scale: BenchScale, model: string): Promise<Scenari
     variants,
     notes: [
       "Progressive costs one extra model call (the load_skill round trip) but the system prompt stays small as the catalog grows.",
+      "Auto-preload puts the single clearly-best-matching skill (BM25 score ≥ 1.5 and ≥ 1.5× the runner-up) into the prompt up front, removing that round trip.",
       "Eager prompt size grows linearly with catalog size even though the task needs one skill.",
     ],
   };

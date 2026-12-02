@@ -149,7 +149,8 @@ export async function readSkillResource(
  * split, boosted), description and tags; ties by name. Non-matching skills are
  * omitted. Works for CJK queries (character bigrams).
  */
-export function rankSkills(query: string, skills: readonly Skill[], limit = 10): Skill[] {
+/** BM25 relevance of skills to a query (name, description and tags), best first. */
+export function scoreSkills(query: string, skills: readonly Skill[], limit = 10): { skill: Skill; score: number }[] {
   const unique = dedupeByName(skills);
   if (!query.trim() || unique.length === 0 || limit <= 0) return [];
   const byName = new Map(unique.map((s) => [s.name, s]));
@@ -161,8 +162,12 @@ export function rankSkills(query: string, skills: readonly Skill[], limit = 10):
   );
   return index.search(query, limit).flatMap((hit) => {
     const skill = byName.get(hit.id);
-    return skill ? [skill] : [];
+    return skill ? [{ skill, score: hit.score }] : [];
   });
+}
+
+export function rankSkills(query: string, skills: readonly Skill[], limit = 10): Skill[] {
+  return scoreSkills(query, skills, limit).map((h) => h.skill);
 }
 
 /**

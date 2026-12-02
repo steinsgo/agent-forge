@@ -131,3 +131,24 @@ describe("skillTokenReport", () => {
     expect(skillTokenReport([]).totals).toMatchObject({ skills: 0, progressiveBaseline: 0, eagerBaseline: 0, savingsPct: 0 });
   });
 });
+
+describe("autoPreload", () => {
+  it("preloads only a clearly best-matching skill", async () => {
+    const { SkillRegistry, createSkill, skillsPlugin } = await import("./index.js");
+    const { EventBus } = await import("../core/events.js");
+    const reg = new SkillRegistry();
+    reg.add(createSkill({ name: "commit-message", description: "Write git commit messages from a diff. Use when asked for a commit message.", body: "COMMIT BODY" }));
+    reg.add(createSkill({ name: "code-review", description: "Review code changes for bugs. Use when asked to review a diff.", body: "REVIEW BODY" }));
+    const runFor = (task: string) => ({
+      traceId: "t", runId: `r-${task.length}`, agent: "a", task, model: "m",
+      events: new EventBus().withContext({}),
+    });
+    const plugin = skillsPlugin(reg, { autoPreload: true });
+    const clear = await plugin.systemBlocks!(runFor("Please write a commit message for my staged changes"));
+    expect(clear.find((b) => b.label === "skills-preload")?.text).toContain("COMMIT BODY");
+    const vague = await plugin.systemBlocks!(runFor("What is the weather like?"));
+    expect(vague.find((b) => b.label === "skills-preload")).toBeUndefined();
+    const off = await skillsPlugin(reg).systemBlocks!(runFor("Please write a commit message for my staged changes"));
+    expect(off.find((b) => b.label === "skills-preload")).toBeUndefined();
+  });
+});

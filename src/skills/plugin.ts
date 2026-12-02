@@ -1,7 +1,7 @@
 import type { AgentPlugin } from "../core/plugin.js";
 import type { SystemBlock } from "../core/types.js";
 import { estimateTokens } from "../tokens/estimate.js";
-import { indexPrompt, renderSkillBody } from "./disclosure.js";
+import { indexPrompt, renderSkillBody, scoreSkills } from "./disclosure.js";
 import type { SkillRegistry } from "./registry.js";
 import { SkillLoadTracker, skillTools } from "./tools.js";
 import type { Skill } from "./types.js";
@@ -22,6 +22,12 @@ export interface SkillsPluginOptions {
   preload?: string[];
   /** Byte cap per `read_skill_resource` call. */
   maxResourceBytes?: number;
+  /**
+   * Preload the single most relevant skill when it clearly matches the task
+   * (BM25 score ≥ minScore and ≥ minRatio × the runner-up), saving the
+   * load_skill round trip. `true` uses minScore 1.5 and minRatio 1.5.
+   */
+  autoPreload?: boolean | { minScore?: number; minRatio?: number };
 }
 
 /** Wires a SkillRegistry into an agent run (system blocks + tools). */
@@ -55,7 +61,15 @@ export function skillsPlugin(registry: SkillRegistry, opts: SkillsPluginOptions 
       ];
       const bodies: string[] = [];
       const seen = new Set<string>();
-      for (const name of opts.preload ?? []) {
+      const preload = [...(opts.preload ?? [])];
+      if (opts.autoPreload) {
+        const cfg = typeof opts.autoPreload === "object" ? opts.autoPreload : {};
+        const [top, second] = scoreSkills(run.task, skills, 2);
+        if (top && top.score >= (cfg.minScore ?? 1.5) && (!second || top.score >= (cfg.minRatio ?? 1.5) * second.score)) {
+          preload.push(top.skill.name);
+        }
+      }
+      for (const name of preload) {
         if (seen.has(name)) continue;
         seen.add(name);
         const skill = skills.find((s) => s.name === name);
