@@ -111,3 +111,34 @@ describe("Forge (all modules wired together)", () => {
     await forge.close();
   });
 });
+
+describe("Forge + MCP", () => {
+  it("gives agents MCP tools from .forge/mcp.json and closes servers", async () => {
+    const fake = join(process.cwd(), "src", "mcp", "__fixtures__", "fake-server.mjs");
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    await writeFile(join(dir, ".forge", "mcp.json"), JSON.stringify({ mcpServers: { fake: { command: process.execPath, args: [fake] } } }));
+    await writeFile(join(dir, ".forge", "agents", "toolie.md"), "---\nname: toolie\nmcp: [fake]\n---\nUse MCP tools.");
+    const provider = new ScriptedProvider([
+      { content: [{ type: "tool_use", id: "m1", name: "fake__echo", input: { text: "hello mcp" } }] },
+      "done",
+    ]);
+    const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false });
+    expect(forge.mcp?.connectedServers).toEqual(["fake"]);
+    const spec = forge.agent("toolie");
+    const r = await forge.run(spec, "echo something");
+    expect(r.status).toBe("ok");
+    expect(provider.calls[0]?.tools?.some((t) => t.name === "fake__echo")).toBe(true);
+    const result = provider.calls[1]?.messages.at(-1)?.content[0];
+    expect(result?.type === "tool_result" && result.content).toContain("hello mcp");
+    await forge.close();
+    expect(forge.mcp?.connectedServers ?? []).toEqual([]);
+  });
+
+  it("rejects MCP agents when no servers are configured", async () => {
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    await writeFile(join(dir, ".forge", "agents", "toolie.md"), "---\nname: toolie\nmcp: true\n---\nUse MCP tools.");
+    const forge = await Forge.open({ root: dir, provider: new ScriptedProvider(["x"]), userSkills: false, bundledSkills: false });
+    expect(() => forge.agent("toolie")).toThrow(/no MCP servers/);
+    await forge.close();
+  });
+});

@@ -327,3 +327,24 @@ describe("context command", () => {
     expect(await main(["context", "trace_missing"], testIo(dir))).toBe(1);
   });
 });
+
+describe("mcp command", () => {
+  it("lists configured servers and connects to list tools", async () => {
+    const { writeFile } = await import("node:fs/promises");
+    await main(["init"], testIo(dir));
+    const none = testIo(dir);
+    expect(await main(["mcp"], none)).toBe(0);
+    expect(none.stdout.join("\n")).toContain("No MCP servers configured");
+    const fake = join(process.cwd(), "src", "mcp", "__fixtures__", "fake-server.mjs");
+    await writeFile(join(dir, ".forge", "mcp.json"), JSON.stringify({ mcpServers: { fake: { command: process.execPath, args: [fake] }, web: { type: "http", url: "https://example.com/mcp" } } }));
+    const list = testIo(dir);
+    expect(await main(["mcp", "list"], list)).toBe(0);
+    expect(list.stdout.join("\n")).toContain("fake");
+    expect(list.stderr.join("\n")).toContain("skipped MCP server web");
+    const conn = testIo(dir);
+    expect(await main(["mcp", "list", "--connect", "--json"], conn)).toBe(0);
+    const out = JSON.parse(conn.stdout.join("\n"));
+    expect(out.connected).toEqual(["fake"]);
+    expect(out.tools.map((t: { name: string }) => t.name)).toContain("fake__echo");
+  });
+});

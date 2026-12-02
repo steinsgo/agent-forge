@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentSpec } from "./agents/agent.js";
 import { loadAgentDefinitions, type AgentDefinition } from "./agents/definitions.js";
@@ -10,6 +11,7 @@ import { newId } from "./core/ids.js";
 import type { AgentPlugin, ContextPolicy, RunnerHooks } from "./core/plugin.js";
 import type { Tool } from "./core/tool.js";
 import { FileMemoryStore, memoryPlugin } from "./memory/index.js";
+import { loadMcpConfig, McpManager, mcpPlugin, type McpServerConfig } from "./mcp/index.js";
 import { delegateTool } from "./orchestration/patterns.js";
 import { TraceMeter } from "./orchestration/meter.js";
 import { AnthropicProvider, hasAnthropicCredentials } from "./providers/anthropic.js";
@@ -57,6 +59,10 @@ export interface ForgeRunResult extends RunResult {
 export class Forge {
   readonly agents = new Map<string, AgentDefinition>();
   readonly definitionErrors: { file: string; message: string }[] = [];
+  /** MCP servers from .forge/mcp.json (or .mcp.json); started on first use. */
+  mcpServers: McpServerConfig[] = [];
+  mcpWarnings: string[] = [];
+  private mcpManager: McpManager | undefined;
 
   private constructor(
     readonly paths: WorkspacePaths,
@@ -110,7 +116,30 @@ export class Forge {
     const loaded = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
     for (const a of loaded.agents) forge.agents.set(a.name, a);
     forge.definitionErrors.push(...loaded.errors);
+
+    const mcpFile = [join(paths.forgeDir, "mcp.json"), join(paths.root, ".mcp.json")].find((f) => existsSync(f));
+    if (mcpFile) {
+      const cfg = await loadMcpConfig(mcpFile);
+      forge.mcpServers = cfg.servers;
+      forge.mcpWarnings = [...cfg.warnings, ...cfg.skipped.map((s) => `skipped MCP server ${s.name}: ${s.reason}`)];
+      // Start servers up front only when some agent definition uses them.
+      if (cfg.servers.length > 0 && loaded.agents.some((a) => a.mcp !== false && (a.mcp === true || a.mcp.length > 0))) {
+        await forge.startMcp();
+      }
+    }
     return forge;
+  }
+
+  /** Connect configured MCP servers (idempotent). Failures are recorded, not thrown. */
+  async startMcp(): Promise<McpManager | undefined> {
+    if (this.mcpServers.length === 0) return undefined;
+    if (!this.mcpManager) this.mcpManager = new McpManager(this.mcpServers, { events: this.bus });
+    await this.mcpManager.start();
+    return this.mcpManager;
+  }
+
+  get mcp(): McpManager | undefined {
+    return this.mcpManager;
   }
 
   /** Built-in tool registry available to agent definitions by name. */
@@ -130,6 +159,7 @@ export class Forge {
       tools: ["read_file", "list_files", "search_text"],
       skills: true,
       memory: true,
+      mcp: false,
       delegates: [],
     };
   }
@@ -153,6 +183,10 @@ export class Forge {
     if (def.skills === true) plugins.push(skillsPlugin(this.skills));
     else if (Array.isArray(def.skills) && def.skills.length > 0) plugins.push(skillsPlugin(this.skills, { include: def.skills }));
     if (def.memory) plugins.push(memoryPlugin(this.memory));
+    if (def.mcp !== false && (def.mcp === true || def.mcp.length > 0)) {
+      if (!this.mcpManager) throw new ValidationError(`agent "${def.name}" uses MCP but no MCP servers are configured/started (.forge/mcp.json)`);
+      plugins.push(def.mcp === true ? mcpPlugin(this.mcpManager) : mcpPlugin(this.mcpManager, def.mcp));
+    }
 
     const nextVisiting = new Set(visiting).add(def.name);
     const workers = def.delegates
@@ -193,6 +227,7 @@ export class Forge {
   async close(): Promise<void> {
     this.recorder?.detach();
     this.ledger?.detach();
+    await this.mcpManager?.close();
     try {
       await this.memory.compact();
     } catch {

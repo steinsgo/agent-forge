@@ -32,6 +32,8 @@ export interface AgentDefinition {
   tools: string[];
   skills: boolean | string[];
   memory: boolean;
+  /** MCP servers whose tools the agent gets (`true` = all configured servers). */
+  mcp: boolean | string[];
   delegates: string[];
   instructions: string;
   file?: string;
@@ -77,6 +79,7 @@ export function parseAgentDefinition(text: string, file?: string): AgentDefiniti
     tools: strList("tools"),
     skills: f["skills"] === undefined ? false : Array.isArray(f["skills"]) ? strList("skills") : Boolean(f["skills"]),
     memory: Boolean(f["memory"] ?? false),
+    mcp: f["mcp"] === undefined ? false : Array.isArray(f["mcp"]) ? strList("mcp") : Boolean(f["mcp"]),
     delegates: strList("delegates"),
   };
   if (typeof f["description"] === "string") def.description = f["description"];
