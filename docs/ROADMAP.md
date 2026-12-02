@@ -118,7 +118,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       max_tokens, refusals) under aggressive compaction never produce an invalid request
 - [x] 44. `forge prune --older-than 30d [--dry-run]`: delete old traces/run summaries and
       stale checkpoints, keep the cost ledger
-- [ ] 45. MCP safety: servers get a credential-scrubbed environment (secrets only via the
+- [x] 45. MCP safety: servers get a credential-scrubbed environment (secrets only via the
       config's `env`), start only when an agent that uses them is run, and `forge mcp`
       neither spawns servers nor prints expanded `${VAR}` secrets
 - [ ] 46. Fix findings of the second independent review (12 issues: dashboard concurrency

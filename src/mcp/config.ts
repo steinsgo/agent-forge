@@ -25,6 +25,8 @@ export interface McpConfigOptions {
   source?: string;
   /** Relative `cwd` entries resolve against this directory (the file's directory for `loadMcpConfig`). */
   baseDir?: string;
+  /** Expand `${VAR}` references (default true). `false` keeps the templates, e.g. for display without leaking secrets. */
+  expand?: boolean;
 }
 
 const KNOWN_KEYS = new Set(["type", "command", "args", "env", "cwd", "disabled"]);
@@ -93,7 +95,9 @@ export function parseMcpConfig(raw: unknown, opts: McpConfigOptions = {}): McpCo
     }
 
     const expand = (value: string, at: string): string =>
-      value.replace(VAR_PATTERN, (_match, variable: string, fallback: string | undefined) => {
+      opts.expand === false
+        ? value
+        : value.replace(VAR_PATTERN, (_match, variable: string, fallback: string | undefined) => {
         const v = env[variable];
         if (v !== undefined && v !== "") return v;
         if (fallback !== undefined) return fallback;

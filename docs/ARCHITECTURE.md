@@ -115,6 +115,12 @@ Statuses: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted`.
 - **`run_command`** runs one program without a shell, in the workspace, with a
   timeout and output cap, and with credential-like environment variables
   (`*KEY*`, `*TOKEN*`, `*SECRET*`, …) removed from the child environment.
+- **MCP servers** are spawned only when an agent that uses them runs (opening a
+  workspace, `forge mcp list`, `forge workflow show` never execute configured
+  commands), with credential-like variables removed from their environment;
+  secrets reach a server only through the config's explicit `env` entries.
+  `forge mcp list` prints `${VAR}` templates, not expanded values. A repository's
+  `.mcp.json` is still code: running an MCP agent in an untrusted checkout runs it.
 - **Dashboard** binds 127.0.0.1, only answers requests whose Host header names
   the server (DNS-rebinding guard), and its control plane (`--allow-runs`)
   requires a per-start token header plus a same-origin check.

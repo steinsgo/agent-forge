@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { scrubbedEnv } from "../core/env.js";
 import { defineTool, optionalNumber, optionalStringArray, requireString, ToolInputError, type Tool } from "../core/tool.js";
 import { resolveInside } from "./fs.js";
 
@@ -13,18 +14,6 @@ export interface ExecToolOptions {
   maxOutputChars?: number;
   /** Extra environment variable names to remove from the child environment. */
   scrubEnv?: string[];
-}
-
-const SECRET_ENV = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)/i;
-
-/** Child environment without credentials: the model must not be able to print or exfiltrate them. */
-export function scrubbedEnv(env: NodeJS.ProcessEnv, extra: string[] = []): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(env)) {
-    if (SECRET_ENV.test(k) || extra.includes(k)) continue;
-    out[k] = v;
-  }
-  return out;
 }
 
 function clip(text: string, max: number): string {

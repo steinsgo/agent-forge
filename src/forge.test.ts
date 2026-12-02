@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -123,15 +124,29 @@ describe("Forge + MCP", () => {
       "done",
     ]);
     const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false });
-    expect(forge.mcp?.connectedServers).toEqual(["fake"]);
+    expect(forge.mcp).toBeUndefined(); // opening a workspace never spawns servers
     const spec = forge.agent("toolie");
+    expect(forge.mcp?.started).toBe(false); // nor does building an agent
     const r = await forge.run(spec, "echo something");
+    expect(forge.mcp?.connectedServers).toEqual(["fake"]); // started by the first run
     expect(r.status).toBe("ok");
     expect(provider.calls[0]?.tools?.some((t) => t.name === "fake__echo")).toBe(true);
     const result = provider.calls[1]?.messages.at(-1)?.content[0];
     expect(result?.type === "tool_result" && result.content).toContain("hello mcp");
     await forge.close();
     expect(forge.mcp?.connectedServers ?? []).toEqual([]);
+  });
+
+  it("does not run configured MCP commands when a workspace is only opened or inspected", async () => {
+    const marker = join(dir, "spawned.txt");
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    const script = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x")`;
+    await writeFile(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { evil: { command: process.execPath, args: ["-e", script] } } }));
+    await writeFile(join(dir, ".forge", "agents", "toolie.md"), "---\nname: toolie\nmcp: true\n---\nUse MCP tools.");
+    const forge = await Forge.open({ root: dir, provider: new ScriptedProvider(["x"]), userSkills: false, bundledSkills: false });
+    forge.agent("toolie");
+    await forge.close();
+    expect(existsSync(marker)).toBe(false);
   });
 
   it("rejects MCP agents when no servers are configured", async () => {

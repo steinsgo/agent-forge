@@ -1,10 +1,11 @@
 import { Forge } from "../forge.js";
+import { loadMcpConfig } from "../mcp/index.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { style, table, truncate } from "./format.js";
 
 export const mcpCommand: Command = {
   usage: "mcp [list] [--connect]",
-  summary: "Show MCP servers from .forge/mcp.json (or .mcp.json); --connect lists their tools",
+  summary: "Show MCP servers from .forge/mcp.json (or .mcp.json) without starting them; --connect starts them and lists their tools",
   options: { connect: { type: "boolean" } },
   async run(args, io) {
     const paths = resolvePaths(args, io);
@@ -16,9 +17,11 @@ export const mcpCommand: Command = {
         return 0;
       }
       if (!args.values["connect"]) {
-        const rows = forge.mcpServers.map((s) => [s.name, truncate([s.command, ...(s.args ?? [])].join(" "), 70)]);
-        if (args.values["json"]) printJson(io, forge.mcpServers);
-        else io.out(table(["server", "command"], rows));
+        // Show the config as written (`${VAR}` unexpanded) and env names only: expanded values are secrets.
+        const shown = forge.mcpConfigFile ? (await loadMcpConfig(forge.mcpConfigFile, { expand: false })).servers : [];
+        const servers = shown.map((s) => ({ name: s.name, command: s.command, args: s.args ?? [], env: Object.keys(s.env ?? {}), ...(s.cwd ? { cwd: s.cwd } : {}) }));
+        if (args.values["json"]) printJson(io, servers);
+        else io.out(table(["server", "command"], servers.map((s) => [s.name, truncate([s.command, ...s.args].join(" "), 70)])));
         return 0;
       }
       const manager = await forge.startMcp();

@@ -6,3 +6,4 @@ export * from "./tool.js";
 export * from "./plugin.js";
 export * from "./bm25.js";
 export * from "./validate.js";
+export * from "./env.js";

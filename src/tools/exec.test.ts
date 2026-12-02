@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventBus } from "../core/events.js";
 import { normalizeToolOutput, type ToolContext } from "../core/tool.js";
-import { execTool, scrubbedEnv } from "./exec.js";
+import { scrubbedEnv } from "../core/env.js";
+import { execTool } from "./exec.js";
 
 let root: string;
 const ctx: ToolContext = { traceId: "t", runId: "r", agent: "a", events: new EventBus().withContext({}) };

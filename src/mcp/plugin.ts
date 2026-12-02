@@ -177,6 +177,12 @@ export class McpManager {
 export function mcpPlugin(manager: McpManager, servers?: string[]): AgentPlugin {
   return {
     name: "mcp",
+    // Servers start on the first run of an agent that uses them (not when a
+    // workspace is opened): systemBlocks is awaited before tools() is called.
+    async systemBlocks() {
+      if (!manager.started) await manager.start().catch(() => undefined);
+      return [];
+    },
     tools(run) {
       const warn = (message: string) => run.events.emit({ type: "log", level: "warn", message });
       if (!manager.started) {

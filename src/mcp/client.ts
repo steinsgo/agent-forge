@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { scrubbedEnv } from "../core/env.js";
 import { errorMessage } from "../core/errors.js";
 import { parseMcpContent } from "./content.js";
 import { McpConnectionError, McpError, McpRpcError, McpTimeoutError } from "./errors.js";
@@ -190,7 +191,8 @@ export class McpStdioClient {
     try {
       child = spawn(command, args, {
         cwd,
-        env: { ...process.env, ...env },
+        // Credentials stay out of the server unless the config passes them explicitly in `env`.
+        env: { ...scrubbedEnv(process.env), ...env },
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       });

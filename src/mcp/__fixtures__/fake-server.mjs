@@ -16,6 +16,7 @@ const stats = {
   methodNotFoundReplies: [],
   cancelled: [],
   slowIds: [],
+  envKeys: Object.keys(env).sort(),
 };
 
 const TOOLS = [

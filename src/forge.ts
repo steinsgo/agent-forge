@@ -73,6 +73,8 @@ export class Forge {
   /** MCP servers from .forge/mcp.json (or .mcp.json); started on first use. */
   mcpServers: McpServerConfig[] = [];
   mcpWarnings: string[] = [];
+  /** The MCP config file in use (.forge/mcp.json or .mcp.json), if any. */
+  mcpConfigFile: string | undefined;
   private mcpManager: McpManager | undefined;
 
   private constructor(
@@ -135,22 +137,26 @@ export class Forge {
 
     const mcpFile = [join(paths.forgeDir, "mcp.json"), join(paths.root, ".mcp.json")].find((f) => existsSync(f));
     if (mcpFile) {
+      // Parsed only: servers are spawned when an agent that uses them runs
+      // (mcpPlugin starts the manager), never just because a workspace opened.
       const cfg = await loadMcpConfig(mcpFile);
+      forge.mcpConfigFile = mcpFile;
       forge.mcpServers = cfg.servers;
       forge.mcpWarnings = [...cfg.warnings, ...cfg.skipped.map((s) => `skipped MCP server ${s.name}: ${s.reason}`)];
-      // Start servers up front only when some agent definition uses them.
-      if (cfg.servers.length > 0 && loaded.agents.some((a) => a.mcp !== false && (a.mcp === true || a.mcp.length > 0))) {
-        await forge.startMcp();
-      }
     }
     return forge;
   }
 
   /** Connect configured MCP servers (idempotent). Failures are recorded, not thrown. */
   async startMcp(): Promise<McpManager | undefined> {
+    const manager = this.mcpManagerOrUndefined();
+    await manager?.start();
+    return manager;
+  }
+
+  private mcpManagerOrUndefined(): McpManager | undefined {
     if (this.mcpServers.length === 0) return undefined;
-    if (!this.mcpManager) this.mcpManager = new McpManager(this.mcpServers, { events: this.bus });
-    await this.mcpManager.start();
+    this.mcpManager ??= new McpManager(this.mcpServers, { events: this.bus });
     return this.mcpManager;
   }
 
@@ -202,8 +208,9 @@ export class Forge {
       plugins.push(memoryPlugin(this.memory, { extract: { provider: this.runtime.provider, ...(def.model ? { model: def.model } : {}) } }));
     } else if (def.memory) plugins.push(memoryPlugin(this.memory));
     if (def.mcp !== false && (def.mcp === true || def.mcp.length > 0)) {
-      if (!this.mcpManager) throw new ValidationError(`agent "${def.name}" uses MCP but no MCP servers are configured/started (.forge/mcp.json)`);
-      plugins.push(def.mcp === true ? mcpPlugin(this.mcpManager) : mcpPlugin(this.mcpManager, def.mcp));
+      const manager = this.mcpManagerOrUndefined();
+      if (!manager) throw new ValidationError(`agent "${def.name}" uses MCP but no MCP servers are configured (.forge/mcp.json or .mcp.json)`);
+      plugins.push(def.mcp === true ? mcpPlugin(manager) : mcpPlugin(manager, def.mcp));
     }
 
     const nextVisiting = new Set(visiting).add(def.name);

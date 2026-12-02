@@ -23,6 +23,24 @@ async function stats(client: McpStdioClient): Promise<Record<string, unknown>> {
   return JSON.parse(first.text) as Record<string, unknown>;
 }
 
+describe("McpStdioClient environment", () => {
+  it("keeps the parent's credentials out of the server unless the config passes them", async () => {
+    vi.stubEnv("FORGE_TEST_API_KEY", "parent-secret");
+    vi.stubEnv("FORGE_TEST_PLAIN", "visible");
+    try {
+      const client = track(fakeServer("fake", { EXPLICIT_TOKEN: "configured" }));
+      await client.connect();
+      const keys = (await stats(client))["envKeys"] as string[];
+      expect(keys).not.toContain("FORGE_TEST_API_KEY");
+      expect(keys).toContain("FORGE_TEST_PLAIN");
+      expect(keys).toContain("EXPLICIT_TOKEN");
+      expect(keys).toContain("PATH");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 describe("McpStdioClient lifecycle", () => {
   it("runs the initialize handshake and answers server requests", async () => {
     const logs: [McpLogLevel, string][] = [];

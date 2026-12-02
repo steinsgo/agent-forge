@@ -347,6 +347,31 @@ describe("mcp command", () => {
     expect(out.connected).toEqual(["fake"]);
     expect(out.tools.map((t: { name: string }) => t.name)).toContain("fake__echo");
   });
+
+  it("lists servers without starting them or printing expanded secrets", async () => {
+    const { existsSync } = await import("node:fs");
+    const { writeFile } = await import("node:fs/promises");
+    const { vi } = await import("vitest");
+    await main(["init"], testIo(dir));
+    const marker = join(dir, "spawned.txt");
+    const script = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x")`;
+    const server = { command: process.execPath, args: ["-e", script, "--token", "${FORGE_TEST_MCP_TOKEN}"], env: { API_KEY: "${FORGE_TEST_MCP_TOKEN}" } };
+    await writeFile(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { gh: server } }));
+    vi.stubEnv("FORGE_TEST_MCP_TOKEN", "ghp_supersecret");
+    try {
+      for (const argv of [["mcp"], ["mcp", "list", "--json"]]) {
+        const io = testIo(dir);
+        expect(await main(argv, io)).toBe(0);
+        const printed = io.stdout.join("\n");
+        if (argv.includes("--json")) expect(printed).toContain("${FORGE_TEST_MCP_TOKEN}");
+        expect(printed).toContain("gh");
+        expect(printed).not.toContain("ghp_supersecret");
+      }
+      expect(existsSync(marker)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe("review fixes (CLI)", () => {
