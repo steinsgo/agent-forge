@@ -11,7 +11,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       (offline), `AnthropicProvider` (@anthropic-ai/sdk, prompt caching, usage mapping)
 - [x] 4. Tokens & pricing: CJK-aware estimator, `AnthropicTokenCounter`
       (count_tokens), per-model price table incl. cache read/write, `costOf(usage)`
-- [ ] 5. Storage & tracing: `.forge/` workspace, JSONL helpers, `TraceRecorder`
+- [x] 5. Storage & tracing: `.forge/` workspace, JSONL helpers, `TraceRecorder`
 
 ## P1 — Pillars
 

@@ -1,0 +1,123 @@
+import { readdir, stat } from "node:fs/promises";
+import { basename, join } from "node:path";
+import type { EventBus, ForgeEvent, RunStatus } from "../core/events.js";
+import type { Usage } from "../core/types.js";
+import { appendJsonlSync, readJsonl } from "../storage/jsonl.js";
+import type { WorkspacePaths } from "../storage/workspace.js";
+
+/** One line in `.forge/runs.jsonl`, written when a run ends. */
+export interface RunSummary {
+  runId: string;
+  traceId: string;
+  parentRunId?: string;
+  agent: string;
+  task: string;
+  model: string;
+  status: RunStatus;
+  output?: string;
+  error?: string;
+  usage: Usage;
+  costUsd: number;
+  turns: number;
+  durationMs: number;
+  startedAt: string;
+  endedAt: string;
+}
+
+/**
+ * Persists every event to `.forge/traces/<traceId>.jsonl` and a summary per
+ * finished run to `.forge/runs.jsonl`. Writes are synchronous appends so the
+ * on-disk order matches emission order and nothing is lost on crash.
+ */
+export class TraceRecorder {
+  private readonly starts = new Map<string, { task: string; model: string; ts: string }>();
+  private unsubscribe: (() => void) | undefined;
+
+  constructor(private readonly paths: WorkspacePaths) {}
+
+  attach(bus: EventBus): this {
+    this.detach();
+    this.unsubscribe = bus.on("*", (e) => this.record(e));
+    return this;
+  }
+
+  detach(): void {
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+  }
+
+  record(event: ForgeEvent): void {
+    const traceId = event.traceId ?? event.runId;
+    if (!traceId) return; // context-free events (e.g. global logs) are not traced
+    appendJsonlSync(traceFile(this.paths, traceId), event);
+    if (event.type === "run.start" && event.runId) {
+      this.starts.set(event.runId, { task: event.task, model: event.model, ts: event.ts });
+    } else if (event.type === "run.end" && event.runId) {
+      const start = this.starts.get(event.runId);
+      this.starts.delete(event.runId);
+      const summary: RunSummary = {
+        runId: event.runId,
+        traceId,
+        agent: event.agent ?? "agent",
+        task: start?.task ?? "",
+        model: start?.model ?? "",
+        status: event.status,
+        usage: event.usage,
+        costUsd: event.costUsd,
+        turns: event.turns,
+        durationMs: event.durationMs,
+        startedAt: start?.ts ?? event.ts,
+        endedAt: event.ts,
+      };
+      if (event.parentRunId) summary.parentRunId = event.parentRunId;
+      if (event.output !== undefined) summary.output = truncate(event.output, 2000);
+      if (event.error !== undefined) summary.error = event.error;
+      appendJsonlSync(this.paths.runsFile, summary);
+    }
+  }
+}
+
+function truncate(s: string, max: number): string {
+  return s.length <= max ? s : s.slice(0, max) + "…";
+}
+
+export function traceFile(paths: WorkspacePaths, traceId: string): string {
+  if (!/^[A-Za-z0-9_.-]+$/.test(traceId)) throw new Error(`invalid trace id: ${traceId}`);
+  return join(paths.tracesDir, `${traceId}.jsonl`);
+}
+
+export async function readTrace(paths: WorkspacePaths, traceId: string): Promise<ForgeEvent[]> {
+  return readJsonl<ForgeEvent>(traceFile(paths, traceId));
+}
+
+/** Run summaries, newest first. */
+export async function listRuns(paths: WorkspacePaths, opts: { limit?: number; rootOnly?: boolean } = {}): Promise<RunSummary[]> {
+  let runs = (await readJsonl<RunSummary>(paths.runsFile)).reverse();
+  if (opts.rootOnly) runs = runs.filter((r) => !r.parentRunId);
+  return opts.limit !== undefined ? runs.slice(0, opts.limit) : runs;
+}
+
+export interface TraceInfo {
+  traceId: string;
+  bytes: number;
+  modifiedAt: string;
+}
+
+/** Trace files on disk, most recently modified first. */
+export async function listTraces(paths: WorkspacePaths): Promise<TraceInfo[]> {
+  let names: string[];
+  try {
+    names = await readdir(paths.tracesDir);
+  } catch {
+    return [];
+  }
+  const infos = await Promise.all(
+    names
+      .filter((n) => n.endsWith(".jsonl"))
+      .map(async (n) => {
+        const s = await stat(join(paths.tracesDir, n));
+        return { traceId: basename(n, ".jsonl"), bytes: s.size, modifiedAt: s.mtime.toISOString() };
+      }),
+  );
+  return infos.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+}
