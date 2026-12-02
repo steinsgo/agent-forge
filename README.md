@@ -19,11 +19,14 @@ TypeScript package with a library, a `forge` CLI and a local dashboard.
 ## Measured token savings
 
 From `docs/BENCHMARKS.md` (offline, deterministic, estimated tokens, simulated
-caching, priced as Claude Opus 5.5 — reproduce with `forge bench`):
+caching, priced as Claude Opus 5.5 — reproduce with `forge bench`; the
+real-catalog row was measured once with `forge skills add
+https://github.com/anthropics/skills` + `forge skills list`):
 
 | Technique | Scenario | Tokens | Cost |
 |-----------|----------|--------|------|
 | Progressive skills | 100-skill catalog, task needs 1 skill | −90% | −91% |
+| Progressive skills (real catalog) | the 20 public anthropics/skills skills: index 2.5k vs 75k tokens inlined, per call | −97% | — |
 | Context policy `aggressive` | 49-call file-reading session | −72% | −54% |
 | Context policy `balanced` | same session | −29% | −30% |
 | Sub-agent delegation | 20 documents read, then 5 writing steps | −31% | −9% |
