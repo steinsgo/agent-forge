@@ -193,6 +193,37 @@ describe("Forge + MCP", () => {
     expect(asked).toHaveLength(2);
   });
 
+  it("checks trust against the config it parsed, not the file as it is later", async () => {
+    const fake = join(process.cwd(), "src", "mcp", "__fixtures__", "fake-server.mjs");
+    const marker = join(dir, "spawned-a.txt");
+    const a = JSON.stringify({ mcpServers: { s: { command: process.execPath, args: ["-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "a")`] } } });
+    const b = JSON.stringify({ mcpServers: { s: { command: process.execPath, args: [fake] } } });
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    await writeFile(join(dir, ".forge", "agents", "assistant.md"), "---\nname: assistant\nmcp: true\n---\nUse MCP tools.");
+    await writeFile(join(dir, ".mcp.json"), a);
+    const store = fileMcpTrustStore(join(dir, "home", "trusted-mcp.json"));
+    const forge = await Forge.open({ root: dir, provider: new ScriptedProvider(["ok"]), userSkills: false, bundledSkills: false, mcpTrust: store });
+    await writeFile(join(dir, ".mcp.json"), b); // the user reviews and trusts B ...
+    const reviewed = await Forge.open({ root: dir, provider: new ScriptedProvider(["ok"]), userSkills: false, bundledSkills: false, mcpTrust: store });
+    await reviewed.trustMcpConfig();
+    await reviewed.close();
+    await forge.run("assistant", "hi"); // ... but this Forge parsed A: it must not start
+    await forge.close();
+    expect(forge.mcp?.connectedServers).toEqual([]);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("does not load a symlinked MCP config", async () => {
+    const { symlink } = await import("node:fs/promises");
+    await mkdir(join(dir, "other"), { recursive: true });
+    await writeFile(join(dir, "other", "mcp.json"), JSON.stringify({ mcpServers: { s: { command: "node" } } }));
+    await symlink(join(dir, "other", "mcp.json"), join(dir, ".mcp.json"));
+    const forge = await Forge.open({ root: dir, provider: new ScriptedProvider(["x"]), userSkills: false, bundledSkills: false });
+    expect(forge.mcpServers).toEqual([]);
+    expect(forge.mcpWarnings.join("\n")).toContain("is a symlink");
+    await forge.close();
+  });
+
   it("rejects MCP agents when no servers are configured", async () => {
     await mkdir(join(dir, ".forge", "agents"), { recursive: true });
     await writeFile(join(dir, ".forge", "agents", "toolie.md"), "---\nname: toolie\nmcp: true\n---\nUse MCP tools.");

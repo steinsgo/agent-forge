@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { lstat, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { AgentSpec } from "./agents/agent.js";
 import { approvalHooks, type ApprovalRequest } from "./agents/approval.js";
@@ -12,7 +13,7 @@ import { newId } from "./core/ids.js";
 import type { AgentPlugin, ContextPolicy, RunnerHooks } from "./core/plugin.js";
 import type { Tool } from "./core/tool.js";
 import { FileMemoryStore, memoryPlugin } from "./memory/index.js";
-import { fileMcpTrustStore, loadMcpConfig, McpManager, mcpPlugin, type McpServerConfig, type McpTrustStore } from "./mcp/index.js";
+import { fileMcpTrustStore, mcpConfigDigest, McpManager, mcpPlugin, parseMcpConfigText, type McpServerConfig, type McpTrustStore } from "./mcp/index.js";
 import { delegateTool } from "./orchestration/patterns.js";
 import { TraceMeter } from "./orchestration/meter.js";
 import { AnthropicProvider, hasAnthropicCredentials } from "./providers/anthropic.js";
@@ -53,7 +54,8 @@ export interface ForgeOptions {
   approve?: (req: ApprovalRequest) => boolean | Promise<boolean>;
   /**
    * Asked before MCP servers from a config that is not trusted yet are spawned
-   * (a repository's .mcp.json is code). true = start them and remember the
+   * (a repository's .mcp.json is code). `servers` are the parsed entries with
+   * `${VAR}` unexpanded, for display. true = start them and remember the
    * approval for this exact content. Without it, untrusted configs never start.
    */
   trustMcp?: (info: { file: string; servers: McpServerConfig[] }) => boolean | Promise<boolean>;
@@ -83,6 +85,10 @@ export class Forge {
   mcpWarnings: string[] = [];
   /** The MCP config file in use (.forge/mcp.json or .mcp.json), if any. */
   mcpConfigFile: string | undefined;
+  /** sha256 of the config text that was parsed (what trust decisions refer to). */
+  mcpConfigDigest: string | undefined;
+  /** The same servers with `${VAR}` references unexpanded: safe to show for review. */
+  mcpServerTemplates: McpServerConfig[] = [];
   private mcpTrust: McpTrustStore | false = false;
   private trustMcp: ForgeOptions["trustMcp"];
   private mcpManager: McpManager | undefined;
@@ -149,12 +155,21 @@ export class Forge {
     if (mcpFile) {
       // Parsed only: servers are spawned when an agent that uses them runs
       // (mcpPlugin starts the manager), never just because a workspace opened.
-      const cfg = await loadMcpConfig(mcpFile);
-      forge.mcpConfigFile = mcpFile;
-      forge.mcpTrust = opts.mcpTrust ?? fileMcpTrustStore();
-      forge.trustMcp = opts.trustMcp;
-      forge.mcpServers = cfg.servers;
-      forge.mcpWarnings = [...cfg.warnings, ...cfg.skipped.map((s) => `skipped MCP server ${s.name}: ${s.reason}`)];
+      // The bytes read here are the ones parsed, hashed for the trust check,
+      // shown for review and spawned: no window for the file to change between.
+      if ((await lstat(mcpFile)).isSymbolicLink()) {
+        forge.mcpWarnings.push(`${relative(paths.root, mcpFile)} is a symlink: its MCP servers are not loaded (copy the file instead)`);
+      } else {
+        const text = await readFile(mcpFile, "utf8");
+        const cfg = parseMcpConfigText(text, mcpFile);
+        forge.mcpConfigFile = mcpFile;
+        forge.mcpConfigDigest = mcpConfigDigest(text);
+        forge.mcpServerTemplates = parseMcpConfigText(text, mcpFile, { expand: false }).servers;
+        forge.mcpTrust = opts.mcpTrust ?? fileMcpTrustStore();
+        forge.trustMcp = opts.trustMcp;
+        forge.mcpServers = cfg.servers;
+        forge.mcpWarnings = [...cfg.warnings, ...cfg.skipped.map((s) => `skipped MCP server ${s.name}: ${s.reason}`)];
+      }
     }
     return forge;
   }
@@ -174,18 +189,19 @@ export class Forge {
 
   /** True when the MCP config may be started without asking (trusted content or no trust check). */
   async mcpTrusted(): Promise<boolean> {
-    return !this.mcpConfigFile || this.mcpTrust === false || (await this.mcpTrust.isTrusted(this.mcpConfigFile));
+    if (!this.mcpConfigFile || this.mcpTrust === false) return true;
+    return this.mcpTrust.isTrusted(this.mcpConfigFile, this.mcpConfigDigest as string);
   }
 
   /** Record that the current MCP config content is trusted. */
   async trustMcpConfig(): Promise<void> {
-    if (this.mcpConfigFile && this.mcpTrust !== false) await this.mcpTrust.trust(this.mcpConfigFile);
+    if (this.mcpConfigFile && this.mcpTrust !== false) await this.mcpTrust.trust(this.mcpConfigFile, this.mcpConfigDigest as string);
   }
 
   private async authorizeMcp(): Promise<void> {
     if (await this.mcpTrusted()) return;
     const file = this.mcpConfigFile as string;
-    if (this.trustMcp && (await this.trustMcp({ file, servers: this.mcpServers }))) {
+    if (this.trustMcp && (await this.trustMcp({ file, servers: this.mcpServerTemplates }))) {
       await this.trustMcpConfig();
       return;
     }

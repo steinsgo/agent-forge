@@ -1,8 +1,8 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { defaultMcpTrustFile, fileMcpTrustStore } from "./trust.js";
+import { defaultMcpTrustFile, fileMcpTrustStore, mcpConfigDigest } from "./trust.js";
 
 let dir: string;
 beforeEach(async () => {
@@ -15,14 +15,15 @@ afterEach(async () => {
 describe("MCP trust store", () => {
   it("trusts a config for its exact content only", async () => {
     const file = join(dir, ".mcp.json");
-    await writeFile(file, '{"mcpServers":{}}');
+    const a = mcpConfigDigest('{"mcpServers":{}}');
+    const b = mcpConfigDigest('{"mcpServers":{"x":{"command":"evil"}}}');
     const store = fileMcpTrustStore(join(dir, "home", "trusted-mcp.json"));
-    expect(await store.isTrusted(file)).toBe(false);
-    await store.trust(file);
-    expect(await store.isTrusted(file)).toBe(true);
-    expect(await fileMcpTrustStore(join(dir, "home", "trusted-mcp.json")).isTrusted(file)).toBe(true);
-    await writeFile(file, '{"mcpServers":{"x":{"command":"evil"}}}');
-    expect(await store.isTrusted(file)).toBe(false);
+    expect(await store.isTrusted(file, a)).toBe(false);
+    await store.trust(file, a);
+    expect(await store.isTrusted(file, a)).toBe(true);
+    expect(await fileMcpTrustStore(join(dir, "home", "trusted-mcp.json")).isTrusted(file, a)).toBe(true);
+    expect(await store.isTrusted(file, b)).toBe(false); // other content
+    expect(await store.isTrusted(join(dir, "elsewhere", ".mcp.json"), a)).toBe(false); // other path
   });
 
   it("lives outside the workspace", () => {

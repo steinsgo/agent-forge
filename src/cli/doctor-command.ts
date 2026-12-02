@@ -3,7 +3,8 @@ import { join, relative } from "node:path";
 import { loadAgentDefinitions } from "../agents/definitions.js";
 import { loadBudgetPolicy } from "../budget/index.js";
 import { errorMessage } from "../core/errors.js";
-import { fileMcpTrustStore, loadMcpConfig } from "../mcp/index.js";
+import { lstat, readFile } from "node:fs/promises";
+import { fileMcpTrustStore, mcpConfigDigest, parseMcpConfigText } from "../mcp/index.js";
 import { hasAnthropicCredentials } from "../providers/anthropic.js";
 import { openWorkspaceSkills, validateSkill } from "../skills/index.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
@@ -56,11 +57,13 @@ export const doctorCommand: Command = {
     const mcpFile = [join(paths.forgeDir, "mcp.json"), join(paths.root, ".mcp.json")].find((f) => existsSync(f));
     if (mcpFile) {
       try {
-        const cfg = await loadMcpConfig(mcpFile);
         const shown = relative(paths.root, mcpFile) || mcpFile;
+        if ((await lstat(mcpFile)).isSymbolicLink()) throw new Error(`${shown} is a symlink: its MCP servers are not loaded (copy the file instead)`);
+        const text = await readFile(mcpFile, "utf8");
+        const cfg = parseMcpConfigText(text, mcpFile);
         const names = cfg.servers.map((s) => s.name).join(", ") || "no stdio servers";
         const usedBy = defs.agents.filter((a) => a.mcp === true || (Array.isArray(a.mcp) && a.mcp.length > 0)).map((a) => a.name);
-        if (cfg.servers.length > 0 && !(await fileMcpTrustStore().isTrusted(mcpFile))) {
+        if (cfg.servers.length > 0 && !(await fileMcpTrustStore().isTrusted(mcpFile, mcpConfigDigest(text)))) {
           add("mcp", "warn", `${shown}: ${names} — not trusted yet, servers will not start: review it, then run forge mcp trust`);
         } else {
           add("mcp", "ok", `${shown}: ${names}${cfg.servers.length ? " (trusted)" : ""}${usedBy.length ? `; used by ${usedBy.join(", ")}` : ""}`);

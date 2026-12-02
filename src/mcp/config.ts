@@ -45,6 +45,11 @@ export async function loadMcpConfig(file: string, opts: Omit<McpConfigOptions, "
     if (isRecord(err) && err["code"] === "ENOENT") return { servers: [], skipped: [], warnings: [] };
     throw err;
   }
+  return parseMcpConfigText(text, file, opts);
+}
+
+/** Parse the text of an MCP config file (relative `cwd` entries resolve against the file's directory). */
+export function parseMcpConfigText(text: string, file: string, opts: Omit<McpConfigOptions, "source"> = {}): McpConfigFile {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
