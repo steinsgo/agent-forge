@@ -18,11 +18,12 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
 | **记忆** | 分作用域的 JSONL 记忆库，BM25 召回（中文二元组 + 英文轻量词干）；remember/recall 工具与插件；Mem0 风格的自动抽取（agent 定义写 `memory: auto`，成功运行后一次模型调用，费用计入账本）。 |
 | **预算与成本账本** | 按模型的价格表（输入/输出/缓存读/5m 与 1h 缓存写）；`ledger.jsonl` 成本账本；BudgetGuard（run / trace / agent / 天 等作用域，预警与硬上限，子 agent 与压缩、记忆抽取的花费计入所属 agent）；`forge ledger`、`forge budget`、`forge run --budget-usd`。 |
 | **可视化面板** | `forge dashboard`：总览、运行列表、trace 时间线、skills、记忆、预算、agents/工作流页面；SSE 实时刷新；零构建原生 JS，明暗主题与手机布局。控制面（`--allow-runs`）可从面板直接发起 run 和工作流：每次启动的随机 token + 同源检查 + Host 白名单（防 DNS rebinding），只读模式下隐藏表单。 |
-| **其他** | Anthropic provider（流式、拒答回退 beta、服务端 context editing beta、1h 缓存、重试）；离线 ScriptedProvider/EchoProvider + 提示缓存模拟器；stdio MCP 客户端与插件；OpenTelemetry（OTLP/JSON）导出；`forge prune` 清理旧 trace；`forge doctor`；工作区内受限的文件工具（防符号链接逃逸）与 `run_command`（无 shell、超时、输出上限、凭据环境变量剔除）；有副作用的工具默认拒绝，需交互确认或 `--yes`。 |
+| **安全** | 文件工具限制在工作区内（防符号链接逃逸）；`run_command` 无 shell、超时、输出上限、剔除凭据环境变量；有副作用的工具默认拒绝（交互确认或 `--yes`，并行调用逐个询问）；MCP 服务器只在用到时启动、不继承凭据，且仓库里的 `.mcp.json` 必须先被信任（CLI 询问或 `forge mcp trust`，信任记录在仓库外、按内容哈希，改动后重新询问）；面板只监听 127.0.0.1，Host 白名单 + 控制面 token + 同源检查。 |
+| **其他** | Anthropic provider（流式、拒答回退 beta、服务端 context editing beta、1h 缓存、重试）；离线 ScriptedProvider/EchoProvider + 提示缓存模拟器；stdio MCP 客户端与插件；OpenTelemetry（OTLP/JSON）导出；`forge prune` 清理旧 trace；`forge doctor`。 |
 
 ## 验证结果
 
-- **测试**：`npm run check` → 49 个测试文件、439 个测试全部通过，`tsc --noEmit` 无错误。
+- **测试**：`npm run check` → 50 个测试文件、442 个测试全部通过，`tsc --noEmit` 无错误。
 - **覆盖率**（`npm run coverage`）：语句 92.2%、分支 83.4%、函数 93.2%、行 95.1%。
 - **CI**：GitHub Actions 每个提交都是 success（最新：`7458620`）。
 - **面板端到端**：`scripts/e2e-dashboard.mts` 用 Chromium 打开每个页面：无 console 错误、无 HTTP 错误、无横向溢出、实时刷新正常；控制面 UI 在桌面/手机、明/暗主题下针对 echo、只读、慢速、未配置四种服务器逐项检查（发起 run、发起工作流、400/403/429 错误提示、运行中 trace 实时增长）。
@@ -61,5 +62,5 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
 
 1. 用真实 key 跑 `npx tsx examples/live-smoke.ts`，重点确认拒答回退（默认开启）和 `--context server` 的服务端 context editing；不符合预期时可用 `refusalFallback: false` 关闭。
 2. 选定许可证并发布 npm 包（`npm pack` 安装流程已验证）。
-4. 有 key 之后用 `count_tokens` 校准估算器，并在 `docs/BENCHMARKS.md` 里补一组真实 API 的对照数据。
-5. 更远：基于 embedding 的记忆召回（BM25 无法覆盖没有共同词的改写）、OpenAI 兼容 provider、SQLite 账本后端。
+3. 有 key 之后用 `count_tokens` 校准估算器，并在 `docs/BENCHMARKS.md` 里补一组真实 API 的对照数据。
+4. 更远：基于 embedding 的记忆召回（BM25 无法覆盖没有共同词的改写）、OpenAI 兼容 provider、SQLite 账本后端。
