@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { AgentSpec } from "./agents/agent.js";
 import { approvalHooks, type ApprovalRequest } from "./agents/approval.js";
 import { loadAgentDefinitions, type AgentDefinition } from "./agents/definitions.js";
@@ -12,7 +12,7 @@ import { newId } from "./core/ids.js";
 import type { AgentPlugin, ContextPolicy, RunnerHooks } from "./core/plugin.js";
 import type { Tool } from "./core/tool.js";
 import { FileMemoryStore, memoryPlugin } from "./memory/index.js";
-import { loadMcpConfig, McpManager, mcpPlugin, type McpServerConfig } from "./mcp/index.js";
+import { fileMcpTrustStore, loadMcpConfig, McpManager, mcpPlugin, type McpServerConfig, type McpTrustStore } from "./mcp/index.js";
 import { delegateTool } from "./orchestration/patterns.js";
 import { TraceMeter } from "./orchestration/meter.js";
 import { AnthropicProvider, hasAnthropicCredentials } from "./providers/anthropic.js";
@@ -51,6 +51,14 @@ export interface ForgeOptions {
    * explicit approver (the CLI asks interactively or honours --yes).
    */
   approve?: (req: ApprovalRequest) => boolean | Promise<boolean>;
+  /**
+   * Asked before MCP servers from a config that is not trusted yet are spawned
+   * (a repository's .mcp.json is code). true = start them and remember the
+   * approval for this exact content. Without it, untrusted configs never start.
+   */
+  trustMcp?: (info: { file: string; servers: McpServerConfig[] }) => boolean | Promise<boolean>;
+  /** Where MCP trust decisions live (default: ~/.config/agent-forge/trusted-mcp.json); false skips the check. */
+  mcpTrust?: McpTrustStore | false;
 }
 
 /** Built-in tools with side effects; always gated by ForgeOptions.approve. */
@@ -75,6 +83,8 @@ export class Forge {
   mcpWarnings: string[] = [];
   /** The MCP config file in use (.forge/mcp.json or .mcp.json), if any. */
   mcpConfigFile: string | undefined;
+  private mcpTrust: McpTrustStore | false = false;
+  private trustMcp: ForgeOptions["trustMcp"];
   private mcpManager: McpManager | undefined;
 
   private constructor(
@@ -141,6 +151,8 @@ export class Forge {
       // (mcpPlugin starts the manager), never just because a workspace opened.
       const cfg = await loadMcpConfig(mcpFile);
       forge.mcpConfigFile = mcpFile;
+      forge.mcpTrust = opts.mcpTrust ?? fileMcpTrustStore();
+      forge.trustMcp = opts.trustMcp;
       forge.mcpServers = cfg.servers;
       forge.mcpWarnings = [...cfg.warnings, ...cfg.skipped.map((s) => `skipped MCP server ${s.name}: ${s.reason}`)];
     }
@@ -156,8 +168,28 @@ export class Forge {
 
   private mcpManagerOrUndefined(): McpManager | undefined {
     if (this.mcpServers.length === 0) return undefined;
-    this.mcpManager ??= new McpManager(this.mcpServers, { events: this.bus });
+    this.mcpManager ??= new McpManager(this.mcpServers, { events: this.bus, authorize: () => this.authorizeMcp() });
     return this.mcpManager;
+  }
+
+  /** True when the MCP config may be started without asking (trusted content or no trust check). */
+  async mcpTrusted(): Promise<boolean> {
+    return !this.mcpConfigFile || this.mcpTrust === false || (await this.mcpTrust.isTrusted(this.mcpConfigFile));
+  }
+
+  /** Record that the current MCP config content is trusted. */
+  async trustMcpConfig(): Promise<void> {
+    if (this.mcpConfigFile && this.mcpTrust !== false) await this.mcpTrust.trust(this.mcpConfigFile);
+  }
+
+  private async authorizeMcp(): Promise<void> {
+    if (await this.mcpTrusted()) return;
+    const file = this.mcpConfigFile as string;
+    if (this.trustMcp && (await this.trustMcp({ file, servers: this.mcpServers }))) {
+      await this.trustMcpConfig();
+      return;
+    }
+    throw new ValidationError(`${relative(this.paths.root, file) || file} is not trusted yet: review its commands, then run \`forge mcp trust\``);
   }
 
   get mcp(): McpManager | undefined {

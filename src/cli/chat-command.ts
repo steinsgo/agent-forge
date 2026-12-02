@@ -6,7 +6,7 @@ import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
 import { resolvePaths, type Command } from "./commands.js";
 import { style, type Io } from "./format.js";
-import { cliApprover, LineReader } from "./session.js";
+import { cliApprover, cliMcpTruster, LineReader } from "./session.js";
 
 const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "server"];
 
@@ -93,6 +93,7 @@ export const chatCommand: Command = {
     if (provider) opts.provider = provider as "anthropic" | "echo";
     if (typeof args.values["model"] === "string") opts.defaultModel = args.values["model"] as string;
     opts.approve = approve;
+    opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), reader, err: io.err });
     let forge: Forge | undefined;
     let summary: Awaited<ReturnType<typeof chatLoop>>;
     try {

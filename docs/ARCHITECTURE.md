@@ -119,8 +119,11 @@ Statuses: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted`.
   workspace, `forge mcp list`, `forge workflow show` never execute configured
   commands), with credential-like variables removed from their environment;
   secrets reach a server only through the config's explicit `env` entries.
-  `forge mcp list` prints `${VAR}` templates, not expanded values. A repository's
-  `.mcp.json` is still code: running an MCP agent in an untrusted checkout runs it.
+  `forge mcp list` prints `${VAR}` templates, not expanded values. A config file
+  starts only once trusted: `McpManager({ authorize })` runs before any spawn and
+  `Forge` checks a trust store outside the workspace (path + sha256 of content;
+  `forge mcp trust`, or the CLI prompt / `--yes`). Edited configs ask again;
+  untrusted ones leave the run going without MCP tools and log a warning.
 - **Dashboard** binds 127.0.0.1, only answers requests whose Host header names
   the server (DNS-rebinding guard), and its control plane (`--allow-runs`)
   requires a per-start token header plus a same-origin check.

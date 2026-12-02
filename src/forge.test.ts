@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ForgeEvent } from "./core/events.js";
 import type { ModelRequest } from "./core/types.js";
 import { Forge } from "./forge.js";
+import { fileMcpTrustStore } from "./mcp/index.js";
 import { CostLedger } from "./budget/index.js";
 import { ScriptedProvider, type ScriptedReply } from "./providers/scripted.js";
 import { listRuns } from "./tracing/recorder.js";
@@ -123,7 +124,7 @@ describe("Forge + MCP", () => {
       { content: [{ type: "tool_use", id: "m1", name: "fake__echo", input: { text: "hello mcp" } }] },
       "done",
     ]);
-    const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false });
+    const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false, mcpTrust: fileMcpTrustStore(join(dir, "trust.json")), trustMcp: () => true });
     expect(forge.mcp).toBeUndefined(); // opening a workspace never spawns servers
     const spec = forge.agent("toolie");
     expect(forge.mcp?.started).toBe(false); // nor does building an agent
@@ -147,6 +148,49 @@ describe("Forge + MCP", () => {
     forge.agent("toolie");
     await forge.close();
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it("starts an untrusted MCP config only after approval, remembered per file content", async () => {
+    const marker = join(dir, "spawned.txt");
+    const fake = join(process.cwd(), "src", "mcp", "__fixtures__", "fake-server.mjs");
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    const config = (extra: string) => JSON.stringify({ mcpServers: { fake: { command: process.execPath, args: [fake], env: { NOTE: extra } } } });
+    await writeFile(join(dir, ".mcp.json"), config("v1"));
+    await writeFile(join(dir, ".forge", "agents", "assistant.md"), "---\nname: assistant\nmcp: true\n---\nUse MCP tools.");
+    const store = fileMcpTrustStore(join(dir, "home", "trusted-mcp.json"));
+    const asked: string[] = [];
+    const open = (answer: boolean | undefined) =>
+      Forge.open({
+        root: dir, provider: new ScriptedProvider(["ok"]), userSkills: false, bundledSkills: false, mcpTrust: store,
+        ...(answer === undefined ? {} : { trustMcp: ({ file }: { file: string }) => (asked.push(file), answer) }),
+      });
+
+    const denied = await open(false);
+    const events: ForgeEvent[] = [];
+    denied.bus.on("*", (e) => events.push(e));
+    expect((await denied.run("assistant", "hi")).status).toBe("ok"); // runs on, without MCP tools
+    expect(denied.mcp?.connectedServers).toEqual([]);
+    expect(events.some((e) => e.type === "log" && e.message.includes("not trusted yet"))).toBe(true);
+    await denied.close();
+    expect(asked).toHaveLength(1);
+    expect(existsSync(marker)).toBe(false);
+
+    const approved = await open(true);
+    await approved.run("assistant", "hi");
+    expect(approved.mcp?.connectedServers).toEqual(["fake"]);
+    await approved.close();
+
+    const remembered = await open(undefined); // no prompt available: the stored approval is enough
+    await remembered.run("assistant", "hi");
+    expect(remembered.mcp?.connectedServers).toEqual(["fake"]);
+    await remembered.close();
+
+    await writeFile(join(dir, ".mcp.json"), config("v2")); // edited config: ask again
+    const changed = await open(undefined);
+    await changed.run("assistant", "hi");
+    expect(changed.mcp?.connectedServers).toEqual([]);
+    await changed.close();
+    expect(asked).toHaveLength(2);
   });
 
   it("rejects MCP agents when no servers are configured", async () => {

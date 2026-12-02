@@ -12,7 +12,7 @@
 | **预算与成本台账** | 每次模型调用按标价计费并落盘；run / trace / agent / global 多级限额，支持按日/按月窗口、预警与硬性熔断。 |
 | **可观测性** | 类型化事件流；trace 与运行索引落盘；`forge trace`、`forge context`；本地面板展示成本拆分、运行瀑布图、上下文构成图。 |
 | **离线优先** | `ScriptedProvider` + prompt cache 模拟器：测试、演示、基准测试都不需要 API key。 |
-| **MCP** | 读取 `.forge/mcp.json`（或项目 `.mcp.json`）里的 stdio MCP 服务器，agent 定义里写 `mcp: [服务器名]` 即可使用其工具。服务器只在用到它的 agent 运行时才启动；子进程环境会去掉 `*KEY*`/`*TOKEN*` 等凭据变量，需要的密钥请在配置的 `env` 里显式写 `"${GITHUB_TOKEN}"`。不可信仓库里的 `.mcp.json` 等同于代码。 |
+| **MCP** | 读取 `.forge/mcp.json`（或项目 `.mcp.json`）里的 stdio MCP 服务器，agent 定义里写 `mcp: [服务器名]` 即可使用其工具。服务器只在用到它的 agent 运行时才启动；子进程环境会去掉 `*KEY*`/`*TOKEN*` 等凭据变量，需要的密钥请在配置的 `env` 里显式写 `"${GITHUB_TOKEN}"`。`.mcp.json` 等同于代码：配置首次使用前需要信任（`forge run`/`chat` 会列出命令并询问，或审阅后运行 `forge mcp trust`），信任记录保存在仓库之外，按文件内容生效，改动后会重新询问。 |
 
 ## 实测的 token 节省
 
@@ -59,7 +59,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge ledger --by agent\|model\|day` | 成本、token、缓存命中率与缓存节省 |
 | `forge budget [show\|set\|rm]` | 预算策略与当前用量 |
 | `forge context [trace]` | 上下文构成报告与省 token 建议 |
-| `forge mcp list [--connect]` | MCP 服务器与其工具 |
+| `forge mcp [list\|trust] [--connect]` | MCP 服务器、信任配置、列出工具 |
 | `forge dashboard` | 本地面板（只绑定 127.0.0.1） |
 | `forge bench` / `forge doctor` / `forge models` | 基准测试 / 体检 / 模型价格表 |
 

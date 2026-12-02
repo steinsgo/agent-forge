@@ -20,6 +20,11 @@ export interface McpManagerOptions {
   events?: { emit(event: ForgeEventInput): unknown };
   /** Lowest client log level forwarded to `events`. Default "info". */
   logLevel?: McpLogLevel;
+  /**
+   * Called once before any server is spawned; throwing (e.g. an untrusted
+   * config) starts nothing and records every server as failed with that message.
+   */
+  authorize?: () => Promise<void>;
 }
 
 const LEVELS: Record<McpLogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 };
@@ -82,6 +87,18 @@ export class McpManager {
   }
 
   private async doStart(): Promise<void> {
+    if (this.opts.authorize) {
+      try {
+        await this.opts.authorize();
+      } catch (err) {
+        const error = errorMessage(err);
+        for (const config of this.configs) this.failures.push({ server: config.name, error });
+        this.log("warn", `MCP servers not started: ${error}`);
+        this.rebuildTools();
+        this.startedValue = true;
+        return;
+      }
+    }
     const results = await Promise.allSettled(this.configs.map((config) => this.startServer(config)));
     results.forEach((result, i) => {
       const config = this.configs[i];

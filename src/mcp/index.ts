@@ -6,3 +6,4 @@ export * from "./client.js";
 export * from "./tools.js";
 export * from "./config.js";
 export * from "./plugin.js";
+export * from "./trust.js";

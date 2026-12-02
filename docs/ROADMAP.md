@@ -125,6 +125,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       and shutdown races, parallel approval prompts, CLI cleanup on errors, agent-definition
       scalars, workflow node ids like `constructor`, skill symlinks, 1h cache pricing on
       fallback turns)
+- [x] 47. Trust gate for repository MCP configs: a `.mcp.json` starts only once trusted
+      (CLI prompt or `--yes`, `forge mcp trust`); approvals live outside the repo, keyed
+      by path + content hash, so an edited config asks again
 
 ## Later / ideas
 

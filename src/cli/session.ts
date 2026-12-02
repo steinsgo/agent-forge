@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline";
 import type { ApprovalRequest } from "../agents/approval.js";
+import { loadMcpConfig, type McpServerConfig } from "../mcp/index.js";
 import { truncate } from "./format.js";
 
 /**
@@ -83,5 +84,28 @@ export function cliApprover(o: ApprovalCliOptions): (req: ApprovalRequest) => Pr
     const answer = queue.then(() => ask(req));
     queue = answer.catch(() => undefined);
     return answer;
+  };
+}
+
+/**
+ * Asks before MCP servers from a config that is not trusted yet are started
+ * (a repository's .mcp.json runs commands). --yes trusts it; without a
+ * terminal the servers stay off. Shows `${VAR}` templates, never expanded values.
+ */
+export function cliMcpTruster(o: ApprovalCliOptions): (info: { file: string; servers: McpServerConfig[] }) => Promise<boolean> {
+  return async ({ file, servers }) => {
+    const shown = await loadMcpConfig(file, { expand: false }).then((c) => c.servers, () => servers);
+    const list = shown.map((s) => `  ${s.name}: ${truncate([s.command, ...(s.args ?? [])].join(" "), 100)}`).join("\n");
+    if (o.yes) {
+      o.err(`trusting MCP config ${file} (--yes):\n${list}`);
+      return true;
+    }
+    if (!o.reader) {
+      o.err(`MCP servers from ${file} were not started: the config is not trusted yet (review it, then run \`forge mcp trust\`, or pass --yes)`);
+      return false;
+    }
+    o.err(`${file} starts these MCP servers (local commands):\n${list}`);
+    const answer = ((await o.reader.next("Trust this config and start them? [y/N] ")) ?? "").trim().toLowerCase();
+    return answer === "y" || answer === "yes";
   };
 }

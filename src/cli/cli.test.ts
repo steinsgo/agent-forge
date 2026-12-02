@@ -341,8 +341,23 @@ describe("mcp command", () => {
     expect(await main(["mcp", "list"], list)).toBe(0);
     expect(list.stdout.join("\n")).toContain("fake");
     expect(list.stderr.join("\n")).toContain("skipped MCP server web");
+    const { vi } = await import("vitest");
+    vi.stubEnv("FORGE_HOME", join(dir, "forge-home")); // trust decisions live outside the repo
+    try {
+      const untrusted = testIo(dir);
+      expect(await main(["mcp", "list", "--connect", "--json"], untrusted)).toBe(1);
+      expect(untrusted.stderr.join("\n")).toContain("not trusted yet");
+      expect(await main(["mcp", "trust"], testIo(dir))).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    vi.stubEnv("FORGE_HOME", join(dir, "forge-home"));
     const conn = testIo(dir);
-    expect(await main(["mcp", "list", "--connect", "--json"], conn)).toBe(0);
+    try {
+      expect(await main(["mcp", "list", "--connect", "--json"], conn)).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
     const out = JSON.parse(conn.stdout.join("\n"));
     expect(out.connected).toEqual(["fake"]);
     expect(out.tools.map((t: { name: string }) => t.name)).toContain("fake__echo");

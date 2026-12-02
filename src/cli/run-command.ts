@@ -5,7 +5,7 @@ import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
 import { describeEvent, printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, formatTokens, style } from "./format.js";
-import { cliApprover, LineReader } from "./session.js";
+import { cliApprover, cliMcpTruster, LineReader } from "./session.js";
 
 const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "server"];
 /** setTimeout's limit (2^31-1 ms) in whole seconds. */
@@ -72,6 +72,7 @@ export const runCommand: Command = {
     const tty = Boolean(process.stdin.isTTY);
     const reader = !args.values["yes"] && tty ? new LineReader(process.stdin, process.stderr) : undefined;
     opts.approve = cliApprover({ yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err, discardTypeAhead: tty });
+    opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err });
     let forge: Forge | undefined;
     let streamed = false;
     let result: Awaited<ReturnType<Forge["run"]>>;

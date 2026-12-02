@@ -69,7 +69,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge bench [--quick]` | offline token-savings benchmark |
 | `forge context [trace]` | where the prompt tokens went, with savings suggestions |
 | `forge export <trace> [--endpoint url]` | OpenTelemetry (OTLP/JSON) spans for Jaeger, Tempo, Langfuse… |
-| `forge mcp list [--connect]` | MCP servers from `.forge/mcp.json` and their tools |
+| `forge mcp [list\|trust] [--connect]` | MCP servers from `.forge/mcp.json` / `.mcp.json`, trust a config, list tools |
 | `forge prune --older-than 30d` | delete old traces (the cost ledger is kept) |
 | `forge doctor` / `forge models` | health check / model price table |
 
@@ -108,8 +108,11 @@ its access-denied errors flow through an agent run; servers stop on close) and
 resource links, long-running operations). Servers start only when an agent that
 uses them runs (`forge mcp list` without `--connect` never spawns them) and get the
 environment **without** credential-like variables: pass a secret explicitly, e.g.
-`"env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}`. Treat a repository's `.mcp.json` like
-code: running an MCP agent in an untrusted checkout runs its commands.
+`"env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}`. A repository's `.mcp.json` is code, so
+a config starts only once you trust it: `forge run`/`chat` show its commands and ask
+(`--yes` trusts it), or review it and run `forge mcp trust`. Approvals are stored
+outside the repo (`~/.config/agent-forge/trusted-mcp.json`, or `$FORGE_HOME`) for the
+exact file content — editing the file asks again; the dashboard never prompts.
 
 ## Library
 
