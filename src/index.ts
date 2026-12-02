@@ -13,3 +13,4 @@ export * from "./memory/index.js";
 export * from "./dashboard/index.js";
 export * from "./context/index.js";
 export * from "./forge.js";
+export * from "./bench/index.js";

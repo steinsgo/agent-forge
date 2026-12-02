@@ -167,7 +167,7 @@ describe("truncateToolResults", () => {
 describe("dedupeToolResults", () => {
   const file = logOutput("src/app.ts", 40);
 
-  it("replaces earlier identical results of the same call and keeps the latest", () => {
+  it("keeps the first identical result of the same call and replaces later copies (cache-friendly)", () => {
     const before = [
       userMessage("refactor app.ts"),
       ...step("t1", "read_file", { path: "src/app.ts", lines: 100 }, file),
@@ -176,15 +176,15 @@ describe("dedupeToolResults", () => {
     ];
     const r = dedupeToolResults(before);
     const contents = resultsOf(r.messages).map((b) => b.content);
-    expect(contents[0]).toBe("[duplicate: same result as a later read_file call]");
+    expect(contents[0]).toBe(file);
     expect(contents[1]).toBe(file);
-    expect(contents[2]).toBe(file);
+    expect(contents[2]).toBe("[duplicate: identical to an earlier read_file result above — refer to that one]");
     expect(r.changed).toBe(1);
     expect(r.saved).toBe(estimateMessagesTokens(before) - estimateMessagesTokens(r.messages));
     expect(resultsOf(r.messages).map((b) => b.toolUseId)).toEqual(["t1", "t2", "t3"]);
   });
 
-  it("dedupes every earlier copy, is idempotent and skips tiny or different results", () => {
+  it("dedupes every later copy, is idempotent and skips tiny or different results", () => {
     const before = deepFreeze([
       userMessage("x"),
       ...step("t1", "ls", { dir: "." }, file),
@@ -195,7 +195,7 @@ describe("dedupeToolResults", () => {
       ...step("t6", "status", {}, "ok"),
     ]);
     const r = dedupeToolResults(before);
-    expect(resultsOf(r.messages).map((b) => b.content.startsWith("[duplicate:"))).toEqual([true, true, false, false, false, false]);
+    expect(resultsOf(r.messages).map((b) => b.content.startsWith("[duplicate:"))).toEqual([false, true, false, true, false, false]);
     expect(dedupeToolResults(r.messages).changed).toBe(0);
   });
 });

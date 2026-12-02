@@ -35,15 +35,15 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 
 - [x] 11b. Built-in workspace tools: read_file (line ranges), list_files, search_text,
       opt-in write_file — all confined to the workspace (traversal/symlink-safe)
-- [ ] 11c. Agent definition files (`.forge/agents/*.md`, frontmatter like Claude Code
+- [x] 11c. Agent definition files (`.forge/agents/*.md`, frontmatter like Claude Code
       subagents: model, tools, skills, memory, delegates)
 
-- [ ] 12. CLI `forge`: init, skills (list/show/validate/new), run, ledger,
+- [x] 12. CLI `forge`: init, skills (list/show/validate/new), run, ledger,
       budget, memory, traces, dashboard, bench
 - [ ] 13. Dashboard: local server (JSON API + SSE live events) — overview
       (cost/tokens), runs + trace timeline, skills catalog with token cost per
       level, memory browser, budgets, context composition
-- [ ] 14. Token-savings benchmark: deterministic scenarios (progressive vs eager
+- [x] 14. Token-savings benchmark: deterministic scenarios (progressive vs eager
       skills, compaction on long tool sessions, memory recall vs full history,
       sub-agent isolation) → `docs/BENCHMARKS.md`
 

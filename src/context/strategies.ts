@@ -112,13 +112,14 @@ export function truncateToolResults(messages: readonly Message[], opts: Truncate
 
 /**
  * When the same tool call (name + input) produced identical content more than
- * once, replace the earlier results with a short pointer to the latest one.
- * Results whose content is shorter than the pointer are left alone.
+ * once, keep the first result and replace the later copies with a short
+ * pointer to it. Results whose content is shorter than the pointer are left
+ * alone.
  */
 export function dedupeToolResults(messages: readonly Message[]): CompactionResult {
   const uses = indexToolUses(messages);
   const keys: (string | undefined)[] = [];
-  const lastOrdinal = new Map<string, number>();
+  const firstOrdinal = new Map<string, number>();
   for (const m of messages) {
     for (const b of m.content) {
       if (b.type !== "tool_result") continue;
@@ -127,14 +128,17 @@ export function dedupeToolResults(messages: readonly Message[]): CompactionResul
         use && !isCompactionMarker(b.content)
           ? `${use.name}\u0000${stableJson(use.input)}\u0000${b.isError ? 1 : 0}\u0000${b.content}`
           : undefined;
-      if (key !== undefined) lastOrdinal.set(key, keys.length);
+      if (key !== undefined && !firstOrdinal.has(key)) firstOrdinal.set(key, keys.length);
       keys.push(key);
     }
   }
+  // Keep the FIRST copy and replace later ones: only the newest part of the
+  // history changes, so the cached prompt prefix stays valid (editing an
+  // earlier copy would invalidate the cache from that point on).
   return editToolResults(messages, (b, ordinal) => {
     const key = keys[ordinal];
-    if (key === undefined || lastOrdinal.get(key) === ordinal) return undefined;
-    const marker = `[duplicate: same result as a later ${uses.get(b.toolUseId)?.name ?? "tool"} call]`;
+    if (key === undefined || firstOrdinal.get(key) === ordinal) return undefined;
+    const marker = `${DUPLICATE_PREFIX} identical to an earlier ${uses.get(b.toolUseId)?.name ?? "tool"} result above — refer to that one]`;
     return estimateTokens(marker) < estimateTokens(b.content) ? marker : undefined;
   });
 }

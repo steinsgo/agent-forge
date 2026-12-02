@@ -67,7 +67,7 @@ describe("ContextManager", () => {
     expect(compacts()[0]?.beforeTokens).toBe(promptTokens(before));
     expect(compacts().at(-1)?.afterTokens).toBe(promptTokens(out));
     const results = out.flatMap((m) => m.content.filter((b) => b.type === "tool_result"));
-    expect(results.map((b) => b.content.slice(0, 11))).toEqual(["[duplicate:", "f2 line 0: ", "f3 line 0: ", "f4 line 0: ", "huge line 0", "f1 line 0: "]);
+    expect(results.map((b) => b.content.slice(0, 11))).toEqual(["f1 line 0: ", "f2 line 0: ", "f3 line 0: ", "f4 line 0: ", "huge line 0", "[duplicate:"]);
     expect(cm.stats.truncate.runs).toBe(1);
     expect(cm.stats.dedupe.tokensSaved).toBeGreaterThan(0);
     expect(cm.stats.clear.runs).toBe(0);

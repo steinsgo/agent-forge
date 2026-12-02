@@ -1,0 +1,79 @@
+# Token-savings benchmarks
+
+Generated 2026-12-02 by `npm run bench` (scale: full). Model priced: `claude-opus-5-5`.
+
+**How to read this.** Every scenario runs the real agent-forge runtime, skills,
+context manager, memory and delegation code against an offline
+`ScriptedProvider` with fixed replies, so variants differ only in the technique
+being measured. Token counts are agent-forge's heuristic estimates (±15–20% vs
+the Claude tokenizer); prompt caching is simulated; costs are list prices. Use
+the numbers for *relative* comparisons. Reproduce with `npm run bench` or
+`forge bench`.
+
+## Skills: eager inlining vs progressive disclosure
+
+One 4–5 call task that needs 1 skill, with catalogs of different sizes. Eager puts every SKILL.md body in the system prompt; progressive puts one index line per skill and loads the needed body with load_skill.
+
+| Setup | Variant | Model calls | Prompt tokens (Σ) | Δ tokens | Peak prompt | Cost | Δ cost | system tokens (call 1) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 6 skills | **eager** (baseline) | 4 | 13k | – | 3.6k | $0.021 | – | 2.6k |
+| 6 skills | progressive | 5 | 9.4k | −28% | 2.4k | $0.015 | −30% | 542 |
+| 30 skills | **eager** (baseline) | 4 | 83k | – | 21k | $0.119 | – | 20k |
+| 30 skills | progressive | 5 | 14k | −83% | 3.4k | $0.021 | −83% | 1.5k |
+| 100 skills | **eager** (baseline) | 4 | 287k | – | 72k | $0.405 | – | 71k |
+| 100 skills | progressive | 5 | 29k | −90% | 6.3k | $0.038 | −91% | 4.5k |
+
+- Progressive costs one extra model call (the load_skill round trip) but the system prompt stays small as the catalog grows.
+- Eager prompt size grows linearly with catalog size even though the task needs one skill.
+
+## Long tool session: context policies
+
+An agent reads 48 files one per turn (~2.5k tokens each, two ~12k-token files, every 5th read repeats an earlier file), then answers. Same scripted behaviour under each context preset; prompt caching on.
+
+| Variant | Model calls | Prompt tokens (Σ) | Δ tokens | Peak prompt | Cost | Δ cost | compactions | tokens removed |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **off** (baseline) | 49 | 3.50M | – | 146k | $1.43 | – | 0 | 0 |
+| light | 49 | 2.81M | −20% | 111k | $1.12 | −22% | 12 | 35k |
+| balanced | 49 | 2.49M | −29% | 99k | $0.997 | −30% | 12 | 47k |
+| aggressive | 49 | 970k | −72% | 39k | $0.650 | −54% | 57 | 133k |
+
+- light: truncate results >8k tokens + dedupe; clears old results only above 150k.
+- balanced: truncate >4k + dedupe; above 100k clear all but the last 3 results (down to ~60k).
+- aggressive: truncate >2k + dedupe; above 40k clear all but the last 2, then extractive summary of old turns.
+- Clearing rewrites history, which invalidates the cached prefix after the edit point; savings in $ are therefore smaller than in tokens.
+
+## Sub-agent isolation: delegate the reading
+
+20 documents (~2k tokens each) must be read, followed by 5 writing steps. Single: one agent does both. Delegated: a worker reads in its own context and returns a ~100-token summary; the lead only sees the summary. Context policy off, caching on.
+
+| Variant | Model calls | Prompt tokens (Σ) | Δ tokens | Peak prompt | Cost | Δ cost | lead peak prompt | lead prompt tokens |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **single agent** (baseline) | 26 | 596k | – | 38k | $0.316 | – | 38k |  |
+| lead + delegated reader | 28 | 411k | −31% | 38k | $0.286 | −9% | 931 | 5.7k |
+
+- The worker still pays to read every document; the saving comes from the lead not carrying those documents through its later turns.
+- The longer the lead works after the research phase, the larger the saving.
+
+## Memory recall vs replaying previous sessions
+
+40 facts were stated across 8 earlier sessions (with chit-chat). 14 follow-up questions are paraphrased (e.g. "Which git branch does the billing service deploy from?"). Replay sends the whole history each time; memory injects the 5 best BM25 matches.
+
+| Variant | Model calls | Prompt tokens (Σ) | Δ tokens | Peak prompt | Cost | Δ cost | questions | answer in prompt |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **replay full history** (baseline) | 14 | 187k | – | 13k | $0.936 | – | 14 | 100% |
+| memory recall (top-5) | 14 | 2.3k | −99% | 174 | $0.0100 | −99% | 14 | 100% |
+
+- 'answer in prompt' checks whether the exact answer string reached the model — a recall-quality guard, not just a token count.
+- Lexical recall can miss paraphrases with no shared words; the light stemmer and CJK bigrams help, embeddings would help more.
+
+## Prompt caching: stable prefix + tail breakpoint
+
+The balanced long session from the context scenario, with and without agent-forge's cache layout (stable system blocks first, one system breakpoint, automatic tail caching).
+
+| Variant | Model calls | Prompt tokens (Σ) | Δ tokens | Peak prompt | Cost | Δ cost |
+| --- | --- | --- | --- | --- | --- | --- |
+| **no caching** (baseline) | 49 | 2.49M | – | 99k | $9.99 | – |
+| cache breakpoints (default) | 49 | 2.49M | ±0% | 99k | $0.997 | −90% |
+
+- Cache reads bill at a fraction of the input price (0.05x on Claude Opus 5.5) and writes at 1.25x; token counts are unchanged, cost drops.
+- Simulated: the offline provider models Anthropic's prefix cache (lookback 20 blocks, 512-token minimum, 5-minute TTL).

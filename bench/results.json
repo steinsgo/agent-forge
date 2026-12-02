@@ -1,0 +1,254 @@
+{
+  "generatedAt": "2026-12-02T18:40:23.225Z",
+  "model": "claude-opus-5-5",
+  "scale": "full",
+  "scenarios": [
+    {
+      "id": "skills",
+      "title": "Skills: eager inlining vs progressive disclosure",
+      "measures": "One 4–5 call task that needs 1 skill, with catalogs of different sizes. Eager puts every SKILL.md body in the system prompt; progressive puts one index line per skill and loads the needed body with load_skill.",
+      "baseline": "eager",
+      "variants": [
+        {
+          "variant": "eager",
+          "calls": 4,
+          "promptTokens": 13174,
+          "peakPromptTokens": 3634,
+          "outputTokens": 65,
+          "costUsd": 0.021378,
+          "extra": {
+            "system tokens (call 1)": 2554
+          },
+          "group": "6 skills"
+        },
+        {
+          "variant": "progressive",
+          "calls": 5,
+          "promptTokens": 9433,
+          "peakPromptTokens": 2371,
+          "outputTokens": 87,
+          "costUsd": 0.0150074,
+          "extra": {
+            "system tokens (call 1)": 542
+          },
+          "group": "6 skills"
+        },
+        {
+          "variant": "eager",
+          "calls": 4,
+          "promptTokens": 83210,
+          "peakPromptTokens": 21143,
+          "outputTokens": 65,
+          "costUsd": 0.11942839999999999,
+          "extra": {
+            "system tokens (call 1)": 20063
+          },
+          "group": "30 skills"
+        },
+        {
+          "variant": "progressive",
+          "calls": 5,
+          "promptTokens": 14468,
+          "peakPromptTokens": 3378,
+          "outputTokens": 87,
+          "costUsd": 0.020848,
+          "extra": {
+            "system tokens (call 1)": 1549
+          },
+          "group": "30 skills"
+        },
+        {
+          "variant": "eager",
+          "calls": 4,
+          "promptTokens": 287342,
+          "peakPromptTokens": 72176,
+          "outputTokens": 65,
+          "costUsd": 0.4052132,
+          "extra": {
+            "system tokens (call 1)": 71096
+          },
+          "group": "100 skills"
+        },
+        {
+          "variant": "progressive",
+          "calls": 5,
+          "promptTokens": 29148,
+          "peakPromptTokens": 6314,
+          "outputTokens": 87,
+          "costUsd": 0.037876799999999995,
+          "extra": {
+            "system tokens (call 1)": 4485
+          },
+          "group": "100 skills"
+        }
+      ],
+      "notes": [
+        "Progressive costs one extra model call (the load_skill round trip) but the system prompt stays small as the catalog grows.",
+        "Eager prompt size grows linearly with catalog size even though the task needs one skill."
+      ]
+    },
+    {
+      "id": "context",
+      "title": "Long tool session: context policies",
+      "measures": "An agent reads 48 files one per turn (~2.5k tokens each, two ~12k-token files, every 5th read repeats an earlier file), then answers. Same scripted behaviour under each context preset; prompt caching on.",
+      "baseline": "off",
+      "variants": [
+        {
+          "variant": "off",
+          "calls": 49,
+          "promptTokens": 3501991,
+          "peakPromptTokens": 146375,
+          "outputTokens": 1080,
+          "costUsd": 1.4262093999999998,
+          "extra": {
+            "compactions": 0,
+            "tokens removed": 0
+          }
+        },
+        {
+          "variant": "light",
+          "calls": 49,
+          "promptTokens": 2811425,
+          "peakPromptTokens": 110993,
+          "outputTokens": 1080,
+          "costUsd": 1.1182626000000004,
+          "extra": {
+            "compactions": 12,
+            "tokens removed": 35382
+          }
+        },
+        {
+          "variant": "balanced",
+          "calls": 49,
+          "promptTokens": 2491113,
+          "peakPromptTokens": 98984,
+          "outputTokens": 1080,
+          "costUsd": 0.996557,
+          "extra": {
+            "compactions": 12,
+            "tokens removed": 47391
+          }
+        },
+        {
+          "variant": "aggressive",
+          "calls": 49,
+          "promptTokens": 970432,
+          "peakPromptTokens": 38819,
+          "outputTokens": 1080,
+          "costUsd": 0.6503679999999998,
+          "extra": {
+            "compactions": 57,
+            "tokens removed": 133146
+          }
+        }
+      ],
+      "notes": [
+        "light: truncate results >8k tokens + dedupe; clears old results only above 150k.",
+        "balanced: truncate >4k + dedupe; above 100k clear all but the last 3 results (down to ~60k).",
+        "aggressive: truncate >2k + dedupe; above 40k clear all but the last 2, then extractive summary of old turns.",
+        "Clearing rewrites history, which invalidates the cached prefix after the edit point; savings in $ are therefore smaller than in tokens."
+      ]
+    },
+    {
+      "id": "delegation",
+      "title": "Sub-agent isolation: delegate the reading",
+      "measures": "20 documents (~2k tokens each) must be read, followed by 5 writing steps. Single: one agent does both. Delegated: a worker reads in its own context and returns a ~100-token summary; the lead only sees the summary. Context policy off, caching on.",
+      "baseline": "single agent",
+      "variants": [
+        {
+          "variant": "single agent",
+          "calls": 26,
+          "promptTokens": 595937,
+          "peakPromptTokens": 38272,
+          "outputTokens": 546,
+          "costUsd": 0.31555720000000004,
+          "extra": {
+            "lead peak prompt": 38272
+          }
+        },
+        {
+          "variant": "lead + delegated reader",
+          "calls": 28,
+          "promptTokens": 411474,
+          "peakPromptTokens": 38145,
+          "outputTokens": 717,
+          "costUsd": 0.2861072,
+          "extra": {
+            "lead prompt tokens": 5654,
+            "lead peak prompt": 931
+          }
+        }
+      ],
+      "notes": [
+        "The worker still pays to read every document; the saving comes from the lead not carrying those documents through its later turns.",
+        "The longer the lead works after the research phase, the larger the saving."
+      ]
+    },
+    {
+      "id": "memory",
+      "title": "Memory recall vs replaying previous sessions",
+      "measures": "40 facts were stated across 8 earlier sessions (with chit-chat). 14 follow-up questions are paraphrased (e.g. \"Which git branch does the billing service deploy from?\"). Replay sends the whole history each time; memory injects the 5 best BM25 matches.",
+      "baseline": "replay full history",
+      "variants": [
+        {
+          "variant": "replay full history",
+          "calls": 14,
+          "promptTokens": 186958,
+          "peakPromptTokens": 13356,
+          "outputTokens": 42,
+          "costUsd": 0.93563,
+          "extra": {
+            "questions": 14,
+            "answer in prompt": "100%"
+          }
+        },
+        {
+          "variant": "memory recall (top-5)",
+          "calls": 14,
+          "promptTokens": 2285,
+          "peakPromptTokens": 174,
+          "outputTokens": 42,
+          "costUsd": 0.009980000000000001,
+          "extra": {
+            "questions": 14,
+            "answer in prompt": "100%"
+          }
+        }
+      ],
+      "notes": [
+        "'answer in prompt' checks whether the exact answer string reached the model — a recall-quality guard, not just a token count.",
+        "Lexical recall can miss paraphrases with no shared words; the light stemmer and CJK bigrams help, embeddings would help more."
+      ]
+    },
+    {
+      "id": "caching",
+      "title": "Prompt caching: stable prefix + tail breakpoint",
+      "measures": "The balanced long session from the context scenario, with and without agent-forge's cache layout (stable system blocks first, one system breakpoint, automatic tail caching).",
+      "baseline": "no caching",
+      "variants": [
+        {
+          "variant": "no caching",
+          "calls": 49,
+          "promptTokens": 2491113,
+          "peakPromptTokens": 98984,
+          "outputTokens": 1080,
+          "costUsd": 9.986051999999999,
+          "extra": {}
+        },
+        {
+          "variant": "cache breakpoints (default)",
+          "calls": 49,
+          "promptTokens": 2491113,
+          "peakPromptTokens": 98984,
+          "outputTokens": 1080,
+          "costUsd": 0.996557,
+          "extra": {}
+        }
+      ],
+      "notes": [
+        "Cache reads bill at a fraction of the input price (0.05x on Claude Opus 5.5) and writes at 1.25x; token counts are unchanged, cost drops.",
+        "Simulated: the offline provider models Anthropic's prefix cache (lookback 20 blocks, 512-token minimum, 5-minute TTL)."
+      ]
+    }
+  ]
+}
