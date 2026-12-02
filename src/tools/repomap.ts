@@ -13,6 +13,8 @@ export interface RepoMapOptions {
   maxFileBytes?: number;
   /** Stop scanning after this many files (default 5000). */
   maxFiles?: number;
+  /** Total bytes read for symbol extraction per call (default 32 MB); later files are listed without symbols. */
+  maxTotalBytes?: number;
 }
 
 /** Top-level declarations per language: cheap regexes, no parser (good enough to navigate). */
@@ -60,6 +62,7 @@ export function repoMapTool(opts: RepoMapOptions): Tool {
   const ignore = new Set(opts.ignore ?? DEFAULT_IGNORE);
   const maxFileBytes = opts.maxFileBytes ?? 512 * 1024;
   const maxFiles = opts.maxFiles ?? 5000;
+  const maxTotalBytes = opts.maxTotalBytes ?? 32 * 1024 * 1024;
   return defineTool(
     {
       name: "repo_map",
@@ -82,6 +85,7 @@ export function repoMapTool(opts: RepoMapOptions): Tool {
       const dir = await resolveInside(opts.root, optionalString(input, "path") ?? ".");
       const entries: { path: string; symbols: string[] }[] = [];
       let scanned = 0;
+      let bytesRead = 0;
       for await (const e of walk(dir, base, ignore, 12)) {
         if (e.isDir) continue;
         if (++scanned > maxFiles) break;
@@ -89,7 +93,10 @@ export function repoMapTool(opts: RepoMapOptions): Tool {
         let symbols: string[] = [];
         if (SYMBOL_RULES.some((r) => r.ext.test(e.path))) {
           const size = (await stat(full).catch(() => undefined))?.size ?? 0;
-          if (size <= maxFileBytes) symbols = extractSymbols(e.path, await readFile(full, "utf8").catch(() => ""));
+          if (size <= maxFileBytes && bytesRead + size <= maxTotalBytes) {
+            bytesRead += size;
+            symbols = extractSymbols(e.path, await readFile(full, "utf8").catch(() => ""));
+          }
         }
         entries.push({ path: e.path, symbols });
       }

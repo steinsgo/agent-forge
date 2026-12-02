@@ -56,3 +56,11 @@ describe("repo_map", () => {
     await expect(tool.run({ path: "../" }, ctx)).rejects.toThrow(/escapes the workspace/);
   });
 });
+
+describe("repo_map limits", () => {
+  it("stops reading files after the total byte budget but still lists them", async () => {
+    const out = text(await repoMapTool({ root: dir, maxTotalBytes: 1 }).run({}, ctx));
+    expect(out).toContain("src/budget/guard.ts");
+    expect(out).not.toContain("BudgetGuard");
+  });
+});
