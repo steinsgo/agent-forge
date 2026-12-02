@@ -21,7 +21,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [ ] 7. Context engineering: token-budgeted `ContextBuilder`, compaction
       strategies (tool-result clearing, head/tail truncation, duplicate-read
       dedupe, LLM summary of old turns), prompt-cache breakpoint planner
-- [ ] 8. Memory: scoped persistent store (JSONL), BM25 recall, memory tools
+- [x] 8. Memory: scoped persistent store (JSONL), BM25 recall, memory tools
       (remember / recall / forget), budgeted auto-injection
 - [x] 9. Budget & ledger: JSONL cost ledger for every model call, aggregation
       (run / agent / model / day), budget policies with warn + hard stop
