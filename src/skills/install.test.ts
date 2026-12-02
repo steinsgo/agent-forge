@@ -74,3 +74,19 @@ describe("spec leniency on install", () => {
     expect(r.installed[0]?.warnings).toBeGreaterThan(0);
   });
 });
+
+describe("review fixes (skill symlinks)", () => {
+  it("keeps relative links relative and drops links that leave the skill", async () => {
+    const { readlink, symlink, readFile } = await import("node:fs/promises");
+    await writeFile(join(src, "outside-secret.txt"), "not part of the skill");
+    await symlink("more.md", join(src, "pack", "alpha", "references", "latest.md"));
+    await symlink(join(src, "outside-secret.txt"), join(src, "pack", "alpha", "references", "leak.md"));
+    const r = await installSkills(join(src, "pack", "alpha"), target);
+    expect(r.installed[0]?.droppedLinks).toEqual([join("references", "leak.md")]);
+    const link = join(target, "alpha", "references", "latest.md");
+    expect(await readlink(link)).toBe("more.md");
+    await rm(src, { recursive: true, force: true }); // the copy must not depend on the source tree
+    expect(await readFile(link, "utf8")).toBe("detail");
+    expect(existsSync(join(target, "alpha", "references", "leak.md"))).toBe(false);
+  });
+});

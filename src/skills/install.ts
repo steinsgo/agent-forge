@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { cp, lstat, mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { ValidationError } from "../core/errors.js";
 import { SKILL_FILE, SKILL_NAME_RE, type SkillIssue } from "./types.js";
@@ -21,7 +21,7 @@ export interface InstallOptions {
 }
 
 export interface InstallReport {
-  installed: { name: string; dir: string; warnings: number }[];
+  installed: { name: string; dir: string; warnings: number; droppedLinks?: string[] }[];
   skipped: { name: string; reason: string }[];
 }
 
@@ -99,11 +99,23 @@ export async function installSkills(source: string, targetDir: string, opts: Ins
         }
         await rm(dest, { recursive: true, force: true });
       }
+      // Relative symlinks are copied as-is (not rewritten to absolute paths into
+      // the source or a deleted temp clone); links leading outside the skill are dropped.
+      const droppedLinks: string[] = [];
+      const root = await realpath(dir);
       await cp(dir, dest, {
         recursive: true,
-        filter: (src) => !/(^|[\\/])(\.git|node_modules)([\\/]|$)/.test(src.slice(dir.length)),
+        verbatimSymlinks: true,
+        filter: async (src) => {
+          if (/(^|[\\/])(\.git|node_modules)([\\/]|$)/.test(src.slice(dir.length))) return false;
+          if (!(await lstat(src)).isSymbolicLink()) return true;
+          const target = await realpath(src).catch(() => undefined);
+          const inside = target !== undefined && (target === root || target.startsWith(root + sep));
+          if (!inside) droppedLinks.push(relative(dir, src));
+          return inside;
+        },
       });
-      report.installed.push({ name, dir: dest, warnings: issues.length - blocking.length });
+      report.installed.push({ name, dir: dest, warnings: issues.length - blocking.length + droppedLinks.length, ...(droppedLinks.length ? { droppedLinks } : {}) });
     }
     return report;
   } finally {

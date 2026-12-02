@@ -69,7 +69,10 @@ export const skillsCommand: Command = {
       });
       if (args.values["json"]) printJson(io, report);
       else {
-        for (const i of report.installed) io.out(`installed ${i.name} → ${i.dir}${i.warnings ? ` (${i.warnings} warnings: forge skills validate)` : ""}`);
+        for (const i of report.installed) {
+          io.out(`installed ${i.name} → ${i.dir}${i.warnings ? ` (${i.warnings} warnings: forge skills validate)` : ""}`);
+          for (const l of i.droppedLinks ?? []) io.err(`  dropped symlink ${l}: it points outside the skill`);
+        }
         for (const s of report.skipped) io.err(`skipped ${s.name}: ${s.reason}`);
       }
       return report.installed.length > 0 ? 0 : 1;
