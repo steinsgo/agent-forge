@@ -51,7 +51,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 
 - [x] 15. End-to-end example: multi-agent workflow on mock provider + live smoke
       script (skips without `ANTHROPIC_API_KEY`)
-- [ ] 16. Docs: README quickstart, `docs/ARCHITECTURE.md`, `docs/SKILLS.md`
+- [x] 16. Docs: README quickstart, `docs/ARCHITECTURE.md`, `docs/SKILLS.md`
       authoring guide, research notes (which product inspired which feature)
 - [x] 17. Bundled example skills under `skills/`
 - [x] 18. CI workflow (GitHub Actions: typecheck + test on Node 22)
