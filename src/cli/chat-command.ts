@@ -8,6 +8,8 @@ import { resolvePaths, type Command } from "./commands.js";
 import { style, type Io } from "./format.js";
 import { cliApprover, LineReader } from "./session.js";
 
+const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "server"];
+
 export interface ChatIo extends Io {
   input?: NodeJS.ReadableStream;
   write?: (s: string) => void;
@@ -78,30 +80,36 @@ export const chatCommand: Command = {
     const paths = resolvePaths(args, io);
     const provider = args.values["provider"] as string | undefined;
     if (provider !== undefined && provider !== "anthropic" && provider !== "echo") throw new ValidationError("--provider must be anthropic or echo");
+    const context = (args.values["context"] as string | undefined) ?? "balanced";
+    if (!PRESETS.includes(context)) throw new ValidationError(`--context must be one of ${PRESETS.join(", ")}`);
+    const ttl = args.values["cache-ttl"];
+    if (ttl !== undefined && ttl !== "5m" && ttl !== "1h") throw new ValidationError("--cache-ttl must be 5m or 1h");
     const input = chatIo.input ?? process.stdin;
     const reader = new LineReader(input, chatIo.input ? undefined : process.stderr);
     const allowWrite = Boolean(args.values["allow-write"]);
     const allowExec = Boolean(args.values["allow-exec"]);
-    const approve = cliApprover({ yes: Boolean(args.values["yes"]), reader, err: io.err });
-    const opts: ForgeOptions = { root: paths.root, context: ((args.values["context"] as string | undefined) ?? "balanced") as ContextPreset };
+    const approve = cliApprover({ yes: Boolean(args.values["yes"]), reader, err: io.err, discardTypeAhead: !chatIo.input && Boolean(process.stdin.isTTY) });
+    const opts: ForgeOptions = { root: paths.root, context: context as ContextPreset };
     if (provider) opts.provider = provider as "anthropic" | "echo";
     if (typeof args.values["model"] === "string") opts.defaultModel = args.values["model"] as string;
     opts.approve = approve;
-    const forge = await Forge.open(opts);
-    const spec = forge.agent((args.values["agent"] as string | undefined) ?? "assistant");
-    const ttl = args.values["cache-ttl"];
-    if (ttl !== undefined) {
-      if (ttl !== "5m" && ttl !== "1h") throw new ValidationError("--cache-ttl must be 5m or 1h");
-      spec.cacheTtl = ttl;
+    let forge: Forge | undefined;
+    let summary: Awaited<ReturnType<typeof chatLoop>>;
+    try {
+      forge = await Forge.open(opts);
+      const spec = forge.agent((args.values["agent"] as string | undefined) ?? "assistant");
+      if (ttl !== undefined) spec.cacheTtl = ttl as "5m" | "1h";
+      for (const [flag, name] of [[allowWrite, "write_file"], [allowExec, "run_command"]] as const) {
+        if (!flag || (spec.tools ?? []).some((t) => t.spec.name === name)) continue;
+        const tool = forge.builtinTools().get(name);
+        if (tool) spec.tools = [...(spec.tools ?? []), tool];
+      }
+      summary = await chatLoop(forge, spec, reader, chatIo);
+    } finally {
+      // Always release MCP servers and stdin, or a failed command would hang the process.
+      await forge?.close();
+      if (!chatIo.input) process.stdin.pause();
     }
-    for (const [flag, name] of [[allowWrite, "write_file"], [allowExec, "run_command"]] as const) {
-      if (!flag || (spec.tools ?? []).some((t) => t.spec.name === name)) continue;
-      const tool = forge.builtinTools().get(name);
-      if (tool) spec.tools = [...(spec.tools ?? []), tool];
-    }
-    const summary = await chatLoop(forge, spec, reader, chatIo);
-    await forge.close();
-    if (!chatIo.input) process.stdin.pause();
     io.err(style(io, "gray", `\n${summary.turns} turns · ${formatUsd(summary.costUsd)} · trace ${summary.traceId}`));
     return 0;
   },

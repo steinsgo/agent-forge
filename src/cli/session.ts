@@ -28,6 +28,11 @@ export class LineReader {
     });
   }
 
+  /** Drop lines typed before a prompt was shown; returns how many were dropped. */
+  discardQueued(): number {
+    return this.lines.splice(0).length;
+  }
+
   next(prompt?: string): Promise<string | null> {
     if (prompt && this.output) this.output.write(prompt);
     const queued = this.lines.shift();
@@ -42,14 +47,20 @@ export interface ApprovalCliOptions {
   /** Interactive input (TTY or injected); without it, unapproved calls are denied. */
   reader?: LineReader;
   err: (s: string) => void;
+  /** Ignore lines typed before each prompt appeared (set for a real terminal; piped answers are kept). */
+  discardTypeAhead?: boolean;
 }
 
 /**
  * Approver for side-effecting tools in the CLI: --yes approves, an interactive
  * prompt asks, otherwise the call is denied (the model gets an error result).
+ * Prompts are serialized (parallel tool calls ask one at a time, each prompt
+ * shown only after the previous answer); on a terminal, lines typed before a
+ * prompt appeared are discarded, so an answer belongs to the prompt above it.
  */
 export function cliApprover(o: ApprovalCliOptions): (req: ApprovalRequest) => Promise<boolean> {
-  return async (req) => {
+  let queue: Promise<unknown> = Promise.resolve();
+  const ask = async (req: ApprovalRequest): Promise<boolean> => {
     const detail =
       req.tool === "run_command"
         ? [String(req.input["command"] ?? ""), ...(Array.isArray(req.input["args"]) ? (req.input["args"] as unknown[]).map(String) : [])].join(" ")
@@ -63,7 +74,14 @@ export function cliApprover(o: ApprovalCliOptions): (req: ApprovalRequest) => Pr
       o.err(`denied ${what}: approval needed (interactive terminal or --yes)`);
       return false;
     }
+    const dropped = o.discardTypeAhead ? o.reader.discardQueued() : 0;
+    if (dropped > 0) o.err(`(ignored ${dropped} line(s) typed before the approval prompt)`);
     const answer = ((await o.reader.next(`Allow ${req.agent} to run ${what}? [y/N] `)) ?? "").trim().toLowerCase();
     return answer === "y" || answer === "yes";
+  };
+  return (req) => {
+    const answer = queue.then(() => ask(req));
+    queue = answer.catch(() => undefined);
+    return answer;
   };
 }

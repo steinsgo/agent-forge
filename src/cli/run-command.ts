@@ -8,6 +8,8 @@ import { formatDuration, formatTokens, style } from "./format.js";
 import { cliApprover, LineReader } from "./session.js";
 
 const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "server"];
+/** setTimeout's limit (2^31-1 ms) in whole seconds. */
+const MAX_TIMEOUT_SEC = 2_147_483;
 
 export const runCommand: Command = {
   usage: 'run "<task>" [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--budget-usd n] [--max-turns n] [--allow-write] [--allow-exec] [--yes] [--timeout sec] [--quiet]',
@@ -52,53 +54,63 @@ export const runCommand: Command = {
       opts.budgets = { limits: [...policy.limits.filter((l) => l.id !== "cli-run"), { id: "cli-run", scope: "trace", maxUsd }] };
     }
 
-    const allowWrite = Boolean(args.values["allow-write"]);
-    const allowExec = Boolean(args.values["allow-exec"]);
-    const reader = !args.values["yes"] && process.stdin.isTTY ? new LineReader(process.stdin, process.stderr) : undefined;
-    opts.approve = cliApprover({ yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err });
-    const forge = await Forge.open(opts);
-    for (const e of forge.definitionErrors) io.err(`warning: ${e.file}: ${e.message}`);
-    const spec = forge.agent((args.values["agent"] as string | undefined) ?? "assistant");
+    // Validate every flag before opening the workspace (which may start servers).
     const ttl = args.values["cache-ttl"];
-    if (ttl !== undefined) {
-      if (ttl !== "5m" && ttl !== "1h") throw new ValidationError("--cache-ttl must be 5m or 1h");
-      spec.cacheTtl = ttl;
-    }
-    for (const [flag, name] of [[allowWrite, "write_file"], [allowExec, "run_command"]] as const) {
-      if (!flag || (spec.tools ?? []).some((t) => t.spec.name === name)) continue;
-      const tool = forge.builtinTools().get(name);
-      if (tool) spec.tools = [...(spec.tools ?? []), tool];
-    }
-    if (typeof args.values["model"] === "string") spec.model = args.values["model"] as string;
+    if (ttl !== undefined && ttl !== "5m" && ttl !== "1h") throw new ValidationError("--cache-ttl must be 5m or 1h");
+    let maxTurns: number | undefined;
     if (args.values["max-turns"] !== undefined) {
-      const n = Number(args.values["max-turns"]);
-      if (!Number.isInteger(n) || n < 1) throw new ValidationError("--max-turns must be a positive integer");
-      spec.maxTurns = n;
+      maxTurns = Number(args.values["max-turns"]);
+      if (!Number.isInteger(maxTurns) || maxTurns < 1) throw new ValidationError("--max-turns must be a positive integer");
+    }
+    const timeoutSec = args.values["timeout"] !== undefined ? Number(args.values["timeout"]) : undefined;
+    if (timeoutSec !== undefined && !(timeoutSec > 0 && timeoutSec <= MAX_TIMEOUT_SEC)) {
+      throw new ValidationError(`--timeout must be a positive number of seconds (at most ${MAX_TIMEOUT_SEC})`);
     }
 
-    if (!quiet) {
-      forge.bus.on("*", (e) => {
-        if (e.type === "tool.call" || e.type === "agent.delegate" || e.type === "context.compact" || e.type === "skill.load" || e.type === "budget.warn" || e.type === "budget.exceeded" || e.type === "memory.write") {
-          io.err(style(io, "gray", describeEvent(e).trim()));
-        }
-      });
-    }
+    const allowWrite = Boolean(args.values["allow-write"]);
+    const allowExec = Boolean(args.values["allow-exec"]);
+    const tty = Boolean(process.stdin.isTTY);
+    const reader = !args.values["yes"] && tty ? new LineReader(process.stdin, process.stderr) : undefined;
+    opts.approve = cliApprover({ yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err, discardTypeAhead: tty });
+    let forge: Forge | undefined;
     let streamed = false;
-    const timeoutSec = args.values["timeout"] !== undefined ? Number(args.values["timeout"]) : undefined;
-    if (timeoutSec !== undefined && !(timeoutSec > 0)) throw new ValidationError("--timeout must be a positive number of seconds");
-    const result = await forge.run(spec, task, {
-      ...(timeoutSec !== undefined ? { timeoutMs: timeoutSec * 1000 } : {}),
-      ...(json
-        ? {}
-        : {
-            onText: (d: string) => {
-              streamed = true;
-              process.stdout.write(d);
-            },
-          }),
-    });
-    await forge.close();
-    if (reader) process.stdin.pause();
+    let result: Awaited<ReturnType<Forge["run"]>>;
+    try {
+      forge = await Forge.open(opts);
+      for (const e of forge.definitionErrors) io.err(`warning: ${e.file}: ${e.message}`);
+      const spec = forge.agent((args.values["agent"] as string | undefined) ?? "assistant");
+      if (ttl !== undefined) spec.cacheTtl = ttl as "5m" | "1h";
+      for (const [flag, name] of [[allowWrite, "write_file"], [allowExec, "run_command"]] as const) {
+        if (!flag || (spec.tools ?? []).some((t) => t.spec.name === name)) continue;
+        const tool = forge.builtinTools().get(name);
+        if (tool) spec.tools = [...(spec.tools ?? []), tool];
+      }
+      if (typeof args.values["model"] === "string") spec.model = args.values["model"] as string;
+      if (maxTurns !== undefined) spec.maxTurns = maxTurns;
+
+      if (!quiet) {
+        forge.bus.on("*", (e) => {
+          if (e.type === "tool.call" || e.type === "agent.delegate" || e.type === "context.compact" || e.type === "skill.load" || e.type === "budget.warn" || e.type === "budget.exceeded" || e.type === "memory.write") {
+            io.err(style(io, "gray", describeEvent(e).trim()));
+          }
+        });
+      }
+      result = await forge.run(spec, task, {
+        ...(timeoutSec !== undefined ? { timeoutMs: timeoutSec * 1000 } : {}),
+        ...(json
+          ? {}
+          : {
+              onText: (d: string) => {
+                streamed = true;
+                process.stdout.write(d);
+              },
+            }),
+      });
+    } finally {
+      // Always release MCP servers and stdin, or a failed command would hang the process.
+      await forge?.close();
+      if (reader) process.stdin.pause();
+    }
 
     if (json) {
       printJson(io, {

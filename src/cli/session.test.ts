@@ -118,3 +118,50 @@ describe("chat", () => {
     expect(written.join("")).toContain("echo: ping");
   });
 });
+
+describe("review fixes (approval prompts)", () => {
+  const req = (path: string) => ({ tool: "write_file", input: { path }, agent: "coder", runId: "r" });
+  const tick = () => new Promise((r) => setImmediate(r));
+
+  it("asks parallel approvals one at a time, each prompt after the previous answer", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let printed = "";
+    output.on("data", (d: Buffer) => (printed += d.toString()));
+    const approve = cliApprover({ yes: false, reader: new LineReader(input, output), err: () => {} });
+    const first = approve(req("notes.txt"));
+    const second = approve(req("Makefile"));
+    await tick();
+    expect(printed).toContain("notes.txt");
+    expect(printed).not.toContain("Makefile");
+    input.write("n\n");
+    expect(await first).toBe(false);
+    await tick();
+    expect(printed).toContain("Makefile");
+    input.write("y\n");
+    expect(await second).toBe(true);
+  });
+
+  it("ignores lines typed before the prompt on a terminal", async () => {
+    const input = new PassThrough();
+    const errors: string[] = [];
+    const reader = new LineReader(input);
+    input.write("y\n");
+    await tick();
+    const answer = cliApprover({ yes: false, reader, err: (s) => errors.push(s), discardTypeAhead: true })(req("notes.txt"));
+    await tick();
+    input.write("n\n");
+    expect(await answer).toBe(false);
+    expect(errors.join("\n")).toContain("ignored 1 line");
+  });
+
+  it("rejects bad chat flags before reading input or opening the workspace", async () => {
+    const input = new PassThrough(); // never ends: a hang would time the test out
+    const errors: string[] = [];
+    const io: ChatIo = { out: () => {}, err: (s) => errors.push(s), cwd: dir, env: {}, color: false, input };
+    expect(await main(["chat", "--context", "bogus"], io)).toBe(1);
+    expect(await main(["chat", "--cache-ttl", "2h"], io)).toBe(1);
+    expect(await main(["run", "x", "--timeout", "99999999", "--provider", "echo"], io)).toBe(1);
+    expect(errors.join("\n")).toMatch(/--context must be one of[\s\S]*--cache-ttl must be[\s\S]*--timeout must be/);
+  });
+});

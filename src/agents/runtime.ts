@@ -66,6 +66,9 @@ const PREVIEW_CHARS = 240;
  * Executes agents: the model ↔ tool loop with plugins (skills, memory),
  * context policy, budget gate, hooks and full event tracing.
  */
+/** Largest delay setTimeout accepts. */
+const MAX_TIMER_MS = 2_147_483_647;
+
 export class AgentRuntime {
   readonly provider: ModelProvider;
   readonly bus: EventBus;
@@ -90,7 +93,9 @@ export class AgentRuntime {
     let opts = runOpts;
     if (runOpts.timeoutMs !== undefined && runOpts.timeoutMs > 0) {
       const controller = new AbortController();
-      timer = setTimeout(() => controller.abort(new Error(`run timed out after ${runOpts.timeoutMs}ms`)), runOpts.timeoutMs);
+      // setTimeout overflows above 2^31-1 ms (~24.8 days) and would fire at once.
+      const ms = Math.min(runOpts.timeoutMs, MAX_TIMER_MS);
+      timer = setTimeout(() => controller.abort(new Error(`run timed out after ${runOpts.timeoutMs}ms`)), ms);
       const signal = runOpts.signal ? AbortSignal.any([runOpts.signal, controller.signal]) : controller.signal;
       opts = { ...runOpts, signal };
     }

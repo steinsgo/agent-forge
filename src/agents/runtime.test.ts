@@ -290,3 +290,16 @@ describe("pause_turn continuation", () => {
     expect(provider.calls[1]?.messages.at(-1)?.role).toBe("assistant");
   });
 });
+
+describe("review fixes (timeouts)", () => {
+  it("treats a timeout beyond setTimeout's range as the maximum instead of firing at once", async () => {
+    const provider = new ScriptedProvider(async (req) => {
+      await new Promise((r) => setTimeout(r, 30));
+      if (req.signal?.aborted) throw new Error("aborted by the run timeout");
+      return "done";
+    });
+    const runtime = new AgentRuntime({ provider });
+    const r = await runtime.run(defineAgent({ name: "a", instructions: "x" }), "hi", { timeoutMs: 3_000_000_000 });
+    expect(r.status).toBe("ok");
+  });
+});
