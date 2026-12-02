@@ -131,6 +131,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 48. `forge doctor` reports MCP config trust; README "Safety defaults" section (en/zh)
 - [x] 49. `workflow.start` event carries the user's task: workflow traces in the dashboard
       are titled by it (not the first node's rendered prompt); shown in `forge trace`
+- [x] 50. JSONL durability: after a torn write (crash mid-append) the next record starts on
+      a fresh line instead of being glued to the torn one and lost (ledger, traces, memory)
 
 ## Later / ideas
 

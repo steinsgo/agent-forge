@@ -1,23 +1,58 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
+import { appendFile, mkdir, open, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 /**
  * Append-only JSON Lines storage. One JSON object per line; a torn last line
- * (crash mid-write) is skipped on read instead of failing the whole file.
+ * (crash mid-write) is skipped on read instead of failing the whole file,
+ * and the next append starts on a fresh line so it is not glued to the torn one.
  */
 export async function appendJsonl(file: string, records: unknown | unknown[]): Promise<void> {
   const list = Array.isArray(records) ? records : [records];
   if (list.length === 0) return;
   await mkdir(dirname(file), { recursive: true });
-  await appendFile(file, list.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+  const lead = (await endsMidLine(file)) ? "\n" : "";
+  await appendFile(file, lead + list.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
 }
 
 export function appendJsonlSync(file: string, records: unknown | unknown[]): void {
   const list = Array.isArray(records) ? records : [records];
   if (list.length === 0) return;
   mkdirSync(dirname(file), { recursive: true });
-  appendFileSync(file, list.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+  const lead = endsMidLineSync(file) ? "\n" : "";
+  appendFileSync(file, lead + list.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+}
+
+/** True when the file exists, is non-empty and its last byte is not a newline (a torn write). */
+async function endsMidLine(file: string): Promise<boolean> {
+  let fh;
+  try {
+    fh = await open(file, "r");
+    const { size } = await fh.stat();
+    if (size === 0) return false;
+    const buf = Buffer.alloc(1);
+    await fh.read(buf, 0, 1, size - 1);
+    return buf[0] !== 0x0a;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
+  } finally {
+    await fh?.close();
+  }
+}
+
+function endsMidLineSync(file: string): boolean {
+  if (!existsSync(file)) return false;
+  const fd = openSync(file, "r");
+  try {
+    const { size } = fstatSync(fd);
+    if (size === 0) return false;
+    const buf = Buffer.alloc(1);
+    readSync(fd, buf, 0, 1, size - 1);
+    return buf[0] !== 0x0a;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export function parseJsonl<T>(text: string): T[] {
