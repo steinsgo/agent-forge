@@ -183,7 +183,7 @@ describe("Anthropic mapping", () => {
         countTokens: async () => ({ input_tokens: 123 }),
       },
     } as unknown as Anthropic;
-    const p = new AnthropicProvider({ client: fake });
+    const p = new AnthropicProvider({ client: fake, refusalFallback: false });
     const deltas: string[] = [];
     const r = await p.complete(baseReq(), { onText: (d) => deltas.push(d) });
     expect(deltas).toEqual(["streamed"]);
@@ -193,8 +193,38 @@ describe("Anthropic mapping", () => {
     expect(counter.exact).toBe(true);
     expect(await counter.countText("abc")).toBe(123);
 
-    const nonStream = new AnthropicProvider({ client: fake, stream: false });
+    const nonStream = new AnthropicProvider({ client: fake, stream: false, refusalFallback: false });
     expect((await nonStream.complete(baseReq())).stopReason).toBe("end_turn");
+  });
+
+  it("enables server-side refusal fallback through the beta endpoint by default", async () => {
+    const finalMsg = {
+      id: "m", type: "message", role: "assistant", model: "claude-opus-4-8", stop_reason: "end_turn", stop_sequence: null,
+      content: [{ type: "fallback", from: { model: "claude-opus-5-5" }, to: { model: "claude-opus-4-8" } }, { type: "text", text: "rescued" }],
+      usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    };
+    const sent: Record<string, unknown>[] = [];
+    const fake = {
+      beta: {
+        messages: {
+          stream: (params: Record<string, unknown>) => {
+            sent.push(params);
+            return { on: () => undefined, finalMessage: async () => finalMsg };
+          },
+          create: async (params: Record<string, unknown>) => {
+            sent.push(params);
+            return finalMsg;
+          },
+        },
+      },
+      messages: { stream: () => { throw new Error("non-beta path must not be used"); } },
+    } as unknown as Anthropic;
+    const r = await new AnthropicProvider({ client: fake }).complete(baseReq());
+    expect(sent[0]).toMatchObject({ betas: ["server-side-fallback-2026-07-01"], fallbacks: "default", model: "claude-opus-5-5" });
+    expect(r.model).toBe("claude-opus-4-8");
+    expect(r.content).toEqual([{ type: "text", text: "rescued" }]);
+    await new AnthropicProvider({ client: fake, stream: false }).complete(baseReq());
+    expect(sent[1]).toMatchObject({ fallbacks: "default", stream: false });
   });
 
   it("detects credentials from env", () => {

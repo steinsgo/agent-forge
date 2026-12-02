@@ -76,6 +76,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 27. Run timeouts (`timeoutMs`, `forge run --timeout`) for unattended runs
 - [x] 28. `forge init --template team`: lead/researcher/critic/writer agents + `report`
       workflow, runnable immediately
+- [x] 29. Live-API hardening from the Claude API guide: strip thinking after history
+      edits (history-editing check), default-on server-side refusal fallback
 
 ## Later / ideas
 
@@ -90,4 +92,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - Live Anthropic API verification: no `ANTHROPIC_API_KEY` in the nightly build
   environment. `examples/live-smoke.ts` is ready (prints SKIPPED without a key);
   run it with a key to verify request mapping, tool loop, cache fields and
-  count_tokens against the real API.
+  count_tokens against the real API. Also unverified live: the default-on
+  server-side refusal fallback (beta `server-side-fallback-2026-07-01`,
+  `fallbacks: "default"`; disable with `refusalFallback: false`) and the
+  thinking-block stripping that keeps compacted histories valid.

@@ -21,7 +21,17 @@ export interface AnthropicProviderOptions {
   maxRetries?: number;
   /** Stream responses (default true — avoids HTTP timeouts on long outputs). */
   stream?: boolean;
+  /**
+   * Server-side refusal fallback (beta `server-side-fallback-2026-07-01`,
+   * `fallbacks: "default"`): when the model declines for policy reasons the API
+   * re-runs the request on the model's default fallback in the same call.
+   * On models without fallbacks the request simply runs alone. Default true;
+   * the actual serving model is reported in the response and used for pricing.
+   */
+  refusalFallback?: boolean;
 }
+
+export const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
 /**
  * Claude Messages API adapter built on the official SDK. Credentials resolve
@@ -41,14 +51,32 @@ export class AnthropicProvider implements ModelProvider {
         ...(opts.maxRetries !== undefined ? { maxRetries: opts.maxRetries } : {}),
       });
     this.stream = opts.stream ?? true;
+    this.refusalFallback = opts.refusalFallback ?? true;
   }
+
+  private readonly refusalFallback: boolean;
 
   async complete(req: ModelRequest, opts?: CompleteOptions): Promise<ModelResponse> {
     const params = toAnthropicParams(req);
     const started = Date.now();
     const requestOptions = req.signal ? { signal: req.signal } : undefined;
     let message: Anthropic.Message;
-    if (this.stream) {
+    if (this.refusalFallback) {
+      const betaParams = { ...params, betas: [FALLBACK_BETA], fallbacks: "default" } as unknown as Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
+      if (this.stream) {
+        const stream = this.client.beta.messages.stream(betaParams, requestOptions);
+        if (opts?.onText) {
+          const onText = opts.onText;
+          stream.on("text", (delta) => onText(delta));
+        }
+        message = (await stream.finalMessage()) as unknown as Anthropic.Message;
+      } else {
+        message = (await this.client.beta.messages.create({ ...betaParams, stream: false }, requestOptions)) as unknown as Anthropic.Message;
+        if (opts?.onText) {
+          for (const b of message.content) if (b.type === "text") opts.onText(b.text);
+        }
+      }
+    } else if (this.stream) {
       const stream = this.client.messages.stream(params, requestOptions);
       if (opts?.onText) {
         const onText = opts.onText;
