@@ -277,3 +277,22 @@ describe("workflow command", () => {
     expect(await main(["workflow", "run", "nope", "x"], testIo(dir))).toBe(1);
   });
 });
+
+describe("init --template team", () => {
+  it("installs a runnable team and workflow", async () => {
+    const io = testIo(dir);
+    expect(await main(["init", "--template", "team"], io)).toBe(0);
+    const agents = testIo(dir);
+    expect(await main(["agents", "--json"], agents)).toBe(0);
+    expect(JSON.parse(agents.stdout.join("\n")).agents.map((a: { name: string }) => a.name).sort()).toEqual(["assistant", "critic", "lead", "researcher", "writer"]);
+    const show = testIo(dir);
+    expect(await main(["workflow", "show", "report"], show)).toBe(0);
+    expect(show.stdout.join("\n")).toContain("step 3: write (writer)");
+    const doctor = testIo(dir);
+    expect(await main(["doctor"], doctor)).toBe(0);
+    expect(await main(["init", "--template", "nope"], testIo(dir))).toBe(1);
+    const run = testIo(dir);
+    expect(await main(["workflow", "run", "report", "what is here?", "--provider", "echo", "--json"], run)).toBe(0);
+    expect(JSON.parse(run.stdout.join("\n")).status).toBe("ok");
+  });
+});

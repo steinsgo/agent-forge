@@ -1,0 +1,24 @@
+name: report
+description: research → critique → write (writer skipped if the critic finds a blocker)
+concurrency: 2
+nodes:
+  - id: research
+    agent: researcher
+    prompt: "Research this question about the current workspace and report the facts: {{task}}"
+  - id: critique
+    agent: critic
+    deps: [research]
+    prompt: |
+      Question: {{task}}
+      Findings to review:
+      {{research}}
+  - id: write
+    agent: writer
+    deps: [research, critique]
+    when: { node: critique, notContains: "BLOCKER:" }
+    prompt: |
+      Write a short report answering: {{task}}
+      Findings:
+      {{research}}
+      Reviewer notes (address them):
+      {{critique}}

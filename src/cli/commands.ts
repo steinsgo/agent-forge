@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ParseArgsConfig } from "node:util";
 import { loadAgentDefinitions } from "../agents/definitions.js";
 import type { ForgeEvent } from "../core/events.js";
@@ -62,10 +63,15 @@ memory/
 *.state.json
 `;
 
+export function templatesDir(): string {
+  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "templates");
+}
+
 export const initCommand: Command = {
-  usage: "init [--force]",
+  usage: "init [--force] [--template team]",
   summary: "Create .forge/ (agents, skills, budgets) in the current directory",
-  options: { force: { type: "boolean" } },
+  help: "--template team adds a lead/researcher/critic/writer team and a `report` workflow.",
+  options: { force: { type: "boolean" }, template: { type: "string" } },
   async run(args, io) {
     const root = typeof args.values["root"] === "string" ? (args.values["root"] as string) : io.cwd;
     const paths = await ensureWorkspace(workspacePaths(root));
@@ -80,9 +86,26 @@ export const initCommand: Command = {
     await put(join(paths.forgeDir, "agents", "assistant.md"), DEFAULT_AGENT);
     await put(paths.budgetsFile, JSON.stringify(DEFAULT_BUDGETS, null, 2) + "\n");
     await put(join(paths.forgeDir, ".gitignore"), FORGE_GITIGNORE);
+    const template = args.values["template"] as string | undefined;
+    if (template !== undefined) {
+      const dir = join(templatesDir(), template);
+      if (!/^[a-z0-9-]+$/.test(template) || !existsSync(dir)) {
+        io.err(`unknown template "${template}" (available: ${(await readdir(templatesDir())).join(", ")})`);
+        return 1;
+      }
+      for (const sub of ["agents", "workflows", "skills"]) {
+        const from = join(dir, sub);
+        if (!existsSync(from)) continue;
+        await mkdir(join(paths.forgeDir, sub), { recursive: true });
+        for (const f of await readdir(from)) {
+          await put(join(paths.forgeDir, sub, f), await readFile(join(from, f), "utf8"));
+        }
+      }
+    }
     io.out(`Initialized agent-forge workspace at ${paths.forgeDir}`);
     for (const f of created) io.out(`  created ${f.slice(paths.root.length + 1)}`);
     io.out(`\nNext: forge run "summarize this project"   (needs ANTHROPIC_API_KEY, or add --provider echo)`);
+    if (template === "team") io.out(`      forge workflow run report "How is this project structured?"`);
     return 0;
   },
 };

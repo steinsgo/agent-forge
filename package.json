@@ -22,7 +22,8 @@
     "dist",
     "bin",
     "skills",
-    "README.md"
+    "README.md",
+    "templates"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",

@@ -74,6 +74,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 26. Workflow checkpoints: node results saved as they finish; `forge workflow run
       --resume` re-uses successful nodes (no repeat spend after a failure)
 - [x] 27. Run timeouts (`timeoutMs`, `forge run --timeout`) for unattended runs
+- [x] 28. `forge init --template team`: lead/researcher/critic/writer agents + `report`
+      workflow, runnable immediately
 
 ## Later / ideas
 
