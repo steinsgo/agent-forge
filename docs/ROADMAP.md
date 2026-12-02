@@ -6,7 +6,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 ## P0 — Foundation
 
 - [x] 1. Scaffold: TS/ESM project, vitest, typecheck, build, CLAUDE.md, ROADMAP
-- [ ] 2. Core: provider-neutral types, ids, errors, EventBus
+- [x] 2. Core: provider-neutral types, ids, errors, EventBus
 - [ ] 3. Providers: `ModelProvider` interface, `ScriptedProvider`/`EchoProvider`
       (offline), `AnthropicProvider` (@anthropic-ai/sdk, prompt caching, usage mapping)
 - [ ] 4. Tokens & pricing: CJK-aware estimator, `AnthropicTokenCounter`

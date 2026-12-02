@@ -1,0 +1,156 @@
+import { nowIso } from "./ids.js";
+import type { StopReason, Usage } from "./types.js";
+
+/**
+ * Every observable thing in agent-forge is an event on an EventBus. Tracing,
+ * the cost ledger, budget enforcement and the dashboard's live view are all
+ * just subscribers, so features compose without knowing about each other.
+ */
+export interface EventContext {
+  /** Root id shared by a top-level run and all of its sub-agent runs. */
+  traceId?: string;
+  runId?: string;
+  parentRunId?: string;
+  agent?: string;
+}
+
+export type RunStatus = "ok" | "error" | "budget_exceeded" | "max_turns" | "aborted";
+export type BudgetMetric = "usd" | "tokens";
+
+export type ForgeEventBody =
+  | { type: "run.start"; task: string; model: string }
+  | {
+      type: "run.end";
+      status: RunStatus;
+      output?: string;
+      error?: string;
+      usage: Usage;
+      costUsd: number;
+      turns: number;
+      durationMs: number;
+    }
+  | {
+      type: "model.request";
+      model: string;
+      turn: number;
+      /** Estimated prompt tokens by segment label (system parts, history, tools). */
+      segments: Record<string, number>;
+      estInputTokens: number;
+    }
+  | {
+      type: "model.response";
+      model: string;
+      turn: number;
+      usage: Usage;
+      costUsd: number;
+      stopReason: StopReason;
+      latencyMs: number;
+      text?: string;
+    }
+  | { type: "tool.call"; tool: string; toolUseId: string; input: Record<string, unknown> }
+  | {
+      type: "tool.result";
+      tool: string;
+      toolUseId: string;
+      isError: boolean;
+      estTokens: number;
+      durationMs: number;
+      preview: string;
+    }
+  | {
+      type: "context.compact";
+      strategy: string;
+      beforeTokens: number;
+      afterTokens: number;
+      detail?: string;
+    }
+  | { type: "skill.load"; skill: string; level: 2 | 3; resource?: string; estTokens: number }
+  | { type: "memory.recall"; query: string; hits: number; estTokens: number }
+  | { type: "memory.write"; memoryId: string; scope: string }
+  | { type: "budget.warn"; scope: string; metric: BudgetMetric; used: number; limit: number }
+  | { type: "budget.exceeded"; scope: string; metric: BudgetMetric; used: number; limit: number }
+  | { type: "agent.delegate"; from: string; to: string; task: string; childRunId: string }
+  | { type: "agent.handoff"; from: string; to: string; reason?: string }
+  | {
+      type: "workflow.node";
+      workflow: string;
+      node: string;
+      status: "start" | "ok" | "error" | "skipped";
+      detail?: string;
+    }
+  | { type: "log"; level: "debug" | "info" | "warn" | "error"; message: string };
+
+export type ForgeEvent = ForgeEventBody & EventContext & { ts: string };
+export type ForgeEventType = ForgeEvent["type"];
+export type EventOf<T extends ForgeEventType> = Extract<ForgeEvent, { type: T }>;
+
+/** Input accepted by `emit`: timestamp optional, context optional. */
+export type ForgeEventInput = ForgeEventBody & EventContext & { ts?: string };
+
+type AnyHandler = (event: ForgeEvent) => void;
+
+export class EventBus {
+  private readonly handlers = new Map<string, Set<AnyHandler>>();
+
+  /** Subscribe to one event type, or "*" for all. Returns an unsubscribe fn. */
+  on<T extends ForgeEventType>(type: T, handler: (event: EventOf<T>) => void): () => void;
+  on(type: "*", handler: (event: ForgeEvent) => void): () => void;
+  on(type: string, handler: AnyHandler): () => void {
+    let set = this.handlers.get(type);
+    if (!set) {
+      set = new Set();
+      this.handlers.set(type, set);
+    }
+    set.add(handler);
+    return () => {
+      set.delete(handler);
+    };
+  }
+
+  /**
+   * Dispatch synchronously. A throwing subscriber never breaks the emitter:
+   * the error is reported on stderr and other subscribers still run.
+   */
+  emit(input: ForgeEventInput): ForgeEvent {
+    const event = { ...input, ts: input.ts ?? nowIso() } as ForgeEvent;
+    for (const key of [event.type, "*"]) {
+      const set = this.handlers.get(key);
+      if (!set) continue;
+      for (const handler of [...set]) {
+        try {
+          handler(event);
+        } catch (err) {
+          process.stderr.write(`[agent-forge] event handler for ${event.type} threw: ${String(err)}\n`);
+        }
+      }
+    }
+    return event;
+  }
+
+  /** An emitter that stamps every event with the given context. */
+  withContext(ctx: EventContext): ContextEmitter {
+    return new ContextEmitter(this, ctx);
+  }
+
+  listenerCount(type?: string): number {
+    if (type) return this.handlers.get(type)?.size ?? 0;
+    let n = 0;
+    for (const set of this.handlers.values()) n += set.size;
+    return n;
+  }
+}
+
+export class ContextEmitter {
+  constructor(
+    readonly bus: EventBus,
+    readonly ctx: EventContext,
+  ) {}
+
+  emit(input: ForgeEventInput): ForgeEvent {
+    return this.bus.emit({ ...this.ctx, ...input } as ForgeEventInput);
+  }
+
+  child(extra: EventContext): ContextEmitter {
+    return new ContextEmitter(this.bus, { ...this.ctx, ...extra });
+  }
+}
