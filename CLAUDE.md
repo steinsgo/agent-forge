@@ -2,75 +2,96 @@
 
 Agent operations platform that combines the strongest ideas from today's agent
 stacks (Claude Code skills & subagents, OpenAI Agents SDK handoffs, LangGraph
-graphs, Letta/MemGPT memory, OpenHands/SWE-agent context condensers, LiteLLM-style
-budgets, Langfuse-style traces) into one small, dependency-light TypeScript library,
-CLI (`forge`) and local dashboard.
+graphs, Letta/MemGPT + Mem0 memory, OpenHands/SWE-agent condensers, LiteLLM-style
+budgets, Langfuse-style traces, MCP tools) in one small, dependency-light
+TypeScript library, CLI (`forge`) and local dashboard.
 
 ## Commands
 
 ```bash
 npm install                 # install deps (Node >= 22.6)
 npm run typecheck           # tsc --noEmit over src/, bench/, examples/
-npm test                    # vitest run (all *.test.ts, no network)
+npm test                    # vitest run (all *.test.ts, offline, ~400 tests)
 npm run check               # typecheck + tests — must be green before every commit
-npm run build               # emit dist/ (tsconfig.build.json, excludes tests)
+npm run coverage            # coverage summary (v8)
+npm run build               # dist/ via tsconfig.build.json + copy dashboard assets
+npm run bench               # regenerate docs/BENCHMARKS.md + bench/results.json
 npx tsx src/cli/main.ts …   # run the CLI from source (same as `npm run forge -- …`)
 npx vitest run src/skills   # run one module's tests
+npx tsx scripts/demo-workspace.mts <dir>            # realistic workspace from offline runs
+npx tsx scripts/e2e-dashboard.mts <dir> <shots-dir> # Chromium check of every dashboard page
+npx tsx examples/live-smoke.ts                      # live API smoke test (needs a key)
 ```
 
 ## Layout
 
 ```
 src/
-  core/          provider-neutral types (Message, ContentBlock, ToolSpec, Usage),
-                 ids, errors, EventBus (all tracing flows through events)
-  providers/     ModelProvider interface; AnthropicProvider (@anthropic-ai/sdk);
-                 ScriptedProvider / EchoProvider for tests and offline demos
-  tokens/        heuristic token estimator (CJK-aware) + exact counter via
-                 Anthropic count_tokens when credentials exist
-  pricing/       per-model USD/MTok table (input, output, cache read/write) + cost()
-  storage/       .forge/ workspace layout, append-only JSONL helpers
-  tracing/       TraceRecorder: persists events to .forge/traces/<traceId>.jsonl
-  skills/        SKILL.md parsing, registry, progressive disclosure (L1 index →
-                 L2 body → L3 resources) exposed as agent tools
-  context/       ContextBuilder (token-budgeted assembly), compaction strategies,
-                 prompt-cache breakpoint planning
-  memory/        persistent scoped memory (JSONL) + BM25 recall + memory tools
-  budget/        cost ledger (every model call) + budget policies/enforcement
-  agents/        Agent spec, Tool helper, AgentRunner (tool loop w/ hooks)
-  orchestration/ multi-agent patterns (pipeline, parallel, supervisor/delegate,
-                 handoff, evaluator loop) + DAG workflow engine
-  dashboard/     zero-build local web UI (node:http + SSE + static HTML/JS)
-  cli/           `forge` CLI (node:util parseArgs, no framework)
-bench/           token-savings benchmarks (deterministic, offline)
-examples/        runnable end-to-end examples (mock provider by default)
-skills/          bundled example skills (SKILL.md format)
-docs/            ROADMAP.md (work queue), ARCHITECTURE.md, BENCHMARKS.md, …
+  core/          types (Message, ContentBlock incl. opaque blocks, Usage), ids,
+                 errors, EventBus, Tool helpers, plugin interfaces, BM25
+  providers/     ModelProvider; AnthropicProvider (SDK; streaming, refusal
+                 fallback beta, server-side context editing beta, 1h cache TTL);
+                 ScriptedProvider/EchoProvider + PromptCacheSimulator (offline)
+  tokens/        CJK-aware estimator with per-segment breakdown; TokenCounter
+  pricing/       per-model USD/MTok table (input/output/cache read/5m+1h writes)
+  storage/       .forge/ workspace layout, JSONL helpers
+  tracing/       TraceRecorder (traces/<id>.jsonl, runs.jsonl), OTLP export
+  skills/        SKILL.md parse/validate (agentskills.io rules), registry,
+                 progressive disclosure tools, plugin (autoPreload), install
+  context/       compaction strategies, ContextManager + presets (off/light/
+                 balanced/aggressive/server), cache planner, builder, analyzer,
+                 trace context report
+  memory/        scoped JSONL store, BM25 recall, tools, plugin, auto-extraction
+  budget/        CostLedger (ledger.jsonl), BudgetGuard, policies
+  agents/        AgentSpec, AgentRuntime (tool loop), definitions (.md), approval
+  orchestration/ pipeline, parallel, supervisor/delegate, handoffs, evaluator,
+                 Workflow (DAG) + YAML workflows + checkpoints
+  mcp/           stdio MCP client, config (.forge/mcp.json / .mcp.json), plugin
+  tools/         workspace-confined file tools (symlink-safe)
+  dashboard/     server (JSON API, SSE, control plane with CSRF token + Host
+                 allowlist) and zero-build UI in static/ (vanilla JS)
+  bench/         offline token-savings scenarios + markdown report
+  cli/           `forge` commands (node:util parseArgs, no framework)
+  forge.ts       Forge facade: wires a workspace (bus, recorder, ledger, budgets,
+                 skills, memory, MCP, context policy, runtime, agent definitions)
+bench/run.ts     writes docs/BENCHMARKS.md
+examples/        research-team (offline multi-agent), live-smoke
+templates/team/  `forge init --template team` (agents + report workflow)
+skills/          bundled example skills
+scripts/         demo workspace + dashboard e2e, asset copy for build
+docs/            ROADMAP, ARCHITECTURE, SKILLS, WORKFLOWS, BENCHMARKS, RESEARCH,
+                 NIGHTLY_REPORT
 ```
 
 ## Conventions
 
 - TypeScript strict, ESM, `module: NodeNext`: relative imports use the `.js`
-  suffix (`import { x } from "./foo.js"`). No default exports in src/.
+  suffix. No default exports in src/. Prefer `unknown` over `any`.
 - Each module has an `index.ts` barrel; `src/index.ts` re-exports the public API.
-- Prefer `unknown` over `any`; validate untrusted input (tool inputs, files, HTTP).
-- Tests are colocated as `*.test.ts`, use vitest, and never touch the network or
-  real API keys. Use `ScriptedProvider` (deterministic responses) and temp dirs
-  (`fs.mkdtemp(os.tmpdir())`) for anything that writes to disk.
-- Runtime state lives in `.forge/` under the workspace root (gitignored).
-- Token numbers are estimates unless produced by `AnthropicTokenCounter`
-  (count_tokens API). Label estimates as such in UI/docs. Do not use tiktoken for
-  Claude token counts.
-- Default model id: `claude-opus-5-5`. Model ids/prices live only in
+- Validate untrusted input (tool inputs, files, HTTP bodies, model-supplied paths).
+- Tests are colocated `*.test.ts` (vitest), never touch the network or real keys;
+  use `ScriptedProvider` and temp dirs. Fixtures live in `__fixtures__/`
+  (excluded from the build).
+- Runtime state lives in `.forge/` (agents/, skills/, workflows/, budgets.json,
+  mcp.json are config; ledger/runs/traces/memory/checkpoints are runtime data).
+- Token numbers are estimates unless they come from the provider's usage or
+  `AnthropicTokenCounter`; label estimates. Never use tiktoken for Claude counts.
+- Default model id `claude-opus-5-5`; model ids/prices live only in
   `src/pricing/models.ts`.
+- History edits must keep the conversation valid for the Claude API: every
+  tool_use gets a tool_result, no empty text blocks, and thinking blocks are
+  stripped after any edited message (history-editing check) and from history
+  carried into a new run.
 - Secrets come from the environment (`ANTHROPIC_API_KEY`); never write them to
   disk, logs, traces or commits.
-- Keep runtime dependencies minimal (currently `@anthropic-ai/sdk`, `yaml`).
+- Runtime deps: `@anthropic-ai/sdk`, `yaml` only.
 
 ## Workflow
 
-- Work queue is `docs/ROADMAP.md`: take the first unchecked item, implement with
-  tests, run `npm run check`, commit, `git push origin main`, then tick the box.
-- Small commits; main must always be green and runnable.
-- Blockers (missing credentials, network) go to the ROADMAP "Blocked" section.
-- Be honest in docs: features that were not verified end-to-end are marked so.
+- Work queue: `docs/ROADMAP.md`. Take the first unchecked item, implement with
+  tests, `npm run check`, commit (explicit paths — never `git add -A`, the
+  `.claude/worktrees/` dir must stay untracked), `git push origin main`, tick it.
+- Small commits; main must always be green (CI runs typecheck/test/build on
+  Node 22 and 24).
+- Blockers go to the ROADMAP "Blocked" section. Be honest in docs: features not
+  verified end-to-end (notably everything that needs a live API key) say so.
