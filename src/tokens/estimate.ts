@@ -64,6 +64,8 @@ export function estimateBlockTokens(block: ContentBlock): number {
       return TOKEN_OVERHEAD.perToolUse + estimateTokens(block.name) + estimateTokens(JSON.stringify(block.input));
     case "tool_result":
       return TOKEN_OVERHEAD.perToolResult + estimateTokens(block.content);
+    case "opaque":
+      return estimateTokens(JSON.stringify(block.data));
   }
 }
 

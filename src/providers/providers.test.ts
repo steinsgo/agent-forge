@@ -242,7 +242,10 @@ describe("Anthropic mapping", () => {
     const r = await new AnthropicProvider({ client: fake }).complete(baseReq());
     expect(sent[0]).toMatchObject({ betas: ["server-side-fallback-2026-07-01"], fallbacks: "default", model: "claude-opus-5-5" });
     expect(r.model).toBe("claude-opus-4-8");
-    expect(r.content).toEqual([{ type: "text", text: "rescued" }]);
+    expect(r.content).toEqual([
+      { type: "opaque", provider: "anthropic", data: { type: "fallback", from: { model: "claude-opus-5-5" }, to: { model: "claude-opus-4-8" } } },
+      { type: "text", text: "rescued" },
+    ]);
     await new AnthropicProvider({ client: fake, stream: false }).complete(baseReq());
     expect(sent[1]).toMatchObject({ fallbacks: "default", stream: false });
   });
@@ -271,6 +274,33 @@ describe("Anthropic mapping", () => {
     });
     const plain = new AnthropicProvider({ client: fake, refusalFallback: false, contextEditing: {} });
     expect(plain.betaExtras().betas).toEqual(["context-management-2025-06-27"]);
+  });
+
+  it("drops the declined attempt, echoes the fallback marker and prices every attempt", () => {
+    const msg = {
+      id: "m1", type: "message", role: "assistant", model: "claude-opus-4-8", stop_reason: "tool_use", stop_sequence: null,
+      content: [
+        { type: "thinking", thinking: "", signature: "sig_primary" },
+        { type: "tool_use", id: "declined", name: "write_file", input: {} },
+        { type: "fallback", from: { model: "claude-opus-5-5" }, to: { model: "claude-opus-4-8" } },
+        { type: "thinking", thinking: "", signature: "sig_fallback" },
+        { type: "tool_use", id: "kept", name: "read_file", input: { path: "a" } },
+      ],
+      usage: {
+        input_tokens: 1000, output_tokens: 50, cache_read_input_tokens: 0, cache_creation_input_tokens: 0,
+        iterations: [
+          { type: "message", model: "claude-opus-5-5", input_tokens: 50_000, output_tokens: 4000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+          { type: "fallback_message", model: "claude-opus-4-8", input_tokens: 1000, output_tokens: 50, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+        ],
+      },
+    } as unknown as Anthropic.Message;
+    const r = fromAnthropicMessage(msg);
+    expect(r.content.map((b) => (b.type === "tool_use" ? `tool_use:${b.id}` : b.type))).toEqual(["opaque", "thinking", "tool_use:kept"]);
+    expect(r.usage).toMatchObject({ inputTokens: 51_000, outputTokens: 4050 });
+    // 50k*$4 + 4k*$20 on Opus 5.5, plus 1k*$5 + 50*$25 on Opus 4.8
+    expect(r.costUsd).toBeCloseTo(0.2 + 0.08 + 0.005 + 0.00125, 6);
+    const echoed = toAnthropicParams({ model: "claude-opus-5-5", maxTokens: 10, system: [], messages: [userMessage("q"), { role: "assistant", content: r.content }] });
+    expect((echoed.messages[1]?.content as { type: string }[]).map((b) => b.type)).toEqual(["fallback", "thinking", "tool_use"]);
   });
 
   it("detects credentials from env", () => {

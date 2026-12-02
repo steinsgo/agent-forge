@@ -179,7 +179,7 @@ export class AgentRuntime {
         await this.hooks.beforeModel?.({ system: req.system, messages, tools: toolSpecs, turn: turns }, run);
 
         const res = await this.provider.complete(req, opts.onText ? { onText: opts.onText } : undefined);
-        const callCost = costOf(res.model || model, res.usage);
+        const callCost = res.costUsd ?? costOf(res.model || model, res.usage);
         usage = addUsage(usage, res.usage);
         costUsd += callCost;
         const replyText = textOf(res.content);

@@ -9,7 +9,7 @@ import type {
   ToolSpec,
 } from "../core/types.js";
 import { userMessage } from "../core/types.js";
-import { DEFAULT_MODEL } from "../pricing/models.js";
+import { costOf, DEFAULT_MODEL } from "../pricing/models.js";
 import type { CountableRequest, TokenCounter } from "../tokens/counter.js";
 import type { CompleteOptions, ModelProvider } from "./provider.js";
 
@@ -213,12 +213,36 @@ function toBlockParam(b: ContentBlock): Anthropic.ContentBlockParam {
     case "thinking":
       if (b.redactedData !== undefined) return { type: "redacted_thinking", data: b.redactedData };
       return { type: "thinking", thinking: b.thinking, signature: b.signature ?? "" };
+    case "opaque":
+      // Echo provider-specific blocks (e.g. `fallback`) exactly as received.
+      return b.data as unknown as Anthropic.ContentBlockParam;
   }
 }
 
+interface IterationUsage {
+  type?: string;
+  model?: string | null;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number | null;
+  cache_creation_input_tokens?: number | null;
+}
+
 export function fromAnthropicMessage(msg: Anthropic.Message, latencyMs?: number): ModelResponse {
+  // After a server-side refusal fallback the content holds the declined
+  // attempt, a `fallback` marker, then the fallback model's output. Only the
+  // part after the LAST marker is real: earlier thinking/tool_use must not be
+  // executed or echoed, and the marker itself must be echoed back in place.
+  const raw = msg.content as unknown as { type: string }[];
+  let lastFallback = -1;
+  raw.forEach((b, i) => {
+    if (b.type === "fallback") lastFallback = i;
+  });
   const content: ContentBlock[] = [];
-  for (const b of msg.content) {
+  if (lastFallback >= 0) {
+    content.push({ type: "opaque", provider: "anthropic", data: raw[lastFallback] as unknown as Record<string, unknown> });
+  }
+  for (const b of msg.content.slice(lastFallback + 1)) {
     if (b.type === "text") content.push({ type: "text", text: b.text });
     else if (b.type === "tool_use") content.push({ type: "tool_use", id: b.id, name: b.name, input: (b.input ?? {}) as Record<string, unknown> });
     else if (b.type === "thinking") content.push({ type: "thinking", thinking: b.thinking, signature: b.signature });
@@ -239,6 +263,27 @@ export function fromAnthropicMessage(msg: Anthropic.Message, latencyMs?: number)
       ...(u.cache_creation?.ephemeral_1h_input_tokens ? { cacheWrite1hTokens: u.cache_creation.ephemeral_1h_input_tokens } : {}),
     },
   };
+  // Per-attempt usage: the top-level figures cover only the final attempt.
+  const iterations = (u as unknown as { iterations?: IterationUsage[] | null }).iterations;
+  if (Array.isArray(iterations) && iterations.some((it) => it.type === "fallback_message")) {
+    let cost = 0;
+    const total = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    for (const it of iterations) {
+      const usage = {
+        inputTokens: it.input_tokens ?? 0,
+        outputTokens: it.output_tokens ?? 0,
+        cacheReadTokens: it.cache_read_input_tokens ?? 0,
+        cacheWriteTokens: it.cache_creation_input_tokens ?? 0,
+      };
+      total.inputTokens += usage.inputTokens;
+      total.outputTokens += usage.outputTokens;
+      total.cacheReadTokens += usage.cacheReadTokens;
+      total.cacheWriteTokens += usage.cacheWriteTokens;
+      cost += costOf(it.model ?? msg.model, usage);
+    }
+    response.usage = total;
+    response.costUsd = cost;
+  }
   if (latencyMs !== undefined) response.latencyMs = latencyMs;
   return response;
 }

@@ -45,7 +45,18 @@ export interface ThinkingBlock {
   redactedData?: string;
 }
 
-export type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ThinkingBlock;
+/**
+ * Provider-specific block that must be echoed back verbatim (e.g. Anthropic's
+ * `fallback` marker after a server-side refusal fallback). Other providers and
+ * modules ignore it.
+ */
+export interface OpaqueBlock {
+  type: "opaque";
+  provider: string;
+  data: Record<string, unknown>;
+}
+
+export type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ThinkingBlock | OpaqueBlock;
 
 /** Internally a message's content is always an array of blocks. */
 export interface Message {
@@ -122,6 +133,11 @@ export interface ModelResponse {
   usage: Usage;
   /** Wall-clock latency measured by the provider adapter. */
   latencyMs?: number;
+  /**
+   * Exact cost when the provider knows better than a single (model, usage)
+   * pair — e.g. a refusal fallback billed per attempt at each model's price.
+   */
+  costUsd?: number;
 }
 
 export function emptyUsage(): Usage {
