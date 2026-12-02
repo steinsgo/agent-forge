@@ -1,0 +1,63 @@
+# agent-forge ROADMAP
+
+Ordered work queue. Take the first unchecked item; each item = code + tests +
+`npm run check` green + commit + push to `main`, then tick it here.
+
+## P0 — Foundation
+
+- [x] 1. Scaffold: TS/ESM project, vitest, typecheck, build, CLAUDE.md, ROADMAP
+- [ ] 2. Core: provider-neutral types, ids, errors, EventBus
+- [ ] 3. Providers: `ModelProvider` interface, `ScriptedProvider`/`EchoProvider`
+      (offline), `AnthropicProvider` (@anthropic-ai/sdk, prompt caching, usage mapping)
+- [ ] 4. Tokens & pricing: CJK-aware estimator, `AnthropicTokenCounter`
+      (count_tokens), per-model price table incl. cache read/write, `costOf(usage)`
+- [ ] 5. Storage & tracing: `.forge/` workspace, JSONL helpers, `TraceRecorder`
+
+## P1 — Pillars
+
+- [ ] 6. Skills: SKILL.md parser/validator, multi-root registry with precedence,
+      progressive disclosure (L1 index → L2 body → L3 resources) as tools,
+      relevance ranking, per-level token report
+- [ ] 7. Context engineering: token-budgeted `ContextBuilder`, compaction
+      strategies (tool-result clearing, head/tail truncation, duplicate-read
+      dedupe, LLM summary of old turns), prompt-cache breakpoint planner
+- [ ] 8. Memory: scoped persistent store (JSONL), BM25 recall, memory tools
+      (remember / recall / forget), budgeted auto-injection
+- [ ] 9. Budget & ledger: JSONL cost ledger for every model call, aggregation
+      (run / agent / model / day), budget policies with warn + hard stop
+- [ ] 10. Agent runner: tool loop with hooks, parallel tool calls, max turns,
+      budget enforcement, context management, skills + memory wiring, tracing
+- [ ] 11. Orchestration: pipeline, parallel fan-out/aggregate, supervisor with
+      `delegate` tool (isolated sub-context, condensed result), handoff,
+      evaluator–optimizer loop, DAG workflow engine
+
+## P2 — Surfaces
+
+- [ ] 12. CLI `forge`: init, skills (list/show/validate/new), run, ledger,
+      budget, memory, traces, dashboard, bench
+- [ ] 13. Dashboard: local server (JSON API + SSE live events) — overview
+      (cost/tokens), runs + trace timeline, skills catalog with token cost per
+      level, memory browser, budgets, context composition
+- [ ] 14. Token-savings benchmark: deterministic scenarios (progressive vs eager
+      skills, compaction on long tool sessions, memory recall vs full history,
+      sub-agent isolation) → `docs/BENCHMARKS.md`
+
+## P3 — Quality & docs
+
+- [ ] 15. End-to-end example: multi-agent workflow on mock provider + live smoke
+      script (skips without `ANTHROPIC_API_KEY`)
+- [ ] 16. Docs: README quickstart, `docs/ARCHITECTURE.md`, `docs/SKILLS.md`
+      authoring guide, research notes (which product inspired which feature)
+- [ ] 17. Bundled example skills under `skills/`
+- [ ] 18. CI workflow (GitHub Actions: typecheck + test on Node 22)
+
+## Later / ideas
+
+- MCP client (stdio) so agents can use MCP servers as tools
+- OpenAI-compatible provider adapter
+- SQLite storage backend for large ledgers
+- Skill marketplace install (`forge skills add <git-url>`)
+
+## Blocked
+
+(none yet)

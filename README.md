@@ -1,5 +1,12 @@
 # agent-forge
 
-Agent operations platform — skills, token-efficient context, multi-agent orchestration.
+Agent operations platform — progressive skills, token-efficient context
+engineering, multi-agent orchestration, memory, budgets/cost ledger and a local
+dashboard, in one dependency-light TypeScript package.
 
-Work in progress.
+> Status: early (v0.1, under active development). See `docs/ROADMAP.md`.
+
+```bash
+npm install
+npm run check      # typecheck + tests
+```
