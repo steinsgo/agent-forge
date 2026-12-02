@@ -142,3 +142,32 @@ describe("skills command", () => {
     expect(await main(["skills", "show", "nope"], testIo(dir))).toBe(1);
   });
 });
+
+describe("memory command", () => {
+  it("adds, lists, searches and forgets memories", async () => {
+    await main(["init"], testIo(dir));
+    const add = testIo(dir);
+    expect(await main(["memory", "add", "The", "staging", "database", "runs", "Postgres", "16", "--scope", "project", "--kind", "fact", "--tags", "db,staging"], add)).toBe(0);
+    expect(add.stdout.join("")).toMatch(/Remembered \S+ \(project\)/);
+    await main(["memory", "add", "User prefers answers in Japanese", "--kind", "preference"], testIo(dir));
+    const dup = testIo(dir);
+    await main(["memory", "add", "The staging database runs Postgres 16.", "--scope", "project"], dup);
+    expect(dup.stdout.join("")).toContain("Updated");
+
+    const list = testIo(dir);
+    await main(["memory", "list", "--json"], list);
+    const records = JSON.parse(list.stdout.join("\n"));
+    expect(records).toHaveLength(2);
+
+    const search = testIo(dir);
+    await main(["memory", "search", "which", "database", "on", "staging?", "--json"], search);
+    const hits = JSON.parse(search.stdout.join("\n"));
+    expect(hits[0].record.text).toContain("Postgres");
+
+    const id = hits[0].record.id as string;
+    expect(await main(["memory", "forget", id], testIo(dir))).toBe(0);
+    expect(await main(["memory", "forget", id], testIo(dir))).toBe(1);
+    expect(await main(["memory", "add", "x", "--kind", "weird"], testIo(dir))).toBe(1);
+    expect(await main(["memory", "compact"], testIo(dir))).toBe(0);
+  });
+});
