@@ -19,11 +19,12 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
 | **预算与成本账本** | 按模型的价格表（输入/输出/缓存读/5m 与 1h 缓存写）；`ledger.jsonl` 成本账本；BudgetGuard（run / trace / agent / 天 等作用域，预警与硬上限，子 agent 与压缩、记忆抽取的花费计入所属 agent）；`forge ledger`、`forge budget`、`forge run --budget-usd`。 |
 | **可视化面板** | `forge dashboard`：总览、运行列表、trace 时间线、skills、记忆、预算、agents/工作流页面；SSE 实时刷新；零构建原生 JS，明暗主题与手机布局。控制面（`--allow-runs`）可从面板直接发起 run 和工作流：每次启动的随机 token + 同源检查 + Host 白名单（防 DNS rebinding），只读模式下隐藏表单。 |
 | **安全** | 文件工具限制在工作区内（防符号链接逃逸）；`run_command` 无 shell、超时、输出上限、剔除凭据环境变量；有副作用的工具默认拒绝（交互确认或 `--yes`，并行调用逐个询问）；MCP 服务器只在用到时启动、不继承凭据，且仓库里的 `.mcp.json` 必须先被信任（CLI 询问或 `forge mcp trust`，信任记录在仓库外、按内容哈希，改动后重新询问）；面板只监听 127.0.0.1，Host 白名单 + 控制面 token + 同源检查。 |
+| **可靠性与体验（收尾阶段追加）** | JSONL 日志在崩溃留下半行后，下一条记录不再被“粘”到坏行上一起丢失（账本、trace、记忆都受益）；工作流 trace 以用户输入的任务为标题（新增 `workflow.start` 事件）；`forge doctor` 报告 MCP 配置是否已信任；README 增加“安全默认值”一节；按 README 快速上手步骤从构建产物完整走了一遍（离线 provider）。 |
 | **其他** | Anthropic provider（流式、拒答回退 beta、服务端 context editing beta、1h 缓存、重试）；离线 ScriptedProvider/EchoProvider + 提示缓存模拟器；stdio MCP 客户端与插件；OpenTelemetry（OTLP/JSON）导出；`forge prune` 清理旧 trace；`forge doctor`。 |
 
 ## 验证结果
 
-- **测试**：`npm run check` → 50 个测试文件、442 个测试全部通过，`tsc --noEmit` 无错误。
+- **测试**：`npm run check` → 51 个测试文件、449 个测试全部通过，`tsc --noEmit` 无错误。
 - **覆盖率**（`npm run coverage`）：语句 92.2%、分支 83.4%、函数 93.2%、行 95.1%。
 - **CI**：GitHub Actions 每个提交都是 success（最新：`7458620`）。
 - **面板端到端**：`scripts/e2e-dashboard.mts` 用 Chromium 打开每个页面：无 console 错误、无 HTTP 错误、无横向溢出、实时刷新正常；控制面 UI 在桌面/手机、明/暗主题下针对 echo、只读、慢速、未配置四种服务器逐项检查（发起 run、发起工作流、400/403/429 错误提示、运行中 trace 实时增长）。
