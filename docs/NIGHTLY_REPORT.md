@@ -50,6 +50,8 @@ ROADMAP 共 54 项全部勾选：P0–P3 是原计划，P4（第 19–52 项）�
 | 记忆召回代替重放历史 | 14 个问题，英文与中文各一组，召回准确率 100% | −99% | −99% |
 | 提示缓存断点 | 同一长会话，开/关缓存 | ±0% | −90% |
 
+另外实测了本仓库上代码导航工具的输出大小（这是工具输出的事实，不是对 agent 行为的建模；`npx tsx scripts/navigation-sizes.mts`）：`list_files` 在约 1.3k token 时就碰到 200 条上限，覆盖不了整个目录树；`repo_map` 用约 4.4k token 列出全部 216 个文件及其符号；带 query “budget enforcement” 的 `repo_map` 约 570 token，排在最前的就是预算模块（读其中一个文件约 1.9k token）。
+
 ## 没做完的 / 未验证的
 
 - **所有需要真实 API key 的功能都未在线验证**：夜间环境没有 `ANTHROPIC_API_KEY`。包括请求映射、流式、工具循环、缓存字段、`count_tokens`、**默认开启的服务端拒答回退**（beta `server-side-fallback-2026-07-01`）、服务端 context editing、1h 缓存 TTL、thinking 块剥离在真实 API 上的表现。`examples/live-smoke.ts` 已就绪（无 key 时打印 SKIPPED）。已记录在 ROADMAP 的 Blocked 小节。
@@ -66,5 +68,5 @@ ROADMAP 共 54 项全部勾选：P0–P3 是原计划，P4（第 19–52 项）�
 1. 用真实 key 跑 `npx tsx examples/live-smoke.ts`，重点确认拒答回退（默认开启）和 `--context server` 的服务端 context editing；不符合预期时可用 `refusalFallback: false` 关闭。
 2. 选定许可证并发布 npm 包（`npm pack` 安装流程已验证）。
 3. 有 key 之后用 `count_tokens` 校准估算器，并在 `docs/BENCHMARKS.md` 里补一组真实 API 的对照数据。
-4. `repo_map` 是否真的减少读文件次数，需要用真实模型评估（离线基准里模型行为是脚本假设的，所以没有为它编造节省数字）。
+4. `repo_map` 是否真的减少读文件次数，需要用真实模型评估（离线基准里模型行为是脚本假设的，所以只报告了工具输出大小，没有为它编造“节省百分比”）。
 5. 更远：基于 embedding 的记忆召回（BM25 无法覆盖没有共同词的改写）、OpenAI 兼容 provider、SQLite 账本后端。
