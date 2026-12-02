@@ -43,8 +43,11 @@ export interface AnthropicProviderOptions {
   };
 }
 
-export const FALLBACK_BETA = "server-side-fallback-2026-07-01";
-export const CONTEXT_EDITING_BETA = "context-management-2025-06-27";
+export const FALLBACK_BETA: Anthropic.Beta.AnthropicBeta = "server-side-fallback-2026-07-01";
+export const CONTEXT_EDITING_BETA: Anthropic.Beta.AnthropicBeta = "context-management-2025-06-27";
+
+/** Beta-only request fields agent-forge may send (typed by the SDK). */
+type BetaExtras = Pick<Anthropic.Beta.Messages.MessageCreateParamsNonStreaming, "fallbacks" | "context_management">;
 
 /**
  * Claude Messages API adapter built on the official SDK. Credentials resolve
@@ -71,28 +74,29 @@ export class AnthropicProvider implements ModelProvider {
   private readonly refusalFallback: boolean;
   private readonly contextEditing: AnthropicProviderOptions["contextEditing"];
 
-  /** Beta flags and extra body fields for this provider's configuration. */
-  betaExtras(): { betas: string[]; extra: Record<string, unknown> } {
-    const betas: string[] = [];
-    const extra: Record<string, unknown> = {};
+  /**
+   * Beta flags and extra body fields for this provider's configuration. Typed
+   * against the SDK's beta request params so field names and shapes are
+   * checked at compile time (these features are not exercised in CI).
+   */
+  betaExtras(): { betas: Anthropic.Beta.AnthropicBeta[]; extra: BetaExtras } {
+    const betas: Anthropic.Beta.AnthropicBeta[] = [];
+    const extra: BetaExtras = {};
     if (this.refusalFallback) {
       betas.push(FALLBACK_BETA);
-      extra["fallbacks"] = "default";
+      extra.fallbacks = "default";
     }
     if (this.contextEditing) {
       const c = this.contextEditing;
       betas.push(CONTEXT_EDITING_BETA);
-      extra["context_management"] = {
-        edits: [
-          {
-            type: "clear_tool_uses_20250919",
-            trigger: { type: "input_tokens", value: c.triggerTokens ?? 100_000 },
-            keep: { type: "tool_uses", value: c.keepToolUses ?? 3 },
-            ...(c.clearAtLeastTokens ? { clear_at_least: { type: "input_tokens", value: c.clearAtLeastTokens } } : {}),
-            ...(c.excludeTools?.length ? { exclude_tools: c.excludeTools } : {}),
-          },
-        ],
+      const edit: Anthropic.Beta.Messages.BetaClearToolUses20250919Edit = {
+        type: "clear_tool_uses_20250919",
+        trigger: { type: "input_tokens", value: c.triggerTokens ?? 100_000 },
+        keep: { type: "tool_uses", value: c.keepToolUses ?? 3 },
       };
+      if (c.clearAtLeastTokens) edit.clear_at_least = { type: "input_tokens", value: c.clearAtLeastTokens };
+      if (c.excludeTools?.length) edit.exclude_tools = c.excludeTools;
+      extra.context_management = { edits: [edit] };
     }
     return { betas, extra };
   }
@@ -104,7 +108,7 @@ export class AnthropicProvider implements ModelProvider {
     let message: Anthropic.Message;
     const { betas, extra } = this.betaExtras();
     if (betas.length > 0) {
-      const betaParams = { ...params, ...extra, betas } as unknown as Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
+      const betaParams: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming = { ...params, ...extra, betas };
       if (this.stream) {
         const stream = this.client.beta.messages.stream(betaParams, requestOptions);
         if (opts?.onText) {
