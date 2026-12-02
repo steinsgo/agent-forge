@@ -101,6 +101,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 38. Real-world skills compatibility: all 20 skills of the public anthropics/skills
       repo parse, install and load; spec rules from agentskills.io (compatibility ≤ 500,
       < 500 lines); install blocks only on unloadable skills
+- [x] 39. Mem0-style automatic memory extraction (`memory: auto` in agent definitions,
+      `memoryPlugin({ extract })`): one model call after successful runs, cost tracked
 
 ## Later / ideas
 

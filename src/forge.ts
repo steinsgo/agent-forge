@@ -185,7 +185,9 @@ export class Forge {
     const plugins: AgentPlugin[] = [];
     if (def.skills === true) plugins.push(skillsPlugin(this.skills));
     else if (Array.isArray(def.skills) && def.skills.length > 0) plugins.push(skillsPlugin(this.skills, { include: def.skills }));
-    if (def.memory) plugins.push(memoryPlugin(this.memory));
+    if (def.memory === "auto") {
+      plugins.push(memoryPlugin(this.memory, { extract: { provider: this.runtime.provider, ...(def.model ? { model: def.model } : {}) } }));
+    } else if (def.memory) plugins.push(memoryPlugin(this.memory));
     if (def.mcp !== false && (def.mcp === true || def.mcp.length > 0)) {
       if (!this.mcpManager) throw new ValidationError(`agent "${def.name}" uses MCP but no MCP servers are configured/started (.forge/mcp.json)`);
       plugins.push(def.mcp === true ? mcpPlugin(this.mcpManager) : mcpPlugin(this.mcpManager, def.mcp));

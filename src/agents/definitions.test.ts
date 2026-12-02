@@ -61,3 +61,10 @@ describe("agent definitions", () => {
     await rm(dir, { recursive: true, force: true });
   });
 });
+
+describe("memory: auto", () => {
+  it("parses the auto-extraction mode", () => {
+    expect(parseAgentDefinition("---\nname: a\nmemory: auto\n---\nx").memory).toBe("auto");
+    expect(parseAgentDefinition("---\nname: a\nmemory: true\n---\nx").memory).toBe(true);
+  });
+});

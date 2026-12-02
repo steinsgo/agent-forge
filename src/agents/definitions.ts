@@ -31,7 +31,8 @@ export interface AgentDefinition {
   cacheTtl?: "5m" | "1h";
   tools: string[];
   skills: boolean | string[];
-  memory: boolean;
+  /** true = recall + memory tools; "auto" additionally extracts memories after each successful run. */
+  memory: boolean | "auto";
   /** MCP servers whose tools the agent gets (`true` = all configured servers). */
   mcp: boolean | string[];
   delegates: string[];
@@ -78,7 +79,7 @@ export function parseAgentDefinition(text: string, file?: string): AgentDefiniti
     instructions,
     tools: strList("tools"),
     skills: f["skills"] === undefined ? false : Array.isArray(f["skills"]) ? strList("skills") : Boolean(f["skills"]),
-    memory: Boolean(f["memory"] ?? false),
+    memory: f["memory"] === "auto" ? "auto" : Boolean(f["memory"] ?? false),
     mcp: f["mcp"] === undefined ? false : Array.isArray(f["mcp"]) ? strList("mcp") : Boolean(f["mcp"]),
     delegates: strList("delegates"),
   };

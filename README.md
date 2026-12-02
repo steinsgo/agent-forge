@@ -11,7 +11,7 @@ TypeScript package with a library, a `forge` CLI and a local dashboard.
 | **Skills, loaded progressively** | Anthropic Agent Skills format (`SKILL.md`). One index line per skill in the prompt; bodies via `load_skill`, files via `read_skill_resource`. Project > user > bundled precedence, validation, per-level token report. |
 | **Token-efficient context** | Head/tail truncation of huge tool output, cache-friendly duplicate removal, threshold-triggered clearing of old tool results, LLM/extractive summaries at safe cut points, prompt-cache layout (stable prefix + tail breakpoint). |
 | **Multi-agent orchestration** | Supervisor + `delegate` (workers in isolated contexts), handoffs, pipelines, parallel fan-out, evaluator loops, DAG workflows in code or YAML with checkpoints/resume. One trace per job. |
-| **Memory** | Scoped persistent memory (global / project / agent), dedupe-merge, BM25 recall with stemming and CJK bigrams, `remember` / `recall` / `forget` tools, budgeted auto-injection. |
+| **Memory** | Scoped persistent memory (global / project / agent), dedupe-merge, BM25 recall with stemming and CJK bigrams, `remember` / `recall` / `forget` tools, budgeted auto-injection, optional automatic extraction after each run (`memory: auto`). |
 | **Budgets & cost ledger** | Every model call priced at list price and recorded; run / trace / agent / global limits with day/month windows, warnings and hard stops. |
 | **Observability** | Typed event stream; traces and run index on disk; `forge trace`; dashboard with cost breakdowns, run waterfalls and context-composition charts. |
 | **Offline-first** | `ScriptedProvider` + prompt-cache simulator: tests, demos and benchmarks need no API key. |

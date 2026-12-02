@@ -1,4 +1,5 @@
 import { errorMessage } from "../core/errors.js";
+import { extractMemories, type MemoryExtractionOptions } from "./extract.js";
 import type { AgentPlugin, RunInfo } from "../core/plugin.js";
 import { clip, oneLine, uniqueStrings } from "./normalize.js";
 import { DEFAULT_MEMORY_TOKENS, renderMemoryBlock } from "./render.js";
@@ -22,6 +23,12 @@ export interface MemoryPluginOptions {
   tools?: boolean;
   /** After a run ends with status "ok", store an "episode" memory (task → outcome). Default false. */
   recordEpisodes?: boolean;
+  /**
+   * Mem0-style automatic extraction: after a successful run, one model call
+   * pulls durable facts/preferences out of the conversation into memory.
+   * Off by default (it costs one extra call per run).
+   */
+  extract?: MemoryExtractionOptions;
 }
 
 /**
@@ -71,6 +78,16 @@ export function memoryPlugin(store: MemoryStore, opts: MemoryPluginOptions = {})
     },
 
     async onRunEnd(run, outcome) {
+      if (opts.extract && outcome.status === "ok") {
+        try {
+          for (const input of await extractMemories(run, outcome, opts.extract)) {
+            const { record } = await store.add({ ...input, scope: writeScopeOf(run), source: { runId: run.runId, agent: run.agent } });
+            run.events.emit({ type: "memory.write", memoryId: record.id, scope: record.scope });
+          }
+        } catch (err) {
+          run.events.emit({ type: "log", level: "warn", message: `memory extraction failed: ${errorMessage(err)}` });
+        }
+      }
       if (!opts.recordEpisodes || outcome.status !== "ok") return;
       try {
         const { record } = await store.add({
