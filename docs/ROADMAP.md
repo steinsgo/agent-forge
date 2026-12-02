@@ -111,6 +111,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 42. Distribution check: `npm pack` → global install in a temp prefix → `forge init
       --template team`, doctor, run, workflow, skills list and dashboard all work from
       the installed package
+- [x] 43. `validateConversation` (Messages API structural rules) + seeded runtime fuzz test:
+      60 random scripts (unknown/throwing/empty/huge/gated tools, thinking, pause_turn,
+      max_tokens, refusals) under aggressive compaction never produce an invalid request
 
 ## Later / ideas
 
