@@ -348,3 +348,15 @@ describe("mcp command", () => {
     expect(out.tools.map((t: { name: string }) => t.name)).toContain("fake__echo");
   });
 });
+
+describe("review fixes (CLI)", () => {
+  it("validates --max-turns and --concurrency", async () => {
+    await main(["init"], testIo(dir));
+    expect(await main(["run", "--provider", "echo", "--max-turns", "abc", "x"], testIo(dir))).toBe(1);
+    expect(await main(["run", "--provider", "echo", "--max-turns", "0", "x"], testIo(dir))).toBe(1);
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+    await writeFile(join(dir, ".forge", "workflows", "w.yaml"), "name: w\nnodes:\n  - id: a\n    agent: assistant\n");
+    expect(await main(["workflow", "run", "w", "t", "--provider", "echo", "--concurrency", "abc"], testIo(dir))).toBe(1);
+  });
+});

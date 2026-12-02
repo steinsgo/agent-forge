@@ -164,3 +164,13 @@ describe("control plane", () => {
     expect(wfs.runsEnabled).toBe(true);
   });
 });
+
+describe("memory view freshness", () => {
+  it("shows memories written after the server started", async () => {
+    dash = await startDashboard({ root: dir, port: 0 });
+    await get<MemoryResponse>("/api/memory");
+    await new FileMemoryStore(workspacePaths(dir).memoryDir).add({ text: "added later by the CLI", scope: "global" });
+    const mem = await get<MemoryResponse>("/api/memory");
+    expect(mem.records.map((r) => r.text)).toContain("added later by the CLI");
+  });
+});

@@ -14,7 +14,7 @@ export const runCommand: Command = {
   summary: "Run an agent on a task with skills, memory, budgets and tracing",
   help:
     "Agents come from .forge/agents/*.md (default: a built-in 'assistant' with read-only file tools, skills and memory).\n" +
-    "Context presets: off, light, balanced (default), aggressive, server (Anthropic server-side clearing). --budget-usd adds a hard per-run cost cap.\n" +
+    "Context presets: off, light, balanced (default), aggressive, server (Anthropic server-side clearing). --budget-usd caps the whole job (sub-agents included).\n" +
     "--allow-write gives the agent write_file; each write needs approval (interactive prompt, or --yes to pre-approve).",
   options: {
     agent: { type: "string", short: "a" },
@@ -47,7 +47,8 @@ export const runCommand: Command = {
       const maxUsd = Number(args.values["budget-usd"]);
       if (!(maxUsd > 0)) throw new ValidationError("--budget-usd must be a positive number");
       const policy = await loadBudgetPolicy(paths.budgetsFile);
-      opts.budgets = { limits: [...policy.limits.filter((l) => l.id !== "cli-run"), { id: "cli-run", scope: "run", maxUsd }] };
+      // Trace scope: the cap covers the whole job, including delegated sub-agents.
+      opts.budgets = { limits: [...policy.limits.filter((l) => l.id !== "cli-run"), { id: "cli-run", scope: "trace", maxUsd }] };
     }
 
     const allowWrite = Boolean(args.values["allow-write"]);
@@ -67,7 +68,11 @@ export const runCommand: Command = {
       if (write) spec.tools = [...(spec.tools ?? []), write];
     }
     if (typeof args.values["model"] === "string") spec.model = args.values["model"] as string;
-    if (args.values["max-turns"] !== undefined) spec.maxTurns = Number(args.values["max-turns"]);
+    if (args.values["max-turns"] !== undefined) {
+      const n = Number(args.values["max-turns"]);
+      if (!Number.isInteger(n) || n < 1) throw new ValidationError("--max-turns must be a positive integer");
+      spec.maxTurns = n;
+    }
 
     if (!quiet) {
       forge.bus.on("*", (e) => {

@@ -226,16 +226,16 @@ export class Forge {
     }
   }
 
-  /** Detach recorders and persist memory access statistics. */
+  /**
+   * Detach recorders and stop MCP servers. Memory is NOT compacted here: a
+   * compaction rewrites the log from this process's snapshot and would erase
+   * memories other processes wrote meanwhile (`forge memory compact` is the
+   * explicit, single-writer way to do it).
+   */
   async close(): Promise<void> {
     this.recorder?.detach();
     this.ledger?.detach();
     await this.mcpManager?.close();
-    try {
-      await this.memory.compact();
-    } catch {
-      // best effort: access counters are advisory
-    }
   }
 }
 

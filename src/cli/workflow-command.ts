@@ -48,6 +48,7 @@ export const workflowCommand: Command = {
       const task = taskParts.join(" ").trim();
       if (!task) throw new ValidationError('workflow run needs a task, e.g. forge workflow run report "Q3 churn"');
       const concurrency = Number(args.values["concurrency"] ?? def.concurrency ?? 4);
+      if (!Number.isInteger(concurrency) || concurrency < 1) throw new ValidationError("--concurrency must be a positive integer");
       const checkpoint = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task });
       if (!args.values["resume"]) await checkpoint.clear();
       const r = await wf.run(forge.runtime, task, { concurrency, checkpoint });

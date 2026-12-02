@@ -76,7 +76,9 @@ function toUsageRow(r: LedgerRow): UsageRow {
 /** Build the JSON API handlers for a workspace (exported for tests). */
 export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions = {}) {
   const ledger = new CostLedger(paths.ledgerFile);
-  const memory = opts.memory ?? new FileMemoryStore(paths.memoryDir);
+  // A fresh store per request: other processes append to the memory log while
+  // the dashboard runs, and a long-lived store would only show its first snapshot.
+  const memoryStore = (): MemoryStore => opts.memory ?? new FileMemoryStore(paths.memoryDir);
 
   async function skillRegistry(): Promise<SkillRegistry> {
     return opts.skills ?? (await openWorkspaceSkills(paths.root));
@@ -140,6 +142,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
       };
     },
     async memory(q: string, scope: string | undefined, limit: number): Promise<MemoryResponse> {
+      const memory = memoryStore();
       const all = await memory.list({});
       const scopes = [...new Set(all.map((r) => r.scope))].sort();
       if (q.trim()) {

@@ -92,7 +92,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 35. Dashboard control plane (`forge dashboard --allow-runs`): POST /api/runs and
       /api/workflows/:name/runs with per-start CSRF token + Origin check, concurrency
       cap; GET /api/agents, /api/workflows; Host-header allowlist (DNS rebinding)
-- [ ] 36. Fix findings of the independent code review (10 issues, see commit log):
+- [x] 36. Fix findings of the independent code review (10 issues, see commit log):
       fs symlink escapes, thinking replay after system/tool changes, refusal-fallback
       mapping, memory compaction on close, throwing hooks, budget flag scope, CLI
       number validation, stale dashboard memory view

@@ -142,3 +142,35 @@ describe("Forge + MCP", () => {
     await forge.close();
   });
 });
+
+describe("review fixes (Forge)", () => {
+  it("does not erase memories written by other processes when closing", async () => {
+    const forge = await Forge.open({ root: dir, provider: new ScriptedProvider(["x"]), userSkills: false, bundledSkills: false });
+    await forge.memory.list();
+    const { FileMemoryStore } = await import("./memory/index.js");
+    await new FileMemoryStore(forge.paths.memoryDir).add({ text: "written by another process", scope: "global" });
+    await forge.close();
+    const after = await new FileMemoryStore(forge.paths.memoryDir).list();
+    expect(after.map((r) => r.text)).toContain("written by another process");
+  });
+
+  it("caps delegated work with a trace-scoped budget", async () => {
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    await writeFile(join(dir, ".forge", "agents", "lead.md"), "---\nname: lead\ndelegates: [w]\n---\n[lead] lead");
+    await writeFile(join(dir, ".forge", "agents", "w.md"), "---\nname: w\n---\n[w] worker");
+    let n = 0;
+    const provider = new ScriptedProvider((req: ModelRequest) => {
+      const who = /^\[(\w+)\]/.exec(req.system[0]?.text ?? "")?.[1];
+      if (who === "lead") return { content: [{ type: "tool_use", id: `d${++n}`, name: "delegate", input: { agent: "w", task: "work ".repeat(2000) } }] };
+      return "x ".repeat(3000);
+    });
+    const forge = await Forge.open({
+      root: dir, provider, userSkills: false, bundledSkills: false,
+      budgets: { limits: [{ id: "job", scope: "trace", maxUsd: 0.05 }] },
+    });
+    const r = await forge.run("lead", "go");
+    expect(r.totalCostUsd).toBeLessThan(0.1);
+    expect(["budget_exceeded", "max_turns", "ok"]).toContain(r.status);
+    await forge.close();
+  });
+});

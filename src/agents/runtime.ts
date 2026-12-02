@@ -143,7 +143,7 @@ export class AgentRuntime {
       const toolSpecs: ToolSpec[] = [...tools.values()].map((t) => t.spec);
       const policy = agent.context ?? this.context;
       const caching = agent.promptCaching ?? true;
-      const maxTurns = agent.maxTurns ?? DEFAULT_MAX_TURNS;
+      const maxTurns = agent.maxTurns !== undefined && Number.isInteger(agent.maxTurns) && agent.maxTurns > 0 ? agent.maxTurns : DEFAULT_MAX_TURNS;
 
       for (;;) {
         if (opts.signal?.aborted) {
