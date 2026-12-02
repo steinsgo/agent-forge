@@ -41,6 +41,8 @@ export interface ThinkingBlock {
   type: "thinking";
   thinking: string;
   signature?: string;
+  /** Opaque payload of a redacted thinking block (passed back verbatim). */
+  redactedData?: string;
 }
 
 export type ContentBlock = TextBlock | ToolUseBlock | ToolResultBlock | ThinkingBlock;

@@ -1,0 +1,204 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { describe, expect, it } from "vitest";
+import type { ModelRequest } from "../core/types.js";
+import { userMessage } from "../core/types.js";
+import {
+  AnthropicProvider,
+  AnthropicTokenCounter,
+  EchoProvider,
+  PromptCacheSimulator,
+  ScriptedProvider,
+  fromAnthropicMessage,
+  hasAnthropicCredentials,
+  toAnthropicParams,
+} from "./index.js";
+
+const baseReq = (over: Partial<ModelRequest> = {}): ModelRequest => ({
+  model: "claude-opus-5-5",
+  system: [{ text: "You are a test agent." }],
+  messages: [userMessage("hello")],
+  maxTokens: 1000,
+  ...over,
+});
+
+describe("ScriptedProvider", () => {
+  it("plays steps in order, infers stop reasons and records calls", async () => {
+    const p = new ScriptedProvider([
+      { content: [{ type: "tool_use", id: "t1", name: "calc", input: { a: 1 } }] },
+      "done",
+    ]);
+    const r1 = await p.complete(baseReq());
+    const r2 = await p.complete(baseReq());
+    expect(r1.stopReason).toBe("tool_use");
+    expect(r2.stopReason).toBe("end_turn");
+    expect(r2.content).toEqual([{ type: "text", text: "done" }]);
+    expect(p.calls).toHaveLength(2);
+    expect(r1.usage.inputTokens + r1.usage.cacheWriteTokens + r1.usage.cacheReadTokens).toBeGreaterThan(0);
+    expect(r1.usage.outputTokens).toBeGreaterThan(0);
+    expect(r1.model).toBe("claude-opus-5-5");
+  });
+
+  it("supports function steps, exhaustion policies and usage overrides", async () => {
+    const fn = new ScriptedProvider((req, i) => `call ${i} with ${req.messages.length} msgs`);
+    expect((await fn.complete(baseReq())).content[0]).toEqual({ type: "text", text: "call 0 with 1 msgs" });
+    expect((await fn.complete(baseReq())).content[0]).toEqual({ type: "text", text: "call 1 with 1 msgs" });
+
+    const err = new ScriptedProvider(["a"], { onExhausted: "error" });
+    await err.complete(baseReq());
+    await expect(err.complete(baseReq())).rejects.toThrow(/exhausted/);
+
+    const loop = new ScriptedProvider(["a", "b"], { onExhausted: "loop" });
+    const texts = [];
+    for (let i = 0; i < 3; i++) texts.push((await loop.complete(baseReq())).content[0]);
+    expect(texts).toEqual([{ type: "text", text: "a" }, { type: "text", text: "b" }, { type: "text", text: "a" }]);
+
+    const fixed = new ScriptedProvider([{ content: "x", usage: { inputTokens: 7, outputTokens: 3 } }]);
+    const u = (await fixed.complete(baseReq())).usage;
+    expect(u.inputTokens).toBe(7);
+    expect(u.outputTokens).toBe(3);
+  });
+
+  it("streams text through onText and echo works", async () => {
+    const chunks: string[] = [];
+    await new EchoProvider().complete(baseReq({ messages: [userMessage("ping")] }), { onText: (d) => chunks.push(d) });
+    expect(chunks.join("")).toBe("echo: ping");
+  });
+});
+
+describe("PromptCacheSimulator", () => {
+  it("writes a cached prefix once, then reads it", () => {
+    const sim = new PromptCacheSimulator(10);
+    const big = "stable system prompt ".repeat(200);
+    const req = baseReq({ system: [{ text: big, cacheControl: { type: "ephemeral" } }] });
+    const first = sim.usageFor(req, 5);
+    expect(first.cacheWriteTokens).toBeGreaterThan(0);
+    expect(first.cacheReadTokens).toBe(0);
+    const second = sim.usageFor({ ...req, messages: [userMessage("a different question")] }, 5);
+    expect(second.cacheReadTokens).toBe(first.cacheWriteTokens);
+    expect(second.cacheWriteTokens).toBe(0);
+  });
+
+  it("does not cache below the minimum and expires entries", () => {
+    let now = 0;
+    const sim = new PromptCacheSimulator(100_000, 1000, () => now);
+    const req = baseReq({ system: [{ text: "short", cacheControl: { type: "ephemeral" } }] });
+    expect(sim.usageFor(req, 1).cacheWriteTokens).toBe(0);
+    const sim2 = new PromptCacheSimulator(10, 1000, () => now);
+    const req2 = baseReq({ system: [{ text: "x".repeat(400), cacheControl: { type: "ephemeral" } }] });
+    sim2.usageFor(req2, 1);
+    now = 5000;
+    expect(sim2.usageFor(req2, 1).cacheReadTokens).toBe(0);
+  });
+
+  it("caches the growing tail when cacheTail is set", () => {
+    const sim = new PromptCacheSimulator(10);
+    const msgs = [userMessage("q1 ".repeat(100))];
+    const r1 = sim.usageFor(baseReq({ messages: msgs, cacheTail: true }), 1);
+    expect(r1.cacheWriteTokens).toBeGreaterThan(0);
+    const msgs2 = [...msgs, { role: "assistant" as const, content: [{ type: "text" as const, text: "a1" }] }, userMessage("q2")];
+    const r2 = sim.usageFor(baseReq({ messages: msgs2, cacheTail: true }), 1);
+    expect(r2.cacheReadTokens).toBe(r1.cacheWriteTokens);
+    expect(r2.cacheWriteTokens).toBeGreaterThan(0);
+  });
+});
+
+describe("Anthropic mapping", () => {
+  it("maps requests to SDK params", () => {
+    const params = toAnthropicParams({
+      model: "claude-opus-5-5",
+      maxTokens: 2000,
+      effort: "high",
+      cacheTail: true,
+      stopSequences: ["STOP"],
+      system: [{ text: "sys", cacheControl: { type: "ephemeral" } }, { text: "dyn" }],
+      tools: [{ name: "t", description: "d", inputSchema: { type: "object", properties: {} } }],
+      messages: [
+        userMessage("hi"),
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "hmm", signature: "sig" },
+            { type: "thinking", thinking: "", redactedData: "opaque" },
+            { type: "tool_use", id: "tu1", name: "t", input: { q: 1 } },
+          ],
+        },
+        { role: "user", content: [{ type: "tool_result", toolUseId: "tu1", content: "bad", isError: true }] },
+      ],
+    });
+    expect(params.system).toEqual([
+      { type: "text", text: "sys", cache_control: { type: "ephemeral" } },
+      { type: "text", text: "dyn" },
+    ]);
+    expect(params.output_config).toEqual({ effort: "high" });
+    expect(params.cache_control).toEqual({ type: "ephemeral" });
+    expect(params.stop_sequences).toEqual(["STOP"]);
+    expect(params.tools?.[0]).toMatchObject({ name: "t", input_schema: { type: "object" } });
+    expect(params.messages[1]?.content).toEqual([
+      { type: "thinking", thinking: "hmm", signature: "sig" },
+      { type: "redacted_thinking", data: "opaque" },
+      { type: "tool_use", id: "tu1", name: "t", input: { q: 1 } },
+    ]);
+    expect(params.messages[2]?.content).toEqual([{ type: "tool_result", tool_use_id: "tu1", content: "bad", is_error: true }]);
+  });
+
+  it("maps SDK messages back, including usage and cache fields", () => {
+    const msg = {
+      id: "msg_1",
+      type: "message",
+      role: "assistant",
+      model: "claude-opus-5-5",
+      stop_reason: "tool_use",
+      stop_sequence: null,
+      content: [
+        { type: "text", text: "hi", citations: null },
+        { type: "tool_use", id: "tu", name: "x", input: { a: 1 } },
+      ],
+      usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 30, cache_creation_input_tokens: null },
+    } as unknown as Anthropic.Message;
+    const r = fromAnthropicMessage(msg, 42);
+    expect(r.stopReason).toBe("tool_use");
+    expect(r.usage).toEqual({ inputTokens: 10, outputTokens: 20, cacheReadTokens: 30, cacheWriteTokens: 0 });
+    expect(r.latencyMs).toBe(42);
+    expect(r.content[1]).toEqual({ type: "tool_use", id: "tu", name: "x", input: { a: 1 } });
+  });
+
+  it("streams through an injected client and counts tokens", async () => {
+    const finalMsg = {
+      id: "m", type: "message", role: "assistant", model: "claude-opus-5-5", stop_reason: "end_turn", stop_sequence: null,
+      content: [{ type: "text", text: "streamed" }],
+      usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    };
+    const seen: unknown[] = [];
+    const fake = {
+      messages: {
+        stream: (params: unknown) => {
+          seen.push(params);
+          let cb: ((d: string) => void) | undefined;
+          return {
+            on: (_ev: string, f: (d: string) => void) => { cb = f; },
+            finalMessage: async () => { cb?.("streamed"); return finalMsg; },
+          };
+        },
+        create: async () => finalMsg,
+        countTokens: async () => ({ input_tokens: 123 }),
+      },
+    } as unknown as Anthropic;
+    const p = new AnthropicProvider({ client: fake });
+    const deltas: string[] = [];
+    const r = await p.complete(baseReq(), { onText: (d) => deltas.push(d) });
+    expect(deltas).toEqual(["streamed"]);
+    expect(r.content).toEqual([{ type: "text", text: "streamed" }]);
+    expect(seen).toHaveLength(1);
+    const counter = new AnthropicTokenCounter(p);
+    expect(counter.exact).toBe(true);
+    expect(await counter.countText("abc")).toBe(123);
+
+    const nonStream = new AnthropicProvider({ client: fake, stream: false });
+    expect((await nonStream.complete(baseReq())).stopReason).toBe("end_turn");
+  });
+
+  it("detects credentials from env", () => {
+    expect(hasAnthropicCredentials({})).toBe(false);
+    expect(hasAnthropicCredentials({ ANTHROPIC_API_KEY: "x" })).toBe(true);
+  });
+});

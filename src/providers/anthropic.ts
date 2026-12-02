@@ -1,0 +1,192 @@
+import Anthropic from "@anthropic-ai/sdk";
+import type {
+  ContentBlock,
+  Message,
+  ModelRequest,
+  ModelResponse,
+  StopReason,
+  SystemBlock,
+  ToolSpec,
+} from "../core/types.js";
+import { userMessage } from "../core/types.js";
+import { DEFAULT_MODEL } from "../pricing/models.js";
+import type { CountableRequest, TokenCounter } from "../tokens/counter.js";
+import type { CompleteOptions, ModelProvider } from "./provider.js";
+
+export interface AnthropicProviderOptions {
+  /** Pre-built client (tests inject a fake). Otherwise one is created from env. */
+  client?: Anthropic;
+  apiKey?: string;
+  baseURL?: string;
+  maxRetries?: number;
+  /** Stream responses (default true — avoids HTTP timeouts on long outputs). */
+  stream?: boolean;
+}
+
+/**
+ * Claude Messages API adapter built on the official SDK. Credentials resolve
+ * the SDK's usual way (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, `ant` profile).
+ */
+export class AnthropicProvider implements ModelProvider {
+  readonly name = "anthropic";
+  readonly client: Anthropic;
+  private readonly stream: boolean;
+
+  constructor(opts: AnthropicProviderOptions = {}) {
+    this.client =
+      opts.client ??
+      new Anthropic({
+        ...(opts.apiKey !== undefined ? { apiKey: opts.apiKey } : {}),
+        ...(opts.baseURL !== undefined ? { baseURL: opts.baseURL } : {}),
+        ...(opts.maxRetries !== undefined ? { maxRetries: opts.maxRetries } : {}),
+      });
+    this.stream = opts.stream ?? true;
+  }
+
+  async complete(req: ModelRequest, opts?: CompleteOptions): Promise<ModelResponse> {
+    const params = toAnthropicParams(req);
+    const started = Date.now();
+    const requestOptions = req.signal ? { signal: req.signal } : undefined;
+    let message: Anthropic.Message;
+    if (this.stream) {
+      const stream = this.client.messages.stream(params, requestOptions);
+      if (opts?.onText) {
+        const onText = opts.onText;
+        stream.on("text", (delta) => onText(delta));
+      }
+      message = await stream.finalMessage();
+    } else {
+      message = await this.client.messages.create({ ...params, stream: false }, requestOptions);
+      if (opts?.onText) {
+        for (const b of message.content) if (b.type === "text") opts.onText(b.text);
+      }
+    }
+    return fromAnthropicMessage(message, Date.now() - started);
+  }
+
+  async countTokens(req: Omit<ModelRequest, "maxTokens">): Promise<number> {
+    const params = toAnthropicParams({ ...req, maxTokens: 1 });
+    const result = await this.client.messages.countTokens({
+      model: params.model,
+      messages: params.messages,
+      ...(params.system !== undefined ? { system: params.system } : {}),
+      ...(params.tools !== undefined ? { tools: params.tools } : {}),
+    });
+    return result.input_tokens;
+  }
+}
+
+/** Exact token counts through the count_tokens endpoint. */
+export class AnthropicTokenCounter implements TokenCounter {
+  readonly exact = true;
+  constructor(
+    private readonly provider: AnthropicProvider,
+    private readonly defaultModel: string = DEFAULT_MODEL,
+  ) {}
+
+  countText(text: string, model?: string): Promise<number> {
+    return this.provider.countTokens({ model: model ?? this.defaultModel, system: [], messages: [userMessage(text)] });
+  }
+
+  countRequest(req: CountableRequest): Promise<number> {
+    return this.provider.countTokens({
+      model: req.model,
+      system: req.system ?? [],
+      messages: req.messages,
+      ...(req.tools ? { tools: req.tools } : {}),
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Mapping between agent-forge's neutral model and the SDK types.
+// ---------------------------------------------------------------------------
+
+export function toAnthropicParams(req: ModelRequest): Anthropic.MessageCreateParamsNonStreaming {
+  const params: Anthropic.MessageCreateParamsNonStreaming = {
+    model: req.model,
+    max_tokens: req.maxTokens,
+    messages: req.messages.map(toMessageParam),
+  };
+  if (req.system.length > 0) params.system = req.system.map(toSystemParam);
+  if (req.tools && req.tools.length > 0) params.tools = req.tools.map(toToolParam);
+  if (req.effort) params.output_config = { effort: req.effort };
+  if (req.stopSequences && req.stopSequences.length > 0) params.stop_sequences = req.stopSequences;
+  if (req.cacheTail) params.cache_control = { type: "ephemeral" };
+  return params;
+}
+
+function toSystemParam(s: SystemBlock): Anthropic.TextBlockParam {
+  return s.cacheControl ? { type: "text", text: s.text, cache_control: { ...s.cacheControl } } : { type: "text", text: s.text };
+}
+
+function toToolParam(t: ToolSpec): Anthropic.Tool {
+  return { name: t.name, description: t.description, input_schema: t.inputSchema as Anthropic.Tool.InputSchema };
+}
+
+function toMessageParam(m: Message): Anthropic.MessageParam {
+  return { role: m.role, content: m.content.map(toBlockParam) };
+}
+
+function toBlockParam(b: ContentBlock): Anthropic.ContentBlockParam {
+  switch (b.type) {
+    case "text":
+      return b.cacheControl ? { type: "text", text: b.text, cache_control: { ...b.cacheControl } } : { type: "text", text: b.text };
+    case "tool_use":
+      return { type: "tool_use", id: b.id, name: b.name, input: b.input };
+    case "tool_result": {
+      const block: Anthropic.ToolResultBlockParam = { type: "tool_result", tool_use_id: b.toolUseId, content: b.content };
+      if (b.isError) block.is_error = true;
+      if (b.cacheControl) block.cache_control = { ...b.cacheControl };
+      return block;
+    }
+    case "thinking":
+      if (b.redactedData !== undefined) return { type: "redacted_thinking", data: b.redactedData };
+      return { type: "thinking", thinking: b.thinking, signature: b.signature ?? "" };
+  }
+}
+
+export function fromAnthropicMessage(msg: Anthropic.Message, latencyMs?: number): ModelResponse {
+  const content: ContentBlock[] = [];
+  for (const b of msg.content) {
+    if (b.type === "text") content.push({ type: "text", text: b.text });
+    else if (b.type === "tool_use") content.push({ type: "tool_use", id: b.id, name: b.name, input: (b.input ?? {}) as Record<string, unknown> });
+    else if (b.type === "thinking") content.push({ type: "thinking", thinking: b.thinking, signature: b.signature });
+    else if (b.type === "redacted_thinking") content.push({ type: "thinking", thinking: "", redactedData: b.data });
+    // Server-tool blocks are not modelled yet; they are dropped from history.
+  }
+  const u = msg.usage;
+  const response: ModelResponse = {
+    id: msg.id,
+    model: msg.model,
+    content,
+    stopReason: mapStopReason(msg.stop_reason),
+    usage: {
+      inputTokens: u.input_tokens,
+      outputTokens: u.output_tokens,
+      cacheReadTokens: u.cache_read_input_tokens ?? 0,
+      cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
+    },
+  };
+  if (latencyMs !== undefined) response.latencyMs = latencyMs;
+  return response;
+}
+
+function mapStopReason(r: Anthropic.Message["stop_reason"]): StopReason {
+  switch (r) {
+    case "tool_use":
+    case "max_tokens":
+    case "stop_sequence":
+    case "pause_turn":
+    case "refusal":
+    case "end_turn":
+      return r;
+    default:
+      return "end_turn";
+  }
+}
+
+/** True when the environment looks like it has Anthropic credentials. */
+export function hasAnthropicCredentials(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env["ANTHROPIC_API_KEY"] || env["ANTHROPIC_AUTH_TOKEN"]);
+}
