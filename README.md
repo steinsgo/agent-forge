@@ -114,6 +114,20 @@ a config starts only once you trust it: `forge run`/`chat` show its commands and
 outside the repo (`~/.config/agent-forge/trusted-mcp.json`, or `$FORGE_HOME`) for the
 exact file content — editing the file asks again; the dashboard never prompts.
 
+## Safety defaults
+
+- File tools stay inside the workspace (symlinks cannot lead out). `write_file` and
+  `run_command` are denied unless approved — an interactive prompt (parallel calls
+  ask one at a time) or `--yes`; workflows and the dashboard never approve them.
+- `run_command` runs one program without a shell, with a timeout, an output cap and
+  no credential-like environment variables.
+- MCP servers from a repository's config start only after you trust that exact config
+  (`forge mcp trust` or the prompt) and never see your keys unless the config passes them.
+- The dashboard listens on 127.0.0.1; starting runs from it needs `--allow-runs` and a
+  per-start token. `forge doctor` reports credentials, budgets and MCP trust.
+- Keys are read from the environment only; they are not written to traces, the ledger
+  or logs. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model).
+
 ## Library
 
 ```ts

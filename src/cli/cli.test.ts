@@ -257,6 +257,26 @@ describe("doctor", () => {
     await writeFile(join(dir, ".forge", "budgets.json"), "{ not json");
     expect(await main(["doctor"], testIo(dir))).toBe(1);
   });
+
+  it("reports whether the MCP config is trusted", async () => {
+    const { writeFile } = await import("node:fs/promises");
+    const { vi } = await import("vitest");
+    await main(["init"], testIo(dir));
+    await writeFile(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { gh: { command: "npx", args: ["-y", "gh-mcp"] } } }));
+    vi.stubEnv("FORGE_HOME", join(dir, "forge-home"));
+    try {
+      const mcpCheck = async () => {
+        const io = testIo(dir);
+        await main(["doctor", "--json"], io);
+        return (JSON.parse(io.stdout.join("\n")) as { name: string; status: string; detail: string }[]).find((c) => c.name === "mcp");
+      };
+      expect(await mcpCheck()).toMatchObject({ status: "warn", detail: expect.stringContaining("not trusted yet") });
+      expect(await main(["mcp", "trust"], testIo(dir))).toBe(0);
+      expect(await mcpCheck()).toMatchObject({ status: "ok", detail: expect.stringContaining("(trusted)") });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe("workflow command", () => {

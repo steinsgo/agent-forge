@@ -128,6 +128,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 47. Trust gate for repository MCP configs: a `.mcp.json` starts only once trusted
       (CLI prompt or `--yes`, `forge mcp trust`); approvals live outside the repo, keyed
       by path + content hash, so an edited config asks again
+- [x] 48. `forge doctor` reports MCP config trust; README "Safety defaults" section (en/zh)
 
 ## Later / ideas
 

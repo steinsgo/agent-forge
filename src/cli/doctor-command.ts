@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { loadAgentDefinitions } from "../agents/definitions.js";
 import { loadBudgetPolicy } from "../budget/index.js";
 import { errorMessage } from "../core/errors.js";
+import { fileMcpTrustStore, loadMcpConfig } from "../mcp/index.js";
 import { hasAnthropicCredentials } from "../providers/anthropic.js";
 import { openWorkspaceSkills, validateSkill } from "../skills/index.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
@@ -16,7 +17,7 @@ export interface DoctorCheck {
 
 export const doctorCommand: Command = {
   usage: "doctor",
-  summary: "Check Node, credentials, workspace, agents, skills and budgets",
+  summary: "Check Node, credentials, workspace, agents, skills, budgets and MCP trust",
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const checks: DoctorCheck[] = [];
@@ -50,6 +51,23 @@ export const doctorCommand: Command = {
       add("budgets", policy.limits.length ? "ok" : "warn", policy.limits.length ? `${policy.limits.length} limits` : "no budget limits — runs are uncapped");
     } catch (err) {
       add("budgets", "fail", errorMessage(err));
+    }
+
+    const mcpFile = [join(paths.forgeDir, "mcp.json"), join(paths.root, ".mcp.json")].find((f) => existsSync(f));
+    if (mcpFile) {
+      try {
+        const cfg = await loadMcpConfig(mcpFile);
+        const shown = relative(paths.root, mcpFile) || mcpFile;
+        const names = cfg.servers.map((s) => s.name).join(", ") || "no stdio servers";
+        const usedBy = defs.agents.filter((a) => a.mcp === true || (Array.isArray(a.mcp) && a.mcp.length > 0)).map((a) => a.name);
+        if (cfg.servers.length > 0 && !(await fileMcpTrustStore().isTrusted(mcpFile))) {
+          add("mcp", "warn", `${shown}: ${names} — not trusted yet, servers will not start: review it, then run forge mcp trust`);
+        } else {
+          add("mcp", "ok", `${shown}: ${names}${cfg.servers.length ? " (trusted)" : ""}${usedBy.length ? `; used by ${usedBy.join(", ")}` : ""}`);
+        }
+      } catch (err) {
+        add("mcp", "fail", errorMessage(err));
+      }
     }
 
     if (args.values["json"]) printJson(io, checks);
