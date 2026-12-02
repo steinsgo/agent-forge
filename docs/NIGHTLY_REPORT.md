@@ -19,19 +19,19 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
 | **预算与成本账本** | 按模型的价格表（输入/输出/缓存读/5m 与 1h 缓存写）；`ledger.jsonl` 成本账本；BudgetGuard（run / trace / agent / 天 等作用域，预警与硬上限，子 agent 与压缩、记忆抽取的花费计入所属 agent）；`forge ledger`、`forge budget`、`forge run --budget-usd`。 |
 | **可视化面板** | `forge dashboard`：总览、运行列表、trace 时间线、skills、记忆、预算、agents/工作流页面；SSE 实时刷新；零构建原生 JS，明暗主题与手机布局。控制面（`--allow-runs`）可从面板直接发起 run 和工作流：每次启动的随机 token + 同源检查 + Host 白名单（防 DNS rebinding），只读模式下隐藏表单。 |
 | **安全** | 文件工具限制在工作区内（防符号链接逃逸）；`run_command` 无 shell、超时、输出上限、剔除凭据环境变量；有副作用的工具默认拒绝（交互确认或 `--yes`，并行调用逐个询问）；MCP 服务器只在用到时启动、不继承凭据，且仓库里的 `.mcp.json` 必须先被信任（CLI 询问或 `forge mcp trust`，信任记录在仓库外、按内容哈希，改动后重新询问）；面板只监听 127.0.0.1，Host 白名单 + 控制面 token + 同源检查。 |
-| **可靠性与体验（收尾阶段追加）** | JSONL 日志在崩溃留下半行后，下一条记录不再被“粘”到坏行上一起丢失（账本、trace、记忆都受益）；工作流 trace 以用户输入的任务为标题（新增 `workflow.start` 事件）；`forge doctor` 报告 MCP 配置是否已信任；README 增加“安全默认值”一节；按 README 快速上手步骤从构建产物完整走了一遍（离线 provider）。 |
+| **可靠性与体验（收尾阶段追加）** | `repo_map` 工具（Aider 风格代码地图）：在 token 预算内列出源文件及其顶层函数/类/类型（TS/JS、Python、Go、Rust、Java/Kotlin/C#、Ruby，正则提取、不依赖解析器），可按 query 用 BM25 排序（标识符会拆词，`BudgetGuard` 能匹配 “budget”）；本仓库整张地图约 4.4k token，查询 “budget enforcement” 会把 `src/budget/*` 排在最前；默认 assistant 与团队模板的 researcher 已启用。JSONL 日志在崩溃留下半行后，下一条记录不再被“粘”到坏行上一起丢失（账本、trace、记忆都受益）；工作流 trace 以用户输入的任务为标题（新增 `workflow.start` 事件）；`forge doctor` 报告 MCP 配置是否已信任；README 增加“安全默认值”一节；按 README 快速上手步骤从构建产物完整走了一遍（离线 provider）。 |
 | **其他** | Anthropic provider（流式、拒答回退 beta、服务端 context editing beta、1h 缓存、重试）；离线 ScriptedProvider/EchoProvider + 提示缓存模拟器；stdio MCP 客户端与插件；OpenTelemetry（OTLP/JSON）导出；`forge prune` 清理旧 trace；`forge doctor`。 |
 
 ## 验证结果
 
-- **测试**：`npm run check` → 52 个测试文件、457 个测试全部通过，`tsc --noEmit` 无错误。
-- **覆盖率**（`npm run coverage`）：语句 92.6%、分支 84.0%、函数 93.5%、行 95.5%。
-- **CI**：GitHub Actions 每个提交都是 success（最新：`7458620`）。
+- **测试**：`npm run check` → 53 个测试文件、460 个测试全部通过，`tsc --noEmit` 无错误。
+- **覆盖率**（`npm run coverage`）：语句 92.5%、分支 84.0%、函数 93.4%、行 95.5%。
+- **CI**：GitHub Actions 每个已完成的提交都是 success。
 - **面板端到端**：`scripts/e2e-dashboard.mts` 用 Chromium 打开每个页面：无 console 错误、无 HTTP 错误、无横向溢出、实时刷新正常；控制面 UI 在桌面/手机、明/暗主题下针对 echo、只读、慢速、未配置四种服务器逐项检查（发起 run、发起工作流、400/403/429 错误提示、运行中 trace 实时增长）。
 - **真实世界兼容性**：
   - 公开仓库 anthropics/skills 的 20 个 skill 全部能解析、安装、加载（其中一个官方 skill 的 description 超过 1024 字符，会给出警告但不阻止安装）。
   - 官方 MCP 服务器 `@modelcontextprotocol/server-filesystem` 2.4.1（14 个工具、读取/列目录/拒绝访问错误、关闭）、`server-everything` 2.4.0（文本、图片、结构化内容、资源链接、长任务）和 `server-memory` 1.0.0（经过信任确认后，agent 运行中创建并检索知识图谱实体）均通过。这一测试发现了一个真实漏洞：MCP 子进程继承了全部环境变量（`get-env` 能打印出 `ANTHROPIC_API_KEY`），已修复并复测为不泄露。
-  - `npm pack` → 全局安装到临时前缀 → `forge init --template team`、doctor、run、workflow、skills list、dashboard 都能从安装包运行。
+  - `npm pack` → 全局安装到临时前缀 → `forge init --template team`、doctor、run、workflow、mcp、dashboard 都能从安装包运行（收尾时用最终代码又完整走了一遍）。
 - **三轮独立代码审查**（只读子 agent，每条问题都写了复现脚本）：
   - 第一轮 10 个问题，全部修复并加了回归测试（符号链接逃逸、thinking 块重放、拒答回退映射、关闭时压缩记忆会丢数据、hook 抛错、Host 头、预算作用域、CLI 数字校验、面板记忆缓存等）。
   - 第二轮 12 个问题 + 2 个小问题，全部修复，每个修复都有回归测试，并确认测试在修复前会失败：有副作用工具默认拒绝；MCP 只在用到它的 agent 运行时启动且不继承凭据；`forge mcp` 不再打印展开后的密钥；并行审批提示逐个询问、终端里提前敲的行不会被当成回答；CLI 出错时一定释放 MCP 和 stdin；面板控制面的并发上限竞态、关闭竞态、`Forge.open` 失败被永久缓存；agent 定义里标量 `mcp:`/`skills:` 被当成“全部”；工作流节点 id 为 `constructor` 时被误判；安装 skill 时符号链接被改写；拒答回退轮次的 1h 缓存计价；超长 `--timeout` 溢出；检查点保存失败却提示“已保存”。
@@ -66,4 +66,5 @@ ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加
 1. 用真实 key 跑 `npx tsx examples/live-smoke.ts`，重点确认拒答回退（默认开启）和 `--context server` 的服务端 context editing；不符合预期时可用 `refusalFallback: false` 关闭。
 2. 选定许可证并发布 npm 包（`npm pack` 安装流程已验证）。
 3. 有 key 之后用 `count_tokens` 校准估算器，并在 `docs/BENCHMARKS.md` 里补一组真实 API 的对照数据。
-4. 更远：基于 embedding 的记忆召回（BM25 无法覆盖没有共同词的改写）、OpenAI 兼容 provider、SQLite 账本后端。
+4. `repo_map` 是否真的减少读文件次数，需要用真实模型评估（离线基准里模型行为是脚本假设的，所以没有为它编造节省数字）。
+5. 更远：基于 embedding 的记忆召回（BM25 无法覆盖没有共同词的改写）、OpenAI 兼容 provider、SQLite 账本后端。
