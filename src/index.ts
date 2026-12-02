@@ -11,3 +11,4 @@ export * from "./budget/index.js";
 export * from "./skills/index.js";
 export * from "./memory/index.js";
 export * from "./dashboard/index.js";
+export * from "./context/index.js";
