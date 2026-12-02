@@ -25,7 +25,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       (remember / recall / forget), budgeted auto-injection
 - [x] 9. Budget & ledger: JSONL cost ledger for every model call, aggregation
       (run / agent / model / day), budget policies with warn + hard stop
-- [ ] 10. Agent runner: tool loop with hooks, parallel tool calls, max turns,
+- [x] 10. Agent runner: tool loop with hooks, parallel tool calls, max turns,
       budget enforcement, context management, skills + memory wiring, tracing
 - [x] 11. Orchestration: pipeline, parallel fan-out/aggregate, supervisor with
       `delegate` tool (isolated sub-context, condensed result), handoff,

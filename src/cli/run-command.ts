@@ -1,0 +1,97 @@
+import { ValidationError } from "../core/errors.js";
+import { totalInputTokens } from "../core/types.js";
+import { loadBudgetPolicy } from "../budget/index.js";
+import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
+import { formatUsd } from "../pricing/models.js";
+import { describeEvent, printJson, resolvePaths, type Command } from "./commands.js";
+import { formatDuration, formatTokens, style } from "./format.js";
+
+const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive"];
+
+export const runCommand: Command = {
+  usage: 'run "<task>" [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--budget-usd n] [--max-turns n] [--quiet]',
+  summary: "Run an agent on a task with skills, memory, budgets and tracing",
+  help:
+    "Agents come from .forge/agents/*.md (default: a built-in 'assistant' with read-only file tools, skills and memory).\n" +
+    "Context presets: off, light, balanced (default), aggressive. --budget-usd adds a hard per-run cost cap.",
+  options: {
+    agent: { type: "string", short: "a" },
+    model: { type: "string", short: "m" },
+    provider: { type: "string" },
+    context: { type: "string" },
+    "budget-usd": { type: "string" },
+    "max-turns": { type: "string" },
+    quiet: { type: "boolean", short: "q" },
+  },
+  async run(args, io) {
+    const task = args.positionals.join(" ").trim();
+    if (!task) throw new ValidationError('run needs a task, e.g. forge run "summarize README.md"');
+    const paths = resolvePaths(args, io);
+    const provider = args.values["provider"] as string | undefined;
+    if (provider !== undefined && provider !== "anthropic" && provider !== "echo") throw new ValidationError("--provider must be anthropic or echo");
+    const context = (args.values["context"] as string | undefined) ?? "balanced";
+    if (!PRESETS.includes(context)) throw new ValidationError(`--context must be one of ${PRESETS.join(", ")}`);
+    const json = Boolean(args.values["json"]);
+    const quiet = Boolean(args.values["quiet"]) || json;
+
+    const opts: ForgeOptions = { root: paths.root, context: context as ContextPreset };
+    if (provider) opts.provider = provider as "anthropic" | "echo";
+    if (typeof args.values["model"] === "string") opts.defaultModel = args.values["model"] as string;
+    if (args.values["budget-usd"] !== undefined) {
+      const maxUsd = Number(args.values["budget-usd"]);
+      if (!(maxUsd > 0)) throw new ValidationError("--budget-usd must be a positive number");
+      const policy = await loadBudgetPolicy(paths.budgetsFile);
+      opts.budgets = { limits: [...policy.limits.filter((l) => l.id !== "cli-run"), { id: "cli-run", scope: "run", maxUsd }] };
+    }
+
+    const forge = await Forge.open(opts);
+    for (const e of forge.definitionErrors) io.err(`warning: ${e.file}: ${e.message}`);
+    const spec = forge.agent((args.values["agent"] as string | undefined) ?? "assistant");
+    if (typeof args.values["model"] === "string") spec.model = args.values["model"] as string;
+    if (args.values["max-turns"] !== undefined) spec.maxTurns = Number(args.values["max-turns"]);
+
+    if (!quiet) {
+      forge.bus.on("*", (e) => {
+        if (e.type === "tool.call" || e.type === "agent.delegate" || e.type === "context.compact" || e.type === "skill.load" || e.type === "budget.warn" || e.type === "budget.exceeded" || e.type === "memory.write") {
+          io.err(style(io, "gray", describeEvent(e).trim()));
+        }
+      });
+    }
+    let streamed = false;
+    const result = await forge.run(spec, task, {
+      ...(json
+        ? {}
+        : {
+            onText: (d: string) => {
+              streamed = true;
+              process.stdout.write(d);
+            },
+          }),
+    });
+    await forge.close();
+
+    if (json) {
+      printJson(io, {
+        status: result.status,
+        output: result.output,
+        error: result.error,
+        traceId: result.traceId,
+        runId: result.runId,
+        turns: result.turns,
+        costUsd: result.totalCostUsd,
+        usage: result.totalUsage,
+        modelCalls: result.modelCalls,
+      });
+    } else {
+      if (!streamed && result.output) io.out(result.output);
+      else if (streamed) io.out("");
+      const tokens = totalInputTokens(result.totalUsage) + result.totalUsage.outputTokens;
+      const status = result.status === "ok" ? style(io, "green", "ok") : style(io, "red", result.status);
+      io.err(
+        `\n${status} · ${result.turns} turns · ${result.modelCalls} model calls · ${formatTokens(tokens)} tokens · ${formatUsd(result.totalCostUsd)} · ${formatDuration(result.durationMs)} · trace ${result.traceId}`,
+      );
+      if (result.error) io.err(style(io, "red", result.error));
+    }
+    return result.status === "ok" ? 0 : 1;
+  },
+};

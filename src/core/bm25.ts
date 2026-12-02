@@ -13,6 +13,30 @@ const STOPWORDS = new Set([
 const CJK_RE = /[぀-ヿ㐀-䶿一-鿿가-힯豈-﫿]+/gu;
 const WORD_RE = /[\p{L}\p{N}_]+/gu;
 
+/**
+ * Light English stemmer (plural/verb/adjective endings) so "commits",
+ * "committed" and "commit", or "conventional" and "convention", match.
+ * Deliberately conservative: it only strips suffixes when a stem of at least
+ * three letters remains.
+ */
+export function stem(word: string): string {
+  let w = word;
+  if (w.length <= 3 || /\d/.test(w)) return w;
+  if (w.endsWith("ies") && w.length > 4) w = w.slice(0, -3) + "y";
+  else if (/(sses|xes|zes|ches|shes)$/.test(w)) w = w.slice(0, -2);
+  else if (w.endsWith("s") && !w.endsWith("ss") && !w.endsWith("us") && !w.endsWith("is")) w = w.slice(0, -1);
+  if (w.endsWith("ional") && w.length > 7) w = w.slice(0, -2);
+  else if (w.endsWith("ally") && w.length > 6) w = w.slice(0, -4);
+  else if (w.endsWith("ly") && w.length > 5) w = w.slice(0, -2);
+  if (w.endsWith("ing") && w.length > 6) w = w.slice(0, -3);
+  else if (w.endsWith("ed") && w.length > 5) w = w.slice(0, -2);
+  // collapse a doubled final consonant left by -ing/-ed ("committ" -> "commit")
+  if (/([b-df-hj-np-tv-z])\1$/.test(w) && !/(ll|ss|zz)$/.test(w)) w = w.slice(0, -1);
+  // "use" / "us" style trailing e: normalize by dropping a final silent e
+  if (w.endsWith("e") && w.length > 4) w = w.slice(0, -1);
+  return w;
+}
+
 export function tokenize(text: string): string[] {
   const out: string[] = [];
   const lower = text.toLowerCase();
@@ -24,7 +48,7 @@ export function tokenize(text: string): string[] {
   const latin = lower.replace(CJK_RE, " ");
   for (const w of latin.match(WORD_RE) ?? []) {
     if (w.length < 2 || STOPWORDS.has(w)) continue;
-    out.push(w);
+    out.push(stem(w));
   }
   return out;
 }

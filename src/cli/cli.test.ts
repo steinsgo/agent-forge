@@ -171,3 +171,18 @@ describe("memory command", () => {
     expect(await main(["memory", "compact"], testIo(dir))).toBe(0);
   });
 });
+
+describe("run command", () => {
+  it("runs the default agent offline with the echo provider", async () => {
+    await main(["init"], testIo(dir));
+    const io = testIo(dir);
+    expect(await main(["run", "--provider", "echo", "--json", "ping", "pong"], io)).toBe(0);
+    const out = JSON.parse(io.stdout.join("\n"));
+    expect(out).toMatchObject({ status: "ok", output: "echo: ping pong", modelCalls: 1 });
+    expect(await main(["run"], testIo(dir))).toBe(1);
+    expect(await main(["run", "--provider", "nope", "x"], testIo(dir))).toBe(1);
+    const runs = testIo(dir);
+    await main(["runs", "--json"], runs);
+    expect(JSON.parse(runs.stdout.join("\n"))[0].task).toBe("ping pong");
+  });
+});

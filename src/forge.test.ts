@@ -1,0 +1,113 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ForgeEvent } from "./core/events.js";
+import type { ModelRequest } from "./core/types.js";
+import { Forge } from "./forge.js";
+import { CostLedger } from "./budget/index.js";
+import { ScriptedProvider, type ScriptedReply } from "./providers/scripted.js";
+import { listRuns } from "./tracing/recorder.js";
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "forge-int-"));
+  await writeFile(join(dir, "README.md"), "# Demo project\nWe use conventional commits.\n");
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const toolUse = (id: string, name: string, input: Record<string, unknown>): ScriptedReply => ({ content: [{ type: "tool_use", id, name, input }] });
+
+describe("Forge (all modules wired together)", () => {
+  it("runs the default assistant with skills, memory, file tools, ledger and traces", async () => {
+    const script = [
+      toolUse("t1", "load_skill", { name: "commit-message" }),
+      toolUse("t2", "read_file", { path: "README.md" }),
+      toolUse("t3", "remember", { text: "This project uses conventional commits", kind: "fact" }),
+      "feat(core): add demo",
+    ];
+    const provider = new ScriptedProvider(script);
+    const forge = await Forge.open({ root: dir, provider, userSkills: false });
+    const events: ForgeEvent[] = [];
+    forge.bus.on("*", (e) => events.push(e));
+
+    const r = await forge.run("assistant", "Write a commit message for adding a demo");
+    expect(r.status).toBe("ok");
+    expect(r.output).toBe("feat(core): add demo");
+    expect(r.modelCalls).toBe(4);
+    expect(r.totalCostUsd).toBeGreaterThan(0);
+
+    const first = provider.calls[0] as ModelRequest;
+    expect(first.system.map((s) => s.label)).toEqual(["instructions", "skills-index"]);
+    expect(first.tools?.map((t) => t.name)).toEqual([
+      "read_file", "list_files", "search_text", "load_skill", "read_skill_resource", "search_skills", "remember", "recall", "forget",
+    ]);
+    expect(events.some((e) => e.type === "skill.load" && e.skill === "commit-message" && e.level === 2)).toBe(true);
+    expect(events.some((e) => e.type === "memory.write")).toBe(true);
+    const readResult = events.find((e) => e.type === "tool.result" && e.tool === "read_file");
+    expect(readResult?.type === "tool.result" && readResult.preview).toContain("conventional commits");
+
+    expect(await new CostLedger(forge.paths.ledgerFile).read()).toHaveLength(4);
+    expect((await listRuns(forge.paths)).map((x) => x.status)).toEqual(["ok"]);
+    await forge.close();
+
+    // A second run recalls the stored memory into a volatile "memory" system block after the cached prefix.
+    const provider2 = new ScriptedProvider(["Use conventional commits."]);
+    const forge2 = await Forge.open({ root: dir, provider: provider2, userSkills: false });
+    await forge2.run("assistant", "What commit convention do we use?");
+    const sys = provider2.calls[0]?.system ?? [];
+    expect(sys.at(-1)?.label).toBe("memory");
+    expect(sys.at(-1)?.text).toContain("conventional commits");
+    expect(sys.at(-1)?.cacheControl).toBeUndefined();
+    expect(sys.find((s) => s.label === "skills-index")?.cacheControl).toEqual({ type: "ephemeral" });
+    await forge2.close();
+  });
+
+  it("enforces budgets from the policy", async () => {
+    const forge = await Forge.open({
+      root: dir,
+      provider: new ScriptedProvider(["never"]),
+      userSkills: false,
+      budgets: { limits: [{ id: "tiny", scope: "run", maxUsd: 0.000001 }] },
+    });
+    const events: ForgeEvent[] = [];
+    forge.bus.on("budget.exceeded", (e) => events.push(e));
+    const r = await forge.run("assistant", "anything");
+    expect(r.status).toBe("budget_exceeded");
+    expect(r.modelCalls).toBe(0);
+    expect(events).toHaveLength(1);
+    await forge.close();
+  });
+
+  it("builds agents from definition files with delegates and validates tools", async () => {
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    await writeFile(join(dir, ".forge", "agents", "lead.md"), "---\nname: lead\ndelegates: [helper]\n---\n[lead] Coordinate.");
+    await writeFile(join(dir, ".forge", "agents", "helper.md"), "---\nname: helper\ndescription: reads files\ntools: [read_file]\n---\n[helper] Read files.");
+    await writeFile(join(dir, ".forge", "agents", "broken.md"), "---\nname: broken\ntools: [teleport]\n---\nx");
+    const provider = new ScriptedProvider((req: ModelRequest): string | ScriptedReply => {
+      const who = /^\[(\w+)\]/.exec(req.system[0]?.text ?? "")?.[1];
+      const results = req.messages.flatMap((m) => m.content).filter((b) => b.type === "tool_result");
+      if (who === "lead") return results.length === 0 ? toolUse("d", "delegate", { agent: "helper", task: "Read README.md and report the heading" }) : `Lead: ${results[0]?.type === "tool_result" ? results[0].content : ""}`;
+      return results.length === 0 ? toolUse("r", "read_file", { path: "README.md" }) : "Heading is 'Demo project'";
+    });
+    const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false });
+    expect([...forge.agents.keys()].sort()).toEqual(["broken", "helper", "lead"]);
+    expect(() => forge.agent("broken")).toThrow(/unknown tool "teleport"/);
+    expect(() => forge.agent("ghost")).toThrow(/unknown agent/);
+    const r = await forge.run("lead", "What is the README heading?");
+    expect(r.output).toBe("Lead: Heading is 'Demo project'");
+    expect(r.modelCalls).toBe(4);
+    const runs = await listRuns(forge.paths);
+    expect(runs.find((x) => x.agent === "helper")?.parentRunId).toBe(r.runId);
+    await forge.close();
+  });
+
+  it("applies the selected context preset", async () => {
+    const forge = await Forge.open({ root: dir, provider: new ScriptedProvider(["x"]), context: "aggressive", record: false, userSkills: false });
+    expect(forge.runtime.context).toBeDefined();
+    expect(forge.ledger).toBeUndefined();
+    await forge.close();
+  });
+});

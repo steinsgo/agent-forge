@@ -1,0 +1,219 @@
+import { join } from "node:path";
+import type { AgentSpec } from "./agents/agent.js";
+import { loadAgentDefinitions, type AgentDefinition } from "./agents/definitions.js";
+import { AgentRuntime, type RunOptions, type RunResult } from "./agents/runtime.js";
+import { BudgetGuard, CostLedger, loadBudgetPolicy, type BudgetPolicy } from "./budget/index.js";
+import { presetContextPolicy } from "./context/index.js";
+import { ValidationError } from "./core/errors.js";
+import { EventBus } from "./core/events.js";
+import { newId } from "./core/ids.js";
+import type { AgentPlugin, ContextPolicy, RunnerHooks } from "./core/plugin.js";
+import type { Tool } from "./core/tool.js";
+import { FileMemoryStore, memoryPlugin } from "./memory/index.js";
+import { delegateTool } from "./orchestration/patterns.js";
+import { TraceMeter } from "./orchestration/meter.js";
+import { AnthropicProvider, hasAnthropicCredentials } from "./providers/anthropic.js";
+import type { ModelProvider } from "./providers/provider.js";
+import { EchoProvider } from "./providers/scripted.js";
+import { openWorkspaceSkills, SkillRegistry, skillsPlugin } from "./skills/index.js";
+import { ensureWorkspace, findWorkspaceRoot, workspacePaths, type WorkspacePaths } from "./storage/workspace.js";
+import { fsTools } from "./tools/fs.js";
+import { TraceRecorder } from "./tracing/recorder.js";
+import type { Usage } from "./core/types.js";
+
+export type ContextPreset = "off" | "light" | "balanced" | "aggressive";
+
+export interface ForgeOptions {
+  /** Workspace root (default: nearest directory with .forge/, else cwd). */
+  root?: string;
+  /** Model backend. Default: Anthropic when credentials exist, else error on run. */
+  provider?: ModelProvider | "anthropic" | "echo";
+  defaultModel?: string;
+  /** Context policy preset or custom policy (default "balanced"). */
+  context?: ContextPreset | ContextPolicy;
+  /** Budget policy; default loads .forge/budgets.json. `false` disables budgets. */
+  budgets?: BudgetPolicy | false;
+  /** Include the skills bundled with agent-forge (default true). */
+  bundledSkills?: boolean;
+  /** Include ~/.forge/skills (default true). */
+  userSkills?: boolean;
+  /** Persist traces, run index and ledger under .forge/ (default true). */
+  record?: boolean;
+  hooks?: RunnerHooks;
+  bus?: EventBus;
+}
+
+export interface ForgeRunResult extends RunResult {
+  /** Cost and usage of the whole trace (sub-agents included). */
+  totalCostUsd: number;
+  totalUsage: Usage;
+  modelCalls: number;
+}
+
+/**
+ * One-stop wiring of a workspace: event bus, recorder, ledger, budgets, skills,
+ * memory, context policy, runtime and agent definitions from `.forge/agents`.
+ */
+export class Forge {
+  readonly agents = new Map<string, AgentDefinition>();
+  readonly definitionErrors: { file: string; message: string }[] = [];
+
+  private constructor(
+    readonly paths: WorkspacePaths,
+    readonly bus: EventBus,
+    readonly runtime: AgentRuntime,
+    readonly skills: SkillRegistry,
+    readonly memory: FileMemoryStore,
+    readonly ledger: CostLedger | undefined,
+    readonly budget: BudgetGuard | undefined,
+    readonly recorder: TraceRecorder | undefined,
+  ) {}
+
+  static async open(opts: ForgeOptions = {}): Promise<Forge> {
+    const paths = workspacePaths(opts.root ?? findWorkspaceRoot());
+    const record = opts.record ?? true;
+    if (record) await ensureWorkspace(paths);
+    const bus = opts.bus ?? new EventBus();
+
+    const recorder = record ? new TraceRecorder(paths).attach(bus) : undefined;
+    const ledger = record ? new CostLedger(paths.ledgerFile).attach(bus) : undefined;
+
+    let budget: BudgetGuard | undefined;
+    if (opts.budgets !== false) {
+      const policy = opts.budgets ?? (await loadBudgetPolicy(paths.budgetsFile));
+      if (policy.limits.length > 0) {
+        budget = new BudgetGuard(policy, { bus });
+        if (ledger) budget.seed(await ledger.read());
+        budget.attach(bus);
+      }
+    }
+
+    const skills = await openWorkspaceSkills(paths.root, {
+      ...(opts.bundledSkills === false ? { bundled: false } : {}),
+      ...(opts.userSkills === false ? { user: false } : {}),
+    });
+
+    const memory = new FileMemoryStore(paths.memoryDir);
+
+    const context = typeof opts.context === "object" ? opts.context : presetContextPolicy(opts.context ?? "balanced");
+    const provider = resolveProvider(opts.provider);
+    const runtime = new AgentRuntime({
+      provider,
+      bus,
+      context,
+      ...(budget ? { budget } : {}),
+      ...(opts.hooks ? { hooks: opts.hooks } : {}),
+      ...(opts.defaultModel ? { defaultModel: opts.defaultModel } : {}),
+    });
+
+    const forge = new Forge(paths, bus, runtime, skills, memory, ledger, budget, recorder);
+    const loaded = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
+    for (const a of loaded.agents) forge.agents.set(a.name, a);
+    forge.definitionErrors.push(...loaded.errors);
+    return forge;
+  }
+
+  /** Built-in tool registry available to agent definitions by name. */
+  builtinTools(): Map<string, Tool> {
+    const tools = fsTools({ root: this.paths.root, allowWrite: true });
+    return new Map(tools.map((t) => [t.spec.name, t]));
+  }
+
+  /** Default agent used when no definition named "assistant" exists. */
+  defaultDefinition(): AgentDefinition {
+    return {
+      name: "assistant",
+      description: "General-purpose assistant for this workspace",
+      instructions:
+        "You are a careful, concise assistant working inside this project's workspace. Ground answers in the actual files and cite paths. " +
+        "Load a skill with load_skill before doing a task one of the listed skills covers.",
+      tools: ["read_file", "list_files", "search_text"],
+      skills: true,
+      memory: true,
+      delegates: [],
+    };
+  }
+
+  /** Resolve a definition (by name) into a runnable AgentSpec. */
+  agent(name = "assistant"): AgentSpec {
+    const def = this.agents.get(name) ?? (name === "assistant" ? this.defaultDefinition() : undefined);
+    if (!def) throw new ValidationError(`unknown agent "${name}". Known: ${[...this.agents.keys()].join(", ") || "(none)"}`);
+    return this.buildAgent(def, new Set());
+  }
+
+  buildAgent(def: AgentDefinition, visiting: Set<string> = new Set()): AgentSpec {
+    const builtins = this.builtinTools();
+    const tools: Tool[] = [];
+    for (const n of def.tools) {
+      const t = builtins.get(n);
+      if (!t) throw new ValidationError(`agent "${def.name}": unknown tool "${n}". Built-in tools: ${[...builtins.keys()].join(", ")}`);
+      tools.push(t);
+    }
+    const plugins: AgentPlugin[] = [];
+    if (def.skills === true) plugins.push(skillsPlugin(this.skills));
+    else if (Array.isArray(def.skills) && def.skills.length > 0) plugins.push(skillsPlugin(this.skills, { include: def.skills }));
+    if (def.memory) plugins.push(memoryPlugin(this.memory));
+
+    const nextVisiting = new Set(visiting).add(def.name);
+    const workers = def.delegates
+      .filter((d) => !nextVisiting.has(d))
+      .map((d) => {
+        const wd = this.agents.get(d);
+        if (!wd) throw new ValidationError(`agent "${def.name}": unknown delegate "${d}"`);
+        return this.buildAgent(wd, nextVisiting);
+      });
+    if (workers.length > 0) tools.push(delegateTool(this.runtime, workers));
+
+    const spec: AgentSpec = { name: def.name, instructions: def.instructions, tools, plugins };
+    if (def.description) spec.description = def.description;
+    if (def.model) spec.model = def.model;
+    if (def.effort) spec.effort = def.effort;
+    if (def.maxTurns) spec.maxTurns = def.maxTurns;
+    if (def.maxTokens) spec.maxTokens = def.maxTokens;
+    return spec;
+  }
+
+  /** Run an agent (by name or spec) and report whole-trace cost. */
+  async run(agent: string | AgentSpec, task: string, opts: RunOptions = {}): Promise<ForgeRunResult> {
+    const spec = typeof agent === "string" ? this.agent(agent) : agent;
+    const traceId = opts.traceId ?? newId("trace");
+    const meter = new TraceMeter(this.bus, traceId);
+    try {
+      const result = await this.runtime.run(spec, task, { ...opts, traceId });
+      const totals = meter.stop();
+      return { ...result, totalCostUsd: totals.costUsd, totalUsage: totals.usage, modelCalls: totals.calls };
+    } catch (err) {
+      meter.stop();
+      throw err;
+    }
+  }
+
+  /** Detach recorders and persist memory access statistics. */
+  async close(): Promise<void> {
+    this.recorder?.detach();
+    this.ledger?.detach();
+    try {
+      await this.memory.compact();
+    } catch {
+      // best effort: access counters are advisory
+    }
+  }
+}
+
+function resolveProvider(p: ForgeOptions["provider"]): ModelProvider {
+  if (p && typeof p === "object") return p;
+  if (p === "echo") return new EchoProvider();
+  if (p === "anthropic" || hasAnthropicCredentials()) return new AnthropicProvider();
+  return new MissingCredentialsProvider();
+}
+
+/** Placeholder that fails with a helpful message on first use. */
+class MissingCredentialsProvider implements ModelProvider {
+  readonly name = "unconfigured";
+  async complete(): Promise<never> {
+    throw new ValidationError(
+      "No model provider configured: set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), or use the offline echo provider (--provider echo).",
+    );
+  }
+}
+

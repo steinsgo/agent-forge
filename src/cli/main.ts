@@ -5,9 +5,10 @@ import { COMMANDS, registerCommands, type Command } from "./commands.js";
 import { budgetCommand, ledgerCommand } from "./cost-commands.js";
 import { dashboardCommand } from "./dashboard-command.js";
 import { memoryCommand } from "./memory-commands.js";
+import { runCommand } from "./run-command.js";
 import { skillsCommand } from "./skill-commands.js";
 
-registerCommands({ skills: skillsCommand, memory: memoryCommand, ledger: ledgerCommand, budget: budgetCommand, dashboard: dashboardCommand });
+registerCommands({ run: runCommand, skills: skillsCommand, memory: memoryCommand, ledger: ledgerCommand, budget: budgetCommand, dashboard: dashboardCommand });
 
 export const VERSION = "0.1.0";
 
