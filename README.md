@@ -70,6 +70,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge context [trace]` | where the prompt tokens went, with savings suggestions |
 | `forge export <trace> [--endpoint url]` | OpenTelemetry (OTLP/JSON) spans for Jaeger, Tempo, Langfuse… |
 | `forge mcp list [--connect]` | MCP servers from `.forge/mcp.json` and their tools |
+| `forge prune --older-than 30d` | delete old traces (the cost ledger is kept) |
 | `forge doctor` / `forge models` | health check / model price table |
 
 ## Agents as files

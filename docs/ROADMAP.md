@@ -114,6 +114,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 43. `validateConversation` (Messages API structural rules) + seeded runtime fuzz test:
       60 random scripts (unknown/throwing/empty/huge/gated tools, thinking, pause_turn,
       max_tokens, refusals) under aggressive compaction never produce an invalid request
+- [x] 44. `forge prune --older-than 30d [--dry-run]`: delete old traces/run summaries and
+      stale checkpoints, keep the cost ledger
 
 ## Later / ideas
 

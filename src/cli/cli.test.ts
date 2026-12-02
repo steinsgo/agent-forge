@@ -360,3 +360,26 @@ describe("review fixes (CLI)", () => {
     expect(await main(["workflow", "run", "w", "t", "--provider", "echo", "--concurrency", "abc"], testIo(dir))).toBe(1);
   });
 });
+
+describe("prune", () => {
+  it("removes old traces and their run summaries but keeps the ledger", async () => {
+    const { utimes, readdir } = await import("node:fs/promises");
+    await main(["init"], testIo(dir));
+    await main(["run", "--provider", "echo", "--json", "old run"], testIo(dir));
+    const paths = workspacePaths(dir);
+    const [oldTrace] = await readdir(paths.tracesDir);
+    const past = new Date(Date.now() - 40 * 86_400_000);
+    await utimes(join(paths.tracesDir, oldTrace!), past, past);
+    await main(["run", "--provider", "echo", "--json", "new run"], testIo(dir));
+    const dry = testIo(dir);
+    expect(await main(["prune", "--older-than", "30d", "--dry-run"], dry)).toBe(0);
+    expect(dry.stdout.join("")).toContain("would remove 1 trace(s), 1 run summaries");
+    expect(await main(["prune", "--older-than", "30d"], testIo(dir))).toBe(0);
+    const runs = testIo(dir);
+    await main(["runs", "--json"], runs);
+    expect(JSON.parse(runs.stdout.join("\n")).map((r: { task: string }) => r.task)).toEqual(["new run"]);
+    const { CostLedger } = await import("../budget/index.js");
+    expect(await new CostLedger(paths.ledgerFile).read()).toHaveLength(2);
+    expect(await main(["prune", "--older-than", "soon"], testIo(dir))).toBe(1);
+  });
+});
