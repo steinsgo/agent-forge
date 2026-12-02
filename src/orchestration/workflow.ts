@@ -110,10 +110,11 @@ export class Workflow {
     events: ContextEmitter,
     opts: WorkflowRunOptions,
   ): Promise<WorkflowResult> {
-    const results: Record<string, NodeResult> = {};
+    // Null-prototype maps: node ids such as "constructor" must not read inherited properties.
+    const results: Record<string, NodeResult> = Object.create(null) as Record<string, NodeResult>;
     const pending = new Set(this.nodes.keys());
     // Restore successful nodes from a checkpoint (their dependencies must be restored too).
-    const restored = (await opts.checkpoint?.load()) ?? {};
+    const restored: Record<string, NodeResult> = Object.assign(Object.create(null) as Record<string, NodeResult>, await opts.checkpoint?.load());
     for (const layer of this.layers) {
       for (const id of layer) {
         const prev = restored[id];
@@ -152,7 +153,7 @@ export class Workflow {
       const node = this.nodes.get(id) as WorkflowNode;
       const deps = node.deps ?? [];
       const started = Date.now();
-      const inputs: NodeInputs = {};
+      const inputs: NodeInputs = Object.create(null) as NodeInputs;
       for (const d of deps) inputs[d] = results[d]?.output ?? "";
       if (deps.some((d) => results[d]?.status !== "ok") || (failed && !continueOnError)) {
         results[id] = { status: "skipped", attempts: 0, durationMs: 0, error: "dependency did not succeed" };

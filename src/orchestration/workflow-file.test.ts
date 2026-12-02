@@ -88,3 +88,17 @@ describe("workflow files", () => {
     expect(r2.nodes["write"]?.status).toBe("skipped");
   });
 });
+
+describe("review fixes (workflow node ids)", () => {
+  it("runs nodes whose ids are Object.prototype property names", async () => {
+    const { AgentRuntime, defineAgent } = await import("../agents/index.js");
+    const def = parseWorkflowFile("name: wf\nnodes:\n  - id: constructor\n    agent: a\n  - id: report\n    agent: a\n    deps: [constructor]\n    prompt: 'Use {{constructor}}'\n");
+    const provider = new ScriptedProvider((req: ModelRequest) => `saw: ${textOf(req.messages[0]?.content ?? [])}`);
+    const wf = buildWorkflow(def, (n) => defineAgent({ name: n, instructions: "x" }));
+    const r = await wf.run(new AgentRuntime({ provider }), "task");
+    expect(r.nodes["constructor"]?.status).toBe("ok");
+    expect(r.nodes["report"]?.status).toBe("ok");
+    expect(r.output).toContain("Use saw:");
+    expect(provider.calls).toHaveLength(2);
+  });
+});
