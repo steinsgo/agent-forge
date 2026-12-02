@@ -24,7 +24,7 @@ with a complete, standalone instruction; never read files yourself.
 ---
 name: researcher
 description: Reads the codebase and reports facts with file paths
-tools: [read_file, list_files, search_text]
+tools: [read_file, list_files, search_text, repo_map]
 model: claude-sonnet-5-5
 maxTurns: 25
 ---

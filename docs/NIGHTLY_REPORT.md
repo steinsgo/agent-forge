@@ -6,7 +6,7 @@
 
 从空仓库做出了一个可运行的 agent 操作平台 **agent-forge**：TypeScript 库 + `forge` 命令行 + 本地可视化面板。
 ROADMAP 共 56 项全部勾选：P0–P3 是原计划，P4（第 19–54 项）是按“对真实使用者的价值”自行追加的，Blocked 小节只剩“需要真实 API key 的在线验证”；
-共 118 个小提交直接推送到 `main`，每次提交前都跑了类型检查和全部测试，GitHub Actions（Node 22 / 24：typecheck、test、build）在所有已完成的运行上全绿。
+共 119 个小提交直接推送到 `main`，每次提交前都跑了类型检查和全部测试，GitHub Actions（Node 22 / 24：typecheck、test、build）在所有已完成的运行上全绿。
 
 ## 做了什么
 

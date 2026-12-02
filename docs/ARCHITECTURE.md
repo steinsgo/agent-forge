@@ -60,7 +60,7 @@ two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
 | `budget/` | cost ledger, budget policies, `BudgetGuard` |
 | `agents/` | `AgentSpec`, `AgentRuntime`, Markdown agent definitions |
 | `orchestration/` | multi-agent patterns and the DAG workflow engine |
-| `tools/` | workspace-confined file tools (symlink-safe) and `run_command` |
+| `tools/` | workspace-confined file tools (symlink-safe), `repo_map` (files + top-level symbols within a token budget) and `run_command` |
 | `mcp/` | stdio MCP client, `.forge/mcp.json` / `.mcp.json` config, MCP tools as an agent plugin, trust store for configs |
 | `dashboard/` | local HTTP server (JSON API + SSE + opt-in control plane) and zero-build UI |
 | `bench/` | offline token-savings scenarios and the markdown report |
