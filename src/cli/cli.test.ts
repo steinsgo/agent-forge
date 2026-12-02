@@ -461,3 +461,37 @@ describe("export command", () => {
     expect(await main(["export", "trace_nope"], testIo(dir))).toBe(1);
   });
 });
+
+describe("run command flags", () => {
+  it("runs offline with every common flag and reports JSON", async () => {
+    await main(["init"], testIo(dir));
+    const io = testIo(dir);
+    const argv = ["run", "hello there", "--provider", "echo", "--json", "--budget-usd", "1", "--max-turns", "3", "--cache-ttl", "1h", "--model", "claude-opus-5-5"];
+    argv.push("--allow-write", "--allow-exec", "--yes", "--timeout", "30", "--context", "aggressive", "--agent", "assistant");
+    expect(await main(argv, io)).toBe(0);
+    const out = JSON.parse(io.stdout.join("\n")) as Record<string, unknown>;
+    expect(out).toMatchObject({ status: "ok", turns: 1, modelCalls: 1 });
+    expect(String(out["output"])).toContain("hello there");
+    expect(String(out["traceId"])).toMatch(/^trace_/);
+    expect(Number(out["costUsd"])).toBeGreaterThan(0);
+  });
+
+  it("prints a status line and rejects bad input with exit code 1", async () => {
+    await main(["init"], testIo(dir));
+    const io = testIo(dir);
+    expect(await main(["run", "status please", "--provider", "echo", "--quiet"], io)).toBe(0);
+    expect(io.stderr.join("\n")).toMatch(/ok · 1 turns · 1 model calls · .* · trace trace_/);
+    for (const argv of [
+      ["run", "--provider", "echo"],
+      ["run", "x", "--provider", "bogus"],
+      ["run", "x", "--provider", "echo", "--cache-ttl", "2h"],
+      ["run", "x", "--provider", "echo", "--context", "nope"],
+      ["run", "x", "--provider", "echo", "--agent", "ghost"],
+      ["run", "x", "--provider", "echo", "--timeout", "0"],
+    ]) {
+      const bad = testIo(dir);
+      expect(await main(argv, bad), argv.join(" ")).toBe(1);
+      expect(bad.stderr.join("\n").length, argv.join(" ")).toBeGreaterThan(0);
+    }
+  });
+});
