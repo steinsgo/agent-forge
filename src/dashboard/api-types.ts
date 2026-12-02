@@ -121,3 +121,56 @@ export interface BudgetsResponse {
  * runtime) or `{ "type": "refresh" }` when files on disk changed.
  */
 export type LiveMessage = ForgeEvent | { type: "refresh"; reason: string };
+
+// ---------------------------------------------------------------------------
+// Control plane (only when the server was started with runs enabled).
+// Mutating requests must send the header `x-forge-token: <token>`, where the
+// token is read from `<meta name="forge-token" content="…">` in index.html.
+// Responses: 403 when runs are disabled or the token is wrong, 429 when too
+// many runs are already in flight, 400 for invalid input.
+// ---------------------------------------------------------------------------
+
+/** GET /api/agents */
+export interface AgentsResponse {
+  agents: {
+    name: string;
+    description?: string;
+    model?: string;
+    tools: string[];
+    skills: boolean | string[];
+    memory: boolean;
+    mcp: boolean | string[];
+    delegates: string[];
+  }[];
+  errors: { file: string; message: string }[];
+  /** Whether POST endpoints are enabled on this server. */
+  runsEnabled: boolean;
+  /** Model provider the server would use for new runs ("anthropic", "echo", …). */
+  provider: string;
+}
+
+/** GET /api/workflows */
+export interface WorkflowsResponse {
+  workflows: { name: string; description?: string; nodes: { id: string; agent: string; deps: string[] }[] }[];
+  errors: { file: string; message: string }[];
+  runsEnabled: boolean;
+}
+
+/** POST /api/runs — start an agent run in the background. */
+export interface StartRunRequest {
+  task: string;
+  /** Agent definition name (default "assistant"). */
+  agent?: string;
+  context?: "off" | "light" | "balanced" | "aggressive";
+}
+
+/** POST /api/workflows/:name/runs — start a workflow run in the background. */
+export interface StartWorkflowRequest {
+  task: string;
+}
+
+/** 202 response of both POST endpoints; follow progress at /api/traces/:traceId and via SSE. */
+export interface StartRunResponse {
+  traceId: string;
+  status: "started";
+}

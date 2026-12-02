@@ -4,7 +4,13 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BudgetGuard, CostLedger, loadBudgetPolicy, summarizeLedger, type LedgerEntry, type LedgerRow } from "../budget/index.js";
-import { errorMessage } from "../core/errors.js";
+import { randomBytes } from "node:crypto";
+import { loadAgentDefinitions } from "../agents/definitions.js";
+import { errorMessage, ValidationError } from "../core/errors.js";
+import { newId } from "../core/ids.js";
+import { Forge, type ContextPreset } from "../forge.js";
+import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
+import type { ModelProvider } from "../providers/provider.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
 import { listTraces, listRuns, readTrace } from "../tracing/recorder.js";
 import { FileMemoryStore, type MemoryStore } from "../memory/index.js";
@@ -30,11 +36,18 @@ export interface DashboardOptions {
   memory?: MemoryStore;
   /** File-change polling interval for SSE refreshes (ms, default 1000). */
   pollMs?: number;
+  /**
+   * Enable the control plane (POST /api/runs, /api/workflows/:name/runs). Off by
+   * default: the dashboard is read-only unless this is set.
+   */
+  runs?: { provider?: ModelProvider | "anthropic" | "echo"; maxConcurrent?: number };
 }
 
 export interface DashboardHandle {
   url: string;
   server: Server;
+  /** CSRF token required (as `x-forge-token`) by the control-plane endpoints. */
+  token: string;
   close(): Promise<void>;
 }
 
@@ -185,12 +198,135 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
   const sseClients = new Set<ServerResponse>();
   const pollMs = opts.pollMs ?? 1000;
 
+  const token = randomBytes(18).toString("base64url");
+  const runsEnabled = opts.runs !== undefined;
+  const maxConcurrent = Math.max(1, opts.runs?.maxConcurrent ?? 2);
+  let active = 0;
+  const jobs = new Set<Promise<unknown>>();
+  let forgePromise: Promise<Forge> | undefined;
+  const getForge = () => {
+    if (!forgePromise) {
+      const provider = opts.runs?.provider;
+      forgePromise = Forge.open({ root: paths.root, ...(provider ? { provider } : {}) }).then((f) => {
+        f.bus.on("*", (e) => broadcast(e));
+        return f;
+      });
+    }
+    return forgePromise;
+  };
+  const providerName = () => {
+    const p = opts.runs?.provider;
+    if (!p) return process.env["ANTHROPIC_API_KEY"] || process.env["ANTHROPIC_AUTH_TOKEN"] ? "anthropic" : "unconfigured";
+    return typeof p === "string" ? p : p.name;
+  };
+
+  const startJob = (fn: () => Promise<unknown>) => {
+    active++;
+    const job = fn()
+      .catch((err: unknown) => broadcast({ type: "log", level: "error", message: `dashboard run failed: ${errorMessage(err)}`, ts: new Date().toISOString() }))
+      .finally(() => {
+        active--;
+        jobs.delete(job);
+      });
+    jobs.add(job);
+  };
+
+  const guardMutation = (req: IncomingMessage, res: ServerResponse, host: string): boolean => {
+    if (!runsEnabled) {
+      sendJson(res, 403, { error: "runs are disabled; start the dashboard with --allow-runs" });
+      return false;
+    }
+    if (req.headers["x-forge-token"] !== token) {
+      sendJson(res, 403, { error: "missing or invalid x-forge-token" });
+      return false;
+    }
+    const origin = req.headers.origin;
+    if (origin && origin !== `http://${host}`) {
+      sendJson(res, 403, { error: "cross-origin request rejected" });
+      return false;
+    }
+    if (active >= maxConcurrent) {
+      sendJson(res, 429, { error: `too many runs in flight (max ${maxConcurrent})` });
+      return false;
+    }
+    return true;
+  };
+
+  const allowedHosts = new Set<string>();
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://localhost");
-    if (req.method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
     const p = url.pathname;
+    const hostHeader = req.headers.host ?? "";
+    // DNS-rebinding guard: only answer requests addressed to this server by name.
+    if (!allowedHosts.has(hostHeader.toLowerCase())) return sendJson(res, 421, { error: "unexpected Host header" });
+    if (req.method === "POST") {
+      try {
+        if (p === "/api/runs") {
+          if (!guardMutation(req, res, hostHeader)) return;
+          const body = await readJsonBody(req);
+          const task = typeof body["task"] === "string" ? body["task"].trim() : "";
+          if (!task || task.length > 20_000) throw new ValidationError("task must be a non-empty string (≤ 20000 chars)");
+          const agentName = typeof body["agent"] === "string" && body["agent"] ? body["agent"] : "assistant";
+          const context = body["context"];
+          if (context !== undefined && !["off", "light", "balanced", "aggressive"].includes(String(context))) throw new ValidationError("invalid context preset");
+          const forge = await getForge();
+          const spec = forge.agent(agentName);
+          const traceId = newId("trace");
+          if (context !== undefined) {
+            const { presetContextPolicy } = await import("../context/index.js");
+            spec.context = presetContextPolicy(context as Exclude<ContextPreset, "server">);
+          }
+          startJob(() => forge.run(spec, task, { traceId }));
+          return sendJson(res, 202, { traceId, status: "started" });
+        }
+        const wf = /^\/api\/workflows\/([A-Za-z0-9_-]{1,64})\/runs$/.exec(p);
+        if (wf) {
+          if (!guardMutation(req, res, hostHeader)) return;
+          const body = await readJsonBody(req);
+          const task = typeof body["task"] === "string" ? body["task"].trim() : "";
+          if (!task || task.length > 20_000) throw new ValidationError("task must be a non-empty string (≤ 20000 chars)");
+          const { workflows } = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
+          const def = workflows.find((w) => w.name === wf[1]);
+          if (!def) return sendJson(res, 404, { error: `unknown workflow ${wf[1]}` });
+          const forge = await getForge();
+          const workflow = buildWorkflow(def, (n) => forge.agent(n));
+          const traceId = newId("trace");
+          startJob(() => workflow.run(forge.runtime, task, { traceId, ...(def.concurrency ? { concurrency: def.concurrency } : {}) }));
+          return sendJson(res, 202, { traceId, status: "started" });
+        }
+        return sendJson(res, 404, { error: "not found" });
+      } catch (err) {
+        return sendJson(res, err instanceof ValidationError ? 400 : 500, { error: errorMessage(err) });
+      }
+    }
+    if (req.method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
     try {
-      if (p === "/" || p === "/index.html") return await serveStatic(res, dir, "index.html");
+      if (p === "/" || p === "/index.html") return await serveStatic(res, dir, "index.html", token);
+      if (p === "/api/agents") {
+        const loaded = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
+        const agents = loaded.agents.map((a) => ({
+          name: a.name,
+          ...(a.description ? { description: a.description } : {}),
+          ...(a.model ? { model: a.model } : {}),
+          tools: a.tools,
+          skills: a.skills,
+          memory: a.memory,
+          mcp: a.mcp,
+          delegates: a.delegates,
+        }));
+        if (!agents.some((a) => a.name === "assistant")) {
+          agents.unshift({ name: "assistant", description: "Built-in general-purpose assistant", tools: ["read_file", "list_files", "search_text"], skills: true, memory: true, mcp: false, delegates: [] });
+        }
+        return sendJson(res, 200, { agents, errors: loaded.errors, runsEnabled, provider: providerName() });
+      }
+      if (p === "/api/workflows") {
+        const loaded = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
+        return sendJson(res, 200, {
+          workflows: loaded.workflows.map((w) => ({ name: w.name, ...(w.description ? { description: w.description } : {}), nodes: w.nodes.map((n) => ({ id: n.id, agent: n.agent, deps: n.deps })) })),
+          errors: loaded.errors,
+          runsEnabled,
+        });
+      }
       if (p.startsWith("/static/")) return await serveStatic(res, dir, p.slice("/static/".length));
       if (p === "/api/overview") return sendJson(res, 200, await api.overview());
       if (p === "/api/runs") return sendJson(res, 200, await api.runs(clampInt(url.searchParams.get("limit"), 200, 1, 2000)));
@@ -249,12 +385,16 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
   });
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : (opts.port ?? 4317);
+  for (const h of [host, "127.0.0.1", "localhost", "[::1]"]) allowedHosts.add(`${h}:${port}`.toLowerCase());
   return {
     url: `http://${host}:${port}`,
     server,
+    token,
     close: async () => {
       clearInterval(timer);
       offBus?.();
+      await Promise.allSettled([...jobs]);
+      if (forgePromise) await (await forgePromise).close();
       for (const c of sseClients) c.end();
       sseClients.clear();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -262,12 +402,33 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
   };
 }
 
-async function serveStatic(res: ServerResponse, dir: string, name: string): Promise<void> {
+async function readJsonBody(req: IncomingMessage, limit = 64 * 1024): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > limit) throw new ValidationError("request body too large");
+    chunks.push(chunk as Buffer);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+  } catch {
+    throw new ValidationError("body must be JSON");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new ValidationError("body must be a JSON object");
+  return parsed as Record<string, unknown>;
+}
+
+async function serveStatic(res: ServerResponse, dir: string, name: string, token?: string): Promise<void> {
   const type = STATIC_FILES[name];
   if (!type) return sendJson(res, 404, { error: "not found" });
   const file = join(dir, name);
   if (!existsSync(file)) return sendJson(res, 404, { error: `dashboard asset ${name} not found in ${dir} (run npm run build)` });
-  const body = await readFile(file);
+  let body: Buffer | string = await readFile(file);
+  if (name === "index.html" && token) {
+    body = body.toString("utf8").replace("</head>", `<meta name="forge-token" content="${token}"></head>`);
+  }
   res.writeHead(200, { "content-type": type, "cache-control": "no-cache", "x-content-type-options": "nosniff" });
   res.end(body);
 }

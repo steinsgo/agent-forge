@@ -74,7 +74,17 @@ describe("dashboard server", () => {
     expect((await fetch(`${dash.url}/api/traces/..%2Fetc`)).status).toBe(400);
     expect((await fetch(`${dash.url}/api/nope`)).status).toBe(404);
     expect((await fetch(`${dash.url}/static/../../package.json`)).status).toBe(404);
-    expect((await fetch(`${dash.url}/api/runs`, { method: "POST" })).status).toBe(405);
+    expect((await fetch(`${dash.url}/api/runs`, { method: "POST" })).status).toBe(403);
+    expect((await fetch(`${dash.url}/api/runs`, { method: "DELETE" })).status).toBe(405);
+    const { request } = await import("node:http");
+    const status = await new Promise<number>((resolve) => {
+      const u = new URL(`${dash!.url}/api/memory`);
+      request({ host: u.hostname, port: u.port, path: u.pathname, headers: { host: "attacker.example" } }, (r) => {
+        r.resume();
+        resolve(r.statusCode ?? 0);
+      }).end();
+    });
+    expect(status).toBe(421);
   });
 
   it("pushes refresh events over SSE when run files change, and live bus events", async () => {
@@ -101,5 +111,56 @@ describe("dashboard server", () => {
     await writeFile(workspacePaths(dir).runsFile, "{}\n", { flag: "a" });
     expect(await waitFor('"type":"refresh"')).toBe(true);
     controller.abort();
+  });
+});
+
+describe("control plane", () => {
+  const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+  async function waitForRunEnd(traceId: string) {
+    for (let i = 0; i < 100; i++) {
+      const t = (await (await fetch(`${dash!.url}/api/traces/${traceId}`)).json()) as TraceResponse;
+      if (t.events.some((e) => e.type === "run.end")) return t;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    throw new Error("run did not finish");
+  }
+
+  it("is disabled by default", async () => {
+    dash = await startDashboard({ root: dir, port: 0 });
+    expect((await post(`${dash.url}/api/runs`, { task: "x" }, { "x-forge-token": dash.token })).status).toBe(403);
+    const agents = (await (await fetch(`${dash.url}/api/agents`)).json()) as { runsEnabled: boolean; agents: { name: string }[] };
+    expect(agents.runsEnabled).toBe(false);
+    expect(agents.agents.map((a) => a.name)).toContain("assistant");
+  });
+
+  it("starts runs and workflows with a valid token and rejects CSRF attempts", async () => {
+    const { mkdir: mk, writeFile: wf } = await import("node:fs/promises");
+    await mk(join(dir, ".forge", "workflows"), { recursive: true });
+    await wf(join(dir, ".forge", "workflows", "two.yaml"), "name: two\nnodes:\n  - id: a\n    agent: assistant\n  - id: b\n    agent: assistant\n    deps: [a]\n");
+    dash = await startDashboard({ root: dir, port: 0, runs: { provider: "echo" } });
+    const html = await (await fetch(`${dash.url}/`)).text().catch(() => "");
+    if (html.includes("<head")) expect(html).toContain(`<meta name="forge-token" content="${dash.token}">`);
+    expect((await post(`${dash.url}/api/runs`, { task: "hi" })).status).toBe(403);
+    expect((await post(`${dash.url}/api/runs`, { task: "hi" }, { "x-forge-token": "nope" })).status).toBe(403);
+    expect((await post(`${dash.url}/api/runs`, { task: "hi" }, { "x-forge-token": dash.token, origin: "http://evil.example" })).status).toBe(403);
+    expect((await post(`${dash.url}/api/runs`, { task: "" }, { "x-forge-token": dash.token })).status).toBe(400);
+    expect((await post(`${dash.url}/api/runs`, { task: "x", agent: "ghost" }, { "x-forge-token": dash.token })).status).toBe(400);
+
+    const ok = await post(`${dash.url}/api/runs`, { task: "hello dashboard", context: "light" }, { "x-forge-token": dash.token });
+    expect(ok.status).toBe(202);
+    const { traceId } = (await ok.json()) as { traceId: string };
+    const trace = await waitForRunEnd(traceId);
+    expect(trace.events.find((e) => e.type === "model.response")).toBeDefined();
+
+    const wfRes = await post(`${dash.url}/api/workflows/two/runs`, { task: "flow" }, { "x-forge-token": dash.token });
+    expect(wfRes.status).toBe(202);
+    const wfTrace = await waitForRunEnd(((await wfRes.json()) as { traceId: string }).traceId);
+    expect(wfTrace.events.some((e) => e.type === "workflow.node")).toBe(true);
+    expect((await post(`${dash.url}/api/workflows/nope/runs`, { task: "x" }, { "x-forge-token": dash.token })).status).toBe(404);
+    const wfs = (await (await fetch(`${dash.url}/api/workflows`)).json()) as { workflows: { name: string }[]; runsEnabled: boolean };
+    expect(wfs.workflows.map((w) => w.name)).toEqual(["two"]);
+    expect(wfs.runsEnabled).toBe(true);
   });
 });

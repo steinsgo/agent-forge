@@ -89,6 +89,14 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 34. Server-side context editing (Anthropic `clear_tool_uses`, beta) via
       `--context server`: old tool results cleared by the API, which keeps thinking
       blocks valid (client-side clearing has to strip them). Unverified live.
+- [x] 35. Dashboard control plane (`forge dashboard --allow-runs`): POST /api/runs and
+      /api/workflows/:name/runs with per-start CSRF token + Origin check, concurrency
+      cap; GET /api/agents, /api/workflows; Host-header allowlist (DNS rebinding)
+- [ ] 36. Fix findings of the independent code review (10 issues, see commit log):
+      fs symlink escapes, thinking replay after system/tool changes, refusal-fallback
+      mapping, memory compaction on close, throwing hooks, budget flag scope, CLI
+      number validation, stale dashboard memory view
+- [ ] 37. Dashboard UI for the control plane (new-run form, agents/workflows views)
 
 ## Later / ideas
 
