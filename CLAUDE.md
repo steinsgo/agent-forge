@@ -20,6 +20,7 @@ npx tsx src/cli/main.ts …   # run the CLI from source (same as `npm run forge 
 npx vitest run src/skills   # run one module's tests
 npx tsx scripts/demo-workspace.mts <dir>            # realistic workspace from offline runs
 npx tsx scripts/e2e-dashboard.mts <dir> <shots-dir> # Chromium check of every dashboard page
+npx tsx scripts/navigation-sizes.mts [repo] [query]  # measured repo_map/list_files/search_text sizes
 npx tsx examples/live-smoke.ts                      # live API smoke test (needs a key)
 ```
 

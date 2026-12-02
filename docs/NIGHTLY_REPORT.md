@@ -6,7 +6,7 @@
 
 从空仓库做出了一个可运行的 agent 操作平台 **agent-forge**：TypeScript 库 + `forge` 命令行 + 本地可视化面板。
 ROADMAP 共 55 项全部勾选：P0–P3 是原计划，P4（第 19–53 项）是按“对真实使用者的价值”自行追加的，Blocked 小节只剩“需要真实 API key 的在线验证”；
-共 114 个小提交直接推送到 `main`，每次提交前都跑了类型检查和全部测试，GitHub Actions（Node 22 / 24：typecheck、test、build）在所有已完成的运行上全绿。
+共 116 个小提交直接推送到 `main`，每次提交前都跑了类型检查和全部测试，GitHub Actions（Node 22 / 24：typecheck、test、build）在所有已完成的运行上全绿。
 
 ## 做了什么
 
@@ -24,7 +24,7 @@ ROADMAP 共 55 项全部勾选：P0–P3 是原计划，P4（第 19–53 项）�
 
 ## 验证结果
 
-- **测试**：`npm run check` → 53 个测试文件、461 个测试全部通过，`tsc --noEmit` 无错误。
+- **测试**：`npm run check` → 53 个测试文件、462 个测试全部通过，`tsc --noEmit` 无错误。
 - **覆盖率**（`npm run coverage`）：语句 92.5%、分支 84.0%、函数 93.4%、行 95.5%。
 - **CI**：GitHub Actions 每个已完成的提交都是 success。
 - **面板端到端**：`scripts/e2e-dashboard.mts` 用 Chromium 打开每个页面：无 console 错误、无 HTTP 错误、无横向溢出、实时刷新正常；控制面 UI 在桌面/手机、明/暗主题下针对 echo、只读、慢速、未配置四种服务器逐项检查（发起 run、发起工作流、400/403/429 错误提示、运行中 trace 实时增长）。
