@@ -1,9 +1,10 @@
 {
   "name": "agent-forge",
   "version": "0.1.0",
+  "private": true,
   "description": "Agent operations platform: progressive skills, token-efficient context engineering, multi-agent orchestration, memory, budgets and a local dashboard.",
   "type": "module",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "engines": {
     "node": ">=22.6"
   },
