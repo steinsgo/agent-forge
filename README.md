@@ -56,7 +56,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | Command | What it does |
 |---------|--------------|
 | `forge init [--template team]` | create `.forge/` (agents, budgets, gitignore for runtime data) |
-| `forge run "<task>"` | run an agent (`--agent`, `--model`, `--context off\|light\|balanced\|aggressive`, `--budget-usd`, `--timeout`, `--allow-write [--yes]`, `--json`) |
+| `forge run "<task>"` | run an agent (`--agent`, `--model`, `--context off\|light\|balanced\|aggressive\|server`, `--budget-usd`, `--timeout`, `--cache-ttl 1h`, `--allow-write`, `--allow-exec`, `--yes`, `--json`) |
 | `forge chat` | interactive session in one trace (`/new`, `/cost`, `/exit`) |
 | `forge workflow list\|show\|run` | declarative YAML workflows (`--resume` after a failure) |
 | `forge agents` | agent definitions in `.forge/agents/*.md` |
@@ -89,7 +89,11 @@ You are a meticulous researcher. Cite file paths for every claim.
 ```
 
 Built-in tools are confined to the workspace (no `..` or symlink escapes) and
-size-capped; `write_file` is opt-in and asks for approval in the CLI.
+size-capped. Side-effecting tools — `write_file` and `run_command` (no shell,
+timeout, output cap, credentials removed from the child environment) — are added
+with `--allow-write` / `--allow-exec` and every call needs approval (interactive
+prompt, or `--yes`); without an approver they are denied, even when an agent
+definition lists them.
 
 **MCP servers.** Put servers in `.forge/mcp.json` (or a project `.mcp.json`) in the
 usual format — `{"mcpServers": {"files": {"command": "npx", "args": ["-y",

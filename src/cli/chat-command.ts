@@ -6,7 +6,7 @@ import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
 import { resolvePaths, type Command } from "./commands.js";
 import { style, type Io } from "./format.js";
-import { cliApprovalHooks, LineReader } from "./session.js";
+import { cliApprover, LineReader } from "./session.js";
 
 export interface ChatIo extends Io {
   input?: NodeJS.ReadableStream;
@@ -61,7 +61,7 @@ export async function chatLoop(
 }
 
 export const chatCommand: Command = {
-  usage: "chat [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--allow-write [--yes]]",
+  usage: "chat [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--allow-write] [--allow-exec] [--yes]",
   summary: "Interactive multi-turn session (one trace; history is compacted by the context policy)",
   options: {
     agent: { type: "string", short: "a" },
@@ -69,6 +69,7 @@ export const chatCommand: Command = {
     provider: { type: "string" },
     context: { type: "string" },
     "allow-write": { type: "boolean" },
+    "allow-exec": { type: "boolean" },
     yes: { type: "boolean", short: "y" },
     "cache-ttl": { type: "string" },
   },
@@ -80,11 +81,12 @@ export const chatCommand: Command = {
     const input = chatIo.input ?? process.stdin;
     const reader = new LineReader(input, chatIo.input ? undefined : process.stderr);
     const allowWrite = Boolean(args.values["allow-write"]);
-    const hooks = cliApprovalHooks({ allowWrite, yes: Boolean(args.values["yes"]), reader, err: io.err });
+    const allowExec = Boolean(args.values["allow-exec"]);
+    const approve = cliApprover({ yes: Boolean(args.values["yes"]), reader, err: io.err });
     const opts: ForgeOptions = { root: paths.root, context: ((args.values["context"] as string | undefined) ?? "balanced") as ContextPreset };
     if (provider) opts.provider = provider as "anthropic" | "echo";
     if (typeof args.values["model"] === "string") opts.defaultModel = args.values["model"] as string;
-    if (hooks) opts.hooks = hooks;
+    opts.approve = approve;
     const forge = await Forge.open(opts);
     const spec = forge.agent((args.values["agent"] as string | undefined) ?? "assistant");
     const ttl = args.values["cache-ttl"];
@@ -92,9 +94,10 @@ export const chatCommand: Command = {
       if (ttl !== "5m" && ttl !== "1h") throw new ValidationError("--cache-ttl must be 5m or 1h");
       spec.cacheTtl = ttl;
     }
-    if (allowWrite && !(spec.tools ?? []).some((t) => t.spec.name === "write_file")) {
-      const w = forge.builtinTools().get("write_file");
-      if (w) spec.tools = [...(spec.tools ?? []), w];
+    for (const [flag, name] of [[allowWrite, "write_file"], [allowExec, "run_command"]] as const) {
+      if (!flag || (spec.tools ?? []).some((t) => t.spec.name === name)) continue;
+      const tool = forge.builtinTools().get(name);
+      if (tool) spec.tools = [...(spec.tools ?? []), tool];
     }
     const summary = await chatLoop(forge, spec, reader, chatIo);
     await forge.close();

@@ -1,6 +1,5 @@
 import { createInterface } from "node:readline";
-import { approvalHooks } from "../agents/approval.js";
-import type { RunnerHooks } from "../core/plugin.js";
+import type { ApprovalRequest } from "../agents/approval.js";
 import { truncate } from "./format.js";
 
 /**
@@ -39,30 +38,32 @@ export class LineReader {
 }
 
 export interface ApprovalCliOptions {
-  allowWrite: boolean;
   yes: boolean;
-  /** Interactive input (TTY or injected); without it, unapproved writes are denied. */
+  /** Interactive input (TTY or injected); without it, unapproved calls are denied. */
   reader?: LineReader;
   err: (s: string) => void;
 }
 
-/** Runner hooks for CLI write approval: --yes approves, a prompt asks, otherwise deny. */
-export function cliApprovalHooks(o: ApprovalCliOptions): RunnerHooks | undefined {
-  if (!o.allowWrite) return undefined;
-  return approvalHooks({
-    tools: ["write_file"],
-    ask: async (req) => {
-      const what = `${req.tool}(${truncate(String(req.input["path"] ?? JSON.stringify(req.input)), 80)})`;
-      if (o.yes) {
-        o.err(`auto-approved ${what} (--yes)`);
-        return true;
-      }
-      if (!o.reader) {
-        o.err(`denied ${what}: approval needed (interactive terminal or --yes)`);
-        return false;
-      }
-      const answer = ((await o.reader.next(`Allow ${req.agent} to run ${what}? [y/N] `)) ?? "").trim().toLowerCase();
-      return answer === "y" || answer === "yes";
-    },
-  });
+/**
+ * Approver for side-effecting tools in the CLI: --yes approves, an interactive
+ * prompt asks, otherwise the call is denied (the model gets an error result).
+ */
+export function cliApprover(o: ApprovalCliOptions): (req: ApprovalRequest) => Promise<boolean> {
+  return async (req) => {
+    const detail =
+      req.tool === "run_command"
+        ? [String(req.input["command"] ?? ""), ...(Array.isArray(req.input["args"]) ? (req.input["args"] as unknown[]).map(String) : [])].join(" ")
+        : String(req.input["path"] ?? JSON.stringify(req.input));
+    const what = `${req.tool}(${truncate(detail, 80)})`;
+    if (o.yes) {
+      o.err(`auto-approved ${what} (--yes)`);
+      return true;
+    }
+    if (!o.reader) {
+      o.err(`denied ${what}: approval needed (interactive terminal or --yes)`);
+      return false;
+    }
+    const answer = ((await o.reader.next(`Allow ${req.agent} to run ${what}? [y/N] `)) ?? "").trim().toLowerCase();
+    return answer === "y" || answer === "yes";
+  };
 }

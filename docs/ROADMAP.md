@@ -105,6 +105,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       `memoryPlugin({ extract })`): one model call after successful runs, cost tracked
 - [x] 40. OpenTelemetry export (`forge export <trace> [--endpoint …/v1/traces]`): run, model
       and tool spans with gen_ai semantic-convention attributes (OTLP/JSON)
+- [x] 41. `run_command` tool (no shell, workspace cwd, timeout, output cap, credentials
+      scrubbed from the child env; `--allow-exec`) and a Forge-level approval gate:
+      side-effecting built-in tools are denied unless an approver allows them
 
 ## Later / ideas
 

@@ -5,12 +5,12 @@ import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
 import { describeEvent, printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, formatTokens, style } from "./format.js";
-import { cliApprovalHooks, LineReader } from "./session.js";
+import { cliApprover, LineReader } from "./session.js";
 
 const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "server"];
 
 export const runCommand: Command = {
-  usage: 'run "<task>" [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--budget-usd n] [--max-turns n] [--allow-write [--yes]] [--timeout sec] [--quiet]',
+  usage: 'run "<task>" [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--budget-usd n] [--max-turns n] [--allow-write] [--allow-exec] [--yes] [--timeout sec] [--quiet]',
   summary: "Run an agent on a task with skills, memory, budgets and tracing",
   help:
     "Agents come from .forge/agents/*.md (default: a built-in 'assistant' with read-only file tools, skills and memory).\n" +
@@ -25,6 +25,7 @@ export const runCommand: Command = {
     "max-turns": { type: "string" },
     quiet: { type: "boolean", short: "q" },
     "allow-write": { type: "boolean" },
+    "allow-exec": { type: "boolean" },
     yes: { type: "boolean", short: "y" },
     "cache-ttl": { type: "string" },
     timeout: { type: "string" },
@@ -52,9 +53,9 @@ export const runCommand: Command = {
     }
 
     const allowWrite = Boolean(args.values["allow-write"]);
-    const reader = allowWrite && !args.values["yes"] && process.stdin.isTTY ? new LineReader(process.stdin, process.stderr) : undefined;
-    const hooks = cliApprovalHooks({ allowWrite, yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err });
-    if (hooks) opts.hooks = hooks;
+    const allowExec = Boolean(args.values["allow-exec"]);
+    const reader = !args.values["yes"] && process.stdin.isTTY ? new LineReader(process.stdin, process.stderr) : undefined;
+    opts.approve = cliApprover({ yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err });
     const forge = await Forge.open(opts);
     for (const e of forge.definitionErrors) io.err(`warning: ${e.file}: ${e.message}`);
     const spec = forge.agent((args.values["agent"] as string | undefined) ?? "assistant");
@@ -63,9 +64,10 @@ export const runCommand: Command = {
       if (ttl !== "5m" && ttl !== "1h") throw new ValidationError("--cache-ttl must be 5m or 1h");
       spec.cacheTtl = ttl;
     }
-    if (allowWrite && !(spec.tools ?? []).some((t) => t.spec.name === "write_file")) {
-      const write = forge.builtinTools().get("write_file");
-      if (write) spec.tools = [...(spec.tools ?? []), write];
+    for (const [flag, name] of [[allowWrite, "write_file"], [allowExec, "run_command"]] as const) {
+      if (!flag || (spec.tools ?? []).some((t) => t.spec.name === name)) continue;
+      const tool = forge.builtinTools().get(name);
+      if (tool) spec.tools = [...(spec.tools ?? []), tool];
     }
     if (typeof args.values["model"] === "string") spec.model = args.values["model"] as string;
     if (args.values["max-turns"] !== undefined) {

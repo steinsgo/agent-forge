@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentSpec } from "./agents/agent.js";
+import { approvalHooks, type ApprovalRequest } from "./agents/approval.js";
 import { loadAgentDefinitions, type AgentDefinition } from "./agents/definitions.js";
 import { AgentRuntime, type RunOptions, type RunResult } from "./agents/runtime.js";
 import { BudgetGuard, CostLedger, loadBudgetPolicy, type BudgetPolicy } from "./budget/index.js";
@@ -19,6 +20,7 @@ import type { ModelProvider } from "./providers/provider.js";
 import { EchoProvider } from "./providers/scripted.js";
 import { openWorkspaceSkills, SkillRegistry, skillsPlugin } from "./skills/index.js";
 import { ensureWorkspace, findWorkspaceRoot, workspacePaths, type WorkspacePaths } from "./storage/workspace.js";
+import { execTool } from "./tools/exec.js";
 import { fsTools } from "./tools/fs.js";
 import { TraceRecorder } from "./tracing/recorder.js";
 import type { Usage } from "./core/types.js";
@@ -43,7 +45,16 @@ export interface ForgeOptions {
   record?: boolean;
   hooks?: RunnerHooks;
   bus?: EventBus;
+  /**
+   * Decides side-effecting built-in tools (write_file, run_command). Default:
+   * deny — an agent definition listing these tools cannot act without an
+   * explicit approver (the CLI asks interactively or honours --yes).
+   */
+  approve?: (req: ApprovalRequest) => boolean | Promise<boolean>;
 }
+
+/** Built-in tools with side effects; always gated by ForgeOptions.approve. */
+export const GATED_TOOLS = ["write_file", "run_command"];
 
 export interface ForgeRunResult extends RunResult {
   /** Cost and usage of the whole trace (sub-agents included). */
@@ -106,12 +117,14 @@ export class Forge {
     if (opts.context === "server" && !(provider instanceof AnthropicProvider)) {
       bus.emit({ type: "log", level: "warn", message: `context preset "server" needs the Anthropic provider; ${provider.name} will not clear old tool results` });
     }
+    const approve = opts.approve ?? (() => false);
+    const hooks = approvalHooks({ tools: GATED_TOOLS, ask: approve }, opts.hooks ?? {});
     const runtime = new AgentRuntime({
       provider,
       bus,
       context,
+      hooks,
       ...(budget ? { budget } : {}),
-      ...(opts.hooks ? { hooks: opts.hooks } : {}),
       ...(opts.defaultModel ? { defaultModel: opts.defaultModel } : {}),
     });
 
@@ -147,7 +160,7 @@ export class Forge {
 
   /** Built-in tool registry available to agent definitions by name. */
   builtinTools(): Map<string, Tool> {
-    const tools = fsTools({ root: this.paths.root, allowWrite: true });
+    const tools = [...fsTools({ root: this.paths.root, allowWrite: true }), execTool({ root: this.paths.root })];
     return new Map(tools.map((t) => [t.spec.name, t]));
   }
 

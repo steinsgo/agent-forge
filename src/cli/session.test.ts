@@ -11,7 +11,7 @@ import { Forge } from "../forge.js";
 import { ScriptedProvider } from "../providers/scripted.js";
 import { chatLoop, type ChatIo } from "./chat-command.js";
 import { main } from "./main.js";
-import { cliApprovalHooks, LineReader } from "./session.js";
+import { cliApprover, LineReader } from "./session.js";
 
 let dir: string;
 beforeEach(async () => {
@@ -56,10 +56,12 @@ describe("write approval end-to-end", () => {
   const writeScript = () =>
     new ScriptedProvider([{ content: [{ type: "tool_use", id: "w", name: "write_file", input: { path: "out.txt", content: "hi" } }] }, "done"]);
 
-  async function runWith(hooksOpts: Parameters<typeof cliApprovalHooks>[0]) {
+  async function runWith(approver: Parameters<typeof cliApprover>[0] | undefined) {
     const provider = writeScript();
-    const hooks = cliApprovalHooks(hooksOpts);
-    const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false, ...(hooks ? { hooks } : {}) });
+    const forge = await Forge.open({
+      root: dir, provider, userSkills: false, bundledSkills: false,
+      ...(approver ? { approve: cliApprover(approver) } : {}),
+    });
     const spec = forge.agent();
     spec.tools = [...(spec.tools ?? []), forge.builtinTools().get("write_file")!];
     await forge.run(spec, "write it");
@@ -67,23 +69,22 @@ describe("write approval end-to-end", () => {
     return (provider.calls[1]?.messages.at(-1)?.content as ToolResultBlock[])[0];
   }
 
-  it("denies without a prompt, asks with one, and auto-approves with --yes", async () => {
+  it("denies by default, denies without a prompt, asks with one, and auto-approves with --yes", async () => {
+    expect(await runWith(undefined)).toMatchObject({ isError: true });
     const errs: string[] = [];
-    const denied = await runWith({ allowWrite: true, yes: false, err: (s) => errs.push(s) });
+    const denied = await runWith({ yes: false, err: (s: string) => errs.push(s) });
     expect(denied).toMatchObject({ isError: true });
     expect(existsSync(join(dir, "out.txt"))).toBe(false);
     expect(errs.join("\n")).toContain("approval needed");
 
     const no = new PassThrough();
     no.end("n\n");
-    expect(await runWith({ allowWrite: true, yes: false, reader: new LineReader(no), err: () => {} })).toMatchObject({ isError: true });
+    expect(await runWith({ yes: false, reader: new LineReader(no), err: () => {} })).toMatchObject({ isError: true });
 
     const yes = new PassThrough();
     yes.end("y\n");
-    expect((await runWith({ allowWrite: true, yes: false, reader: new LineReader(yes), err: () => {} }))?.isError).toBeUndefined();
+    expect((await runWith({ yes: false, reader: new LineReader(yes), err: () => {} }))?.isError).toBeUndefined();
     expect(await readFile(join(dir, "out.txt"), "utf8")).toBe("hi");
-
-    expect(cliApprovalHooks({ allowWrite: false, yes: false, err: () => {} })).toBeUndefined();
   });
 });
 
