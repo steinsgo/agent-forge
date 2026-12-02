@@ -30,17 +30,18 @@ One 4–5 call task that needs 1 skill, with catalogs of different sizes. Eager 
 
 An agent reads 48 files one per turn (~2.5k tokens each, two ~12k-token files, every 5th read repeats an earlier file), then answers. Same scripted behaviour under each context preset; prompt caching on.
 
-| Variant | Model calls | Prompt tokens (Σ) | Δ tokens | Peak prompt | Cost | Δ cost | compactions | tokens removed |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **off** (baseline) | 49 | 3.50M | – | 146k | $1.43 | – | 0 | 0 |
-| light | 49 | 2.81M | −20% | 111k | $1.12 | −22% | 12 | 35k |
-| balanced | 49 | 2.49M | −29% | 99k | $0.997 | −30% | 12 | 47k |
-| aggressive | 49 | 970k | −72% | 39k | $0.650 | −54% | 57 | 133k |
+| Variant | Model calls | Prompt tokens (Σ) | Δ tokens | Peak prompt | Cost | Δ cost | compaction events | history rewrites | tokens removed | cache writes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **off** (baseline) | 49 | 3.50M | – | 146k | $1.43 | – | 0 | 0 | 0 | 146k |
+| light | 49 | 2.81M | −20% | 111k | $1.12 | −22% | 12 | 0 | 35k | 111k |
+| balanced | 49 | 2.49M | −29% | 99k | $0.997 | −30% | 12 | 0 | 47k | 99k |
+| aggressive | 49 | 970k | −72% | 39k | $0.650 | −54% | 57 | 2 | 133k | 90k |
 
 - light: truncate results >8k tokens + dedupe; clears old results only above 150k.
 - balanced: truncate >4k + dedupe; above 100k clear all but the last 3 results (down to ~60k).
 - aggressive: truncate >2k + dedupe; above 40k clear all but the last 2, then extractive summary of old turns.
-- Clearing rewrites history, which invalidates the cached prefix after the edit point; savings in $ are therefore smaller than in tokens.
+- Clearing/summarizing rewrites history and invalidates the cached prefix after the edit point, so the presets do it rarely and in batches (down to a target level): 'history rewrites' counts those passes. Truncation and dedupe only touch the newest results and never invalidate the cache.
+- Cache writes are dominated by each turn's new tool output (billed at 1.25x input once, then read at 0.05x), which no policy can avoid; extra batching (clearAtLeastTokens 10k–20k) measured no further gain.
 
 ## Sub-agent isolation: delegate the reading
 

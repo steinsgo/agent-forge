@@ -65,7 +65,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [ ] 21. Dashboard end-to-end check in a real browser (Playwright) against a
       workspace produced by real runs
 - [x] 22. Test coverage measurement (`npm run coverage`) — 92.7% statements, 83.7% branches, 95.0% lines (2026-12-03)
-- [ ] 23. Benchmark-driven tuning: batch compaction so cache invalidations are rarer
+- [x] 23. Benchmark-driven tuning: batch compaction so cache invalidations are rarer
+      — fixed cache-hostile dedupe (cost now tracks tokens); measured that presets already
+      batch history rewrites (2 passes in a 49-call session); extra batching gave no gain
 
 ## Later / ideas
 

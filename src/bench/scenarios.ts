@@ -187,9 +187,15 @@ async function runLongSession(scale: BenchScale, model: string, policy: ContextP
   const m = meter(bus);
   let compactions = 0;
   let saved = 0;
+  let cacheWrites = 0;
+  let rewrites = 0;
+  bus.on("model.response", (e) => {
+    cacheWrites += e.usage.cacheWriteTokens;
+  });
   bus.on("context.compact", (e) => {
     compactions++;
     saved += Math.max(0, e.beforeTokens - e.afterTokens);
+    if (e.strategy === "clear" || e.strategy === "summarize") rewrites++;
   });
   const provider = new ScriptedProvider((req) => {
     const n = toolResultsIn(req);
@@ -208,14 +214,14 @@ async function runLongSession(scale: BenchScale, model: string, policy: ContextP
     ...(policy ? { context: policy } : {}),
   };
   await new AgentRuntime({ provider, bus }).run(agent, "Read every module and summarize the codebase.");
-  return { m, compactions, saved };
+  return { m, compactions, saved, cacheWrites, rewrites };
 }
 
 async function contextScenario(scale: BenchScale, model: string): Promise<ScenarioResult> {
   const variants: VariantResult[] = [];
   for (const preset of ["off", "light", "balanced", "aggressive"] as ContextPresetName[]) {
-    const { m, compactions, saved } = await runLongSession(scale, model, presetContextPolicy(preset), true);
-    variants.push(m.result(preset, { compactions, "tokens removed": saved }));
+    const { m, compactions, saved, cacheWrites, rewrites } = await runLongSession(scale, model, presetContextPolicy(preset), true);
+    variants.push(m.result(preset, { "compaction events": compactions, "history rewrites": rewrites, "tokens removed": saved, "cache writes": cacheWrites }));
   }
   const { reads } = longSessionFiles(scale);
   return {
@@ -228,7 +234,8 @@ async function contextScenario(scale: BenchScale, model: string): Promise<Scenar
       "light: truncate results >8k tokens + dedupe; clears old results only above 150k.",
       "balanced: truncate >4k + dedupe; above 100k clear all but the last 3 results (down to ~60k).",
       "aggressive: truncate >2k + dedupe; above 40k clear all but the last 2, then extractive summary of old turns.",
-      "Clearing rewrites history, which invalidates the cached prefix after the edit point; savings in $ are therefore smaller than in tokens.",
+      "Clearing/summarizing rewrites history and invalidates the cached prefix after the edit point, so the presets do it rarely and in batches (down to a target level): 'history rewrites' counts those passes. Truncation and dedupe only touch the newest results and never invalidate the cache.",
+      "Cache writes are dominated by each turn's new tool output (billed at 1.25x input once, then read at 0.05x), which no policy can avoid; extra batching (clearAtLeastTokens 10k–20k) measured no further gain.",
     ],
   };
 }
