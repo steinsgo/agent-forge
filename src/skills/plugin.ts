@@ -1,0 +1,89 @@
+import type { AgentPlugin } from "../core/plugin.js";
+import type { SystemBlock } from "../core/types.js";
+import { estimateTokens } from "../tokens/estimate.js";
+import { indexPrompt, renderSkillBody } from "./disclosure.js";
+import type { SkillRegistry } from "./registry.js";
+import { SkillLoadTracker, skillTools } from "./tools.js";
+import type { Skill } from "./types.js";
+
+export interface SkillsPluginOptions {
+  /**
+   * "progressive" (default): L1 index in the system prompt + load tools.
+   * "eager": every skill body in the system prompt, no tools (naive baseline).
+   */
+  mode?: "progressive" | "eager";
+  /** Token budget for the L1 index; over it, the skills most relevant to the task are kept. */
+  maxIndexTokens?: number;
+  /** Only these skills (names; `*` wildcards allowed). Default: all enabled. */
+  include?: string[];
+  /** Never these skills (names; `*` wildcards allowed). */
+  exclude?: string[];
+  /** Skills whose bodies go straight into the system prompt (progressive mode). */
+  preload?: string[];
+  /** Byte cap per `read_skill_resource` call. */
+  maxResourceBytes?: number;
+}
+
+/** Wires a SkillRegistry into an agent run (system blocks + tools). */
+export function skillsPlugin(registry: SkillRegistry, opts: SkillsPluginOptions = {}): AgentPlugin {
+  const mode = opts.mode ?? "progressive";
+  const include = opts.include?.length ? opts.include.map(globToRegExp) : undefined;
+  const exclude = (opts.exclude ?? []).map(globToRegExp);
+  const filter = (s: Skill): boolean =>
+    (!include || include.some((re) => re.test(s.name))) && !exclude.some((re) => re.test(s.name));
+  const tracker = new SkillLoadTracker();
+  const tools =
+    mode === "progressive"
+      ? skillTools(registry, { filter, tracker, ...(opts.maxResourceBytes ? { maxResourceBytes: opts.maxResourceBytes } : {}) })
+      : [];
+
+  return {
+    name: "skills",
+    systemBlocks(run): SystemBlock[] {
+      const skills = registry.list().filter(filter);
+      if (skills.length === 0) return [];
+      if (mode === "eager") {
+        const text = [
+          "# Skills",
+          "The following skills are loaded in full. Follow the instructions of every skill relevant to the task.",
+          ...skills.map((s) => renderSkillBody(s, { resources: false, description: true })),
+        ].join("\n\n");
+        return [{ label: "skills-eager", text }];
+      }
+      const blocks: SystemBlock[] = [
+        { label: "skills-index", text: indexPrompt(skills, { query: run.task, maxTokens: opts.maxIndexTokens }) },
+      ];
+      const bodies: string[] = [];
+      const seen = new Set<string>();
+      for (const name of opts.preload ?? []) {
+        if (seen.has(name)) continue;
+        seen.add(name);
+        const skill = skills.find((s) => s.name === name);
+        if (!skill) {
+          run.events.emit({ type: "log", level: "warn", message: `skills: preload "${name}" is not an available skill` });
+          continue;
+        }
+        const text = renderSkillBody(skill);
+        tracker.markLoaded(run.runId, skill.name);
+        run.events.emit({ type: "skill.load", skill: skill.name, level: 2, estTokens: estimateTokens(text) });
+        bodies.push(text);
+      }
+      if (bodies.length > 0) blocks.push({ label: "skills-preload", text: bodies.join("\n\n") });
+      return blocks;
+    },
+    tools() {
+      return tools;
+    },
+    onRunEnd(run) {
+      tracker.forgetRun(run.runId);
+    },
+  };
+}
+
+function globToRegExp(pattern: string): RegExp {
+  const source = pattern
+    .split("*")
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".*");
+  return new RegExp(`^${source}$`);
+}
