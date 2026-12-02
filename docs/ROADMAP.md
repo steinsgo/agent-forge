@@ -80,6 +80,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       edits (history-editing check), default-on server-side refusal fallback
 - [x] 30. `forge skills add <dir|git-url> [--only a,b] [--force]` / `forge skills remove`
       (validated before install; nothing from the source is executed)
+- [x] 31. `forge context [trace]`: per-call context composition, cache hit rate,
+      compaction effect and concrete savings suggestions
 
 ## Later / ideas
 

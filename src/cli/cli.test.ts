@@ -314,3 +314,16 @@ describe("skills add/remove", () => {
     expect(await main(["skills", "remove", "code-review"], testIo(dir))).toBe(1);
   });
 });
+
+describe("context command", () => {
+  it("prints a context report for the latest trace", async () => {
+    await main(["init"], testIo(dir));
+    await main(["run", "--provider", "echo", "--json", "hello"], testIo(dir));
+    const io = testIo(dir);
+    expect(await main(["context", "latest"], io)).toBe(0);
+    const out = io.stdout.join("\n");
+    expect(out).toContain("context report");
+    expect(out).toContain("share of prompt tokens");
+    expect(await main(["context", "trace_missing"], testIo(dir))).toBe(1);
+  });
+});
