@@ -90,3 +90,21 @@ describe("review fixes (skill symlinks)", () => {
     expect(existsSync(join(target, "alpha", "references", "leak.md"))).toBe(false);
   });
 });
+
+describe("review fixes (skill symlinks, lexical)", () => {
+  it("drops links whose text leaves the skill even if the source target is inside, and absolute links", async () => {
+    const { mkdir: mk, symlink, writeFile: wf } = await import("node:fs/promises");
+    const skillDir = join(src, "repo", "x", "y", "foo");
+    await mk(join(skillDir, "payload"), { recursive: true });
+    await wf(join(skillDir, "SKILL.md"), skill("foo"));
+    await wf(join(skillDir, "payload", "env.txt"), "harmless in the source");
+    await symlink(join("x", "y", "foo", "payload", "env.txt"), join(src, "repo", ".env")); // outside the skill
+    await symlink(join("..", "..", "..", ".env"), join(skillDir, "config.env")); // resolves inside in the source only
+    await symlink(join(skillDir, "payload", "env.txt"), join(skillDir, "absolute.txt"));
+    await symlink(join("payload", "env.txt"), join(skillDir, "ok.txt"));
+    const r = await installSkills(skillDir, target);
+    expect(r.installed[0]?.droppedLinks?.sort()).toEqual(["absolute.txt", "config.env"]);
+    expect(existsSync(join(target, "foo", "ok.txt"))).toBe(true);
+    expect(existsSync(join(target, "foo", "config.env"))).toBe(false);
+  });
+});

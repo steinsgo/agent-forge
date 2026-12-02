@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { cp, lstat, mkdtemp, readdir, realpath, rm, stat } from "node:fs/promises";
+import { cp, lstat, mkdtemp, readdir, readlink, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { ValidationError } from "../core/errors.js";
 import { SKILL_FILE, SKILL_NAME_RE, type SkillIssue } from "./types.js";
@@ -109,8 +109,15 @@ export async function installSkills(source: string, targetDir: string, opts: Ins
         filter: async (src) => {
           if (/(^|[\\/])(\.git|node_modules)([\\/]|$)/.test(src.slice(dir.length))) return false;
           if (!(await lstat(src)).isSymbolicLink()) return true;
+          // The link text is copied verbatim, so it must stay inside the skill by
+          // itself (relative, resolved from the link's own folder) — and what it
+          // points to in the source must be inside the skill as well.
+          const text = await readlink(src);
+          const lexical = resolve(dirname(src), text);
+          const skillDir = resolve(dir);
+          const lexicallyInside = !isAbsolute(text) && (lexical === skillDir || lexical.startsWith(skillDir + sep));
           const target = await realpath(src).catch(() => undefined);
-          const inside = target !== undefined && (target === root || target.startsWith(root + sep));
+          const inside = lexicallyInside && target !== undefined && (target === root || target.startsWith(root + sep));
           if (!inside) droppedLinks.push(relative(dir, src));
           return inside;
         },
