@@ -174,3 +174,40 @@ describe("memory view freshness", () => {
     expect(mem.records.map((r) => r.text)).toContain("added later by the CLI");
   });
 });
+
+describe("review fixes (control plane races)", () => {
+  const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+  it("enforces maxConcurrent for simultaneous requests", async () => {
+    dash = await startDashboard({ root: dir, port: 0, runs: { provider: new ScriptedProvider(["done"], { latencyMs: 300 }), maxConcurrent: 2 } });
+    const statuses = await Promise.all(Array.from({ length: 10 }, (_, i) => post(`${dash!.url}/api/runs`, { task: `t${i}` }, { "x-forge-token": dash!.token }).then((r) => r.status)));
+    expect(statuses.filter((s) => s === 202)).toHaveLength(2);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(8);
+  });
+
+  it("refuses new runs while closing and records in-flight runs before closing Forge", async () => {
+    const { listRuns } = await import("../tracing/recorder.js");
+    const d = await startDashboard({ root: dir, port: 0, runs: { provider: new ScriptedProvider(["done"], { latencyMs: 200 }) } });
+    const first = await post(`${d.url}/api/runs`, { task: "slow" }, { "x-forge-token": d.token });
+    const { traceId } = (await first.json()) as { traceId: string };
+    const closed = d.close();
+    expect((await post(`${d.url}/api/runs`, { task: "late" }, { "x-forge-token": d.token })).status).toBe(503);
+    await closed;
+    const runs = await listRuns(workspacePaths(dir));
+    expect(runs.some((r) => r.traceId === traceId)).toBe(true);
+  });
+
+  it("retries a failed workspace open and still closes cleanly", async () => {
+    await writeFile(join(dir, ".forge", "mcp.json"), "{ not json");
+    const broken = await startDashboard({ root: dir, port: 0, runs: { provider: "echo" } });
+    expect((await post(`${broken.url}/api/runs`, { task: "x" }, { "x-forge-token": broken.token })).status).toBeGreaterThanOrEqual(400);
+    await expect(broken.close()).resolves.toBeUndefined();
+    await expect(fetch(`${broken.url}/api/overview`)).rejects.toThrow();
+
+    dash = await startDashboard({ root: dir, port: 0, runs: { provider: "echo" } });
+    expect((await post(`${dash.url}/api/runs`, { task: "x" }, { "x-forge-token": dash.token })).status).toBeGreaterThanOrEqual(400);
+    await writeFile(join(dir, ".forge", "mcp.json"), JSON.stringify({ mcpServers: {} }));
+    expect((await post(`${dash.url}/api/runs`, { task: "x" }, { "x-forge-token": dash.token })).status).toBe(202);
+  });
+});

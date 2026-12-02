@@ -204,16 +204,24 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
   const token = randomBytes(18).toString("base64url");
   const runsEnabled = opts.runs !== undefined;
   const maxConcurrent = Math.max(1, opts.runs?.maxConcurrent ?? 2);
+  /** Slots in use: reserved by guardMutation before any await, released when the job ends or never starts. */
   let active = 0;
   const jobs = new Set<Promise<unknown>>();
+  let closing = false;
+  const shutdown = new AbortController();
   let forgePromise: Promise<Forge> | undefined;
   const getForge = () => {
     if (!forgePromise) {
       const provider = opts.runs?.provider;
-      forgePromise = Forge.open({ root: paths.root, ...(provider ? { provider } : {}) }).then((f) => {
+      const opening = Forge.open({ root: paths.root, ...(provider ? { provider } : {}) }).then((f) => {
         f.bus.on("*", (e) => broadcast(e));
         return f;
       });
+      // A failed open (e.g. a malformed mcp.json) is retried on the next request, not cached forever.
+      opening.catch(() => {
+        if (forgePromise === opening) forgePromise = undefined;
+      });
+      forgePromise = opening;
     }
     return forgePromise;
   };
@@ -223,8 +231,8 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
     return typeof p === "string" ? p : p.name;
   };
 
+  /** Start a job in the slot guardMutation reserved. */
   const startJob = (fn: () => Promise<unknown>) => {
-    active++;
     const job = fn()
       .catch((err: unknown) => broadcast({ type: "log", level: "error", message: `dashboard run failed: ${errorMessage(err)}`, ts: new Date().toISOString() }))
       .finally(() => {
@@ -237,6 +245,10 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
   const guardMutation = (req: IncomingMessage, res: ServerResponse, host: string): boolean => {
     if (!runsEnabled) {
       sendJson(res, 403, { error: "runs are disabled; start the dashboard with --allow-runs" });
+      return false;
+    }
+    if (closing) {
+      sendJson(res, 503, { error: "the dashboard is shutting down" });
       return false;
     }
     if (req.headers["x-forge-token"] !== token) {
@@ -252,6 +264,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
       sendJson(res, 429, { error: `too many runs in flight (max ${maxConcurrent})` });
       return false;
     }
+    active++; // reserve now: the awaits before startJob must not let other requests past the limit
     return true;
   };
 
@@ -266,36 +279,50 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
       try {
         if (p === "/api/runs") {
           if (!guardMutation(req, res, hostHeader)) return;
-          const body = await readJsonBody(req);
-          const task = typeof body["task"] === "string" ? body["task"].trim() : "";
-          if (!task || task.length > 20_000) throw new ValidationError("task must be a non-empty string (≤ 20000 chars)");
-          const agentName = typeof body["agent"] === "string" && body["agent"] ? body["agent"] : "assistant";
-          const context = body["context"];
-          if (context !== undefined && !["off", "light", "balanced", "aggressive"].includes(String(context))) throw new ValidationError("invalid context preset");
-          const forge = await getForge();
-          const spec = forge.agent(agentName);
-          const traceId = newId("trace");
-          if (context !== undefined) {
-            const { presetContextPolicy } = await import("../context/index.js");
-            spec.context = presetContextPolicy(context as Exclude<ContextPreset, "server">);
+          let started = false;
+          try {
+            const body = await readJsonBody(req);
+            const task = typeof body["task"] === "string" ? body["task"].trim() : "";
+            if (!task || task.length > 20_000) throw new ValidationError("task must be a non-empty string (≤ 20000 chars)");
+            const agentName = typeof body["agent"] === "string" && body["agent"] ? body["agent"] : "assistant";
+            const context = body["context"];
+            if (context !== undefined && !["off", "light", "balanced", "aggressive"].includes(String(context))) throw new ValidationError("invalid context preset");
+            const forge = await getForge();
+            const spec = forge.agent(agentName);
+            const traceId = newId("trace");
+            if (context !== undefined) {
+              const { presetContextPolicy } = await import("../context/index.js");
+              spec.context = presetContextPolicy(context as Exclude<ContextPreset, "server">);
+            }
+            if (closing) return sendJson(res, 503, { error: "the dashboard is shutting down" });
+            startJob(() => forge.run(spec, task, { traceId, signal: shutdown.signal }));
+            started = true;
+            return sendJson(res, 202, { traceId, status: "started" });
+          } finally {
+            if (!started) active--;
           }
-          startJob(() => forge.run(spec, task, { traceId }));
-          return sendJson(res, 202, { traceId, status: "started" });
         }
         const wf = /^\/api\/workflows\/([A-Za-z0-9_-]{1,64})\/runs$/.exec(p);
         if (wf) {
           if (!guardMutation(req, res, hostHeader)) return;
-          const body = await readJsonBody(req);
-          const task = typeof body["task"] === "string" ? body["task"].trim() : "";
-          if (!task || task.length > 20_000) throw new ValidationError("task must be a non-empty string (≤ 20000 chars)");
-          const { workflows } = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
-          const def = workflows.find((w) => w.name === wf[1]);
-          if (!def) return sendJson(res, 404, { error: `unknown workflow ${wf[1]}` });
-          const forge = await getForge();
-          const workflow = buildWorkflow(def, (n) => forge.agent(n));
-          const traceId = newId("trace");
-          startJob(() => workflow.run(forge.runtime, task, { traceId, ...(def.concurrency ? { concurrency: def.concurrency } : {}) }));
-          return sendJson(res, 202, { traceId, status: "started" });
+          let started = false;
+          try {
+            const body = await readJsonBody(req);
+            const task = typeof body["task"] === "string" ? body["task"].trim() : "";
+            if (!task || task.length > 20_000) throw new ValidationError("task must be a non-empty string (≤ 20000 chars)");
+            const { workflows } = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
+            const def = workflows.find((w) => w.name === wf[1]);
+            if (!def) return sendJson(res, 404, { error: `unknown workflow ${wf[1]}` });
+            const forge = await getForge();
+            const workflow = buildWorkflow(def, (n) => forge.agent(n));
+            const traceId = newId("trace");
+            if (closing) return sendJson(res, 503, { error: "the dashboard is shutting down" });
+            startJob(() => workflow.run(forge.runtime, task, { traceId, signal: shutdown.signal, ...(def.concurrency ? { concurrency: def.concurrency } : {}) }));
+            started = true;
+            return sendJson(res, 202, { traceId, status: "started" });
+          } finally {
+            if (!started) active--;
+          }
         }
         return sendJson(res, 404, { error: "not found" });
       } catch (err) {
@@ -394,13 +421,21 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
     server,
     token,
     close: async () => {
+      // Refuse new runs, abort the ones in flight and wait until every slot is
+      // free (jobs started meanwhile included) before closing Forge under them.
+      closing = true;
       clearInterval(timer);
       offBus?.();
-      await Promise.allSettled([...jobs]);
-      if (forgePromise) await (await forgePromise).close();
-      for (const c of sseClients) c.end();
-      sseClients.clear();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      shutdown.abort(new Error("dashboard shutting down"));
+      try {
+        while (active > 0) await Promise.race([Promise.allSettled([...jobs]), new Promise((r) => setTimeout(r, 20))]);
+        const forge = await forgePromise?.catch(() => undefined);
+        await forge?.close();
+      } finally {
+        for (const c of sseClients) c.end();
+        sseClients.clear();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
     },
   };
 }
