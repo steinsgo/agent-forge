@@ -50,7 +50,7 @@ two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
 
 | Directory | Responsibility |
 |-----------|----------------|
-| `core/` | types, ids, errors, EventBus, Tool, plugin interfaces, BM25 |
+| `core/` | types, ids, errors, EventBus, Tool, plugin interfaces, BM25, conversation validator, child-process env filters |
 | `providers/` | `ModelProvider`; Anthropic adapter; scripted/echo + cache simulator |
 | `tokens/`, `pricing/` | estimates with per-segment breakdown; price table and `costOf` |
 | `storage/`, `tracing/` | `.forge/` layout, JSONL helpers, trace + run index |
@@ -61,7 +61,7 @@ two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
 | `agents/` | `AgentSpec`, `AgentRuntime`, Markdown agent definitions |
 | `orchestration/` | multi-agent patterns and the DAG workflow engine |
 | `tools/` | workspace-confined file tools (symlink-safe) and `run_command` |
-| `mcp/` | stdio MCP client, `.forge/mcp.json` config, MCP tools as an agent plugin |
+| `mcp/` | stdio MCP client, `.forge/mcp.json` / `.mcp.json` config, MCP tools as an agent plugin, trust store for configs |
 | `dashboard/` | local HTTP server (JSON API + SSE + opt-in control plane) and zero-build UI |
 | `bench/` | offline token-savings scenarios and the markdown report |
 | `cli/` | the `forge` command |

@@ -28,7 +28,8 @@ npx tsx examples/live-smoke.ts                      # live API smoke test (needs
 ```
 src/
   core/          types (Message, ContentBlock incl. opaque blocks, Usage), ids,
-                 errors, EventBus, Tool helpers, plugin interfaces, BM25
+                 errors, EventBus, Tool helpers, plugin interfaces, BM25,
+                 validateConversation, child-process env filters (env.ts)
   providers/     ModelProvider; AnthropicProvider (SDK; streaming, refusal
                  fallback beta, server-side context editing beta, 1h cache TTL);
                  ScriptedProvider/EchoProvider + PromptCacheSimulator (offline)
@@ -46,7 +47,8 @@ src/
   agents/        AgentSpec, AgentRuntime (tool loop), definitions (.md), approval
   orchestration/ pipeline, parallel, supervisor/delegate, handoffs, evaluator,
                  Workflow (DAG) + YAML workflows + checkpoints
-  mcp/           stdio MCP client, config (.forge/mcp.json / .mcp.json), plugin
+  mcp/           stdio MCP client, config (.forge/mcp.json / .mcp.json), plugin,
+                 trust store (configs start only once trusted; keyed by path + sha256)
   tools/         workspace-confined file tools (symlink-safe)
   dashboard/     server (JSON API, SSE, control plane with CSRF token + Host
                  allowlist) and zero-build UI in static/ (vanilla JS)
