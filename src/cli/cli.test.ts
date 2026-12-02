@@ -112,3 +112,33 @@ describe("cost commands", () => {
     expect(await main(["budget", "rm", "agent-alpha-day"], testIo(dir))).toBe(1);
   });
 });
+
+describe("skills command", () => {
+  it("lists bundled skills, scaffolds, validates, disables and shows", async () => {
+    await main(["init"], testIo(dir));
+    const io = testIo(dir);
+    expect(await main(["skills", "list"], io)).toBe(0);
+    expect(io.stdout.join("\n")).toContain("commit-message");
+    expect(io.stdout.join("\n")).toMatch(/Progressive loading puts .* tokens/);
+
+    expect(await main(["skills", "new", "deploy-checklist", "--description", "Checklist for deploying services safely; use before any production deploy."], testIo(dir))).toBe(0);
+    expect(await main(["skills", "new", "Bad Name"], testIo(dir))).toBe(1);
+    const ioList = testIo(dir);
+    await main(["skills", "list", "--json"], ioList);
+    const report = JSON.parse(ioList.stdout.join("\n"));
+    expect(report.rows.find((r: { name: string }) => r.name === "deploy-checklist").source).toBe("project");
+
+    const ioVal = testIo(dir);
+    expect(await main(["skills", "validate", join(".forge", "skills", "deploy-checklist")], ioVal)).toBe(0);
+
+    expect(await main(["skills", "disable", "commit-message"], testIo(dir))).toBe(0);
+    const ioAfter = testIo(dir);
+    await main(["skills", "list", "--json"], ioAfter);
+    expect(JSON.parse(ioAfter.stdout.join("\n")).rows.find((r: { name: string }) => r.name === "commit-message").enabled).toBe(false);
+
+    const ioShow = testIo(dir);
+    expect(await main(["skills", "show", "code-review"], ioShow)).toBe(0);
+    expect(ioShow.stdout.join("\n")).toContain('<skill name="code-review"');
+    expect(await main(["skills", "show", "nope"], testIo(dir))).toBe(1);
+  });
+});

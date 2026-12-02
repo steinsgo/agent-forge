@@ -6,3 +6,4 @@ export * from "./disclosure.js";
 export * from "./tools.js";
 export * from "./plugin.js";
 export * from "./report.js";
+export * from "./workspace.js";
