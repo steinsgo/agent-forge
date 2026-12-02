@@ -1,0 +1,127 @@
+# agent-forge architecture
+
+agent-forge is a library + CLI + local dashboard for running LLM agents cheaply,
+observably and in teams. It is deliberately small: plain TypeScript on Node 22,
+two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
+
+## Design principles
+
+1. **Everything is an event.** The runtime emits typed events (`run.start`,
+   `model.request`, `model.response`, `tool.call`, `context.compact`,
+   `skill.load`, `agent.delegate`, …) on an `EventBus`. Tracing, the cost ledger,
+   budget enforcement and the dashboard's live view are just subscribers. Features
+   compose without knowing about each other.
+2. **Small extension interfaces, not inheritance.** The runner only knows four
+   interfaces from `src/core/plugin.ts`:
+   - `AgentPlugin` — contributes system-prompt blocks (computed once per run, so
+     the prompt prefix stays cache-stable) and tools; reacts to run end.
+     Skills and memory are plugins.
+   - `ContextPolicy` — rewrites the working history before each model call
+     (compaction). Implemented by `ContextManager`.
+   - `BudgetGate` — `check()` before every model call; throws
+     `BudgetExceededError`. Implemented by `BudgetGuard`.
+   - `RunnerHooks` — before/after model and tool calls (approval gates, logging).
+3. **Provider-neutral core.** `Message`/`ContentBlock` mirror the Anthropic
+   Messages API block model (text, tool_use, tool_result, thinking) but belong to
+   agent-forge. `AnthropicProvider` maps them to the official SDK;
+   `ScriptedProvider` replays scripted replies offline (tests, demos, benchmarks)
+   and simulates prompt caching so cost numbers stay meaningful without a key.
+4. **Measure, don't guess.** Every model call is priced at list price
+   (`src/pricing/models.ts`) and recorded. Token figures computed locally are
+   labelled *estimates*; exact counts come from the provider's `usage` or the
+   `count_tokens` endpoint (`AnthropicTokenCounter`).
+
+## Module map
+
+```
+            ┌──────────────┐   events    ┌─────────────────────────────────────┐
+  CLI ────▶ │ AgentRuntime │ ──────────▶ │ EventBus                            │
+ (forge)    │  tool loop   │             │  ├─ TraceRecorder → traces/*.jsonl  │
+            │  hooks       │             │  ├─ CostLedger    → ledger.jsonl    │
+            └──┬───┬───┬───┘             │  ├─ BudgetGuard   (spend per scope) │
+   plugins ────┘   │   └──── policies    │  └─ Dashboard SSE (live view)       │
+ skills, memory    │   context, budget   └─────────────────────────────────────┘
+                   ▼
+            ModelProvider (Anthropic | Scripted | Echo)
+
+ orchestration/ builds on AgentRuntime: pipeline, parallel, supervisor+delegate,
+ handoffs, evaluator loop, DAG Workflow — all share one traceId per job.
+```
+
+| Directory | Responsibility |
+|-----------|----------------|
+| `core/` | types, ids, errors, EventBus, Tool, plugin interfaces, BM25 |
+| `providers/` | `ModelProvider`; Anthropic adapter; scripted/echo + cache simulator |
+| `tokens/`, `pricing/` | estimates with per-segment breakdown; price table and `costOf` |
+| `storage/`, `tracing/` | `.forge/` layout, JSONL helpers, trace + run index |
+| `skills/` | SKILL.md parsing/validation, registry, progressive disclosure tools |
+| `context/` | compaction strategies, `ContextManager`, cache planner, builder |
+| `memory/` | scoped persistent memory, BM25 recall, memory tools/plugin |
+| `budget/` | cost ledger, budget policies, `BudgetGuard` |
+| `agents/` | `AgentSpec`, `AgentRuntime`, Markdown agent definitions |
+| `orchestration/` | multi-agent patterns and the DAG workflow engine |
+| `tools/` | workspace-confined file tools |
+| `dashboard/` | local HTTP server (JSON API + SSE) and zero-build UI |
+| `cli/` | the `forge` command |
+
+## The run loop (`AgentRuntime.run`)
+
+1. Emit `run.start`; collect system blocks (`instructions` + plugin blocks) and
+   tools (agent tools + plugin tools, deterministic order for cache stability).
+2. For each turn (≤ `maxTurns`):
+   1. `ContextPolicy.prepare(history)` — compaction when thresholds are crossed.
+   2. Build the request. With prompt caching on (default), stable system blocks go
+      first with one cache breakpoint on the last stable block; volatile blocks
+      (label `memory`) follow; `cacheTail` asks the provider to cache the growing
+      conversation (Anthropic top-level `cache_control`).
+   3. Estimate prompt tokens per segment → `model.request` event.
+   4. `BudgetGate.check(scope, estTokens, model)` — may stop the run.
+   5. Call the provider; price the usage; emit `model.response`.
+   6. Run tool calls (parallel by default), convert errors to `is_error`
+      results, emit `tool.call` / `tool.result`, append one user message with
+      all results in order. A tool may return a `control` (handoff/stop).
+3. Plugins' `onRunEnd`; emit `run.end` with usage, cost, status.
+
+Statuses: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted`.
+
+## Where the token savings come from
+
+| Mechanism | Module | Idea borrowed from |
+|-----------|--------|--------------------|
+| Progressive skill disclosure: only `name: description` lines up front; bodies via `load_skill`, files via `read_skill_resource`; repeat loads answered with a short reminder | `skills/` | Anthropic Agent Skills / Claude Code |
+| Tool-result clearing in batches when the context crosses a threshold (keeps the last N results; placeholder tells the model how to recover) | `context/` | Anthropic context editing |
+| Head/tail truncation of oversized tool outputs; duplicate-result dedupe | `context/` | SWE-agent / OpenHands condensers |
+| LLM summary of old turns at a safe cut point (never splits tool_use/tool_result) | `context/` | Claude Code compaction |
+| Prompt caching: stable-prefix ordering, one system breakpoint + tail caching | `agents/`, `context/` | Anthropic prompt caching |
+| Sub-agent isolation: workers explore in their own context; only the clipped answer returns | `orchestration/` | Claude Code subagents, Anthropic multi-agent research |
+| Relevant-memory injection under a token budget instead of replaying history | `memory/` | Letta/MemGPT, Mem0 |
+| Read-range file tools with size caps | `tools/` | Claude Code / SWE-agent ACI |
+
+`bench/` measures these offline and deterministically; results are in
+`docs/BENCHMARKS.md`.
+
+## Persistence (`.forge/`)
+
+```
+.forge/
+  agents/*.md        agent definitions (commit these)
+  skills/<name>/     project skills (commit these; highest precedence)
+  budgets.json       budget policy (commit this)
+  ledger.jsonl       one line per model call (runtime data)
+  runs.jsonl         one summary per finished run
+  traces/<id>.jsonl  every event of a trace
+  memory/            memory operation log
+```
+
+All files are append-only JSONL where possible; readers skip a torn last line.
+
+## Known limitations
+
+- Token estimates are heuristic (±15–20%); use the Anthropic counter for exact
+  numbers. Prompt-cache behaviour in offline mode is simulated.
+- Server-side tool blocks (web search etc.) are not modelled in history yet.
+- Client-side compaction edits history; on models with preserved thinking the API
+  may drop thinking blocks around edited turns (we strip thinking from edited
+  turns ourselves).
+- Live Anthropic calls were not exercised in CI (no credentials); the adapter is
+  covered by mapping tests against a fake client.
