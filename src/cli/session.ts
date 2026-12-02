@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline";
 import type { ApprovalRequest } from "../agents/approval.js";
-import { loadMcpConfig, type McpServerConfig } from "../mcp/index.js";
+import { SECRET_ENV_PATTERN } from "../core/env.js";
+import type { McpServerConfig } from "../mcp/index.js";
 import { truncate } from "./format.js";
 
 /**
@@ -27,6 +28,26 @@ export class LineReader {
       this.closed = true;
       for (const w of this.waiters.splice(0)) w(null);
     });
+  }
+
+  private asking: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Ask a question: questions are answered strictly one at a time, in order
+   * (each prompt appears only after the previous answer), whoever asks them.
+   * With `discardTypeAhead`, lines typed before this prompt appeared are
+   * dropped (reported through `onDiscard`) so they cannot answer it.
+   */
+  ask(prompt: string, opts: { discardTypeAhead?: boolean; onDiscard?: (n: number) => void } = {}): Promise<string | null> {
+    const answer = this.asking.then(() => {
+      if (opts.discardTypeAhead) {
+        const n = this.discardQueued();
+        if (n > 0) opts.onDiscard?.(n);
+      }
+      return this.next(prompt);
+    });
+    this.asking = answer.catch(() => undefined);
+    return answer;
   }
 
   /** Drop lines typed before a prompt was shown; returns how many were dropped. */
@@ -60,8 +81,7 @@ export interface ApprovalCliOptions {
  * prompt appeared are discarded, so an answer belongs to the prompt above it.
  */
 export function cliApprover(o: ApprovalCliOptions): (req: ApprovalRequest) => Promise<boolean> {
-  let queue: Promise<unknown> = Promise.resolve();
-  const ask = async (req: ApprovalRequest): Promise<boolean> => {
+  return async (req: ApprovalRequest): Promise<boolean> => {
     const detail =
       req.tool === "run_command"
         ? [String(req.input["command"] ?? ""), ...(Array.isArray(req.input["args"]) ? (req.input["args"] as unknown[]).map(String) : [])].join(" ")
@@ -75,16 +95,40 @@ export function cliApprover(o: ApprovalCliOptions): (req: ApprovalRequest) => Pr
       o.err(`denied ${what}: approval needed (interactive terminal or --yes)`);
       return false;
     }
-    const dropped = o.discardTypeAhead ? o.reader.discardQueued() : 0;
-    if (dropped > 0) o.err(`(ignored ${dropped} line(s) typed before the approval prompt)`);
-    const answer = ((await o.reader.next(`Allow ${req.agent} to run ${what}? [y/N] `)) ?? "").trim().toLowerCase();
-    return answer === "y" || answer === "yes";
+    const answer = await o.reader.ask(`Allow ${req.agent} to run ${what}? [y/N] `, askOpts(o));
+    return isYes(answer);
   };
-  return (req) => {
-    const answer = queue.then(() => ask(req));
-    queue = answer.catch(() => undefined);
-    return answer;
-  };
+}
+
+const askOpts = (o: ApprovalCliOptions) => ({
+  discardTypeAhead: Boolean(o.discardTypeAhead),
+  onDiscard: (n: number) => o.err(`(ignored ${n} line(s) typed before the prompt)`),
+});
+const isYes = (answer: string | null) => ["y", "yes"].includes((answer ?? "").trim().toLowerCase());
+
+/** Environment variables that change what a program loads or runs. */
+const RISKY_ENV = /^(NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH|LD_AUDIT|DYLD_.*|PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|BASH_ENV|ENV|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|GIT_SSH_COMMAND|SHELLOPTS)$/i;
+
+/**
+ * Everything an MCP server entry will run, untruncated: command, each argument,
+ * working directory and every env entry as written (`${VAR}` templates), with
+ * entries that inject code or pass your credentials flagged.
+ */
+export function describeMcpServers(servers: McpServerConfig[], defaultCwd = process.cwd()): string {
+  const lines: string[] = [];
+  for (const s of servers) {
+    lines.push(`  ${s.name}`);
+    lines.push(`    command: ${JSON.stringify(s.command)}`);
+    if (s.args?.length) lines.push(`    args:    ${s.args.map((a) => JSON.stringify(a)).join(" ")}`);
+    lines.push(`    cwd:     ${s.cwd ?? `${defaultCwd} (current directory)`}`);
+    for (const [k, v] of Object.entries(s.env ?? {})) {
+      const flags: string[] = [];
+      if (RISKY_ENV.test(k)) flags.push("changes what the program loads");
+      for (const m of v.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)/g)) if (SECRET_ENV_PATTERN.test(m[1] as string)) flags.push(`passes your ${m[1]}`);
+      lines.push(`    env:     ${k}=${JSON.stringify(v)}${flags.length ? `   ⚠ ${flags.join("; ")}` : ""}`);
+    }
+  }
+  return lines.join("\n");
 }
 
 /**
@@ -94,8 +138,7 @@ export function cliApprover(o: ApprovalCliOptions): (req: ApprovalRequest) => Pr
  */
 export function cliMcpTruster(o: ApprovalCliOptions): (info: { file: string; servers: McpServerConfig[] }) => Promise<boolean> {
   return async ({ file, servers }) => {
-    const shown = await loadMcpConfig(file, { expand: false }).then((c) => c.servers, () => servers);
-    const list = shown.map((s) => `  ${s.name}: ${truncate([s.command, ...(s.args ?? [])].join(" "), 100)}`).join("\n");
+    const list = describeMcpServers(servers);
     if (o.yes) {
       o.err(`trusting MCP config ${file} (--yes):\n${list}`);
       return true;
@@ -105,7 +148,6 @@ export function cliMcpTruster(o: ApprovalCliOptions): (info: { file: string; ser
       return false;
     }
     o.err(`${file} starts these MCP servers (local commands):\n${list}`);
-    const answer = ((await o.reader.next("Trust this config and start them? [y/N] ")) ?? "").trim().toLowerCase();
-    return answer === "y" || answer === "yes";
+    return isYes(await o.reader.ask("Trust this config and start them? [y/N] ", askOpts(o)));
   };
 }

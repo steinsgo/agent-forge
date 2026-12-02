@@ -1,7 +1,6 @@
 import { Forge } from "../forge.js";
 import { ValidationError } from "../core/errors.js";
-import { loadMcpConfig } from "../mcp/index.js";
-import { cliMcpTruster, LineReader } from "./session.js";
+import { cliMcpTruster, describeMcpServers, LineReader } from "./session.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { style, table, truncate } from "./format.js";
 
@@ -18,8 +17,10 @@ export const mcpCommand: Command = {
     if (action !== "list" && action !== "trust") throw new ValidationError(`unknown mcp action "${action}" (list or trust)`);
     const reader = !args.values["yes"] && process.stdin.isTTY ? new LineReader(process.stdin, process.stderr) : undefined;
     const trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err });
-    const forge = await Forge.open({ root: paths.root, record: false, budgets: false, provider: "echo", trustMcp });
+    let forge: Forge | undefined;
     try {
+      // Inside try: a malformed config must not leave stdin (the prompt reader) holding the process open.
+      forge = await Forge.open({ root: paths.root, record: false, budgets: false, provider: "echo", trustMcp });
       for (const w of forge.mcpWarnings) io.err(`warning: ${w}`);
       if (forge.mcpServers.length === 0) {
         io.out('No MCP servers configured. Add .forge/mcp.json, e.g. {"mcpServers": {"files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]}}}');
@@ -31,13 +32,12 @@ export const mcpCommand: Command = {
         return 0;
       }
       const trusted = await forge.mcpTrusted();
-      if (!trusted) io.err(`${forge.mcpConfigFile} is not trusted yet: review the commands below, then run \`forge mcp trust\``);
+      if (!trusted) io.err(`${forge.mcpConfigFile} is not trusted yet: review everything below, then run \`forge mcp trust\``);
       if (!args.values["connect"]) {
-        // Show the config as written (`${VAR}` unexpanded) and env names only: expanded values are secrets.
-        const shown = forge.mcpConfigFile ? (await loadMcpConfig(forge.mcpConfigFile, { expand: false })).servers : [];
-        const servers = shown.map((s) => ({ name: s.name, command: s.command, args: s.args ?? [], env: Object.keys(s.env ?? {}), ...(s.cwd ? { cwd: s.cwd } : {}) }));
-        if (args.values["json"]) printJson(io, servers);
-        else io.out(table(["server", "command"], servers.map((s) => [s.name, truncate([s.command, ...s.args].join(" "), 70)])));
+        // The config as parsed, with `${VAR}` unexpanded (expanded values are secrets), nothing truncated.
+        const servers = forge.mcpServerTemplates.map((s) => ({ name: s.name, command: s.command, args: s.args ?? [], env: s.env ?? {}, ...(s.cwd ? { cwd: s.cwd } : {}) }));
+        if (args.values["json"]) printJson(io, { file: forge.mcpConfigFile, trusted, servers });
+        else io.out(describeMcpServers(forge.mcpServerTemplates));
         return 0;
       }
       const manager = await forge.startMcp();
@@ -50,7 +50,7 @@ export const mcpCommand: Command = {
       }
       return (manager?.failures.length ?? 0) > 0 ? 1 : 0;
     } finally {
-      await forge.close();
+      await forge?.close();
       if (reader) process.stdin.pause();
     }
   },
