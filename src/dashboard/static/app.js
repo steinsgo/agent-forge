@@ -350,6 +350,47 @@ async function getJson(path, signal) {
   }
 }
 
+/** CSRF token the server injects into index.html; required by every POST. */
+function forgeToken() {
+  return document.querySelector('meta[name="forge-token"]')?.getAttribute("content") ?? "";
+}
+
+/** POST JSON to the control plane. Rejects with an HttpError carrying the server's message. */
+async function postJson(path, body) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method: "POST",
+      cache: "no-store",
+      headers: { "content-type": "application/json", accept: "application/json", "x-forge-token": forgeToken() },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    throw new Error(`Can't reach the dashboard server (${err?.message ?? "network error"}).`);
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    /* body was not JSON */
+  }
+  if (!res.ok) {
+    const detail = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : "";
+    throw new HttpError(res.status, detail || "request failed");
+  }
+  return data;
+}
+
+/** One line for a failed start: status, the server's message, and what to do next. */
+function startErrorText(err) {
+  const msg = String(err?.message ?? err ?? "unknown error").replace(/[.\s]+$/, "");
+  const status = isNum(err?.status) ? err.status : 0;
+  let hint = "";
+  if (status === 403 && /token/i.test(msg)) hint = " Reload the page: the dashboard server may have restarted.";
+  else if (status === 429) hint = " Wait for a run to finish, then try again.";
+  return `${status ? `HTTP ${status}: ` : ""}${msg}.${hint}`;
+}
+
 // ===========================================================================
 // Tooltip — one floating element; content built with textContent only.
 // ===========================================================================
@@ -1044,6 +1085,229 @@ function recentRunsCard(runs) {
 }
 
 // ===========================================================================
+// Control plane: start runs and workflows (POST, only with --allow-runs)
+// ===========================================================================
+
+/** [value, option label, one-line description] — mirrors CONTEXT_PRESETS in src/context/manager.ts. */
+const CONTEXT_PRESETS = [
+  ["off", "off", "context off: the full history is sent every turn"],
+  ["light", "light", "light context: trims only clear waste (tool results over 8k tokens, duplicates)"],
+  ["balanced", "balanced (default)", "balanced context: truncates tool results over 4k tokens, clears old ones past 100k"],
+  ["aggressive", "aggressive", "aggressive context: 40k-token working set, summarizes older turns"],
+];
+
+/** Runs started from this tab (traceId → what was asked), so their trace page can say "starting". */
+const launched = new Map();
+
+function readOnlyNote() {
+  return h("p", { class: "ro-note muted small" }, "Read-only dashboard — start with ", h("code", null, "forge dashboard --allow-runs"), " to launch runs here.");
+}
+
+function providerTag(provider) {
+  if (!provider) return null;
+  const label = `provider: ${provider}`;
+  return provider === "unconfigured"
+    ? chip({ tone: "warning", icon: "bang", label }, "No model provider is configured for new runs")
+    : h("span", { class: "tag mono", title: "Model provider for runs started here" }, label);
+}
+
+/** Warn before a run is started that it cannot reach a model. */
+function providerWarning(provider) {
+  if (provider !== "unconfigured") return null;
+  return h(
+    "div",
+    { class: "callout tone-warning" },
+    h("span", { class: "chip-dot" }, icon("bang")),
+    h(
+      "div",
+      null,
+      h("strong", null, "No model provider configured"),
+      h("p", null, "Runs started here will fail without ANTHROPIC_API_KEY. Set it in the shell that starts the dashboard, or restart with ", h("code", null, "--provider echo"), " for an offline demo."),
+    ),
+  );
+}
+
+/** Inline result next to a submit button (a polite live region, empty when idle). */
+function formMsg(id) {
+  const el = h("span", { class: "form-msg", id, "aria-live": "polite" });
+  return {
+    el,
+    clear() {
+      el.className = "form-msg";
+      el.replaceChildren();
+    },
+    error(text) {
+      el.className = "form-msg tone-critical";
+      el.replaceChildren(h("span", { class: "chip-dot", "aria-hidden": "true" }, icon("cross")), h("span", null, text));
+    },
+  };
+}
+
+/**
+ * Submit handling shared by the run and workflow forms: validate the task,
+ * disable the button while the POST is in flight, then open the new trace
+ * (202) or show the server's message next to the button (400/403/429/…).
+ */
+function wireStartForm({ form, field, btn, msg, start, describe }) {
+  const label = btn.textContent;
+  let busy = false;
+  field.addEventListener("input", () => {
+    if (field.getAttribute("aria-invalid") === "true" && field.value.trim()) {
+      field.removeAttribute("aria-invalid");
+      msg.clear();
+    }
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const task = field.value.trim();
+    if (!task) {
+      field.setAttribute("aria-invalid", "true");
+      msg.error("Enter a task first.");
+      field.focus();
+      return;
+    }
+    busy = true;
+    btn.disabled = true;
+    btn.textContent = "Starting…";
+    msg.clear();
+    try {
+      const res = await start(task);
+      if (!res || typeof res.traceId !== "string" || !res.traceId) throw new Error("The server did not return a trace id");
+      launched.set(res.traceId, { task, ...describe() });
+      location.hash = traceHref(res.traceId);
+    } catch (err) {
+      msg.error(startErrorText(err));
+    } finally {
+      busy = false;
+      btn.disabled = false;
+      btn.textContent = label;
+      if (form.isConnected && (!document.activeElement || document.activeElement === document.body)) btn.focus();
+    }
+  });
+}
+
+/** "New run" card for the Runs page; mounted once, so a live refresh never eats a draft. */
+function newRunPanel(route) {
+  const el = h("div", { class: "newrun-slot" });
+  const ctrl = new AbortController();
+  const state = { want: route.query.get("new") ?? "", apply: null };
+  const load = () => {
+    getJson("/api/agents", ctrl.signal).then(
+      (d) => {
+        el.replaceChildren(buildNewRun(d, state));
+        if (state.want) state.apply?.(state.want, true);
+      },
+      (err) => {
+        if (err?.name === "AbortError") return;
+        el.replaceChildren(
+          h(
+            "p",
+            { class: "ro-note muted small" },
+            `Couldn't load the agents for a new run (${err?.message ?? err}). `,
+            h("button", { class: "btn", type: "button", onclick: load }, "Retry"),
+          ),
+        );
+      },
+    );
+  };
+  load();
+  return {
+    el,
+    destroy: () => ctrl.abort(),
+    /** `#/runs?new=<agent>`: preselect that agent and put the cursor in the task box. */
+    preselect(name) {
+      state.want = name;
+      state.apply?.(name, true);
+    },
+  };
+}
+
+function buildNewRun(d, state) {
+  if (!d?.runsEnabled) return readOnlyNote();
+  const agents = (Array.isArray(d.agents) ? d.agents : []).filter((a) => a && typeof a.name === "string" && a.name);
+  if (!agents.some((a) => a.name === "assistant")) agents.unshift({ name: "assistant" });
+  const byName = new Map(agents.map((a) => [a.name, a]));
+  const agentSel = h(
+    "select",
+    { class: "select", id: "nr-agent", name: "agent", "aria-describedby": "nr-hint" },
+    agents.map((a) => h("option", { value: a.name, title: a.description }, a.name)),
+  );
+  agentSel.value = "assistant";
+  const ctxSel = h(
+    "select",
+    { class: "select", id: "nr-context", name: "context", "aria-describedby": "nr-hint" },
+    CONTEXT_PRESETS.map(([v, label, about]) => h("option", { value: v, title: about }, label)),
+  );
+  ctxSel.value = "balanced";
+  const task = h("textarea", {
+    class: "input textarea",
+    id: "nr-task",
+    name: "task",
+    rows: 3,
+    maxlength: 20000,
+    placeholder: "What should the agent do? e.g. “Summarize what this repository does”",
+    "aria-describedby": "nr-msg",
+  });
+  const agentAbout = h("span");
+  const ctxAbout = h("span");
+  const hint = h("p", { class: "nr-hint muted small", id: "nr-hint" }, agentAbout, ctxAbout);
+  const paint = () => {
+    const a = byName.get(agentSel.value);
+    agentAbout.textContent = a?.description ? `${a.name}: ${a.description}` : `${agentSel.value}: no description`;
+    ctxAbout.textContent = CONTEXT_PRESETS.find(([v]) => v === ctxSel.value)?.[2] ?? "";
+  };
+  agentSel.addEventListener("change", paint);
+  ctxSel.addEventListener("change", paint);
+  paint();
+  const btn = h("button", { class: "btn btn-primary", type: "submit" }, "Run");
+  const msg = formMsg("nr-msg");
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform ?? "");
+  const form = h(
+    "form",
+    { class: "nr-form", novalidate: true },
+    h("div", { class: "field nr-task" }, h("label", { class: "field-label", for: "nr-task" }, "Task"), task),
+    h("div", { class: "field nr-agent" }, h("label", { class: "field-label", for: "nr-agent" }, "Agent"), agentSel),
+    h("div", { class: "field nr-ctx" }, h("label", { class: "field-label", for: "nr-context" }, "Context"), ctxSel),
+    h("div", { class: "nr-actions" }, btn, msg.el, h("span", { class: "kbd-hint muted small" }, h("kbd", null, mac ? "⌘" : "Ctrl"), "+", h("kbd", null, "Enter"), " runs")),
+    hint,
+  );
+  task.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  });
+  wireStartForm({
+    form,
+    field: task,
+    btn,
+    msg,
+    start: (text) => postJson("/api/runs", { task: text, agent: agentSel.value, context: ctxSel.value }),
+    describe: () => ({ agent: agentSel.value }),
+  });
+  state.apply = (name, focus) => {
+    if (byName.has(name)) {
+      agentSel.value = name;
+      paint();
+    }
+    if (focus) task.focus();
+  };
+  return h(
+    "section",
+    { class: "card newrun", "aria-labelledby": "nr-title" },
+    h(
+      "div",
+      { class: "card-head" },
+      h("div", null, h("h2", { class: "card-title", id: "nr-title" }, "New run"), h("div", { class: "card-sub" }, "Runs in the background on this server; you'll follow it live on its trace.")),
+      h("div", { class: "nr-meta" }, providerTag(d.provider), h("a", { href: "#/agents" }, "Agents & workflows →")),
+    ),
+    providerWarning(d.provider),
+    form,
+  );
+}
+
+// ===========================================================================
 // Page: Runs
 // ===========================================================================
 
@@ -1084,6 +1348,7 @@ function runsPage(route) {
     st.status = statusSel.value;
     rerender();
   });
+  const panel = newRunPanel(route);
   return createPage({
     key: "runs",
     nav: "runs",
@@ -1091,9 +1356,19 @@ function runsPage(route) {
     fetch: (signal) => getJson("/api/runs?limit=200", signal),
     controls: (pg) => {
       pgRef = pg;
-      return [pageHead("Runs", "Newest first · sub-agent runs nested under the run that delegated them"), h("div", { class: "filters" }, search, agentSel, statusSel, count)];
+      return [
+        pageHead("Runs", "Newest first · sub-agent runs nested under the run that delegated them"),
+        panel.el,
+        h("div", { class: "filters" }, search, agentSel, statusSel, count),
+      ];
     },
     render: (pg, data) => renderRuns(data, st, { agentSel, statusSel, count }),
+    update(pg, r) {
+      const want = r.query.get("new");
+      if (want) panel.preselect(want);
+      return true;
+    },
+    destroy: () => panel.destroy(),
   });
 }
 
@@ -1239,6 +1514,7 @@ function tracePage(route) {
       if (run) scrollToRun(pg, run, true);
       return true;
     },
+    destroy: (pg) => clearInterval(pg.tick),
   });
 }
 
@@ -1352,14 +1628,33 @@ function prepareTrace(resp, traceId) {
   const times = [...runs.flatMap((r) => [parseTs(r.startedAt), parseTs(r.endedAt)]), ...events.map((e) => parseTs(e.ts))].filter(Number.isFinite);
   const t0 = times.length ? Math.min(...times) : Date.now();
   const t1 = times.length ? Math.max(...times) : t0;
+  // A run without run.end is still open (e.g. a parent waiting on its sub-agent): its span reaches the latest event.
+  for (const id of synthetic) {
+    const r = runMap.get(id);
+    if (r?.status !== "running" || !(parseTs(r.endedAt) < t1)) continue;
+    r.endedAt = new Date(t1).toISOString();
+    r.durationMs = Math.max(0, t1 - parseTs(r.startedAt)) || 0;
+  }
   return { traceId: resp?.traceId ?? traceId, events, runs, runMap, rows, items, reqsByRun, groups, childrenOf, t0, t1, synthetic };
 }
 
 function renderTrace(pg, resp) {
+  clearInterval(pg.tick);
   const T = prepareTrace(resp, pg.traceId);
   pg.T = T;
   const crumbs = h("div", { class: "crumbs" }, h("a", { href: "#/runs" }, "Runs"), " / ", h("span", { class: "mono" }, T.traceId));
   if (!T.runs.length && !T.events.length) {
+    const l = launched.get(T.traceId);
+    if (l) {
+      return h(
+        "section",
+        { class: "card" },
+        crumbs,
+        h("h1", { class: "trace-title", title: l.task }, l.task),
+        h("div", { class: "trace-chips" }, chip(statusInfo("running")), h("span", { class: "muted" }, l.workflow ? `workflow ${l.workflow}` : l.agent)),
+        h("div", { class: "loading starting", role: "status" }, "Starting — events appear here as the run makes progress."),
+      );
+    }
     return h("section", { class: "card" }, crumbs, emptyState("No events recorded for this trace yet", "Events appear here as the run emits them; this page refreshes live."));
   }
   const roots = T.rows.filter((r) => r.depth === 0).map((r) => r.run);
@@ -1370,7 +1665,23 @@ function renderTrace(pg, resp) {
   const toolCalls = T.events.filter((e) => e.type === "tool.call").length;
   const rootAgents = [...new Set(roots.map((r) => r.agent))];
   const childAgents = [...new Set(T.rows.filter((r) => r.depth > 0).map((r) => r.run.agent))];
-  const worst = roots.find((r) => r.status !== "ok") ?? lead;
+  const running = T.runs.some((r) => r.status === "running");
+  // Prefer the in-progress state for the headline while anything still runs.
+  const worst = (running ? roots.find((r) => r.status === "running") : null) ?? roots.find((r) => r.status !== "ok") ?? lead;
+  const workflow = T.events.find((e) => e.type === "workflow.node" && e.workflow)?.workflow;
+  // While in progress the last event can be seconds old (a model call in flight): tick the clock.
+  // A run whose process died never logs run.end; after a long silence, stop pretending it is live.
+  const quietMs = Date.now() - T.t1;
+  const stale = running && quietMs > 15 * 60_000;
+  const ticking = running && !stale;
+  const span = () => (ticking ? Math.max(T.t1, Date.now()) : T.t1) - T.t0;
+  const durStat = stat(ticking ? "Elapsed" : "Duration", fmtDur(span()), ticking ? "Time since the first event; ticks until the run ends" : undefined);
+  if (ticking) {
+    const v = durStat.querySelector(".stat-v");
+    pg.tick = setInterval(() => {
+      if (v.isConnected) v.textContent = fmtDur(span());
+    }, 1000);
+  }
 
   const head = h(
     "section",
@@ -1381,7 +1692,11 @@ function renderTrace(pg, resp) {
       "div",
       { class: "trace-chips" },
       worst ? chip(statusInfo(worst.status), worst.error) : null,
+      workflow ? h("span", { class: "tag mono", title: "Started by a workflow" }, `workflow: ${workflow}`) : null,
       h("span", { class: "muted" }, `${rootAgents.join(", ")}${childAgents.length ? ` → ${childAgents.join(", ")}` : ""}`),
+      running
+        ? h("span", { class: "muted small" }, stale ? `No events for ${fmtDur(quietMs)}: the run may have stopped without finishing` : "In progress — updates live as events arrive")
+        : null,
     ),
     h(
       "div",
@@ -1392,7 +1707,7 @@ function renderTrace(pg, resp) {
       stat("Model calls", fmtInt(modelCalls)),
       stat("Tool calls", fmtInt(toolCalls)),
       stat("Runs", fmtInt(T.runs.length)),
-      stat("Duration", fmtDur(T.t1 - T.t0)),
+      durStat,
       stat("Started", fmtDateTime(new Date(T.t0).toISOString()), fmtFull(new Date(T.t0).toISOString())),
     ),
   );
@@ -2420,6 +2735,191 @@ function renderBudgets(pg, d) {
 }
 
 // ===========================================================================
+// Page: Agents & workflows
+// ===========================================================================
+
+function agentsPage() {
+  return createPage({
+    key: "agents",
+    nav: "agents",
+    title: "Agents",
+    // Definitions only change on disk; a live refresh would also wipe a half-typed workflow task.
+    liveRefresh: false,
+    fetch: async (signal) => {
+      const [agents, workflows] = await Promise.all([getJson("/api/agents", signal), getJson("/api/workflows", signal)]);
+      return { agents, workflows };
+    },
+    render: renderAgents,
+  });
+}
+
+function tagList(items, none = "none") {
+  const list = (Array.isArray(items) ? items : []).filter((v) => typeof v === "string" && v);
+  return list.length ? h("span", { class: "tags" }, list.map((v) => h("span", { class: "tag mono", title: v }, v))) : h("span", { class: "muted" }, none);
+}
+
+/** `true` = everything available, `false` = off, a list = only those. */
+function allOrList(v, all) {
+  if (v === true) return h("span", null, all);
+  if (Array.isArray(v) && v.length) return tagList(v);
+  return h("span", { class: "muted" }, "off");
+}
+
+function renderAgents(pg, d) {
+  const A = d?.agents ?? {};
+  const W = d?.workflows ?? {};
+  const agents = (Array.isArray(A.agents) ? A.agents : []).filter((a) => a && typeof a.name === "string");
+  const workflows = (Array.isArray(W.workflows) ? W.workflows : []).filter((w) => w && typeof w.name === "string");
+  const enabled = Boolean(A.runsEnabled) && W.runsEnabled !== false;
+  const provider = typeof A.provider === "string" ? A.provider : "";
+  const head = pageHead("Agents & workflows", [plural(agents.length, "agent"), plural(workflows.length, "workflow"), enabled ? "runs enabled" : "read-only"]);
+
+  const cellK = (k) => h("span", { class: "cell-k", "aria-hidden": "true" }, k);
+  const rows = agents.map((a) =>
+    h(
+      "tr",
+      null,
+      h(
+        "td",
+        { class: "c-name" },
+        h("a", { class: "strong cell-title", href: `#/runs?agent=${encodeURIComponent(a.name)}`, title: `Show runs of ${a.name}` }, a.name),
+        a.description ? h("span", { class: "cell-sub", title: a.description }, a.description) : null,
+      ),
+      h("td", { class: "c-model" }, cellK("Model"), a.model ? h("span", { class: "mono", title: a.model }, a.model) : h("span", { class: "muted" }, "(default)")),
+      h("td", { class: "c-tools" }, cellK("Tools"), tagList(a.tools)),
+      h("td", { class: "c-skills" }, cellK("Skills"), allOrList(a.skills, "all")),
+      h("td", { class: "c-mem" }, cellK("Memory"), a.memory ? h("span", null, "on") : h("span", { class: "muted" }, "off")),
+      h("td", { class: "c-dlg" }, cellK("Delegates"), tagList(a.delegates)),
+      h("td", { class: "c-mcp" }, cellK("MCP"), allOrList(a.mcp, "all servers")),
+      enabled ? h("td", { class: "c-act r" }, h("a", { class: "btn", href: `#/runs?new=${encodeURIComponent(a.name)}`, "aria-label": `New run with ${a.name}` }, "New run")) : null,
+    ),
+  );
+  const cols = [
+    ["Agent", "c-name"],
+    ["Model", "c-model"],
+    ["Tools", "c-tools"],
+    ["Skills", "c-skills"],
+    ["Memory", "c-mem"],
+    ["Delegates", "c-dlg"],
+    ["MCP", "c-mcp"],
+    ...(enabled ? [[h("span", { class: "sr-only" }, "Actions"), "c-act"]] : []),
+  ];
+  const agentsCard = card(
+    "Agents",
+    h("span", null, "Definitions from ", h("code", null, ".forge/agents/*.md"), " · ", h("span", null, "skills/MCP: all, off or a list")),
+    agents.length
+      ? h(
+          "div",
+          { class: "table-wrap" },
+          h(
+            "table",
+            { class: ["data", "agents-table", !enabled && "ro"] },
+            h("caption", { class: "sr-only" }, "Agents"),
+            h("thead", null, h("tr", null, cols.map(([l, c]) => h("th", { scope: "col", class: c }, l)))),
+            h("tbody", null, rows),
+          ),
+        )
+      : emptyState("No agents defined", "Add a Markdown file with YAML frontmatter (name, description, tools…) to .forge/agents/.", "forge init --template team"),
+  );
+
+  const flowsCard = card(
+    "Workflows",
+    h("span", null, "Multi-agent DAGs from ", h("code", null, ".forge/workflows/*.yaml"), " · steps run once their dependencies finish"),
+    workflows.length
+      ? h("ul", { class: "flow-list" }, workflows.map((w) => flowItem(w, enabled)))
+      : emptyState("No workflows defined", "Add a YAML file (name, description, nodes with id, agent and deps) to .forge/workflows/.", "forge init --template team"),
+  );
+
+  const errs = [...(Array.isArray(A.errors) ? A.errors : []), ...(Array.isArray(W.errors) ? W.errors : [])].filter(Boolean);
+  const errCard = errs.length
+    ? card(
+        `${plural(errs.length, "definition")} failed to load`,
+        null,
+        h(
+          "ul",
+          { class: "errlist" },
+          errs.map((e) => h("li", { class: "callout tone-critical" }, h("span", { class: "chip-dot" }, icon("cross")), h("div", null, h("strong", { class: "mono" }, e.file ?? "?"), h("p", null, e.message ?? "")))),
+        ),
+      )
+    : null;
+
+  const status = enabled
+    ? [h("div", { class: "nr-meta page-meta" }, providerTag(provider), h("span", { class: "muted small" }, "Start a single agent from ", h("a", { href: "#/runs" }, "Runs"), ", or a workflow below.")), providerWarning(provider)]
+    : [readOnlyNote()];
+  return [head, ...status, agentsCard, flowsCard, errCard];
+}
+
+/** Group workflow nodes into dependency levels: each node sits one level after its deepest dependency. */
+function flowLevels(nodes) {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const memo = new Map();
+  const level = (n, seen) => {
+    if (memo.has(n.id)) return memo.get(n.id);
+    if (seen.has(n.id)) return 0; // a cycle: the server refuses to run it; just don't recurse forever
+    seen.add(n.id);
+    const deps = (Array.isArray(n.deps) ? n.deps : []).map((id) => byId.get(id)).filter(Boolean);
+    const l = deps.length ? 1 + Math.max(...deps.map((p) => level(p, seen))) : 0;
+    seen.delete(n.id);
+    memo.set(n.id, l);
+    return l;
+  };
+  const levels = [];
+  for (const n of nodes) (levels[level(n, new Set())] ??= []).push(n);
+  return levels.filter(Boolean);
+}
+
+function flowItem(w, enabled) {
+  const nodes = (Array.isArray(w.nodes) ? w.nodes : []).filter((n) => n && typeof n.id === "string");
+  const levels = flowLevels(nodes);
+  const agentsUsed = new Set(nodes.map((n) => n.agent));
+  const step = (n) => {
+    const deps = (Array.isArray(n.deps) ? n.deps : []).filter(Boolean);
+    return h(
+      "span",
+      { class: "flow-step", title: `${n.id}: agent ${n.agent}${deps.length ? ` · after ${deps.join(", ")}` : " · starts first"}` },
+      h("span", { class: "flow-step-id" }, n.id),
+      n.agent && n.agent !== n.id ? h("span", { class: "flow-step-agent" }, n.agent) : null,
+    );
+  };
+  return h(
+    "li",
+    { class: "flow" },
+    h("div", { class: "flow-head" }, h("h3", { class: "flow-name mono" }, w.name), h("span", { class: "muted small" }, `${plural(nodes.length, "step")} · ${plural(agentsUsed.size, "agent")}`)),
+    w.description ? h("p", { class: "flow-desc" }, w.description) : null,
+    h(
+      "ol",
+      { class: "flow-steps", "aria-label": `Steps of ${w.name}, in dependency order` },
+      levels.map((lvl, i) =>
+        h(
+          "li",
+          { class: "flow-level" },
+          i ? h("span", { class: "flow-arrow", "aria-hidden": "true" }, "→") : null,
+          lvl.length > 1 ? h("span", { class: "flow-par", title: "These steps run in parallel" }, lvl.map(step)) : step(lvl[0]),
+        ),
+      ),
+    ),
+    enabled ? workflowRunForm(w) : null,
+  );
+}
+
+function workflowRunForm(w) {
+  const id = `wf-task-${w.name}`;
+  const field = h("input", { class: "input", id, type: "text", name: "task", maxlength: 20000, autocomplete: "off", placeholder: "Task for this workflow…", "aria-describedby": `${id}-msg` });
+  const btn = h("button", { class: "btn btn-primary", type: "submit" }, "Run");
+  const msg = formMsg(`${id}-msg`);
+  const form = h("form", { class: "flow-run", novalidate: true, "aria-label": `Run workflow ${w.name}` }, h("label", { class: "sr-only", for: id }, `Task for workflow ${w.name}`), field, btn, msg.el);
+  wireStartForm({
+    form,
+    field,
+    btn,
+    msg,
+    start: (text) => postJson(`/api/workflows/${encodeURIComponent(w.name)}/runs`, { task: text }),
+    describe: () => ({ workflow: w.name }),
+  });
+  return form;
+}
+
+// ===========================================================================
 // Not found
 // ===========================================================================
 
@@ -2437,7 +2937,7 @@ function notFoundPage(route) {
 // Router
 // ===========================================================================
 
-const ROUTES = { "": overviewPage, runs: runsPage, trace: tracePage, skills: skillsPage, memory: memoryPage, budgets: budgetsPage };
+const ROUTES = { "": overviewPage, runs: runsPage, trace: tracePage, agents: agentsPage, skills: skillsPage, memory: memoryPage, budgets: budgetsPage };
 const main = document.getElementById("main");
 let page = null;
 
@@ -2548,7 +3048,7 @@ const live = {
     }, 500);
   },
   refresh() {
-    if (!page) return;
+    if (!page || page.liveRefresh === false) return;
     if (page.ctrl) {
       this.scheduleRefresh();
       return;

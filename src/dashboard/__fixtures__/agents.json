@@ -1,0 +1,59 @@
+{
+  "agents": [
+    {
+      "name": "assistant",
+      "description": "General-purpose assistant for this workspace",
+      "tools": ["read_file", "list_files", "search_text"],
+      "skills": true,
+      "memory": true,
+      "mcp": false,
+      "delegates": []
+    },
+    {
+      "name": "lead",
+      "description": "Plans the work, delegates research and writes the final answer",
+      "tools": ["list_files"],
+      "skills": true,
+      "memory": true,
+      "mcp": false,
+      "delegates": ["researcher", "critic", "triager"]
+    },
+    {
+      "name": "researcher",
+      "description": "Reads the workspace and reports facts with file paths",
+      "model": "claude-sonnet-5-5",
+      "tools": ["read_file", "list_files", "search_text"],
+      "skills": ["token-efficient-exploration", "research-report"],
+      "memory": false,
+      "mcp": false,
+      "delegates": []
+    },
+    {
+      "name": "triager",
+      "description": "Reads CI runs and issue threads through MCP servers and files a short triage note with links to the failing jobs, the suspected commit and the owners to ping",
+      "model": "claude-haiku-5-5",
+      "tools": ["read_file", "search_text"],
+      "skills": ["ci-triage"],
+      "memory": true,
+      "mcp": ["github", "buildkite"],
+      "delegates": []
+    },
+    {
+      "name": "critic",
+      "description": "Reviews drafts and findings for gaps, errors and unsupported claims",
+      "tools": [],
+      "skills": ["code-review"],
+      "memory": false,
+      "mcp": true,
+      "delegates": []
+    }
+  ],
+  "errors": [
+    {
+      "file": ".forge/agents/deployer.md",
+      "message": "agent \"deployer\": unknown tool \"shell\". Built-in tools: read_file, list_files, search_text"
+    }
+  ],
+  "runsEnabled": true,
+  "provider": "anthropic"
+}

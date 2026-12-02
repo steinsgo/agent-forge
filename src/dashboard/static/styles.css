@@ -40,6 +40,10 @@
   --neutral: #8a8a8a;
   --info: #257de0;
   --good-ink: #006c10;
+  /* primary action (white text ≥ 4.5:1 in both modes) */
+  --accent: #1b64be;
+  --accent-hover: #17569f;
+  --on-accent: #ffffff;
 
   --radius: 10px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -77,6 +81,8 @@
     --neutral: #7a7a7a;
     --info: #338ced;
     --good-ink: #53c556;
+    --accent: #2a6cc4;
+    --accent-hover: #3170c9;
   }
 }
 
@@ -110,6 +116,8 @@
   --neutral: #7a7a7a;
   --info: #338ced;
   --good-ink: #53c556;
+  --accent: #2a6cc4;
+  --accent-hover: #3170c9;
 }
 
 /* ---------------------------------------------------------------- base */
@@ -362,10 +370,11 @@ mark {
   display: block;
 }
 
-@media (max-width: 640px) {
+/* six sections no longer fit beside the brand below ~760px: give the nav its own row */
+@media (max-width: 760px) {
   .topbar-inner {
-    padding: 6px 12px 0;
-    gap: 4px 12px;
+    padding-top: 6px;
+    row-gap: 4px;
   }
   .nav {
     order: 3;
@@ -375,6 +384,20 @@ mark {
   }
   .nav a {
     padding: 6px 9px;
+  }
+}
+
+@media (max-width: 640px) {
+  .topbar-inner {
+    padding: 6px 12px 0;
+    gap: 4px 12px;
+  }
+}
+
+@media (max-width: 420px) {
+  .nav a {
+    padding: 6px 6px;
+    font-size: 13.5px;
   }
 }
 
@@ -928,6 +951,8 @@ main {
 .table-wrap {
   overflow-x: auto;
   min-width: 0;
+  /* containing block for .sr-only labels inside, so they cannot widen the page */
+  position: relative;
 }
 
 table.data {
@@ -2297,4 +2322,433 @@ span.ev-text.clamp-2 {
 .data .now .pct {
   min-width: 3.2em;
   text-align: right;
+}
+
+/* ---------------------------------------------------------------- control plane: forms */
+
+.btn-primary {
+  height: 34px;
+  padding: 0 18px;
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
+}
+
+.btn:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
+a.btn:hover {
+  text-decoration: none;
+}
+
+.field {
+  min-width: 0;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.field .select {
+  width: 100%;
+}
+
+.textarea {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 76px;
+  padding: 8px 10px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--critical);
+}
+
+kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 4px;
+  border: 1px solid var(--border-2);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+}
+
+/* inline result next to a submit button; the icon carries the tone */
+.form-msg {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.form-msg .chip-dot {
+  margin-top: 1px;
+}
+
+.ro-note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ro-note code,
+.callout code {
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.newrun-slot:not(:empty) {
+  margin-bottom: 16px;
+}
+
+.nr-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-size: 13px;
+}
+
+.newrun .callout {
+  margin-bottom: 12px;
+}
+
+.nr-form {
+  display: grid;
+  grid-template-columns: minmax(0, 240px) minmax(0, 220px) minmax(0, 1fr);
+  grid-template-areas:
+    "task task task"
+    "agent ctx actions"
+    "hint hint hint";
+  gap: 10px 14px;
+  align-items: end;
+}
+
+.nr-task {
+  grid-area: task;
+}
+
+.nr-agent {
+  grid-area: agent;
+}
+
+.nr-ctx {
+  grid-area: ctx;
+}
+
+.nr-actions {
+  grid-area: actions;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.nr-actions .form-msg {
+  flex: 1 1 220px;
+}
+
+.kbd-hint {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.nr-hint {
+  grid-area: hint;
+  margin: -2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.nr-hint > span + span::before {
+  content: "·";
+  margin: 0 6px;
+}
+
+@media (max-width: 640px) {
+  .nr-form {
+    /* the wider share keeps "balanced (default)" readable at 390px */
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    grid-template-areas:
+      "task task"
+      "agent ctx"
+      "hint hint"
+      "actions actions";
+  }
+  .kbd-hint {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------- trace: in progress */
+
+.loading.starting {
+  min-height: 160px;
+  text-align: center;
+}
+
+/* ---------------------------------------------------------------- agents & workflows */
+
+.page-meta {
+  margin: -4px 0 0;
+}
+
+.tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.cell-k {
+  display: none;
+}
+
+.agents-table td {
+  vertical-align: top;
+}
+
+.agents-table .c-name {
+  min-width: 200px;
+}
+
+.agents-table .cell-sub {
+  margin-top: 2px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.agents-table .c-model {
+  white-space: nowrap;
+}
+
+.agents-table .c-act {
+  width: 1%;
+}
+
+/* eight columns need ~930px of viewport; below that, one compact block per agent */
+@media (max-width: 940px) {
+  .agents-table thead {
+    display: none;
+  }
+  .agents-table,
+  .agents-table tbody {
+    display: block;
+  }
+  .agents-table tr {
+    display: grid;
+    /* the first column holds model ids like claude-sonnet-5-5 */
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) minmax(0, 1fr);
+    grid-template-areas:
+      "name name act"
+      "model mem mcp"
+      "tools tools tools"
+      "skills skills skills"
+      "dlg dlg dlg";
+    gap: 6px 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--grid);
+  }
+  .agents-table.ro tr {
+    grid-template-areas:
+      "name name name"
+      "model mem mcp"
+      "tools tools tools"
+      "skills skills skills"
+      "dlg dlg dlg";
+  }
+  .agents-table .c-tools,
+  .agents-table .c-skills,
+  .agents-table .c-dlg {
+    display: grid;
+    grid-template-columns: 74px minmax(0, 1fr);
+    align-items: baseline;
+    gap: 8px;
+  }
+  .agents-table .c-tools .cell-k,
+  .agents-table .c-skills .cell-k,
+  .agents-table .c-dlg .cell-k {
+    margin-bottom: 0;
+  }
+  .agents-table tr:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+  .agents-table td {
+    display: block;
+    padding: 0 !important;
+    border: 0;
+    min-width: 0;
+  }
+  .agents-table .c-name {
+    grid-area: name;
+    min-width: 0;
+  }
+  .agents-table .c-act {
+    grid-area: act;
+    width: auto;
+    justify-self: end;
+  }
+  .agents-table .c-model {
+    grid-area: model;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .agents-table .c-mem {
+    grid-area: mem;
+  }
+  .agents-table .c-tools {
+    grid-area: tools;
+  }
+  .agents-table .c-skills {
+    grid-area: skills;
+  }
+  .agents-table .c-dlg {
+    grid-area: dlg;
+  }
+  .agents-table .c-mcp {
+    grid-area: mcp;
+  }
+  .cell-k {
+    display: block;
+    margin-bottom: 2px;
+    font-size: 11.5px;
+    color: var(--ink-2);
+  }
+}
+
+.flow-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.flow {
+  padding: 14px 0;
+  border-top: 1px solid var(--grid);
+  min-width: 0;
+}
+
+.flow:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.flow:last-child {
+  padding-bottom: 0;
+}
+
+.flow-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.flow-name {
+  font-size: 14px;
+}
+
+.flow-desc {
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.flow-steps {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 6px;
+}
+
+.flow-level {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.flow-arrow {
+  margin: 0 8px;
+  color: var(--ink-2);
+}
+
+.flow-par {
+  display: inline-grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.flow-step {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 1px solid var(--border-2);
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.flow-step-id {
+  font-weight: 600;
+}
+
+.flow-step-agent {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.flow-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 12px;
+}
+
+.flow-run .input {
+  flex: 1 1 260px;
+  max-width: 560px;
+}
+
+.flow-run .form-msg {
+  flex: 1 1 220px;
 }

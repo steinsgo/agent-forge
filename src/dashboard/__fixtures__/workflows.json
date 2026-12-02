@@ -1,0 +1,31 @@
+{
+  "workflows": [
+    {
+      "name": "report",
+      "description": "research → critique → write (writer skipped if the critic finds a blocker)",
+      "nodes": [
+        { "id": "research", "agent": "researcher", "deps": [] },
+        { "id": "critique", "agent": "critic", "deps": ["research"] },
+        { "id": "write", "agent": "writer", "deps": ["research", "critique"] }
+      ]
+    },
+    {
+      "name": "pr-review",
+      "description": "Plan once, review security, style and tests in parallel, then merge the findings into one comment",
+      "nodes": [
+        { "id": "plan", "agent": "lead", "deps": [] },
+        { "id": "security", "agent": "critic", "deps": ["plan"] },
+        { "id": "style", "agent": "critic", "deps": ["plan"] },
+        { "id": "tests", "agent": "researcher", "deps": ["plan"] },
+        { "id": "merge", "agent": "writer", "deps": ["security", "style", "tests"] }
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "file": ".forge/workflows/nightly.yaml",
+      "message": "workflow (nightly.yaml): nodes[1].deps must be a list of node ids"
+    }
+  ],
+  "runsEnabled": true
+}
