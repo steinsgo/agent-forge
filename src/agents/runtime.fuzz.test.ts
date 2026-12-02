@@ -55,6 +55,7 @@ describe("runtime fuzz", () => {
       });
       const r = await runtime.run({ name: `fuzz${seed}`, instructions: "fuzz", tools, maxTurns: 12 }, "go");
       expect(["ok", "error", "max_turns"]).toContain(r.status);
+      if (r.error?.includes("invalid conversation")) violations.push(`seed ${seed}: provider rejected: ${r.error}`);
       // The final history must also be valid to continue the conversation.
       const tail = r.messages.at(-1);
       const pendingToolUse = tail?.role === "assistant" && tail.content.some((b) => b.type === "tool_use");

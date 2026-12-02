@@ -13,6 +13,8 @@ export interface ConversationIssue {
  * empty list when the conversation is valid.
  */
 export function validateConversation(messages: readonly Message[]): ConversationIssue[] {
+  // Note: a request may legitimately end with an assistant message (pause_turn
+  // continuation), so "must end with user" is deliberately not checked here.
   const issues: ConversationIssue[] = [];
   if (messages.length === 0) return [{ index: 0, message: "conversation is empty" }];
   if (messages[0]?.role !== "user") issues.push({ index: 0, message: "first message must be from the user" });
@@ -22,6 +24,7 @@ export function validateConversation(messages: readonly Message[]): Conversation
       if (b.type === "text" && b.text.length === 0) issues.push({ index: i, message: "empty text block" });
       if (b.type === "tool_use" && m.role !== "assistant") issues.push({ index: i, message: "tool_use outside an assistant message" });
       if (b.type === "tool_result" && m.role !== "user") issues.push({ index: i, message: "tool_result outside a user message" });
+      if (b.type === "thinking" && m.role !== "assistant") issues.push({ index: i, message: "thinking block outside an assistant message" });
     }
     const prev = messages[i - 1];
     const results = m.content.filter((b) => b.type === "tool_result");

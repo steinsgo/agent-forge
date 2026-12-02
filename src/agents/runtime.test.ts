@@ -281,3 +281,12 @@ describe("empty tool output", () => {
     expect((provider.calls[1]?.messages.at(-1)?.content as ToolResultBlock[])[0]?.content).toBe("(no output)");
   });
 });
+
+describe("pause_turn continuation", () => {
+  it("re-sends the conversation ending with the paused assistant turn", async () => {
+    const provider = new ScriptedProvider([{ content: [{ type: "text", text: "searching…" }], stopReason: "pause_turn" }, "done"]);
+    const r = await new AgentRuntime({ provider }).run(defineAgent({ name: "p", instructions: "i" }), "go");
+    expect(r.status).toBe("ok");
+    expect(provider.calls[1]?.messages.at(-1)?.role).toBe("assistant");
+  });
+});
