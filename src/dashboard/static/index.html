@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>agent-forge</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+    <script type="module" src="/static/app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="#/" aria-label="agent-forge overview">
+          <svg class="brand-mark" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+            <rect class="bm-2" x="2" y="12" width="16" height="5" rx="1.5" />
+            <rect class="bm-1" x="5" y="3" width="10" height="7" rx="1.5" />
+          </svg>
+          <span>agent-forge</span>
+        </a>
+        <nav class="nav" aria-label="Sections">
+          <a href="#/" data-nav="overview">Overview</a>
+          <a href="#/runs" data-nav="runs">Runs</a>
+          <a href="#/skills" data-nav="skills">Skills</a>
+          <a href="#/memory" data-nav="memory">Memory</a>
+          <a href="#/budgets" data-nav="budgets">Budgets</a>
+        </nav>
+        <div class="topbar-right">
+          <span id="live" class="live" data-state="connecting" role="status" title="Connecting to the live event stream">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span class="live-label">Connecting</span>
+          </span>
+          <button id="theme" class="icon-btn" type="button" aria-label="Color theme: auto" title="Color theme: auto"></button>
+        </div>
+      </div>
+    </header>
+    <main id="main" tabindex="-1">
+      <noscript>The agent-forge dashboard needs JavaScript enabled.</noscript>
+    </main>
+    <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+  </body>
+</html>

@@ -1,0 +1,157 @@
+{
+  "skills": [
+    {
+      "name": "ci-triage",
+      "description": "Triage failing or flaky CI jobs: reproduce, diff against the last green run, classify (infra, test-order, timing, regression) and propose a fix.",
+      "source": ".forge/skills/ci-triage",
+      "enabled": true,
+      "l1": 46,
+      "l2": 1424,
+      "l3": 3870,
+      "resources": [
+        "references/flake-patterns.md",
+        "references/ci-glossary.md",
+        "scripts/rerun-shard.sh"
+      ],
+      "issues": []
+    },
+    {
+      "name": "playwright-testing",
+      "description": "Write and debug Playwright end-to-end tests without sleeps or retries: locator strategy, auto-waiting, hydration, fixtures and trace viewer.",
+      "source": ".forge/skills/playwright-testing",
+      "enabled": true,
+      "l1": 51,
+      "l2": 1652,
+      "l3": 6214,
+      "resources": [
+        "references/waiting.md",
+        "references/locators.md",
+        "references/fixtures.md",
+        "examples/login.spec.ts"
+      ],
+      "issues": []
+    },
+    {
+      "name": "pdf-extract",
+      "description": "Extract text, tables and form fields from PDFs; OCR scanned pages; merge and split files.",
+      "source": "skills/pdf-extract",
+      "enabled": true,
+      "l1": 38,
+      "l2": 1188,
+      "l3": 9420,
+      "resources": [
+        "scripts/extract_tables.py",
+        "scripts/ocr.py",
+        "references/forms.md",
+        "references/pdf-spec-notes.md",
+        "LICENSE.txt"
+      ],
+      "issues": [
+        {
+          "level": "warning",
+          "code": "resource-large",
+          "message": "references/pdf-spec-notes.md is ~6.1k tokens; consider splitting it so agents load only what they need."
+        }
+      ]
+    },
+    {
+      "name": "sql-migrations",
+      "description": "Write reversible, zero-downtime Postgres migrations (expand/contract), with lock-time checks and backfill batching.",
+      "source": "skills/sql-migrations",
+      "enabled": true,
+      "l1": 44,
+      "l2": 2036,
+      "l3": 2410,
+      "resources": [
+        "references/lock-levels.md",
+        "templates/migration.sql"
+      ],
+      "issues": []
+    },
+    {
+      "name": "release-notes",
+      "description": "Draft release notes from merged pull requests grouped by type, with breaking changes first.",
+      "source": "~/.forge/skills/release-notes",
+      "enabled": true,
+      "l1": 33,
+      "l2": 612,
+      "l3": 0,
+      "resources": [],
+      "issues": [
+        {
+          "level": "warning",
+          "code": "description-vague",
+          "message": "Description does not say when to use the skill; add a trigger such as \"Use when preparing a release\"."
+        }
+      ]
+    },
+    {
+      "name": "incident-postmortem",
+      "description": "Turn an incident channel export into a blameless postmortem: timeline, impact, root cause, action items with owners.",
+      "source": ".forge/skills/incident-postmortem",
+      "enabled": false,
+      "l1": 49,
+      "l2": 1310,
+      "l3": 1980,
+      "resources": [
+        "templates/postmortem.md"
+      ],
+      "issues": []
+    },
+    {
+      "name": "api-design",
+      "description": "Review and design HTTP APIs: resource naming, pagination, idempotency keys, error envelopes, versioning.",
+      "source": "skills/api-design",
+      "enabled": true,
+      "l1": 41,
+      "l2": 2874,
+      "l3": 5320,
+      "resources": [
+        "references/errors.md",
+        "references/pagination.md",
+        "references/idempotency.md"
+      ],
+      "issues": [
+        {
+          "level": "error",
+          "code": "missing-resource",
+          "message": "SKILL.md links references/versioning.md, which does not exist."
+        },
+        {
+          "level": "warning",
+          "code": "body-long",
+          "message": "SKILL.md body is ~2.9k tokens (recommended ≤ 2k); move detail into references/."
+        }
+      ]
+    },
+    {
+      "name": "frontend-a11y",
+      "description": "Audit and fix accessibility in web UIs: semantics, focus order, contrast, ARIA, reduced motion.",
+      "source": "~/.forge/skills/frontend-a11y",
+      "enabled": true,
+      "l1": 39,
+      "l2": 1544,
+      "l3": 2760,
+      "resources": [
+        "references/wcag-checklist.md",
+        "references/aria-patterns.md"
+      ],
+      "issues": []
+    }
+  ],
+  "totals": {
+    "progressiveBaseline": 292,
+    "eagerBaseline": 11622,
+    "savingsPct": 97.5
+  },
+  "errors": [
+    {
+      "path": ".forge/skills/k8s-debug/SKILL.md",
+      "message": "frontmatter: missing required field \"description\""
+    },
+    {
+      "path": "skills/data-viz/SKILL.md",
+      "message": "YAML parse error at line 4: unexpected end of the stream within a flow collection"
+    }
+  ]
+}

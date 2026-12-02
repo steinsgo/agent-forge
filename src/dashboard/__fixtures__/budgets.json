@@ -1,0 +1,91 @@
+{
+  "limits": [
+    {
+      "id": "global-daily",
+      "scope": "global",
+      "maxUsd": 2.5,
+      "window": "day",
+      "warnAt": 0.8
+    },
+    {
+      "id": "trace-cap",
+      "scope": "trace",
+      "maxUsd": 0.3,
+      "warnAt": 0.8
+    },
+    {
+      "id": "run-tokens",
+      "scope": "run",
+      "maxTokens": 250000,
+      "warnAt": 0.9
+    },
+    {
+      "id": "researcher-monthly",
+      "scope": "agent",
+      "agent": "researcher",
+      "maxUsd": 1.5,
+      "window": "month",
+      "warnAt": 0.8
+    },
+    {
+      "id": "coder-daily-tokens",
+      "scope": "agent",
+      "agent": "coder",
+      "maxTokens": 400000,
+      "window": "day",
+      "warnAt": 0.8
+    }
+  ],
+  "status": [
+    {
+      "limitId": "coder-daily-tokens",
+      "scope": "agent",
+      "key": "coder",
+      "metric": "tokens",
+      "used": 455893,
+      "limit": 400000,
+      "pct": 1.1397,
+      "state": "exceeded"
+    },
+    {
+      "limitId": "trace-cap",
+      "scope": "trace",
+      "key": "trace_0mx674ih8dd4e02f8ea",
+      "metric": "usd",
+      "used": 0.268993,
+      "limit": 0.3,
+      "pct": 0.8966,
+      "state": "warn"
+    },
+    {
+      "limitId": "researcher-monthly",
+      "scope": "agent",
+      "key": "researcher",
+      "metric": "usd",
+      "used": 1.006405,
+      "limit": 1.5,
+      "pct": 0.6709,
+      "state": "ok"
+    },
+    {
+      "limitId": "global-daily",
+      "scope": "global",
+      "key": "2026-12-02",
+      "metric": "usd",
+      "used": 1.463159,
+      "limit": 2.5,
+      "pct": 0.5853,
+      "state": "ok"
+    },
+    {
+      "limitId": "run-tokens",
+      "scope": "run",
+      "key": "run_0mx674ih8a372cfffac",
+      "metric": "tokens",
+      "used": 41095,
+      "limit": 250000,
+      "pct": 0.1644,
+      "state": "ok"
+    }
+  ]
+}

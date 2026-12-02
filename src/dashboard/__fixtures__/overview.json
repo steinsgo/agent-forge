@@ -1,0 +1,593 @@
+{
+  "generatedAt": "2026-12-02T14:06:00.000Z",
+  "workspace": "/home/dev/acme-shop",
+  "totals": {
+    "key": "all",
+    "calls": 906,
+    "usage": {
+      "inputTokens": 175158,
+      "outputTokens": 551335,
+      "cacheReadTokens": 10033500,
+      "cacheWriteTokens": 5264742
+    },
+    "costUsd": 24.162619,
+    "cacheHitRate": 0.6484,
+    "cacheSavingsUsd": 23.841295,
+    "avgLatencyMs": 2880,
+    "runs": 163,
+    "traces": 112
+  },
+  "byDay": [
+    {
+      "key": "2026-11-19",
+      "calls": 60,
+      "usage": {
+        "inputTokens": 12042,
+        "outputTokens": 35722,
+        "cacheReadTokens": 702725,
+        "cacheWriteTokens": 283391
+      },
+      "costUsd": 1.133167,
+      "cacheHitRate": 0.704,
+      "cacheSavingsUsd": 1.301927,
+      "avgLatencyMs": 2759
+    },
+    {
+      "key": "2026-11-20",
+      "calls": 102,
+      "usage": {
+        "inputTokens": 21417,
+        "outputTokens": 63514,
+        "cacheReadTokens": 1040489,
+        "cacheWriteTokens": 546050
+      },
+      "costUsd": 2.438791,
+      "cacheHitRate": 0.6471,
+      "cacheSavingsUsd": 2.44575,
+      "avgLatencyMs": 2986
+    },
+    {
+      "key": "2026-11-21",
+      "calls": 20,
+      "usage": {
+        "inputTokens": 4044,
+        "outputTokens": 11446,
+        "cacheReadTokens": 145619,
+        "cacheWriteTokens": 58357
+      },
+      "costUsd": 0.11172,
+      "cacheHitRate": 0.7,
+      "cacheSavingsUsd": 0.091964,
+      "avgLatencyMs": 2569
+    },
+    {
+      "key": "2026-11-22",
+      "calls": 28,
+      "usage": {
+        "inputTokens": 4860,
+        "outputTokens": 17282,
+        "cacheReadTokens": 221891,
+        "cacheWriteTokens": 110405
+      },
+      "costUsd": 0.569085,
+      "cacheHitRate": 0.6581,
+      "cacheSavingsUsd": 0.541905,
+      "avgLatencyMs": 2483
+    },
+    {
+      "key": "2026-11-23",
+      "calls": 98,
+      "usage": {
+        "inputTokens": 16777,
+        "outputTokens": 57488,
+        "cacheReadTokens": 1135296,
+        "cacheWriteTokens": 708692
+      },
+      "costUsd": 3.001773,
+      "cacheHitRate": 0.6101,
+      "cacheSavingsUsd": 2.832973,
+      "avgLatencyMs": 2820
+    },
+    {
+      "key": "2026-11-24",
+      "calls": 101,
+      "usage": {
+        "inputTokens": 19492,
+        "outputTokens": 67103,
+        "cacheReadTokens": 1157700,
+        "cacheWriteTokens": 611129
+      },
+      "costUsd": 3.01909,
+      "cacheHitRate": 0.6474,
+      "cacheSavingsUsd": 2.935321,
+      "avgLatencyMs": 2960
+    },
+    {
+      "key": "2026-11-25",
+      "calls": 68,
+      "usage": {
+        "inputTokens": 10505,
+        "outputTokens": 40238,
+        "cacheReadTokens": 724540,
+        "cacheWriteTokens": 399059
+      },
+      "costUsd": 1.405723,
+      "cacheHitRate": 0.6389,
+      "cacheSavingsUsd": 1.373084,
+      "avgLatencyMs": 2470
+    },
+    {
+      "key": "2026-11-26",
+      "calls": 64,
+      "usage": {
+        "inputTokens": 11598,
+        "outputTokens": 37945,
+        "cacheReadTokens": 600238,
+        "cacheWriteTokens": 395873
+      },
+      "costUsd": 1.843161,
+      "cacheHitRate": 0.5956,
+      "cacheSavingsUsd": 1.405313,
+      "avgLatencyMs": 2875
+    },
+    {
+      "key": "2026-11-27",
+      "calls": 101,
+      "usage": {
+        "inputTokens": 20781,
+        "outputTokens": 56848,
+        "cacheReadTokens": 1390117,
+        "cacheWriteTokens": 675453
+      },
+      "costUsd": 3.936174,
+      "cacheHitRate": 0.6663,
+      "cacheSavingsUsd": 4.3238,
+      "avgLatencyMs": 3637
+    },
+    {
+      "key": "2026-11-28",
+      "calls": 14,
+      "usage": {
+        "inputTokens": 2610,
+        "outputTokens": 10738,
+        "cacheReadTokens": 184217,
+        "cacheWriteTokens": 53624
+      },
+      "costUsd": 0.166348,
+      "cacheHitRate": 0.7661,
+      "cacheSavingsUsd": 0.260408,
+      "avgLatencyMs": 2318
+    },
+    {
+      "key": "2026-11-29",
+      "calls": 10,
+      "usage": {
+        "inputTokens": 1814,
+        "outputTokens": 6848,
+        "cacheReadTokens": 147484,
+        "cacheWriteTokens": 102191
+      },
+      "costUsd": 0.614261,
+      "cacheHitRate": 0.5864,
+      "cacheSavingsUsd": 0.498566,
+      "avgLatencyMs": 3655
+    },
+    {
+      "key": "2026-11-30",
+      "calls": 63,
+      "usage": {
+        "inputTokens": 12884,
+        "outputTokens": 38613,
+        "cacheReadTokens": 655372,
+        "cacheWriteTokens": 303558
+      },
+      "costUsd": 1.473842,
+      "cacheHitRate": 0.6744,
+      "cacheSavingsUsd": 1.571219,
+      "avgLatencyMs": 2745
+    },
+    {
+      "key": "2026-12-01",
+      "calls": 116,
+      "usage": {
+        "inputTokens": 24309,
+        "outputTokens": 72621,
+        "cacheReadTokens": 1350070,
+        "cacheWriteTokens": 667481
+      },
+      "costUsd": 2.986324,
+      "cacheHitRate": 0.6612,
+      "cacheSavingsUsd": 3.0116,
+      "avgLatencyMs": 2600
+    },
+    {
+      "key": "2026-12-02",
+      "calls": 61,
+      "usage": {
+        "inputTokens": 12025,
+        "outputTokens": 34929,
+        "cacheReadTokens": 577742,
+        "cacheWriteTokens": 349479
+      },
+      "costUsd": 1.463159,
+      "cacheHitRate": 0.6151,
+      "cacheSavingsUsd": 1.247466,
+      "avgLatencyMs": 2959
+    }
+  ],
+  "byModel": [
+    {
+      "key": "claude-opus-5-5",
+      "calls": 253,
+      "usage": {
+        "inputTokens": 49969,
+        "outputTokens": 160115,
+        "cacheReadTokens": 3804259,
+        "cacheWriteTokens": 2073684
+      },
+      "costUsd": 14.531448,
+      "cacheHitRate": 0.6418,
+      "cacheSavingsUsd": 14.456184,
+      "avgLatencyMs": 4488
+    },
+    {
+      "key": "claude-sonnet-5-5",
+      "calls": 426,
+      "usage": {
+        "inputTokens": 81001,
+        "outputTokens": 252188,
+        "cacheReadTokens": 4875403,
+        "cacheWriteTokens": 2515113
+      },
+      "costUsd": 9.459205,
+      "cacheHitRate": 0.6525,
+      "cacheSavingsUsd": 9.263266,
+      "avgLatencyMs": 2224
+    },
+    {
+      "key": "claude-haiku-5-5",
+      "calls": 227,
+      "usage": {
+        "inputTokens": 44188,
+        "outputTokens": 139032,
+        "cacheReadTokens": 1353838,
+        "cacheWriteTokens": 675945
+      },
+      "costUsd": 0.171966,
+      "cacheHitRate": 0.6528,
+      "cacheSavingsUsd": 0.121845,
+      "avgLatencyMs": 2320
+    }
+  ],
+  "byAgent": [
+    {
+      "key": "reviewer",
+      "calls": 89,
+      "usage": {
+        "inputTokens": 18124,
+        "outputTokens": 60827,
+        "cacheReadTokens": 1740464,
+        "cacheWriteTokens": 909485
+      },
+      "costUsd": 6.184554,
+      "cacheHitRate": 0.6523,
+      "cacheSavingsUsd": 6.613763,
+      "avgLatencyMs": 4320
+    },
+    {
+      "key": "lead",
+      "calls": 114,
+      "usage": {
+        "inputTokens": 22108,
+        "outputTokens": 66859,
+        "cacheReadTokens": 1606061,
+        "cacheWriteTokens": 868945
+      },
+      "costUsd": 6.091549,
+      "cacheHitRate": 0.6432,
+      "cacheSavingsUsd": 6.103032,
+      "avgLatencyMs": 4590
+    },
+    {
+      "key": "coder",
+      "calls": 159,
+      "usage": {
+        "inputTokens": 30953,
+        "outputTokens": 97238,
+        "cacheReadTokens": 2156347,
+        "cacheWriteTokens": 1191952
+      },
+      "costUsd": 4.2298,
+      "cacheHitRate": 0.6381,
+      "cacheSavingsUsd": 4.097059,
+      "avgLatencyMs": 2179
+    },
+    {
+      "key": "researcher",
+      "calls": 178,
+      "usage": {
+        "inputTokens": 32842,
+        "outputTokens": 103061,
+        "cacheReadTokens": 2130268,
+        "cacheWriteTokens": 1084789
+      },
+      "costUsd": 4.021294,
+      "cacheHitRate": 0.6559,
+      "cacheSavingsUsd": 4.047509,
+      "avgLatencyMs": 2255
+    },
+    {
+      "key": "planner",
+      "calls": 50,
+      "usage": {
+        "inputTokens": 9737,
+        "outputTokens": 32429,
+        "cacheReadTokens": 457734,
+        "cacheWriteTokens": 295254
+      },
+      "costUsd": 2.255345,
+      "cacheHitRate": 0.6001,
+      "cacheSavingsUsd": 1.739389,
+      "avgLatencyMs": 4558
+    },
+    {
+      "key": "writer",
+      "calls": 89,
+      "usage": {
+        "inputTokens": 17206,
+        "outputTokens": 51889,
+        "cacheReadTokens": 588788,
+        "cacheWriteTokens": 238372
+      },
+      "costUsd": 1.208111,
+      "cacheHitRate": 0.6973,
+      "cacheSavingsUsd": 1.118697,
+      "avgLatencyMs": 2243
+    },
+    {
+      "key": "summarizer",
+      "calls": 101,
+      "usage": {
+        "inputTokens": 21271,
+        "outputTokens": 64730,
+        "cacheReadTokens": 880108,
+        "cacheWriteTokens": 466099
+      },
+      "costUsd": 0.101556,
+      "cacheHitRate": 0.6436,
+      "cacheSavingsUsd": 0.07921,
+      "avgLatencyMs": 2367
+    },
+    {
+      "key": "triage-bot",
+      "calls": 126,
+      "usage": {
+        "inputTokens": 22917,
+        "outputTokens": 74302,
+        "cacheReadTokens": 473730,
+        "cacheWriteTokens": 209846
+      },
+      "costUsd": 0.070411,
+      "cacheHitRate": 0.6705,
+      "cacheSavingsUsd": 0.042636,
+      "avgLatencyMs": 2283
+    }
+  ],
+  "recentRuns": [
+    {
+      "runId": "run_0mx67581b888d1b183e",
+      "traceId": "trace_0mx674ih8dd4e02f8ea",
+      "parentRunId": "run_0mx674ih8a372cfffac",
+      "agent": "coder",
+      "task": "Write a minimal patch that makes tests/e2e/checkout.spec.ts deterministic. Root cause: PayButton is keyed on cart.version and remounts after hydration, detaching the element Playwright clicked. Prefer fixing the test wait over changing product code unless the key is a bug.\n\nContext:\nEvidence: checkout.spec.ts:57, CartProvider.tsx:88, PayButton.tsx:14",
+      "model": "claude-sonnet-5-5",
+      "status": "ok",
+      "output": "diff --git a/src/checkout/PayButton.tsx b/src/checkout/PayButton.tsx\n@@ -11,5 +11,5 @@ export function PayButton() {\n   const cart = useCart();\n-  return <button key={cart.version} onClick={pay}>Pay</button>;\n+  return <button onClick={pay} disabled={!cart.hydrated}>Pay</button>;\n }\ndiff --git a/tests/e2e/checkout.spec.ts b/tests/e2e/checkout.spec.ts\n@@ -55,3 +55,4 @@\n   await page.goto('/checkout');\n   await page.fill('#card', SAVED_CARD);\n-  await page.click('button:has-text(\"Pay\")');\n+  const pay = page.getByRole('button', { name: 'Pay' });\n+  await expect(pay).toBeEnabled();\n+  await pay.click();",
+      "usage": {
+        "inputTokens": 27,
+        "outputTokens": 1018,
+        "cacheReadTokens": 21551,
+        "cacheWriteTokens": 11337
+      },
+      "costUsd": 0.040732,
+      "turns": 5,
+      "durationMs": 13748,
+      "startedAt": "2026-12-02T14:03:45.265Z",
+      "endedAt": "2026-12-02T14:03:59.013Z"
+    },
+    {
+      "runId": "run_0mx674psce6ad540f94",
+      "traceId": "trace_0mx674ih8dd4e02f8ea",
+      "parentRunId": "run_0mx674ih8a372cfffac",
+      "agent": "researcher",
+      "task": "Search the CI logs under ci-logs/ and the checkout e2e spec for the failure signature of the flaky checkout test. Report the root cause with file:line evidence. Do not edit files.",
+      "model": "claude-sonnet-5-5",
+      "status": "ok",
+      "output": "Root cause: race between cart hydration and the Pay click.\n- tests/e2e/checkout.spec.ts:57 clicks `Pay` right after `page.goto('/checkout')`.\n- src/checkout/CartProvider.tsx:88 calls setItems() once hydration finishes, which bumps cart.version.\n- src/checkout/PayButton.tsx:14 keys the button on cart.version, so React remounts it and the clicked element is detached (ci-logs/run-8812.txt:2044).\nFails only when hydration resolves after the click (~20% on the slower CI runners).",
+      "usage": {
+        "inputTokens": 41,
+        "outputTokens": 964,
+        "cacheReadTokens": 52013,
+        "cacheWriteTokens": 36572
+      },
+      "costUsd": 0.106353,
+      "turns": 7,
+      "durationMs": 18928,
+      "startedAt": "2026-12-02T14:03:21.614Z",
+      "endedAt": "2026-12-02T14:03:40.542Z"
+    },
+    {
+      "runId": "run_0mx674ih8a372cfffac",
+      "traceId": "trace_0mx674ih8dd4e02f8ea",
+      "agent": "lead",
+      "task": "The checkout e2e test has been failing on CI roughly 1 run in 5 since Tuesday. Find the root cause and propose a minimal fix as a patch.",
+      "model": "claude-opus-5-5",
+      "status": "ok",
+      "output": "Root cause: PayButton is keyed on cart.version, so it remounts when cart hydration finishes. When hydration resolves after Playwright resolves the Pay locator (~20% of CI runs on the slower runners) the click hits a detached element and times out.\n\nFix (patch below, from the coder): drop the key and disable the button until the cart is hydrated; in the spec, wait for `toBeEnabled()` before clicking. This removes the race instead of adding retries.\n\nEvidence: ci-logs/run-8812.txt:2044, tests/e2e/checkout.spec.ts:57, src/checkout/CartProvider.tsx:88, src/checkout/PayButton.tsx:14.",
+      "usage": {
+        "inputTokens": 2094,
+        "outputTokens": 3076,
+        "cacheReadTokens": 26586,
+        "cacheWriteTokens": 9339
+      },
+      "costUsd": 0.121908,
+      "turns": 5,
+      "durationMs": 60677,
+      "startedAt": "2026-12-02T14:03:12.140Z",
+      "endedAt": "2026-12-02T14:04:12.817Z"
+    },
+    {
+      "runId": "run_0mx66c2z9180a37cef3",
+      "traceId": "trace_0mx66c2z9b8bf3a4a05",
+      "agent": "triage-bot",
+      "task": "Label the 14 new GitHub issues by component and severity; flag duplicates of #1290.",
+      "model": "claude-haiku-5-5",
+      "status": "ok",
+      "output": "Labelled 14 issues (3 bug/p1, 6 bug/p2, 5 enhancement). #1311 and #1314 are duplicates of #1290.",
+      "usage": {
+        "inputTokens": 1484,
+        "outputTokens": 3258,
+        "cacheReadTokens": 21852,
+        "cacheWriteTokens": 10304
+      },
+      "costUsd": 0.003284,
+      "turns": 6,
+      "durationMs": 18450,
+      "startedAt": "2026-12-02T13:41:05.685Z",
+      "endedAt": "2026-12-02T13:41:24.135Z"
+    },
+    {
+      "runId": "run_0mx65923lb9350e227f",
+      "traceId": "trace_0mx65923l7f6ccef5f2",
+      "agent": "reviewer",
+      "task": "Review PR #482: migrate the session store from in-memory to Redis.",
+      "model": "claude-opus-5-5",
+      "status": "error",
+      "error": "provider error: 529 overloaded_error (after 3 retries)",
+      "usage": {
+        "inputTokens": 998,
+        "outputTokens": 2010,
+        "cacheReadTokens": 48648,
+        "cacheWriteTokens": 39348
+      },
+      "costUsd": 0.250662,
+      "turns": 3,
+      "durationMs": 41210,
+      "startedAt": "2026-12-02T13:10:44.961Z",
+      "endedAt": "2026-12-02T13:11:26.171Z"
+    },
+    {
+      "runId": "run_0mx63irj547f78fa350",
+      "traceId": "trace_0mx63ikid4dbd0a0fb3",
+      "parentRunId": "run_0mx63ikid92ab73b5fd",
+      "agent": "researcher",
+      "task": "Inventory every consumer of the billing webhooks (services, queues, cron jobs) with owners.",
+      "model": "claude-sonnet-5-5",
+      "status": "budget_exceeded",
+      "error": "budget exceeded: agent researcher usd 0.25 >= 0.25 (per-run cap)",
+      "usage": {
+        "inputTokens": 1570,
+        "outputTokens": 6743,
+        "cacheReadTokens": 111602,
+        "cacheWriteTokens": 45853
+      },
+      "costUsd": 0.196363,
+      "turns": 9,
+      "durationMs": 61400,
+      "startedAt": "2026-12-02T12:22:18.593Z",
+      "endedAt": "2026-12-02T12:23:19.993Z"
+    },
+    {
+      "runId": "run_0mx63ikid92ab73b5fd",
+      "traceId": "trace_0mx63ikid4dbd0a0fb3",
+      "agent": "planner",
+      "task": "Plan the Q1 migration of billing webhooks to the event bus; list risks and a rollout order.",
+      "model": "claude-opus-5-5",
+      "status": "ok",
+      "output": "Rollout in 4 phases: shadow-publish, dual-write, consumer cut-over, legacy removal. Top risks: ordering of refund events, replay storms on deploy.",
+      "usage": {
+        "inputTokens": 898,
+        "outputTokens": 2833,
+        "cacheReadTokens": 35940,
+        "cacheWriteTokens": 21851
+      },
+      "costUsd": 0.176695,
+      "turns": 4,
+      "durationMs": 96320,
+      "startedAt": "2026-12-02T12:22:09.493Z",
+      "endedAt": "2026-12-02T12:23:45.813Z"
+    },
+    {
+      "runId": "run_0mx60s0ef57b5a08d36",
+      "traceId": "trace_0mx60s0ef76ef3f2383",
+      "agent": "coder",
+      "task": "Refactor payment retries to exponential backoff with jitter and add unit tests for the retry schedule.",
+      "model": "claude-sonnet-5-5",
+      "status": "max_turns",
+      "output": "Implemented backoff in retry.ts; 2 of 5 new tests still failing (clock mocking) when the turn limit was reached.",
+      "usage": {
+        "inputTokens": 4337,
+        "outputTokens": 14049,
+        "cacheReadTokens": 247446,
+        "cacheWriteTokens": 156134
+      },
+      "costUsd": 0.564244,
+      "turns": 20,
+      "durationMs": 214900,
+      "startedAt": "2026-12-02T11:05:31.143Z",
+      "endedAt": "2026-12-02T11:09:06.043Z"
+    }
+  ],
+  "budgets": [
+    {
+      "limitId": "coder-daily-tokens",
+      "scope": "agent",
+      "key": "coder",
+      "metric": "tokens",
+      "used": 455893,
+      "limit": 400000,
+      "pct": 1.1397,
+      "state": "exceeded"
+    },
+    {
+      "limitId": "trace-cap",
+      "scope": "trace",
+      "key": "trace_0mx674ih8dd4e02f8ea",
+      "metric": "usd",
+      "used": 0.268993,
+      "limit": 0.3,
+      "pct": 0.8966,
+      "state": "warn"
+    },
+    {
+      "limitId": "researcher-monthly",
+      "scope": "agent",
+      "key": "researcher",
+      "metric": "usd",
+      "used": 1.006405,
+      "limit": 1.5,
+      "pct": 0.6709,
+      "state": "ok"
+    },
+    {
+      "limitId": "global-daily",
+      "scope": "global",
+      "key": "2026-12-02",
+      "metric": "usd",
+      "used": 1.463159,
+      "limit": 2.5,
+      "pct": 0.5853,
+      "state": "ok"
+    },
+    {
+      "limitId": "run-tokens",
+      "scope": "run",
+      "key": "run_0mx674ih8a372cfffac",
+      "metric": "tokens",
+      "used": 41095,
+      "limit": 250000,
+      "pct": 0.1644,
+      "state": "ok"
+    }
+  ]
+}

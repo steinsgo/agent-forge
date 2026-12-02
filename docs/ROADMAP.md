@@ -40,7 +40,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 
 - [x] 12. CLI `forge`: init, skills (list/show/validate/new), run, ledger,
       budget, memory, traces, dashboard, bench
-- [ ] 13. Dashboard: local server (JSON API + SSE live events) — overview
+- [x] 13. Dashboard: local server (JSON API + SSE live events) — overview
       (cost/tokens), runs + trace timeline, skills catalog with token cost per
       level, memory browser, budgets, context composition
 - [x] 14. Token-savings benchmark: deterministic scenarios (progressive vs eager
@@ -62,7 +62,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       (`mcpServers` format), agent definitions can opt in with `mcp: [...]`
 - [x] 20. `forge chat` (multi-turn session in one trace) and write access with
       approval (`--allow-write`, interactive confirm, `--yes` to pre-approve)
-- [ ] 21. Dashboard end-to-end check in a real browser (Playwright) against a
+- [x] 21. Dashboard end-to-end check in a real browser (Playwright) against a
       workspace produced by real runs
 - [x] 22. Test coverage measurement (`npm run coverage`) — 92.7% statements, 83.7% branches, 95.0% lines (2026-12-03)
 - [x] 23. Benchmark-driven tuning: batch compaction so cache invalidations are rarer

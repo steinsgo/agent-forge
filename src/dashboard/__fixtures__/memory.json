@@ -1,0 +1,155 @@
+{
+  "query": "",
+  "records": [
+    {
+      "id": "mem_mx67b2k1c3f9a8e21d",
+      "scope": "project",
+      "kind": "fact",
+      "text": "Checkout e2e flake (Dec 2026): PayButton keyed on cart.version remounts after hydration → Playwright click hits a detached element. Fix: wait for toBeEnabled().",
+      "tags": [
+        "ci",
+        "flaky-test",
+        "checkout"
+      ],
+      "importance": 0.8,
+      "createdAt": "2026-12-02T14:04:51.233Z",
+      "updatedAt": "2026-12-02T14:04:51.233Z",
+      "accessCount": 0
+    },
+    {
+      "id": "mem_mx5zq81r0b4a77de10",
+      "scope": "project",
+      "kind": "fact",
+      "text": "CI runners in the 'slow' pool are ~2.4x slower on cold start; timing-sensitive tests fail there first.",
+      "tags": [
+        "ci",
+        "infra"
+      ],
+      "importance": 0.65,
+      "createdAt": "2026-11-24T10:12:03.118Z",
+      "updatedAt": "2026-12-02T14:03:12.171Z",
+      "accessCount": 7
+    },
+    {
+      "id": "mem_mx4u1d0w9e2c51fb33",
+      "scope": "project",
+      "kind": "procedure",
+      "text": "To reproduce a CI-only failure locally: `npm run e2e -- --shard=3/4 --repeat-each=20 --workers=1` with CI=1 and the seed from the job log.",
+      "tags": [
+        "ci",
+        "playwright",
+        "howto"
+      ],
+      "importance": 0.7,
+      "createdAt": "2026-11-12T16:41:44.906Z",
+      "updatedAt": "2026-12-02T14:03:12.171Z",
+      "accessCount": 12
+    },
+    {
+      "id": "mem_mx61x0a2f7d1c0a9b2",
+      "scope": "user",
+      "kind": "preference",
+      "text": "Prefers minimal patches that fix the cause over retries or longer timeouts; wants evidence as file:line references.",
+      "tags": [
+        "style"
+      ],
+      "importance": 0.9,
+      "createdAt": "2026-11-02T09:00:12.004Z",
+      "updatedAt": "2026-11-30T11:20:41.551Z",
+      "accessCount": 31
+    },
+    {
+      "id": "mem_mx58ha90c1e0b3f4d7",
+      "scope": "agent:researcher",
+      "kind": "procedure",
+      "text": "Search logs with a narrow regex first (error class + component) before reading whole files; CI logs exceed 50k tokens.",
+      "tags": [
+        "search",
+        "tokens"
+      ],
+      "importance": 0.6,
+      "createdAt": "2026-11-18T13:05:51.729Z",
+      "updatedAt": "2026-12-02T14:03:20.440Z",
+      "accessCount": 9
+    },
+    {
+      "id": "mem_mx3n3k7s2a9e6c1f05",
+      "scope": "project",
+      "kind": "fact",
+      "text": "Billing webhooks are consumed by ledger-svc, notify-svc and the nightly reconciliation cron; ledger-svc requires ordered delivery per account.",
+      "tags": [
+        "billing",
+        "architecture"
+      ],
+      "importance": 0.75,
+      "createdAt": "2026-11-05T15:30:00.000Z",
+      "updatedAt": "2026-12-02T12:23:40.902Z",
+      "accessCount": 4
+    },
+    {
+      "id": "mem_mx66p1u8e5b2a4c9d1",
+      "scope": "agent:coder",
+      "kind": "episode",
+      "text": "Retry backoff refactor hit max_turns: clock mocking with vi.useFakeTimers() did not advance the jitter RNG; next time inject the RNG.",
+      "tags": [
+        "payments",
+        "testing",
+        "lesson"
+      ],
+      "importance": 0.55,
+      "createdAt": "2026-12-02T11:09:06.317Z",
+      "updatedAt": "2026-12-02T11:09:06.317Z",
+      "accessCount": 1
+    },
+    {
+      "id": "mem_mx2b5c0d8f3e1a7b64",
+      "scope": "global",
+      "kind": "fact",
+      "text": "Search API rate limit: 60 requests/min per API key, burst 10; 429 responses include Retry-After.",
+      "tags": [
+        "api",
+        "rate-limit"
+      ],
+      "importance": 0.5,
+      "createdAt": "2026-12-01T17:36:20.118Z",
+      "updatedAt": "2026-12-01T17:36:20.118Z",
+      "accessCount": 2
+    },
+    {
+      "id": "mem_mx1q7e3a0c5d9b2f81",
+      "scope": "agent:reviewer",
+      "kind": "preference",
+      "text": "Flag any time arithmetic that uses Date.now() for intervals; require a monotonic clock (performance.now / process.hrtime).",
+      "tags": [
+        "review",
+        "time"
+      ],
+      "importance": 0.6,
+      "createdAt": "2026-12-01T17:35:31.774Z",
+      "updatedAt": "2026-12-01T17:35:31.774Z",
+      "accessCount": 1
+    },
+    {
+      "id": "mem_mx0f2a9b7c6e3d1a50",
+      "scope": "global",
+      "kind": "summary",
+      "text": "Support tickets tagged 'checkout' (last week): card declines 14, slow checkout page 11, coupon errors 9, other 4.",
+      "tags": [
+        "support",
+        "checkout"
+      ],
+      "importance": 0.35,
+      "createdAt": "2026-12-01T09:15:11.310Z",
+      "updatedAt": "2026-12-01T09:15:11.310Z",
+      "accessCount": 0
+    }
+  ],
+  "scopes": [
+    "global",
+    "project",
+    "user",
+    "agent:coder",
+    "agent:researcher",
+    "agent:reviewer"
+  ]
+}

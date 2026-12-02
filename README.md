@@ -1,12 +1,128 @@
 # agent-forge
 
-Agent operations platform — progressive skills, token-efficient context
-engineering, multi-agent orchestration, memory, budgets/cost ledger and a local
-dashboard, in one dependency-light TypeScript package.
+**An agent operations platform that takes the best ideas from today's agent
+stacks and makes them cheap, observable and composable** — one dependency-light
+TypeScript package with a library, a `forge` CLI and a local dashboard.
 
-> Status: early (v0.1, under active development). See `docs/ROADMAP.md`.
+| Pillar | What you get |
+|--------|--------------|
+| **Skills, loaded progressively** | Anthropic Agent Skills format (`SKILL.md`). One index line per skill in the prompt; bodies via `load_skill`, files via `read_skill_resource`. Project > user > bundled precedence, validation, per-level token report. |
+| **Token-efficient context** | Head/tail truncation of huge tool output, cache-friendly duplicate removal, threshold-triggered clearing of old tool results, LLM/extractive summaries at safe cut points, prompt-cache layout (stable prefix + tail breakpoint). |
+| **Multi-agent orchestration** | Supervisor + `delegate` (workers in isolated contexts), handoffs, pipelines, parallel fan-out, evaluator loops, DAG workflows in code or YAML with checkpoints/resume. One trace per job. |
+| **Memory** | Scoped persistent memory (global / project / agent), dedupe-merge, BM25 recall with stemming and CJK bigrams, `remember` / `recall` / `forget` tools, budgeted auto-injection. |
+| **Budgets & cost ledger** | Every model call priced at list price and recorded; run / trace / agent / global limits with day/month windows, warnings and hard stops. |
+| **Observability** | Typed event stream; traces and run index on disk; `forge trace`; dashboard with cost breakdowns, run waterfalls and context-composition charts. |
+| **Offline-first** | `ScriptedProvider` + prompt-cache simulator: tests, demos and benchmarks need no API key. |
+
+## Measured token savings
+
+From `docs/BENCHMARKS.md` (offline, deterministic, estimated tokens, simulated
+caching, priced as Claude Opus 5.5 — reproduce with `forge bench`):
+
+| Technique | Scenario | Tokens | Cost |
+|-----------|----------|--------|------|
+| Progressive skills | 100-skill catalog, task needs 1 skill | −90% | −91% |
+| Context policy `aggressive` | 49-call file-reading session | −72% | −54% |
+| Context policy `balanced` | same session | −29% | −30% |
+| Sub-agent delegation | 20 documents read, then 5 writing steps | −31% | −9% |
+| Memory recall vs history replay | 14 questions about 40 earlier facts (answer reached the model in 14/14) | −99% | −99% |
+| Prompt-cache layout | same 49-call session | ±0% | −90% |
+
+## Quick start
 
 ```bash
-npm install
-npm run check      # typecheck + tests
+git clone https://github.com/steinsgo/agent-forge && cd agent-forge
+npm install && npm run build
+npm link                                # optional: puts `forge` on your PATH
+
+cd /path/to/your/project
+forge init --template team              # .forge/ with agents, a workflow and budgets
+forge doctor                            # checks Node, credentials, config
+export ANTHROPIC_API_KEY=...            # without a key: add --provider echo (offline)
+forge run "Summarize the architecture of this repository"
+forge chat                              # multi-turn session
+forge workflow run report "How is authentication implemented?"
+forge runs && forge trace latest        # what happened, what it cost
+forge dashboard                         # http://127.0.0.1:4317
 ```
+
+## CLI
+
+| Command | What it does |
+|---------|--------------|
+| `forge init [--template team]` | create `.forge/` (agents, budgets, gitignore for runtime data) |
+| `forge run "<task>"` | run an agent (`--agent`, `--model`, `--context off\|light\|balanced\|aggressive`, `--budget-usd`, `--timeout`, `--allow-write [--yes]`, `--json`) |
+| `forge chat` | interactive session in one trace (`/new`, `/cost`, `/exit`) |
+| `forge workflow list\|show\|run` | declarative YAML workflows (`--resume` after a failure) |
+| `forge agents` | agent definitions in `.forge/agents/*.md` |
+| `forge runs` / `forge trace <id\|latest>` | runs and their event timelines |
+| `forge skills list\|show\|validate\|new\|enable\|disable` | manage skills and see their token cost |
+| `forge memory list\|search\|add\|forget\|compact` | inspect and edit agent memory |
+| `forge ledger [--by agent\|model\|day\|trace\|run\|hour]` | cost, tokens, cache hit rate and cache savings |
+| `forge budget [show\|set\|rm]` | budget policy and current usage |
+| `forge dashboard` | local web dashboard (binds 127.0.0.1) |
+| `forge bench [--quick]` | offline token-savings benchmark |
+| `forge context [trace]` | where the prompt tokens went, with savings suggestions |
+| `forge mcp list [--connect]` | MCP servers from `.forge/mcp.json` and their tools |
+| `forge doctor` / `forge models` | health check / model price table |
+
+## Agents as files
+
+```markdown
+---
+name: researcher
+description: Finds facts in the codebase
+model: claude-sonnet-5-5
+tools: [read_file, list_files, search_text]
+skills: [token-efficient-exploration]
+memory: true
+delegates: [summarizer]
+maxTurns: 15
+---
+You are a meticulous researcher. Cite file paths for every claim.
+```
+
+Built-in tools are confined to the workspace (no `..` or symlink escapes) and
+size-capped; `write_file` is opt-in and asks for approval in the CLI.
+
+**MCP servers.** Put servers in `.forge/mcp.json` (or a project `.mcp.json`) in the
+usual format — `{"mcpServers": {"files": {"command": "npx", "args": ["-y",
+"@modelcontextprotocol/server-filesystem", "."]}}}` — and give an agent
+`mcp: [files]` (or `mcp: true`). Tools appear as `files__<tool>`; `forge mcp list
+--connect` shows what each server offers. stdio servers only (HTTP/SSE entries are
+skipped with a warning).
+
+## Library
+
+```ts
+import { Forge, defineTool } from "agent-forge";
+
+const forge = await Forge.open();                    // workspace, skills, memory, budgets, ledger, traces
+const result = await forge.run("assistant", "List the TODOs in src/ and group them by module");
+console.log(result.output, result.totalCostUsd);
+await forge.close();
+```
+
+Lower-level building blocks (`AgentRuntime`, `skillsPlugin`, `memoryPlugin`,
+`ContextManager`, `BudgetGuard`, `delegateTool`, `Workflow`, …) are documented in
+`docs/ARCHITECTURE.md`, `docs/SKILLS.md` and `docs/WORKFLOWS.md`.
+
+## Status and honesty notes
+
+v0.1, built in one night. Everything listed is implemented and covered by
+offline tests (≈300 tests, ~93% statement coverage). **Not verified against the
+live Claude API** — the build environment had no API key; run
+`npx tsx examples/live-smoke.ts` with a key to check request mapping, tool use,
+cache fields and `count_tokens`. Token numbers computed locally are heuristic
+estimates. See `docs/ROADMAP.md` for what is next.
+
+## Development
+
+```bash
+npm run check      # typecheck + all tests (offline)
+npm run coverage   # coverage summary
+npm run build      # emit dist/ (and copy dashboard assets)
+npm run bench      # regenerate docs/BENCHMARKS.md
+```
+
+License: not chosen yet (private repository; `package.json` is marked `private` and `UNLICENSED`).

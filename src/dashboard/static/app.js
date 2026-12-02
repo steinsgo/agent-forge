@@ -1,0 +1,2669 @@
+/**
+ * agent-forge dashboard — zero-build UI.
+ *
+ * A plain ES module: no dependencies, no build step. It reads the JSON API
+ * described in `src/dashboard/api-types.ts` and listens to the SSE stream at
+ * `/api/events` for live refreshes (falling back to polling).
+ *
+ * Safety: data only ever reaches the DOM through `textContent`,
+ * `createTextNode`, attribute setters and CSSOM. There is no `innerHTML`.
+ */
+
+// ===========================================================================
+// DOM helpers
+// ===========================================================================
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const tipBuilders = new WeakMap();
+const hotLinks = new WeakMap();
+const chartDraws = new WeakMap();
+
+function setProps(el, props) {
+  if (!props) return;
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === "class") {
+      el.setAttribute("class", Array.isArray(value) ? value.filter(Boolean).join(" ") : String(value));
+    } else if (key === "style") {
+      for (const [prop, v] of Object.entries(value)) if (v !== undefined && v !== null) el.style.setProperty(prop, String(v));
+    } else if (key === "dataset") {
+      for (const [k, v] of Object.entries(value)) if (v !== undefined && v !== null) el.dataset[k] = String(v);
+    } else if (key === "tip") {
+      setTip(el, value);
+    } else if (key === "value" || key === "checked" || key === "open") {
+      el[key] = value;
+    } else if (key.startsWith("on") && typeof value === "function") {
+      el.addEventListener(key.slice(2), value);
+    } else {
+      el.setAttribute(key, value === true ? "" : String(value));
+    }
+  }
+}
+
+function addKids(el, kids) {
+  for (const kid of kids) {
+    if (kid === undefined || kid === null || kid === false || kid === true) continue;
+    if (Array.isArray(kid)) addKids(el, kid);
+    else el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+}
+
+/** Create an HTML element. Strings become text nodes (never parsed as HTML). */
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  setProps(el, props);
+  addKids(el, kids);
+  return el;
+}
+
+/** Create an SVG element. */
+function svg(tag, props, ...kids) {
+  const el = document.createElementNS(SVG_NS, tag);
+  setProps(el, props);
+  addKids(el, kids);
+  return el;
+}
+
+function setTip(el, builder) {
+  tipBuilders.set(el, builder);
+  el.setAttribute("data-tip", "");
+}
+
+/** Marks that should light up while `el` is hovered or focused. */
+function linkHot(el, targets) {
+  hotLinks.set(el, targets.filter(Boolean));
+}
+
+/** A responsive chart slot: `draw(width)` returns an <svg>, redrawn on resize. */
+function chartBox(draw, label) {
+  const el = h("div", { class: "chart", ...(label ? { role: "group", "aria-label": label } : {}) });
+  chartDraws.set(el, draw);
+  return el;
+}
+
+function redrawCharts(root, force = false) {
+  for (const el of root.querySelectorAll(".chart")) {
+    const draw = chartDraws.get(el);
+    if (!draw) continue;
+    const width = Math.floor(el.clientWidth);
+    if (width <= 0) continue;
+    if (!force && el.dataset.w === String(width) && el.firstChild) continue;
+    el.dataset.w = String(width);
+    try {
+      el.replaceChildren(draw(width));
+    } catch (err) {
+      console.warn("chart render failed", err);
+      el.replaceChildren(h("p", { class: "muted small" }, "This chart could not be drawn; the table view still has the numbers."));
+    }
+  }
+}
+
+function debounce(fn, ms) {
+  let t;
+  return (...args) => {
+    clearTimeout(t);
+    t = setTimeout(() => fn(...args), ms);
+  };
+}
+
+const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
+// ===========================================================================
+// Formatting
+// ===========================================================================
+
+const LOCALE = "en-US";
+const nfInt = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 0 });
+const dfDay = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+const dfDayLong = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const dfDateTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const dfTime = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const dfFull = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const num = (v) => (isNum(v) ? v : 0);
+
+/** USD with adaptive precision: $0.0012 / $0.123 / $12.35. */
+function fmtUsd(v) {
+  if (!isNum(v)) return "—";
+  const a = Math.abs(v);
+  const sign = v < 0 ? "−" : "";
+  if (a === 0) return "$0.00";
+  if (a < 0.001) return `${sign}$${a.toFixed(6).replace(/0+$/, "")}`;
+  const digits = a >= 1 ? 2 : a >= 0.1 ? 3 : 4;
+  return `${sign}$${a.toLocaleString(LOCALE, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+}
+
+/** Axis ticks for USD: as few decimals as the step needs. */
+function usdAxisFormatter(ticks) {
+  const step = ticks.length > 1 ? ticks[1] - ticks[0] : 1;
+  const allInt = ticks.every((t) => Number.isInteger(t));
+  const digits = allInt ? 0 : step >= 0.01 ? 2 : Math.min(6, Math.ceil(-Math.log10(step)));
+  return (v) => (v === 0 ? "$0" : `$${v.toLocaleString(LOCALE, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`);
+}
+
+/** Tokens: 812 / 12.3k / 1.2M. */
+function fmtTok(n) {
+  if (!isNum(n)) return "—";
+  const a = Math.abs(n);
+  const sign = n < 0 ? "−" : "";
+  if (a < 1000) return sign + Math.round(a);
+  if (a < 999_500) {
+    const k = a / 1000;
+    return `${sign}${k < 100 ? k.toFixed(1).replace(/\.0$/, "") : Math.round(k)}k`;
+  }
+  const m = a / 1e6;
+  return `${sign}${m < 100 ? m.toFixed(1).replace(/\.0$/, "") : Math.round(m)}M`;
+}
+
+const fmtInt = (n) => (isNum(n) ? nfInt.format(n) : "—");
+
+/** Ratio (0..1) as a percentage with at most one decimal. */
+function fmtPct(r) {
+  if (!isNum(r)) return "—";
+  const p = r * 100;
+  if (p !== 0 && Math.abs(p) < 0.1) return "<0.1%";
+  return `${p.toFixed(1).replace(/\.0$/, "")}%`;
+}
+
+/** Durations: 850 ms / 4.2 s / 41.2 s / 3m 05s / 1h 02m. */
+function fmtDur(ms) {
+  if (!isNum(ms) || ms < 0) return "—";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const s = ms / 1000;
+  if (s < 59.95) return `${s.toFixed(1)} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(Math.floor(s % 60)).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+/** Offset from the trace start for event rows: +0.35s, +12.4s, +1:32.4. */
+function fmtOffset(ms) {
+  if (!isNum(ms)) return "";
+  const v = Math.max(0, ms);
+  if (v < 60_000) return `+${(v / 1000).toFixed(v < 10_000 ? 2 : 1)}s`;
+  const m = Math.floor(v / 60_000);
+  const s = (v % 60_000) / 1000;
+  return `+${m}:${s.toFixed(1).padStart(4, "0")}`;
+}
+
+/** Short axis label for a time offset: 0, 500ms, 20s, 1m30s. */
+function fmtTick(ms) {
+  if (ms === 0) return "0";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const s = ms / 1000;
+  if (s < 60) return `${Number(s.toFixed(1))}s`;
+  const m = Math.floor(s / 60);
+  const r = Math.round(s % 60);
+  if (m < 60) return r ? `${m}m${r}s` : `${m}m`;
+  return `${Math.floor(m / 60)}h${m % 60 ? `${m % 60}m` : ""}`;
+}
+
+function parseTs(iso) {
+  const t = typeof iso === "string" ? Date.parse(iso) : NaN;
+  return Number.isFinite(t) ? t : NaN;
+}
+
+function fmtAgo(iso) {
+  const t = parseTs(iso);
+  if (!Number.isFinite(t)) return "—";
+  const s = (Date.now() - t) / 1000;
+  if (s < 45) return "just now";
+  if (s < 90 * 60) return `${Math.max(1, Math.round(s / 60))}m ago`;
+  if (s < 36 * 3600) return `${Math.round(s / 3600)}h ago`;
+  if (s < 14 * 86400) return `${Math.round(s / 86400)}d ago`;
+  return dfDateTime.format(t);
+}
+
+const fmtDateTime = (iso) => (Number.isFinite(parseTs(iso)) ? dfDateTime.format(parseTs(iso)) : "—");
+const fmtFull = (iso) => (Number.isFinite(parseTs(iso)) ? dfFull.format(parseTs(iso)) : "");
+
+function dayToUtc(key) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key));
+  return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : NaN;
+}
+const fmtDay = (key) => (Number.isFinite(dayToUtc(key)) ? dfDay.format(dayToUtc(key)) : String(key));
+const fmtDayLong = (key) => (Number.isFinite(dayToUtc(key)) ? dfDayLong.format(dayToUtc(key)) : String(key));
+
+function shortId(id) {
+  const s = String(id ?? "");
+  if (s.length <= 14) return s;
+  const cut = s.indexOf("_");
+  return `${cut > 0 && cut < 8 ? s.slice(0, cut + 1) : ""}…${s.slice(-6)}`;
+}
+
+const plural = (n, word) => `${fmtInt(n)} ${word}${n === 1 ? "" : "s"}`;
+
+function truncate(s, n) {
+  const str = String(s ?? "");
+  return str.length > n ? `${str.slice(0, n - 1)}…` : str;
+}
+
+// ===========================================================================
+// Data helpers
+// ===========================================================================
+
+function usageOf(u) {
+  return {
+    inputTokens: num(u?.inputTokens),
+    outputTokens: num(u?.outputTokens),
+    cacheReadTokens: num(u?.cacheReadTokens),
+    cacheWriteTokens: num(u?.cacheWriteTokens),
+  };
+}
+
+function addUsage(a, b) {
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
+    cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
+  };
+}
+
+/** Prompt-side tokens: uncached input + cache reads + cache writes. */
+const promptTokens = (u) => u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens;
+const hitRate = (u) => (promptTokens(u) > 0 ? u.cacheReadTokens / promptTokens(u) : 0);
+
+const RUN_STATUS = {
+  ok: { tone: "good", icon: "check", label: "ok" },
+  error: { tone: "critical", icon: "cross", label: "error" },
+  budget_exceeded: { tone: "serious", icon: "bang", label: "budget exceeded" },
+  max_turns: { tone: "warning", icon: "bang", label: "max turns" },
+  aborted: { tone: "neutral", icon: "pause", label: "aborted" },
+  running: { tone: "info", icon: "dot", label: "running" },
+};
+const BUDGET_STATE = {
+  ok: { tone: "good", icon: "check", label: "ok" },
+  warn: { tone: "warning", icon: "bang", label: "warn" },
+  exceeded: { tone: "critical", icon: "cross", label: "exceeded" },
+};
+const statusInfo = (s) => RUN_STATUS[s] ?? { tone: "neutral", icon: "dot", label: String(s ?? "unknown") };
+const budgetInfo = (s) => BUDGET_STATE[s] ?? { tone: "neutral", icon: "dot", label: String(s ?? "unknown") };
+
+/** Nest runs under their parentRunId. Roots sorted by `rootOrder`, children oldest-first. */
+function buildRunTree(runs, rootOrder = "desc") {
+  const nodes = new Map();
+  for (const run of runs) if (run && run.runId && !nodes.has(run.runId)) nodes.set(run.runId, { run, children: [] });
+  const roots = [];
+  for (const node of nodes.values()) {
+    const parentId = node.run.parentRunId;
+    const parent = parentId && parentId !== node.run.runId ? nodes.get(parentId) : undefined;
+    if (parent) parent.children.push(node);
+    else roots.push(node);
+  }
+  const start = (n) => parseTs(n.run.startedAt) || 0;
+  for (const node of nodes.values()) node.children.sort((a, b) => start(a) - start(b));
+  roots.sort((a, b) => (rootOrder === "desc" ? start(b) - start(a) : start(a) - start(b)));
+  return roots;
+}
+
+function flattenTree(roots) {
+  const out = [];
+  const seen = new Set();
+  const visit = (node, depth) => {
+    if (seen.has(node.run.runId)) return;
+    seen.add(node.run.runId);
+    out.push({ run: node.run, depth });
+    for (const c of node.children) visit(c, depth + 1);
+  };
+  for (const r of roots) visit(r, 0);
+  return out;
+}
+
+const traceHref = (traceId, runId) =>
+  `#/trace/${encodeURIComponent(traceId ?? "")}${runId ? `?run=${encodeURIComponent(runId)}` : ""}`;
+
+// ===========================================================================
+// API
+// ===========================================================================
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function getJson(path, signal) {
+  let res;
+  try {
+    res = await fetch(path, { signal, cache: "no-store", headers: { accept: "application/json" } });
+  } catch (err) {
+    if (err?.name === "AbortError") throw err;
+    throw new Error(`Can't reach the dashboard server (${err?.message ?? "network error"}).`);
+  }
+  if (!res.ok) {
+    let detail = "";
+    try {
+      const body = await res.json();
+      detail = typeof body?.error === "string" ? body.error : typeof body?.message === "string" ? body.message : "";
+    } catch {
+      /* body was not JSON */
+    }
+    throw new HttpError(res.status, `GET ${path} failed: HTTP ${res.status}${detail ? ` — ${detail}` : ""}`);
+  }
+  try {
+    return await res.json();
+  } catch {
+    throw new Error(`GET ${path} returned something that is not JSON.`);
+  }
+}
+
+// ===========================================================================
+// Tooltip — one floating element; content built with textContent only.
+// ===========================================================================
+
+const tooltip = {
+  el: null,
+  target: null,
+  init() {
+    this.el = document.getElementById("tooltip");
+    document.addEventListener("pointerover", (e) => {
+      const t = e.target instanceof Element ? e.target.closest("[data-tip]") : null;
+      if (t && t !== this.target) this.show(t, e.clientX, e.clientY);
+    });
+    document.addEventListener("pointermove", (e) => {
+      if (this.target && e.target instanceof Node && this.target.contains(e.target)) this.move(e.clientX, e.clientY);
+    });
+    document.addEventListener("pointerout", (e) => {
+      if (this.target && !(e.relatedTarget instanceof Node && this.target.contains(e.relatedTarget))) this.hide();
+    });
+    document.addEventListener("focusin", (e) => {
+      const t = e.target instanceof Element ? e.target.closest("[data-tip]") : null;
+      if (!t) return;
+      const r = t.getBoundingClientRect();
+      this.show(t, r.left + Math.min(r.width / 2, 40), r.bottom);
+    });
+    document.addEventListener("focusout", () => this.hide());
+    document.addEventListener("keydown", (e) => e.key === "Escape" && this.hide());
+    window.addEventListener("scroll", () => this.hide(), { passive: true });
+  },
+  show(target, x, y) {
+    const build = tipBuilders.get(target);
+    if (!build || !this.el) return;
+    this.hide();
+    let content;
+    try {
+      content = typeof build === "function" ? build() : build;
+    } catch {
+      return;
+    }
+    this.el.replaceChildren(renderTip(content));
+    this.el.hidden = false;
+    this.target = target;
+    target.classList.add("is-hot");
+    for (const m of hotLinks.get(target) ?? []) m.classList.add("is-hot");
+    this.move(x, y);
+  },
+  move(x, y) {
+    if (!this.el || this.el.hidden) return;
+    const pad = 8;
+    const w = this.el.offsetWidth;
+    const hgt = this.el.offsetHeight;
+    let left = x + 14;
+    if (left + w > window.innerWidth - pad) left = x - w - 14;
+    left = Math.max(pad, Math.min(left, window.innerWidth - w - pad));
+    let top = y + 14;
+    if (top + hgt > window.innerHeight - pad) top = y - hgt - 14;
+    top = Math.max(pad, top);
+    this.el.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+  },
+  hide() {
+    if (this.target) {
+      this.target.classList.remove("is-hot");
+      for (const m of hotLinks.get(this.target) ?? []) m.classList.remove("is-hot");
+    }
+    this.target = null;
+    if (this.el) this.el.hidden = true;
+  },
+};
+
+/** Tooltip content: values lead (strong), labels follow; rows keyed by a short line in the series color. */
+function renderTip(c) {
+  const frag = document.createDocumentFragment();
+  if (c.title) frag.append(h("div", { class: "tt-title" }, c.title));
+  if (c.rows?.length) {
+    frag.append(
+      h(
+        "div",
+        { class: "tt-rows" },
+        c.rows.map((r) => [
+          h("span", { class: "tt-key", style: r.color ? { "--c": r.color } : undefined }),
+          h("span", { class: "tt-val" }, r.value),
+          h("span", { class: "tt-lab" }, r.label ?? ""),
+        ]),
+      ),
+    );
+  }
+  if (c.foot) frag.append(h("div", { class: "tt-foot" }, c.foot));
+  return frag;
+}
+
+// ===========================================================================
+// Shared components
+// ===========================================================================
+
+const ICON_PATHS = {
+  check: "M2.6 5.3 4.4 7.1 7.6 3.1",
+  cross: "M3.2 3.2 6.8 6.8M6.8 3.2 3.2 6.8",
+  bang: "M5 2.5V5.6M5 7.5V7.6",
+  pause: "M3.7 3.1V6.9M6.3 3.1V6.9",
+  dot: "M5 5V5.05",
+};
+
+function icon(name, size = 10) {
+  const d = ICON_PATHS[name] ?? ICON_PATHS.dot;
+  const p = svg("path", { d });
+  if (name === "dot") p.style.setProperty("stroke-width", "3.4");
+  return svg("svg", { class: "ico", width: size, height: size, viewBox: "0 0 10 10", "aria-hidden": "true" }, p);
+}
+
+/** Status chip: a filled icon in the status color + a text label (never color alone). */
+function chip(info, title) {
+  return h(
+    "span",
+    { class: ["chip", `tone-${info.tone}`], title },
+    h("span", { class: "chip-dot", "aria-hidden": "true" }, icon(info.icon)),
+    info.label,
+  );
+}
+
+function pageHead(title, sub) {
+  const subs = (Array.isArray(sub) ? sub : [sub]).filter(Boolean);
+  return h(
+    "div",
+    { class: "page-head" },
+    h("h1", null, title),
+    subs.length ? h("div", { class: "page-sub" }, subs.map((s) => (s instanceof Node ? s : h("span", null, s)))) : null,
+  );
+}
+
+function card(title, sub, ...body) {
+  return h(
+    "section",
+    { class: "card" },
+    title ? h("div", { class: "card-head" }, h("div", null, h("h2", { class: "card-title" }, title), sub ? h("div", { class: "card-sub" }, sub) : null)) : null,
+    ...body,
+  );
+}
+
+function kpi(label, value, sub, title) {
+  return h(
+    "div",
+    { class: "kpi" },
+    h("div", { class: "kpi-label" }, label),
+    h("div", { class: "kpi-value", title }, value),
+    sub ? h("div", { class: "kpi-sub", title: typeof sub === "string" ? sub : undefined }, sub) : null,
+  );
+}
+
+function stat(label, value, title) {
+  return h("div", { class: "stat" }, h("div", { class: "stat-k" }, label), h("div", { class: "stat-v", title }, value));
+}
+
+function emptyState(title, hint, cmd) {
+  return h(
+    "div",
+    { class: "empty" },
+    h("div", { class: "empty-title" }, title),
+    hint ? h("p", null, hint) : null,
+    cmd ? h("code", { class: "cmd" }, cmd) : null,
+  );
+}
+
+function errorCallout(err, onRetry) {
+  return h(
+    "div",
+    { class: "callout tone-critical", role: "alert" },
+    h("span", { class: "chip-dot" }, icon("cross")),
+    h(
+      "div",
+      null,
+      h("strong", null, err?.status === 404 ? "Not found" : "Couldn't load this page"),
+      h("p", null, String(err?.message ?? err)),
+    ),
+    onRetry ? h("button", { class: "btn", type: "button", onclick: onRetry }, "Retry") : null,
+  );
+}
+
+function legend(items) {
+  return h(
+    "ul",
+    { class: "legend" },
+    items.filter(Boolean).map((it) =>
+      h("li", null, h("span", { class: ["lg-key", it.kind ? `lg-${it.kind}` : null], style: { "--c": it.color }, "aria-hidden": "true" }), it.label),
+    ),
+  );
+}
+
+/** Inline magnitude bar for table cells (square at the baseline, rounded data end). */
+function ibar(value, max, label, opts = {}) {
+  const pct = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
+  return h(
+    "div",
+    { class: ["ibar", opts.small && "sm"], title: opts.title },
+    h("div", { class: "ibar-track", "aria-hidden": "true" }, h("div", { class: "ibar-fill", style: { width: `${(pct * 100).toFixed(2)}%`, "--fill": opts.color } })),
+    h("span", { class: "ibar-val" }, label),
+  );
+}
+
+/**
+ * Simple data table. `cols`: [{ label, cls?, r? }]; `rows`: arrays of cell
+ * content (string | Node | { v, cls, title }).
+ */
+function dataTable(cols, rows, opts = {}) {
+  const thead = h("thead", null, h("tr", null, cols.map((c) => h("th", { class: [c.r && "r", c.cls], scope: "col" }, c.label))));
+  const tbody = h(
+    "tbody",
+    null,
+    rows.map((cells) =>
+      h(
+        "tr",
+        null,
+        cells.map((cell, i) => {
+          const c = cols[i] ?? {};
+          const isObj = cell && typeof cell === "object" && !(cell instanceof Node) && !Array.isArray(cell);
+          return h("td", { class: [c.r && "r", c.cls, isObj && cell.cls], title: isObj ? cell.title : undefined }, isObj ? cell.v : cell);
+        }),
+      ),
+    ),
+  );
+  return h("table", { class: ["data", opts.cls] }, opts.caption ? h("caption", { class: "sr-only" }, opts.caption) : null, thead, tbody);
+}
+
+/** A chart card with a Chart / Table toggle (the table is the accessible twin). */
+function vizCard(pg, { id, title, sub, legend: lg, chart, table }) {
+  const mode = pg.viewModes.get(id) ?? "chart";
+  const chartPane = h("div", { class: "viz-chart", hidden: mode !== "chart" }, lg, chart);
+  const tablePane = h("div", { class: "viz-table table-wrap", hidden: mode !== "table" }, table);
+  const btnChart = h("button", { type: "button", "aria-pressed": String(mode === "chart") }, "Chart");
+  const btnTable = h("button", { type: "button", "aria-pressed": String(mode === "table") }, "Table");
+  const set = (m) => {
+    pg.viewModes.set(id, m);
+    chartPane.hidden = m !== "chart";
+    tablePane.hidden = m !== "table";
+    btnChart.setAttribute("aria-pressed", String(m === "chart"));
+    btnTable.setAttribute("aria-pressed", String(m === "table"));
+    if (m === "chart") redrawCharts(chartPane, true);
+  };
+  btnChart.addEventListener("click", () => set("chart"));
+  btnTable.addEventListener("click", () => set("table"));
+  return h(
+    "section",
+    { class: "card" },
+    h(
+      "div",
+      { class: "card-head" },
+      h("div", null, h("h2", { class: "card-title" }, title), sub ? h("div", { class: "card-sub" }, sub) : null),
+      h("div", { class: "seg", role: "group", "aria-label": `${title}: view as` }, btnChart, btnTable),
+    ),
+    chartPane,
+    tablePane,
+  );
+}
+
+/** <details> whose open state survives live re-renders. */
+function keptDetails(pg, key, summary, body, cls) {
+  const open = pg.state.open?.has(key) ?? false;
+  const d = h("details", { class: cls, open }, h("summary", null, summary), body);
+  d.addEventListener("toggle", () => {
+    pg.state.open ??= new Set();
+    if (d.open) pg.state.open.add(key);
+    else pg.state.open.delete(key);
+  });
+  return d;
+}
+
+/** Budget usage meters: status color fill + icon + label, same-hue track. */
+function budgetMeters(rows) {
+  return h(
+    "ul",
+    { class: "meters" },
+    rows.map((b) => {
+      const info = budgetInfo(b.state);
+      const usd = b.metric === "usd";
+      const fmt = usd ? fmtUsd : fmtTok;
+      const pct = isNum(b.pct) ? b.pct : num(b.limit) > 0 ? num(b.used) / b.limit : 0;
+      const label = `${b.limitId}: ${fmt(b.used)} of ${fmt(b.limit)}${usd ? "" : " tokens"} (${fmtPct(pct)}, ${info.label})`;
+      return h(
+        "li",
+        { class: ["meter-row", `tone-${info.tone}`] },
+        h(
+          "div",
+          { class: "meter-name" },
+          h("span", { class: "mn-id", title: b.limitId }, b.limitId),
+          h("span", { class: "mn-scope", title: `${b.scope}${b.key ? ` · ${b.key}` : ""}` }, `${b.scope}${b.key ? ` · ${b.key}` : ""} · ${usd ? "USD" : "tokens"}`),
+        ),
+        h(
+          "div",
+          {
+            class: "meter",
+            role: "meter",
+            "aria-label": label,
+            "aria-valuemin": 0,
+            "aria-valuemax": num(b.limit),
+            "aria-valuenow": Math.min(num(b.used), num(b.limit)),
+            tip: () => ({
+              title: `${b.limitId} (${b.scope}${b.key ? ` · ${b.key}` : ""})`,
+              rows: [
+                { value: fmt(b.used), label: "used" },
+                { value: fmt(b.limit), label: "limit" },
+                { value: fmtPct(pct), label: info.label },
+              ],
+            }),
+          },
+          h("div", { class: "meter-fill", style: { width: `${(Math.min(1, Math.max(0, pct)) * 100).toFixed(2)}%` } }),
+        ),
+        h(
+          "div",
+          { class: "meter-fig" },
+          chip(info),
+          h("span", null, `${fmt(b.used)} / ${fmt(b.limit)}`),
+          h("span", { class: "pct" }, fmtPct(pct)),
+        ),
+      );
+    }),
+  );
+}
+
+// ===========================================================================
+// Chart primitives
+// ===========================================================================
+
+let FONT_FAMILY = "system-ui, sans-serif";
+const measureCtx = document.createElement("canvas").getContext("2d");
+
+function textWidth(text, size = 11, weight = 400) {
+  const s = String(text);
+  if (!measureCtx) return s.length * size * 0.6;
+  measureCtx.font = `${weight} ${size}px ${FONT_FAMILY}`;
+  return measureCtx.measureText(s).width;
+}
+
+function fitText(text, maxW, size = 12, weight = 400) {
+  const s = String(text);
+  if (maxW <= 0) return "";
+  if (textWidth(s, size, weight) <= maxW) return s;
+  let lo = 0;
+  let hi = s.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (textWidth(`${s.slice(0, mid)}…`, size, weight) <= maxW) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo > 0 ? `${s.slice(0, lo)}…` : "";
+}
+
+function niceTicks(max, count = 4) {
+  if (!(max > 0)) return { max: 1, ticks: [0, 1] };
+  const raw = max / count;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const norm = raw / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+  const top = Math.ceil(max / step - 1e-9) * step;
+  const ticks = [];
+  for (let i = 0; i * step <= top + step * 1e-6; i++) ticks.push(Number((i * step).toPrecision(12)));
+  return { max: top, ticks };
+}
+
+function timeTicks(span, maxTicks) {
+  const steps = [10, 20, 50, 100, 200, 250, 500, 1e3, 2e3, 5e3, 1e4, 15e3, 2e4, 3e4, 6e4, 12e4, 3e5, 6e5, 9e5, 18e5, 36e5, 72e5, 108e5, 216e5];
+  const step = steps.find((s) => span / s <= maxTicks) ?? Math.ceil(span / maxTicks / 36e5) * 36e5;
+  const ticks = [];
+  for (let t = 0; t <= span + 1e-6; t += step) ticks.push(t);
+  return ticks;
+}
+
+const crisp = (v) => Math.round(v) + 0.5;
+const r2 = (v) => Math.round(v * 100) / 100;
+
+/** Column with a 4px rounded data end, square at the baseline. */
+function colPath(x, y, w, hgt, r = 4) {
+  const rr = Math.max(0, Math.min(r, w / 2, hgt));
+  return `M${r2(x)},${r2(y + hgt)}V${r2(y + rr)}A${r2(rr)},${r2(rr)} 0 0 1 ${r2(x + rr)},${r2(y)}H${r2(x + w - rr)}A${r2(rr)},${r2(rr)} 0 0 1 ${r2(x + w)},${r2(y + rr)}V${r2(y + hgt)}Z`;
+}
+
+function yAxis(root, ticks, fmt, { left, right, top, plotH, width }) {
+  for (const t of ticks.ticks) {
+    const y = top + plotH - (t / ticks.max) * plotH;
+    root.append(svg("line", { class: t === 0 ? "baseline" : "gridline", x1: left, x2: width - right, y1: crisp(y), y2: crisp(y) }));
+    root.append(svg("text", { class: "axis-text", x: left - 8, y: r2(y + 3.5), "text-anchor": "end" }, fmt(t)));
+  }
+}
+
+/**
+ * Single-series column chart. items: [{ value, xLabel, aria, tip }].
+ * Bars <= 24px, value labels only on the peak and the latest column.
+ */
+function drawColumns(width, { items, fmtAxis, fmtValue, ariaLabel, color = "var(--s1)", height = Math.round(Math.max(200, Math.min(360, width * 0.48))) }) {
+  const maxV = Math.max(0, ...items.map((i) => i.value));
+  const ticks = niceTicks(maxV, 4);
+  const fmtA = fmtAxis(ticks.ticks);
+  const left = Math.ceil(Math.max(...ticks.ticks.map((t) => textWidth(fmtA(t), 11)))) + 12;
+  const right = 4;
+  const top = 18;
+  const bottom = 24;
+  const plotW = Math.max(40, width - left - right);
+  const plotH = height - top - bottom;
+  const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": ariaLabel });
+  yAxis(root, ticks, fmtA, { left, right, top, plotH, width });
+
+  const n = items.length;
+  const band = plotW / n;
+  const bw = Math.max(2, Math.min(24, band * 0.62));
+  const labelW = Math.max(...items.map((i) => textWidth(i.xLabel, 11))) + 10;
+  const every = Math.max(1, Math.ceil(labelW / band));
+  const peak = items.reduce((best, it, i) => (it.value > items[best].value ? i : best), 0);
+  const hits = [];
+  const labels = new Set();
+  const lw = (i) => textWidth(fmtValue(items[i].value), 11, 600);
+  if (band >= 26 && items[peak].value > 0) labels.add(peak);
+  const last = n - 1;
+  if (last !== peak && band >= lw(last) + 4 && items[last].value > 0 && (last - peak) * band >= (lw(peak) + lw(last)) / 2 + 8) labels.add(last);
+
+  items.forEach((it, i) => {
+    const x0 = left + band * i;
+    const cx = x0 + band / 2;
+    const bh = maxV > 0 ? (it.value / ticks.max) * plotH : 0;
+    const hl = svg("rect", { class: "band-hl", x: r2(x0), y: top, width: r2(band), height: plotH });
+    root.append(hl);
+    let bar = null;
+    if (bh >= 0.5) {
+      bar = svg("path", { class: "mark", d: colPath(cx - bw / 2, top + plotH - bh, bw, bh, 4), style: { fill: color } });
+      root.append(bar);
+    }
+    if ((n - 1 - i) % every === 0) {
+      root.append(svg("text", { class: "axis-text", x: r2(cx), y: height - 6, "text-anchor": "middle" }, it.xLabel));
+    }
+    if (labels.has(i)) {
+      root.append(svg("text", { class: "value-text", x: r2(cx), y: r2(top + plotH - bh - 6), "text-anchor": "middle" }, fmtValue(it.value)));
+    }
+    const hit = svg("rect", { class: "hit", x: r2(x0), y: 0, width: r2(band), height: top + plotH, tabindex: 0, role: "img", "aria-label": it.aria });
+    setTip(hit, it.tip);
+    linkHot(hit, [hl, bar]);
+    hits.push(hit);
+  });
+  root.append(...hits);
+  return root;
+}
+
+// ===========================================================================
+// Page framework
+// ===========================================================================
+
+/**
+ * A page = optional static controls (mounted once) + a content area that is
+ * re-rendered from fetched data. Live refreshes keep the previous render on
+ * screen (dimmed) until new data arrives; errors never blank good data.
+ */
+function createPage(def) {
+  const pg = {
+    ...def,
+    data: undefined,
+    viewModes: new Map(),
+    state: { open: new Set() },
+    ctrl: null,
+    rendered: false,
+    mount(root) {
+      this.content = h("div", { class: "page-content" }, h("div", { class: "loading" }, "Loading…"));
+      this.banner = h("div", { hidden: true });
+      this.root = h("div", { class: "page" }, def.controls ? def.controls(this) : null, this.banner, this.content);
+      root.append(this.root);
+    },
+    async load({ refresh = false } = {}) {
+      this.ctrl?.abort();
+      const ctrl = new AbortController();
+      this.ctrl = ctrl;
+      if (this.rendered) this.content.classList.add("is-stale");
+      try {
+        const data = await def.fetch(ctrl.signal, this);
+        if (ctrl.signal.aborted) return;
+        this.data = data;
+        this.banner.hidden = true;
+        this.render();
+        live.markFetched(true);
+      } catch (err) {
+        if (err?.name === "AbortError" || ctrl.signal.aborted) return;
+        live.markFetched(err instanceof HttpError);
+        if (this.rendered && refresh) {
+          this.banner.replaceChildren(errorCallout(new Error(`Live refresh failed — showing the last good data. ${err.message ?? err}`), () => this.load()));
+          this.banner.hidden = false;
+        } else {
+          this.rendered = false;
+          this.content.replaceChildren(errorCallout(err, () => this.load()));
+        }
+      } finally {
+        if (this.ctrl === ctrl) {
+          this.content.classList.remove("is-stale");
+          this.ctrl = null;
+        }
+      }
+    },
+    render() {
+      if (this.data === undefined) return;
+      const first = !this.rendered;
+      let nodes;
+      try {
+        nodes = def.render(this, this.data);
+      } catch (err) {
+        console.error(err);
+        nodes = errorCallout(new Error(`The response could not be displayed: ${err?.message ?? err}`), () => this.load());
+      }
+      this.content.replaceChildren(...(Array.isArray(nodes) ? nodes : [nodes]).filter(Boolean));
+      if (tooltip.target && !tooltip.target.isConnected) tooltip.hide();
+      this.rendered = true;
+      redrawCharts(this.content, true);
+      def.afterRender?.(this, first);
+    },
+    destroy() {
+      this.ctrl?.abort();
+      def.destroy?.(this);
+    },
+  };
+  return pg;
+}
+
+// ===========================================================================
+// Page: Overview
+// ===========================================================================
+
+function overviewPage() {
+  return createPage({
+    key: "overview",
+    nav: "overview",
+    title: "Overview",
+    fetch: (signal) => getJson("/api/overview", signal),
+    render: renderOverview,
+  });
+}
+
+function renderOverview(pg, d) {
+  const totals = d?.totals ?? {};
+  const u = usageOf(totals.usage);
+  const promptTok = promptTokens(u);
+  const head = pageHead("Overview", [
+    d?.workspace ? h("span", { class: "mono", title: "Workspace" }, d.workspace) : null,
+    d?.generatedAt ? h("span", { title: fmtFull(d.generatedAt) }, `updated ${fmtAgo(d.generatedAt)}`) : null,
+  ]);
+  const recent = Array.isArray(d?.recentRuns) ? d.recentRuns : [];
+  if (!num(totals.calls) && !recent.length) {
+    return [
+      head,
+      h("section", { class: "card" }, emptyState("No runs yet", "Cost, tokens, cache savings and traces appear here once an agent has run. Try", 'forge run "…"')),
+    ];
+  }
+  const runs = num(totals.runs);
+  const kpis = h(
+    "div",
+    { class: "kpis" },
+    kpi("Total spend", fmtUsd(num(totals.costUsd)), runs ? `${fmtUsd(num(totals.costUsd) / runs)} per run` : null),
+    kpi("Model calls", fmtInt(num(totals.calls)), isNum(totals.avgLatencyMs) ? `avg latency ${fmtDur(totals.avgLatencyMs)}` : null),
+    kpi(
+      "Total tokens",
+      fmtTok(promptTok + u.outputTokens),
+      `${fmtTok(promptTok)} in · ${fmtTok(u.outputTokens)} out`,
+      `${fmtInt(promptTok)} prompt tokens (${fmtInt(u.inputTokens)} uncached, ${fmtInt(u.cacheReadTokens)} cache read, ${fmtInt(u.cacheWriteTokens)} cache write) · ${fmtInt(u.outputTokens)} output tokens`,
+    ),
+    kpi("Cache hit rate", fmtPct(isNum(totals.cacheHitRate) ? totals.cacheHitRate : hitRate(u)), `${fmtTok(u.cacheReadTokens)} read from cache`),
+    kpi("Cache savings", fmtUsd(num(totals.cacheSavingsUsd)), "vs. paying full input price"),
+    kpi("Runs", fmtInt(runs), isNum(totals.traces) ? `${fmtInt(totals.traces)} traces` : null),
+  );
+  return [
+    head,
+    kpis,
+    h("div", { class: "grid grid-main-side" }, costPerDayCard(pg, d?.byDay), budgetsCard(d?.budgets)),
+    h("div", { class: "grid grid-2" }, breakdownCard("Cost by agent", d?.byAgent, "agent"), breakdownCard("Cost by model", d?.byModel, "model")),
+    recentRunsCard(recent),
+  ];
+}
+
+/** Fill missing calendar days with zero rows so the time axis stays honest. */
+function fillDays(rows) {
+  const sorted = [...rows].filter((r) => r && r.key).sort((a, b) => String(a.key).localeCompare(String(b.key)));
+  if (sorted.length < 2 || !sorted.every((r) => Number.isFinite(dayToUtc(r.key)))) return sorted;
+  const byKey = new Map(sorted.map((r) => [r.key, r]));
+  const out = [];
+  const end = dayToUtc(sorted[sorted.length - 1].key);
+  for (let t = dayToUtc(sorted[0].key); t <= end && out.length < 400; t += 86_400_000) {
+    const key = new Date(t).toISOString().slice(0, 10);
+    out.push(byKey.get(key) ?? { key, calls: 0, usage: usageOf(), costUsd: 0, cacheHitRate: 0, cacheSavingsUsd: 0, avgLatencyMs: 0 });
+  }
+  return out;
+}
+
+function costPerDayCard(pg, byDay) {
+  const days = fillDays(Array.isArray(byDay) ? byDay : []);
+  if (days.length < 2) {
+    return card(
+      "Cost per day",
+      null,
+      days.length === 1
+        ? h("p", null, `All recorded spend is from ${fmtDayLong(days[0].key)}: `, h("strong", null, fmtUsd(num(days[0].costUsd))), ". A daily chart appears from the second day on.")
+        : emptyState("No daily spend yet", "Daily cost appears here once model calls are recorded."),
+    );
+  }
+  const total = days.reduce((a, r) => a + num(r.costUsd), 0);
+  const items = days.map((r) => {
+    const u = usageOf(r.usage);
+    return {
+      value: num(r.costUsd),
+      xLabel: fmtDay(r.key),
+      aria: `${fmtDayLong(r.key)}: ${fmtUsd(num(r.costUsd))}, ${fmtInt(num(r.calls))} model calls`,
+      tip: () => ({
+        title: fmtDayLong(r.key),
+        rows: [
+          { value: fmtUsd(num(r.costUsd)), label: "cost", color: "var(--s1)" },
+          { value: fmtInt(num(r.calls)), label: "model calls" },
+          { value: fmtTok(promptTokens(u)), label: "tokens in" },
+          { value: fmtTok(u.outputTokens), label: "tokens out" },
+          { value: fmtPct(num(r.cacheHitRate)), label: "cache hit rate" },
+        ],
+      }),
+    };
+  });
+  const chart = chartBox((w) => drawColumns(w, { items, fmtAxis: usdAxisFormatter, fmtValue: fmtUsd, ariaLabel: `Cost per day, ${days.length} days, ${fmtUsd(total)} total` }));
+  const table = dataTable(
+    [{ label: "Day" }, { label: "Cost", r: true }, { label: "Calls", r: true }, { label: "Tokens in", r: true }, { label: "Tokens out", r: true }, { label: "Cache hit", r: true }],
+    [...days].reverse().map((r) => {
+      const u = usageOf(r.usage);
+      return [fmtDayLong(r.key), fmtUsd(num(r.costUsd)), fmtInt(num(r.calls)), fmtTok(promptTokens(u)), fmtTok(u.outputTokens), fmtPct(num(r.cacheHitRate))];
+    }),
+    { caption: "Cost per day" },
+  );
+  return vizCard(pg, { id: "cost-per-day", title: "Cost per day", sub: `USD · ${fmtUsd(total)} over ${days.length} days`, chart, table });
+}
+
+function budgetsCard(budgets) {
+  const rows = Array.isArray(budgets) ? budgets : [];
+  const order = { exceeded: 0, warn: 1, ok: 2 };
+  const sorted = [...rows].sort((a, b) => (order[a.state] ?? 3) - (order[b.state] ?? 3) || num(b.pct) - num(a.pct));
+  return card(
+    "Budgets",
+    rows.length ? `${rows.filter((b) => b.state === "exceeded").length} exceeded · ${rows.filter((b) => b.state === "warn").length} warning` : null,
+    rows.length ? budgetMeters(sorted) : emptyState("No budgets configured", "Set USD or token limits per run, trace, agent or globally to see live usage here."),
+    h("div", { class: "card-foot" }, h("a", { href: "#/budgets" }, "All budgets →")),
+  );
+}
+
+function breakdownCard(title, rows, kind) {
+  const list = [...(Array.isArray(rows) ? rows : [])].sort((a, b) => num(b.costUsd) - num(a.costUsd));
+  if (!list.length) return card(title, null, emptyState("Nothing recorded yet", null));
+  const max = Math.max(...list.map((r) => num(r.costUsd)));
+  const total = list.reduce((a, r) => a + num(r.costUsd), 0);
+  const cols = [
+    { label: kind === "model" ? "Model" : "Agent" },
+    { label: "Calls", r: true, cls: "hide-sm" },
+    { label: "Tokens in / out", r: true, cls: "hide-sm" },
+    { label: "Cache hit", r: true },
+    ...(kind === "model" ? [{ label: "Avg latency", r: true, cls: "hide-sm" }] : []),
+    { label: "Cost", r: true },
+  ];
+  const body = list.map((r) => {
+    const u = usageOf(r.usage);
+    const share = total > 0 ? num(r.costUsd) / total : 0;
+    return [
+      { v: kind === "model" ? h("span", { class: "mono" }, r.key) : h("strong", null, r.key), title: r.key },
+      fmtInt(num(r.calls)),
+      `${fmtTok(promptTokens(u))} / ${fmtTok(u.outputTokens)}`,
+      { v: fmtPct(isNum(r.cacheHitRate) ? r.cacheHitRate : hitRate(u)), title: `saved ${fmtUsd(num(r.cacheSavingsUsd))} via cache reads` },
+      ...(kind === "model" ? [fmtDur(num(r.avgLatencyMs))] : []),
+      ibar(num(r.costUsd), max, fmtUsd(num(r.costUsd)), { title: `${fmtPct(share)} of spend` }),
+    ];
+  });
+  return card(title, `${list.length} ${kind === "model" ? "models" : "agents"} · ${fmtUsd(total)}`, h("div", { class: "table-wrap" }, dataTable(cols, body, { caption: title })));
+}
+
+function recentRunsCard(runs) {
+  return card(
+    "Recent runs",
+    null,
+    runs.length
+      ? h(
+          "ul",
+          { class: "run-list" },
+          runs.map((r) => {
+            const u = usageOf(r.usage);
+            return h(
+              "li",
+              null,
+              h(
+                "a",
+                { class: "run-item", href: traceHref(r.traceId, r.runId) },
+                h("span", { class: "ri-main" }, h("span", { class: "ri-agent" }, r.parentRunId ? `↳ ${r.agent}` : r.agent), h("span", { class: "ri-task" }, r.task)),
+                h("span", { class: "ri-cost" }, fmtUsd(num(r.costUsd))),
+                h("span", { class: "ri-meta" }, chip(statusInfo(r.status)), h("span", null, `${r.model ?? ""} · ${fmtTok(promptTokens(u) + u.outputTokens)} tokens · ${fmtDur(r.durationMs)}`)),
+                h("span", { class: "ri-ago", title: fmtFull(r.startedAt) }, fmtAgo(r.startedAt)),
+              ),
+            );
+          }),
+        )
+      : emptyState("No runs yet", "Try", 'forge run "…"'),
+    runs.length ? h("div", { class: "card-foot" }, h("a", { href: "#/runs" }, "All runs →")) : null,
+  );
+}
+
+// ===========================================================================
+// Page: Runs
+// ===========================================================================
+
+function runsPage(route) {
+  const st = { q: route.query.get("q") ?? "", agent: route.query.get("agent") ?? "", status: route.query.get("status") ?? "" };
+  const search = h("input", {
+    class: "input grow",
+    type: "search",
+    placeholder: "Filter by task, agent, model, status or id…",
+    "aria-label": "Filter runs",
+    value: st.q,
+  });
+  const agentSel = h("select", { class: "select", "aria-label": "Agent" });
+  const statusSel = h("select", { class: "select", "aria-label": "Status" });
+  const count = h("span", { class: "count muted", role: "status" });
+  const syncUrl = () => {
+    const p = new URLSearchParams();
+    if (st.q) p.set("q", st.q);
+    if (st.agent) p.set("agent", st.agent);
+    if (st.status) p.set("status", st.status);
+    const qs = p.toString();
+    history.replaceState(null, "", `#/runs${qs ? `?${qs}` : ""}`);
+  };
+  let pgRef;
+  const rerender = () => {
+    syncUrl();
+    pgRef?.render();
+  };
+  search.addEventListener("input", debounce(() => {
+    st.q = search.value.trim();
+    rerender();
+  }, 120));
+  agentSel.addEventListener("change", () => {
+    st.agent = agentSel.value;
+    rerender();
+  });
+  statusSel.addEventListener("change", () => {
+    st.status = statusSel.value;
+    rerender();
+  });
+  return createPage({
+    key: "runs",
+    nav: "runs",
+    title: "Runs",
+    fetch: (signal) => getJson("/api/runs?limit=200", signal),
+    controls: (pg) => {
+      pgRef = pg;
+      return [pageHead("Runs", "Newest first · sub-agent runs nested under the run that delegated them"), h("div", { class: "filters" }, search, agentSel, statusSel, count)];
+    },
+    render: (pg, data) => renderRuns(data, st, { agentSel, statusSel, count }),
+  });
+}
+
+function fillSelect(sel, values, current, allLabel, labelOf = (v) => v) {
+  const opts = [...values];
+  if (current && !opts.includes(current)) opts.push(current);
+  sel.replaceChildren(h("option", { value: "" }, allLabel), ...opts.map((v) => h("option", { value: v }, labelOf(v))));
+  sel.value = current;
+}
+
+function renderRuns(data, st, ui) {
+  const runs = (Array.isArray(data) ? data : []).filter((r) => r && r.runId);
+  fillSelect(ui.agentSel, [...new Set(runs.map((r) => r.agent))].sort(), st.agent, "All agents");
+  fillSelect(ui.statusSel, Object.keys(RUN_STATUS).filter((s) => s !== "running"), st.status, "All statuses", (s) => statusInfo(s).label);
+  if (!runs.length) {
+    ui.count.textContent = "";
+    return h("section", { class: "card" }, emptyState("No runs yet", "Runs show up here as soon as an agent finishes. Try", 'forge run "…"'));
+  }
+  const q = st.q.toLowerCase();
+  const matches = (r) =>
+    (!st.agent || r.agent === st.agent) &&
+    (!st.status || r.status === st.status) &&
+    (!q || [r.task, r.agent, r.model, r.status, statusInfo(r.status).label, r.runId, r.traceId, r.error].some((v) => String(v ?? "").toLowerCase().includes(q)));
+  const rows = [];
+  let shown = 0;
+  const visit = (node, depth) => {
+    const self = matches(node.run);
+    const kids = [];
+    for (const c of node.children) kids.push(...visit(c, depth + 1));
+    if (!self && !kids.length) return [];
+    if (self) shown++;
+    return [runRow(node.run, depth, !self), ...kids];
+  };
+  for (const root of buildRunTree(runs, "desc")) rows.push(...visit(root, 0));
+  ui.count.textContent = shown === runs.length ? `${runs.length} runs` : `${shown} of ${runs.length} runs match`;
+  if (!rows.length) {
+    return h("section", { class: "card" }, emptyState("No runs match these filters", "Clear the filter box or pick another agent or status."));
+  }
+  const thead = h(
+    "thead",
+    null,
+    h(
+      "tr",
+      null,
+      ["Status", "Agent", "Task", "Model", "Tokens in / out", "Cost", "Turns", "Duration", "Started"].map((l, i) =>
+        h("th", { scope: "col", class: [["c-status", "c-agent", "c-task", "c-model", "c-tokens", "c-cost", "c-turns", "c-dur", "c-started"][i], i >= 4 && "r"] }, l),
+      ),
+    ),
+  );
+  return h("section", { class: "card" }, h("div", { class: "table-wrap" }, h("table", { class: "data runs-table" }, h("caption", { class: "sr-only" }, "Runs"), thead, h("tbody", null, rows))));
+}
+
+function runRow(run, depth, dim) {
+  const href = traceHref(run.traceId, run.runId);
+  const u = usageOf(run.usage);
+  const tr = h(
+    "tr",
+    { class: ["clickable", dim && "dim"], dataset: { depth: Math.min(depth, 3) } },
+    h("td", { class: "c-status" }, chip(statusInfo(run.status), run.error)),
+    h(
+      "td",
+      { class: "c-agent" },
+      depth ? h("span", { class: "tree", "aria-hidden": "true", style: { "--depth": depth } }, "↳") : null,
+      h("a", { class: "strong", href, title: `Open trace ${run.traceId}` }, run.agent),
+    ),
+    h("td", { class: "c-task" }, h("span", { class: "clip", title: run.task }, run.task)),
+    h("td", { class: "c-model mono" }, run.model),
+    h("td", { class: "c-tokens r", title: `${fmtInt(promptTokens(u))} in (${fmtInt(u.cacheReadTokens)} cache read) · ${fmtInt(u.outputTokens)} out` }, `${fmtTok(promptTokens(u))} / ${fmtTok(u.outputTokens)}`),
+    h("td", { class: "c-cost r" }, fmtUsd(num(run.costUsd))),
+    h("td", { class: "c-turns r" }, fmtInt(num(run.turns))),
+    h("td", { class: "c-dur r" }, fmtDur(run.durationMs)),
+    h("td", { class: "c-started r", title: fmtFull(run.startedAt) }, fmtAgo(run.startedAt)),
+    h("td", { class: "c-meta" }, [run.model, `${fmtTok(promptTokens(u) + u.outputTokens)} tok`, `${fmtInt(num(run.turns))} turns`, fmtDur(run.durationMs), fmtAgo(run.startedAt)].filter(Boolean).join(" · ")),
+  );
+  tr.addEventListener("click", (e) => {
+    if (e.target instanceof Element && e.target.closest("a, button, input, select, summary")) return;
+    if (window.getSelection()?.toString()) return;
+    location.hash = href;
+  });
+  return tr;
+}
+
+// ===========================================================================
+// Page: Trace
+// ===========================================================================
+
+const EVENT_KIND = {
+  "model.request": "model",
+  "model.response": "model",
+  "tool.call": "tool",
+  "tool.result": "tool",
+  "agent.delegate": "agent",
+  "agent.handoff": "agent",
+  "context.compact": "context",
+  "skill.load": "skill",
+  "memory.recall": "memory",
+  "memory.write": "memory",
+  "budget.warn": "budget",
+  "budget.exceeded": "budget",
+};
+const EVENT_KINDS = [
+  ["model", "Model calls", "var(--s1)"],
+  ["tool", "Tool calls", "var(--s2)"],
+  ["agent", "Delegation", "var(--ink-2)"],
+  ["context", "Compaction", "var(--ink)"],
+  ["skill", "Skills", "var(--axis)"],
+  ["memory", "Memory", "var(--axis)"],
+  ["budget", "Budget", "var(--axis)"],
+  ["other", "Lifecycle & logs", "var(--axis)"],
+];
+const KIND_COLOR = Object.fromEntries(EVENT_KINDS.map(([k, , c]) => [k, c]));
+
+const SEGMENT_ORDER_SYSTEM = ["base", "agent", "skills-index", "skills", "memory"];
+const SEGMENT_ORDER_HISTORY = ["history:text", "history:thinking", "history:tool_use", "history:tool_result", "history:framing"];
+
+/** Stack order follows prompt order: system blocks, tools, then conversation history. */
+function segmentRank(key) {
+  if (key.startsWith("system:")) {
+    const i = SEGMENT_ORDER_SYSTEM.indexOf(key.slice(7));
+    return 100 + (i >= 0 ? i : 50);
+  }
+  if (key === "tools") return 200;
+  const j = SEGMENT_ORDER_HISTORY.indexOf(key);
+  if (j >= 0) return 300 + j;
+  return key.startsWith("history:") ? 350 : 900;
+}
+
+function tracePage(route) {
+  const traceId = route.parts[1] ?? "";
+  return createPage({
+    key: `trace/${traceId}`,
+    nav: "runs",
+    title: `Trace ${shortId(traceId)}`,
+    traceId,
+    focusRun: route.query.get("run") ?? "",
+    fetch: (signal) => getJson(`/api/traces/${encodeURIComponent(traceId)}`, signal),
+    render: renderTrace,
+    afterRender: (pg, first) => {
+      if (first && pg.focusRun) requestAnimationFrame(() => scrollToRun(pg, pg.focusRun, false));
+    },
+    update(pg, r) {
+      const run = r.query.get("run");
+      if (run) scrollToRun(pg, run, true);
+      return true;
+    },
+  });
+}
+
+function prepareTrace(resp, traceId) {
+  const events = (Array.isArray(resp?.events) ? resp.events : []).filter((e) => e && typeof e.type === "string");
+  const runMap = new Map();
+  for (const r of Array.isArray(resp?.runs) ? resp.runs : []) {
+    if (r && r.runId) runMap.set(r.runId, { ...r, usage: usageOf(r.usage), costUsd: num(r.costUsd) });
+  }
+  // Runs that have events but no RunRow yet (still running): derive them from the stream.
+  const synthetic = new Set();
+  for (const e of events) {
+    if (!e.runId) continue;
+    let r = runMap.get(e.runId);
+    if (!r) {
+      r = {
+        runId: e.runId,
+        traceId: e.traceId ?? traceId,
+        parentRunId: e.parentRunId,
+        agent: e.agent ?? "agent",
+        task: "",
+        model: "",
+        status: "running",
+        usage: usageOf(),
+        costUsd: 0,
+        turns: 0,
+        durationMs: 0,
+        startedAt: e.ts,
+        endedAt: e.ts,
+      };
+      runMap.set(e.runId, r);
+      synthetic.add(e.runId);
+    }
+    if (!synthetic.has(e.runId)) continue;
+    if (e.type === "run.start") {
+      r.task = e.task ?? "";
+      r.model = e.model ?? "";
+    } else if (e.type === "model.response") {
+      r.usage = addUsage(r.usage, usageOf(e.usage));
+      r.costUsd += num(e.costUsd);
+      r.turns = Math.max(r.turns, num(e.turn));
+      r.model ||= e.model ?? "";
+    } else if (e.type === "run.end") {
+      Object.assign(r, { status: e.status, usage: usageOf(e.usage), costUsd: num(e.costUsd), turns: num(e.turns), output: e.output, error: e.error });
+    }
+    if (parseTs(e.ts) > parseTs(r.endedAt)) r.endedAt = e.ts;
+    r.durationMs = Math.max(0, parseTs(r.endedAt) - parseTs(r.startedAt)) || 0;
+  }
+
+  // Pair requests with responses (by run + turn) and tool calls with results (by toolUseId).
+  const items = new Map();
+  const push = (rid, it) => {
+    if (!items.has(rid)) items.set(rid, []);
+    items.get(rid).push(it);
+  };
+  const models = new Map();
+  const tools = new Map();
+  for (const e of events) {
+    const rid = e.runId ?? "";
+    if (e.type === "model.request") {
+      const it = { kind: "model", ts: e.ts, req: e, res: null };
+      models.set(`${rid}:${e.turn}`, it);
+      push(rid, it);
+    } else if (e.type === "model.response") {
+      const it = models.get(`${rid}:${e.turn}`);
+      if (it && !it.res) it.res = e;
+      else push(rid, { kind: "model", ts: e.ts, req: null, res: e });
+    } else if (e.type === "tool.call") {
+      const it = { kind: "tool", ts: e.ts, call: e, result: null };
+      if (e.toolUseId) tools.set(e.toolUseId, it);
+      push(rid, it);
+    } else if (e.type === "tool.result") {
+      const it = e.toolUseId ? tools.get(e.toolUseId) : null;
+      if (it && !it.result) it.result = e;
+      else push(rid, { kind: "tool", ts: e.ts, call: null, result: e });
+    } else {
+      push(rid, { kind: EVENT_KIND[e.type] ?? "other", ts: e.ts, ev: e });
+    }
+  }
+
+  // Context-composition series per run; a compaction attaches to the next request.
+  const reqsByRun = new Map();
+  const segKeys = new Set();
+  for (const [rid, list] of items) {
+    let pending = null;
+    const reqs = [];
+    for (const it of list) {
+      if (it.kind === "context") pending = it.ev;
+      else if (it.kind === "model" && it.req) {
+        const segments = it.req.segments && typeof it.req.segments === "object" ? it.req.segments : {};
+        for (const k of Object.keys(segments)) segKeys.add(k);
+        reqs.push({ turn: it.req.turn, segments, est: num(it.req.estInputTokens), res: it.res, compact: pending, ts: it.req.ts });
+        pending = null;
+      }
+    }
+    if (reqs.length) reqsByRun.set(rid, reqs);
+  }
+  const ordered = [...segKeys].sort((a, b) => segmentRank(a) - segmentRank(b) || a.localeCompare(b));
+  const colorable = ordered.filter((k) => k !== "history:framing");
+  const slots = colorable.slice(0, colorable.length > 8 ? 7 : 8);
+  const folded = ordered.filter((k) => !slots.includes(k));
+  const groups = slots.map((k, i) => ({ key: k, label: k, color: `var(--s${i + 1})`, keys: [k] }));
+  if (folded.length) groups.push({ key: "other", label: folded.length === 1 ? folded[0] : `other (${folded.length})`, color: "var(--other)", keys: folded });
+
+  const runs = [...runMap.values()];
+  const rows = flattenTree(buildRunTree(runs, "asc"));
+  const childrenOf = new Map();
+  for (const r of runs) if (r.parentRunId && runMap.has(r.parentRunId)) childrenOf.set(r.parentRunId, [...(childrenOf.get(r.parentRunId) ?? []), r]);
+  for (const list of childrenOf.values()) list.sort((a, b) => (parseTs(a.startedAt) || 0) - (parseTs(b.startedAt) || 0));
+
+  const times = [...runs.flatMap((r) => [parseTs(r.startedAt), parseTs(r.endedAt)]), ...events.map((e) => parseTs(e.ts))].filter(Number.isFinite);
+  const t0 = times.length ? Math.min(...times) : Date.now();
+  const t1 = times.length ? Math.max(...times) : t0;
+  return { traceId: resp?.traceId ?? traceId, events, runs, runMap, rows, items, reqsByRun, groups, childrenOf, t0, t1, synthetic };
+}
+
+function renderTrace(pg, resp) {
+  const T = prepareTrace(resp, pg.traceId);
+  pg.T = T;
+  const crumbs = h("div", { class: "crumbs" }, h("a", { href: "#/runs" }, "Runs"), " / ", h("span", { class: "mono" }, T.traceId));
+  if (!T.runs.length && !T.events.length) {
+    return h("section", { class: "card" }, crumbs, emptyState("No events recorded for this trace yet", "Events appear here as the run emits them; this page refreshes live."));
+  }
+  const roots = T.rows.filter((r) => r.depth === 0).map((r) => r.run);
+  const lead = roots[0];
+  const total = T.runs.reduce((a, r) => addUsage(a, r.usage), usageOf());
+  const cost = T.runs.reduce((a, r) => a + num(r.costUsd), 0);
+  const modelCalls = T.events.filter((e) => e.type === "model.response").length || T.runs.reduce((a, r) => a + num(r.turns), 0);
+  const toolCalls = T.events.filter((e) => e.type === "tool.call").length;
+  const rootAgents = [...new Set(roots.map((r) => r.agent))];
+  const childAgents = [...new Set(T.rows.filter((r) => r.depth > 0).map((r) => r.run.agent))];
+  const worst = roots.find((r) => r.status !== "ok") ?? lead;
+
+  const head = h(
+    "section",
+    { class: "card" },
+    crumbs,
+    h("h1", { class: "trace-title", title: lead?.task }, lead?.task || `Trace ${T.traceId}`),
+    h(
+      "div",
+      { class: "trace-chips" },
+      worst ? chip(statusInfo(worst.status), worst.error) : null,
+      h("span", { class: "muted" }, `${rootAgents.join(", ")}${childAgents.length ? ` → ${childAgents.join(", ")}` : ""}`),
+    ),
+    h(
+      "div",
+      { class: "stats" },
+      stat("Cost", fmtUsd(cost)),
+      stat("Tokens in / out", `${fmtTok(promptTokens(total))} / ${fmtTok(total.outputTokens)}`, `${fmtInt(promptTokens(total))} in · ${fmtInt(total.outputTokens)} out`),
+      stat("Cache hit", fmtPct(hitRate(total)), `${fmtInt(total.cacheReadTokens)} tokens read from cache`),
+      stat("Model calls", fmtInt(modelCalls)),
+      stat("Tool calls", fmtInt(toolCalls)),
+      stat("Runs", fmtInt(T.runs.length)),
+      stat("Duration", fmtDur(T.t1 - T.t0)),
+      stat("Started", fmtDateTime(new Date(T.t0).toISOString()), fmtFull(new Date(T.t0).toISOString())),
+    ),
+  );
+
+  const sections = h("div", { class: "sections" });
+  pg.state.hiddenKinds ??= new Set();
+  for (const k of pg.state.hiddenKinds) sections.classList.add(`hide-${k}`);
+  for (const { run, depth } of T.rows) sections.append(runSection(pg, T, run, depth));
+  const orphan = T.items.get("");
+  if (orphan?.length) sections.append(h("section", { class: "card" }, h("h3", { class: "run-sec-title" }, "Trace-level events"), eventList(pg, T, orphan)));
+
+  return [head, waterfallCard(pg, T), compositionCard(pg, T), eventFilters(pg, T, sections), sections];
+}
+
+function scrollToRun(pg, runId, smooth) {
+  const el = document.getElementById(`run-${runId}`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: smooth && !reducedMotion() ? "smooth" : "auto", block: "start" });
+  el.classList.remove("flash");
+  void el.offsetWidth;
+  el.classList.add("flash");
+  el.setAttribute("tabindex", "-1");
+  el.focus({ preventScroll: true });
+  pg.focusRun = runId;
+  history.replaceState(null, "", traceHref(pg.traceId, runId));
+}
+
+function runLink(pg, runId, label) {
+  return h(
+    "a",
+    {
+      class: "jump",
+      href: traceHref(pg.traceId, runId),
+      onclick: (e) => {
+        e.preventDefault();
+        scrollToRun(pg, runId, true);
+      },
+    },
+    label,
+  );
+}
+
+function modelCallsOf(T, runId) {
+  return (T.items.get(runId) ?? []).filter((it) => it.kind === "model");
+}
+function toolCallsOf(T, runId) {
+  return (T.items.get(runId) ?? []).filter((it) => it.kind === "tool");
+}
+
+// ---------------------------------------------------------------- waterfall
+
+function waterfallCard(pg, T) {
+  const hasCompact = T.events.some((e) => e.type === "context.compact");
+  const chart = chartBox((w) => drawWaterfall(w, T, (rid) => scrollToRun(pg, rid, true)), "Trace timeline");
+  const lg = legend([
+    { label: "run", color: "var(--span)" },
+    { label: "model call", color: "var(--s1)" },
+    { label: "tool call", color: "var(--s2)" },
+    hasCompact ? { label: "context compaction", color: "var(--ink)", kind: "diamond" } : null,
+  ]);
+  const table = dataTable(
+    [{ label: "Run" }, { label: "Status" }, { label: "Starts", r: true }, { label: "Duration", r: true }, { label: "Model calls", r: true }, { label: "Tool calls", r: true }, { label: "Cost", r: true }],
+    T.rows.map(({ run, depth }) => [
+      { v: [depth ? `${"  ".repeat(depth)}↳ ` : "", runLink(pg, run.runId, run.agent)] },
+      chip(statusInfo(run.status)),
+      fmtOffset(parseTs(run.startedAt) - T.t0),
+      fmtDur(run.durationMs),
+      fmtInt(modelCallsOf(T, run.runId).length),
+      fmtInt(toolCallsOf(T, run.runId).length),
+      fmtUsd(num(run.costUsd)),
+    ]),
+    { caption: "Runs in this trace" },
+  );
+  return vizCard(pg, {
+    id: "waterfall",
+    title: "Timeline",
+    sub: `${T.runs.length} run${T.runs.length === 1 ? "" : "s"} over ${fmtDur(T.t1 - T.t0)} · select a run to jump to its events`,
+    legend: lg,
+    chart,
+    table,
+  });
+}
+
+function runTip(T, run) {
+  const u = run.usage;
+  return {
+    title: `${run.agent} · ${statusInfo(run.status).label}`,
+    rows: [
+      { value: fmtDur(run.durationMs), label: `from ${fmtOffset(parseTs(run.startedAt) - T.t0)}` },
+      { value: fmtUsd(num(run.costUsd)), label: "cost" },
+      { value: `${fmtTok(promptTokens(u))} / ${fmtTok(u.outputTokens)}`, label: "tokens in / out" },
+      { value: fmtInt(num(run.turns)), label: "turns" },
+    ],
+    foot: run.task ? truncate(run.task, 160) : undefined,
+  };
+}
+
+function drawWaterfall(width, T, onPick) {
+  const rows = T.rows;
+  const small = width < 560;
+  const labelW = Math.round(small ? Math.min(112, width * 0.34) : Math.min(220, width * 0.22));
+  const left = labelW + 8;
+  const right = 12;
+  const axisH = 22;
+  const rowH = 30;
+  const plotW = Math.max(60, width - left - right);
+  const height = axisH + rows.length * rowH + 6;
+  const span = Math.max(1, T.t1 - T.t0);
+  const X = (ms) => left + ((ms - T.t0) / span) * plotW;
+  const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, class: "wf", role: "group", "aria-label": `Timeline of ${rows.length} runs over ${fmtDur(span)}` });
+
+  for (const t of timeTicks(span, Math.max(2, Math.floor(plotW / 60)))) {
+    const x = crisp(left + (t / span) * plotW);
+    root.append(svg("line", { class: "gridline", x1: x, x2: x, y1: axisH - 4, y2: height }));
+    const anchor = t === 0 ? "start" : x > width - 24 ? "end" : "middle";
+    root.append(svg("text", { class: "axis-text", x, y: 12, "text-anchor": anchor }, fmtTick(t)));
+  }
+
+  const rowIndex = new Map(rows.map((r, i) => [r.run.runId, i]));
+  const top = [];
+  rows.forEach(({ run, depth }, i) => {
+    const y = axisH + i * rowH;
+    const cy = y + rowH / 2;
+    const band = svg("rect", { class: "wf-band", x: 0, y, width, height: rowH });
+    root.append(band);
+
+    const st = statusInfo(run.status);
+    const lx = 2 + Math.min(depth, 4) * (small ? 10 : 14);
+    root.append(svg("circle", { cx: lx + 7, cy, r: 7, style: { fill: `var(--${st.tone})` } }));
+    const glyph = svg("path", { d: ICON_PATHS[st.icon] ?? ICON_PATHS.dot });
+    if (st.icon === "dot") glyph.style.setProperty("stroke-width", "3.4");
+    const g = svg("g", { class: ["wf-glyph", st.tone === "warning" && "on-warning"], transform: `translate(${lx + 2},${cy - 5})` }, glyph);
+    root.append(g);
+    root.append(svg("text", { class: "wf-label", x: lx + 19, y: cy + 4 }, fitText(run.agent, labelW - lx - 20, 12, 600)));
+
+    const s0 = parseTs(run.startedAt);
+    const s1 = Number.isFinite(parseTs(run.endedAt)) ? parseTs(run.endedAt) : s0;
+    const sx = X(Number.isFinite(s0) ? s0 : T.t0);
+    const sw = Math.max(3, X(s1) - sx);
+    root.append(svg("rect", { class: "wf-span", x: r2(sx), y: cy - 8, width: r2(sw), height: 16, rx: 4 }));
+    if (run.parentRunId && rowIndex.has(run.parentRunId)) {
+      const py = axisH + rowIndex.get(run.parentRunId) * rowH + rowH / 2 + 8;
+      root.append(svg("path", { class: "wf-link", d: `M${crisp(sx)},${py}V${cy - 8}` }));
+    }
+    const spanHit = svg("rect", { class: "hit wf-hit", x: r2(sx), y, width: r2(sw), height: rowH });
+    setTip(spanHit, () => runTip(T, run));
+    linkHot(spanHit, [band]);
+    spanHit.addEventListener("click", () => onPick(run.runId));
+    top.push(spanHit);
+
+    const segs = [];
+    for (const it of modelCallsOf(T, run.runId)) {
+      const a = parseTs(it.req?.ts ?? it.res?.ts);
+      const b = it.res ? parseTs(it.res.ts) : s1;
+      segs.push({ a, b, color: "var(--s1)", tip: () => modelTip(it) });
+    }
+    for (const it of toolCallsOf(T, run.runId)) {
+      const a = parseTs(it.call?.ts ?? it.result?.ts);
+      const b = it.result ? parseTs(it.result.ts) : s1;
+      segs.push({ a, b, color: "var(--s2)", tip: () => toolTip(it) });
+    }
+    for (const s of segs) {
+      if (!Number.isFinite(s.a)) continue;
+      const xa = X(s.a);
+      const w = Math.max(2, X(Number.isFinite(s.b) ? s.b : s.a) - xa);
+      const inset = w > 5 ? 1 : 0;
+      const mark = svg("rect", { class: "mark", x: r2(xa + inset), y: cy - 4, width: r2(Math.max(2, w - inset * 2)), height: 8, rx: 2, style: { fill: s.color } });
+      root.append(mark);
+      const hit = svg("rect", { class: "hit", x: r2(xa - 3), y: y + 3, width: r2(Math.max(8, w + 6)), height: rowH - 6 });
+      setTip(hit, s.tip);
+      linkHot(hit, [mark, band]);
+      hit.addEventListener("click", () => onPick(run.runId));
+      top.push(hit);
+    }
+    for (const it of T.items.get(run.runId) ?? []) {
+      if (it.kind !== "context" || it.ev.type !== "context.compact") continue;
+      const x = X(parseTs(it.ev.ts));
+      if (!Number.isFinite(x)) continue;
+      const d = svg("rect", { class: "wf-diamond", x: r2(x - 4.5), y: r2(cy - 12.5), width: 9, height: 9, rx: 1.5, transform: `rotate(45 ${r2(x)} ${r2(cy - 8)})` });
+      root.append(d);
+      const hit = svg("rect", { class: "hit", x: r2(x - 8), y, width: 16, height: rowH });
+      setTip(hit, () => compactTip(it.ev));
+      linkHot(hit, [band]);
+      top.push(hit);
+    }
+    const labelHit = svg("rect", {
+      class: "hit wf-hit",
+      x: 0,
+      y,
+      width: left - 2,
+      height: rowH,
+      tabindex: 0,
+      role: "button",
+      "aria-label": `${run.agent}: ${st.label}, ${fmtDur(run.durationMs)}, ${fmtUsd(num(run.costUsd))}. Show events.`,
+    });
+    setTip(labelHit, () => runTip(T, run));
+    linkHot(labelHit, [band]);
+    labelHit.addEventListener("click", () => onPick(run.runId));
+    labelHit.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        onPick(run.runId);
+      }
+    });
+    top.push(labelHit);
+  });
+  root.append(...top);
+  return root;
+}
+
+function modelTip(it) {
+  const req = it.req;
+  const res = it.res;
+  const u = res ? usageOf(res.usage) : null;
+  const rows = [];
+  if (req) rows.push({ value: fmtTok(num(req.estInputTokens)), label: "est. prompt tokens" });
+  if (u) {
+    rows.push({ value: fmtTok(promptTokens(u)), label: `tokens in (${fmtTok(u.cacheReadTokens)} cache read)`, color: "var(--s1)" });
+    rows.push({ value: fmtTok(u.outputTokens), label: "tokens out" });
+    rows.push({ value: fmtUsd(num(res.costUsd)), label: "cost" });
+    rows.push({ value: fmtDur(num(res.latencyMs)), label: `latency · ${res.stopReason ?? ""}` });
+  }
+  return { title: `Model call · turn ${req?.turn ?? res?.turn ?? "?"} · ${res?.model ?? req?.model ?? ""}`, rows, foot: res ? undefined : "waiting for the response…" };
+}
+
+function toolTip(it) {
+  const name = it.call?.tool ?? it.result?.tool ?? "tool";
+  const r = it.result;
+  const rows = r
+    ? [
+        { value: fmtDur(num(r.durationMs)), label: "duration", color: "var(--s2)" },
+        { value: fmtTok(num(r.estTokens)), label: "est. result tokens" },
+        ...(r.isError ? [{ value: "error", label: "tool returned an error" }] : []),
+      ]
+    : [{ value: "running", label: "no result yet", color: "var(--s2)" }];
+  return { title: `Tool · ${name}`, rows, foot: it.call ? truncate(summarizeInput(it.call.input), 140) : undefined };
+}
+
+function compactTip(e) {
+  const before = num(e.beforeTokens);
+  const after = num(e.afterTokens);
+  return {
+    title: `Context compaction · ${e.strategy ?? ""}`,
+    rows: [
+      { value: fmtTok(before), label: "est. tokens before" },
+      { value: fmtTok(after), label: "est. tokens after" },
+      { value: before > 0 ? `−${fmtPct(1 - after / before)}` : "—", label: "saved" },
+    ],
+    foot: e.detail ? truncate(e.detail, 160) : undefined,
+  };
+}
+
+// ---------------------------------------------------------------- context composition
+
+function compositionCard(pg, T) {
+  const rows = T.rows.filter(({ run }) => T.reqsByRun.get(run.runId)?.length);
+  if (!rows.length) return null;
+  const totalOf = (q) => {
+    const s = Object.values(q.segments).reduce((a, v) => a + num(v), 0);
+    return s > 0 ? s : q.est;
+  };
+  const yMax = Math.max(...rows.flatMap(({ run }) => T.reqsByRun.get(run.runId).map(totalOf)));
+  const ticks = niceTicks(yMax, 4);
+  const multiples = h(
+    "div",
+    { class: "multiples" },
+    rows.map(({ run }) => {
+      const reqs = T.reqsByRun.get(run.runId);
+      const peak = Math.max(...reqs.map(totalOf));
+      const compacts = reqs.filter((q) => q.compact).length;
+      return h(
+        "figure",
+        { class: "multiple" },
+        h(
+          "figcaption",
+          null,
+          runLink(pg, run.runId, run.agent),
+          h("span", { class: "muted" }, ` · ${reqs.length} request${reqs.length === 1 ? "" : "s"} · peak ${fmtTok(peak)} est.${compacts ? ` · ${compacts} compaction${compacts === 1 ? "" : "s"}` : ""}`),
+        ),
+        chartBox((w) => drawComposition(w, { run, reqs, groups: T.groups, ticks, totalOf }), `Context composition for ${run.agent}`),
+      );
+    }),
+  );
+  const table = dataTable(
+    [{ label: "Run" }, { label: "Turn", r: true }, ...T.groups.map((g) => ({ label: g.label, r: true })), { label: "Total (est.)", r: true }],
+    rows.flatMap(({ run }) =>
+      T.reqsByRun.get(run.runId).map((q) => [
+        run.agent,
+        String(q.turn ?? ""),
+        ...T.groups.map((g) => fmtInt(g.keys.reduce((a, k) => a + num(q.segments[k]), 0))),
+        { v: `${fmtInt(totalOf(q))}${q.compact ? ` (compacted ${fmtTok(num(q.compact.beforeTokens))} → ${fmtTok(num(q.compact.afterTokens))})` : ""}` },
+      ]),
+    ),
+    { caption: "Context composition per model request (estimated tokens)" },
+  );
+  return vizCard(pg, {
+    id: "composition",
+    title: "Context composition",
+    sub: "Estimated prompt tokens per model request, stacked in prompt order (system → tools → history). Drops mark compaction.",
+    legend: legend(T.groups.map((g) => ({ label: g.label, color: g.color }))),
+    chart: multiples,
+    table,
+  });
+}
+
+function drawComposition(width, { run, reqs, groups, ticks, totalOf }) {
+  const height = 224;
+  const top = 20;
+  const bottom = 24;
+  const right = 4;
+  const left = Math.ceil(Math.max(...ticks.ticks.map((t) => textWidth(fmtTok(t), 11)))) + 12;
+  const plotW = Math.max(40, width - left - right);
+  const plotH = height - top - bottom;
+  const Y = (v) => top + plotH - (v / ticks.max) * plotH;
+  const root = svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": `Estimated prompt tokens per request for ${run.agent}` });
+  yAxis(root, ticks, fmtTok, { left, right, top, plotH, width });
+
+  const n = reqs.length;
+  const band = plotW / n;
+  const bw = Math.max(3, Math.min(24, band * 0.62));
+  const every = Math.max(1, Math.ceil((textWidth(String(n), 11) + 10) / band));
+  const totals = reqs.map(totalOf);
+  const peak = totals.reduce((b, v, i) => (v > totals[b] ? i : b), 0);
+  root.append(svg("text", { class: "axis-text", x: left - 8, y: height - 6, "text-anchor": "end" }, "turn"));
+  const hits = [];
+
+  reqs.forEach((q, i) => {
+    const x0 = left + band * i;
+    const cx = x0 + band / 2;
+    const x = cx - bw / 2;
+    const hl = svg("rect", { class: "band-hl", x: r2(x0), y: top, width: r2(band), height: plotH });
+    root.append(hl);
+    const parts = groups.map((g) => ({ g, v: g.keys.reduce((a, k) => a + num(q.segments[k]), 0) })).filter((p) => p.v > 0);
+    let acc = 0;
+    const drawn = [];
+    parts.forEach((p, j) => {
+      const yBottom = Y(acc) - (j > 0 ? 2 : 0);
+      acc += p.v;
+      const yTop = Y(acc);
+      const hgt = yBottom - yTop;
+      if (hgt < 0.75) return;
+      drawn.push({ p, yTop, hgt });
+    });
+    const marks = drawn.map((d, j) => {
+      const isTop = j === drawn.length - 1;
+      const el = isTop
+        ? svg("path", { class: "mark", d: colPath(x, d.yTop, bw, d.hgt, 4) })
+        : svg("rect", { class: "mark", x: r2(x), y: r2(d.yTop), width: r2(bw), height: r2(d.hgt) });
+      el.style.setProperty("fill", d.p.g.color);
+      root.append(el);
+      return el;
+    });
+    const total = totals[i];
+    const topY = Y(total);
+    if (band >= 26) {
+      if (q.compact && num(q.compact.beforeTokens) > 0) {
+        const pct = 1 - num(q.compact.afterTokens) / num(q.compact.beforeTokens);
+        root.append(svg("path", { class: "drop-mark", d: `M${r2(cx)},${r2(topY - 4)}l-5,-6h10z` }));
+        root.append(svg("text", { class: "note-text", x: r2(cx), y: r2(topY - 14), "text-anchor": "middle" }, `−${fmtPct(pct)}`));
+      } else if (i === peak) {
+        root.append(svg("text", { class: "value-text", x: r2(cx), y: r2(topY - 6), "text-anchor": "middle" }, fmtTok(total)));
+      }
+    }
+    if ((n - 1 - i) % every === 0) {
+      root.append(svg("text", { class: "axis-text", x: r2(cx), y: height - 6, "text-anchor": "middle" }, String(q.turn ?? i + 1)));
+    }
+    const u = q.res ? usageOf(q.res.usage) : null;
+    const hit = svg("rect", {
+      class: "hit",
+      x: r2(x0),
+      y: 0,
+      width: r2(band),
+      height: top + plotH,
+      tabindex: 0,
+      role: "img",
+      "aria-label": `${run.agent}, turn ${q.turn}: ${fmtInt(total)} estimated prompt tokens${q.compact ? ", after compaction" : ""}`,
+    });
+    setTip(hit, () => ({
+      title: `${run.agent} · turn ${q.turn}`,
+      rows: [
+        ...[...parts].reverse().map((p) => ({ value: fmtTok(p.v), label: p.g.label, color: p.g.color })),
+        { value: fmtTok(total), label: "total (est.)" },
+        ...(u ? [{ value: fmtTok(promptTokens(u)), label: `actual prompt (${fmtTok(u.cacheReadTokens)} cached)` }] : []),
+      ],
+      foot: q.compact
+        ? `Compacted before this request (${q.compact.strategy ?? "compaction"}): ${fmtTok(num(q.compact.beforeTokens))} → ${fmtTok(num(q.compact.afterTokens))} est. tokens`
+        : undefined,
+    }));
+    linkHot(hit, [hl, ...marks]);
+    hits.push(hit);
+  });
+  root.append(...hits);
+  return root;
+}
+
+// ---------------------------------------------------------------- events
+
+function eventFilters(pg, T, sections) {
+  const counts = new Map();
+  for (const list of T.items.values()) for (const it of list) counts.set(it.kind, (counts.get(it.kind) ?? 0) + 1);
+  const hidden = pg.state.hiddenKinds;
+  return h(
+    "div",
+    { class: "toggles", role: "group", "aria-label": "Show event types" },
+    h("span", { class: "lbl" }, "Events:"),
+    EVENT_KINDS.filter(([k]) => counts.get(k)).map(([k, label, color]) => {
+      const btn = h("button", { class: "toggle", type: "button", "aria-pressed": String(!hidden.has(k)), style: { "--k": color } }, label, h("span", { class: "count" }, String(counts.get(k))));
+      btn.addEventListener("click", () => {
+        if (hidden.has(k)) hidden.delete(k);
+        else hidden.add(k);
+        btn.setAttribute("aria-pressed", String(!hidden.has(k)));
+        sections.classList.toggle(`hide-${k}`, hidden.has(k));
+      });
+      return btn;
+    }),
+  );
+}
+
+function runSection(pg, T, run, depth) {
+  const st = statusInfo(run.status);
+  const u = run.usage;
+  const parent = run.parentRunId ? T.runMap.get(run.parentRunId) : null;
+  const kids = T.childrenOf.get(run.runId) ?? [];
+  const items = T.items.get(run.runId) ?? [];
+  return h(
+    "section",
+    { class: "card run-sec", id: `run-${run.runId}`, dataset: { depth: Math.min(depth, 3) }, "aria-label": `${run.agent} run` },
+    h(
+      "div",
+      { class: "run-sec-head" },
+      chip(st, run.error),
+      h("h2", { class: "run-sec-title" }, run.agent),
+      run.model ? h("span", { class: "tag mono" }, run.model) : null,
+      h("span", { class: "muted mono small", title: run.runId }, shortId(run.runId)),
+      parent ? h("span", { class: "small muted" }, "delegated by ", runLink(pg, parent.runId, parent.agent)) : null,
+      kids.length ? h("span", { class: "small muted sp" }, "sub-agents: ", kids.map((k, i) => [i ? ", " : "", runLink(pg, k.runId, k.agent)])) : null,
+    ),
+    h(
+      "div",
+      { class: "stats stats-sm" },
+      stat("Cost", fmtUsd(num(run.costUsd))),
+      stat("Tokens in / out", `${fmtTok(promptTokens(u))} / ${fmtTok(u.outputTokens)}`),
+      stat("Cache hit", fmtPct(hitRate(u))),
+      stat("Turns", fmtInt(num(run.turns))),
+      stat("Duration", fmtDur(run.durationMs)),
+      stat("Started", fmtOffset(parseTs(run.startedAt) - T.t0), fmtFull(run.startedAt)),
+    ),
+    run.task ? h("p", { class: "run-task" }, run.task) : null,
+    run.error ? h("div", { class: "callout tone-critical" }, h("span", { class: "chip-dot" }, icon("cross")), h("div", null, h("strong", null, "Error"), h("p", null, run.error))) : null,
+    run.output ? keptDetails(pg, `out:${run.runId}`, `Output (${fmtInt(String(run.output).length)} chars)`, h("pre", { class: "code" }, run.output), "output") : null,
+    items.length ? eventList(pg, T, items) : h("p", { class: "muted small" }, T.synthetic.has(run.runId) ? "Waiting for events…" : "No events recorded for this run."),
+  );
+}
+
+function eventList(pg, T, items) {
+  return h("ol", { class: "events" }, items.map((it) => eventRow(pg, T, it)));
+}
+
+function evRow(T, kind, ts, label, body) {
+  return h(
+    "li",
+    { class: ["ev", `ev--${kind}`] },
+    h("span", { class: "ev-time", title: fmtFull(ts) }, fmtOffset(parseTs(ts) - T.t0)),
+    h("span", { class: "ev-kind", style: { "--k": KIND_COLOR[kind] ?? "var(--axis)" } }, label),
+    h("div", { class: "ev-main" }, body),
+  );
+}
+
+const metric = (value, label) => h("span", null, h("b", null, value), label ? ` ${label}` : "");
+
+function summarizeInput(input) {
+  if (!input || typeof input !== "object") return "";
+  return Object.entries(input)
+    .slice(0, 3)
+    .map(([k, v]) => `${k}: ${typeof v === "string" ? truncate(v.replace(/\s+/g, " "), 70) : truncate(JSON.stringify(v), 50)}`)
+    .join(" · ");
+}
+
+function safeJson(v) {
+  try {
+    return truncate(JSON.stringify(v, null, 2), 6000);
+  } catch {
+    return String(v);
+  }
+}
+
+const STOP_TONES = { max_tokens: "warning", refusal: "critical" };
+
+function eventRow(pg, T, it) {
+  if (it.kind === "model") return modelRow(pg, T, it);
+  if (it.kind === "tool") return toolRow(pg, T, it);
+  const e = it.ev;
+  switch (e.type) {
+    case "agent.delegate": {
+      const child = T.runMap.get(e.childRunId);
+      return evRow(
+        T,
+        "agent",
+        e.ts,
+        "delegate",
+        h(
+          "div",
+          null,
+          h(
+            "div",
+            { class: "ev-line" },
+            h("span", { class: "ev-title" }, `${e.from ?? e.agent ?? "?"} → ${e.to}`),
+            child ? chip(statusInfo(child.status)) : null,
+            child ? runLink(pg, child.runId, `View ${child.agent} run ↓`) : h("span", { class: "muted small" }, `child run ${shortId(e.childRunId)} not recorded`),
+          ),
+          e.task ? h("p", { class: "ev-text clamp-2", title: e.task }, e.task) : null,
+        ),
+      );
+    }
+    case "agent.handoff":
+      return evRow(T, "agent", e.ts, "handoff", h("div", null, h("span", { class: "ev-title" }, `Handoff ${e.from} → ${e.to}`), e.reason ? h("p", { class: "ev-text" }, e.reason) : null));
+    case "context.compact": {
+      const before = num(e.beforeTokens);
+      const after = num(e.afterTokens);
+      const pct = before > 0 ? 1 - after / before : 0;
+      return evRow(
+        T,
+        "context",
+        e.ts,
+        "compact",
+        h(
+          "div",
+          null,
+          h("div", { class: "ev-line" }, h("span", { class: "ev-title" }, "Context compacted"), h("span", { class: "tag mono" }, e.strategy ?? "strategy?")),
+          h("div", { class: "metrics" }, metric(`${fmtTok(before)} → ${fmtTok(after)}`, "est. tokens"), metric(`−${fmtPct(pct)}`, "of the prompt")),
+          h(
+            "div",
+            { class: "shrink", "aria-hidden": "true" },
+            h("span", { class: "before", style: { width: "100%" } }),
+            h("span", { class: "after", style: { width: `${(before > 0 ? (after / before) * 100 : 0).toFixed(1)}%` } }),
+          ),
+          e.detail ? h("p", { class: "ev-text" }, e.detail) : null,
+        ),
+      );
+    }
+    case "skill.load":
+      return evRow(
+        T,
+        "skill",
+        e.ts,
+        "skill",
+        h(
+          "div",
+          { class: "ev-line" },
+          h("span", { class: "ev-title" }, `Loaded skill ${e.skill}`),
+          h("span", { class: "tag" }, e.level === 3 ? `L3 resource${e.resource ? ` · ${e.resource}` : ""}` : "L2 body"),
+          h("span", { class: "metrics" }, metric(`+${fmtTok(num(e.estTokens))}`, "est. tokens")),
+        ),
+      );
+    case "memory.recall":
+      return evRow(
+        T,
+        "memory",
+        e.ts,
+        "recall",
+        h(
+          "div",
+          { class: "ev-line" },
+          h("span", { class: "ev-title" }, `Recalled ${fmtInt(num(e.hits))} memor${num(e.hits) === 1 ? "y" : "ies"}`),
+          h("span", { class: "muted" }, `for “${truncate(e.query, 120)}”`),
+          h("span", { class: "metrics" }, metric(fmtTok(num(e.estTokens)), "est. tokens")),
+        ),
+      );
+    case "memory.write":
+      return evRow(
+        T,
+        "memory",
+        e.ts,
+        "remember",
+        h("div", { class: "ev-line" }, h("span", { class: "ev-title" }, "Saved memory"), h("span", { class: "tag mono" }, e.scope), h("a", { class: "mono small", href: "#/memory", title: e.memoryId }, shortId(e.memoryId))),
+      );
+    case "budget.warn":
+    case "budget.exceeded": {
+      const usd = e.metric === "usd";
+      const fmt = usd ? fmtUsd : fmtTok;
+      const pct = num(e.limit) > 0 ? num(e.used) / num(e.limit) : 0;
+      return evRow(
+        T,
+        "budget",
+        e.ts,
+        "budget",
+        h(
+          "div",
+          { class: "ev-line" },
+          chip(budgetInfo(e.type === "budget.warn" ? "warn" : "exceeded")),
+          h("span", null, `${e.scope} ${usd ? "USD" : "tokens"}: `, h("b", null, fmt(num(e.used))), ` of ${fmt(num(e.limit))} (${fmtPct(pct)})`),
+        ),
+      );
+    }
+    case "workflow.node": {
+      const tone = { start: "info", ok: "good", error: "critical", skipped: "neutral" }[e.status] ?? "neutral";
+      return evRow(
+        T,
+        "other",
+        e.ts,
+        "workflow",
+        h("div", null, h("div", { class: "ev-line" }, h("span", { class: "ev-title" }, `${e.workflow} › ${e.node}`), chip({ tone, icon: tone === "good" ? "check" : tone === "critical" ? "cross" : "dot", label: e.status })), e.detail ? h("p", { class: "ev-text" }, e.detail) : null),
+      );
+    }
+    case "log": {
+      const lvl = e.level === "error" ? chip({ tone: "critical", icon: "cross", label: "error" }) : e.level === "warn" ? chip({ tone: "warning", icon: "bang", label: "warn" }) : h("span", { class: "tag" }, e.level ?? "log");
+      return evRow(T, "other", e.ts, "log", h("div", { class: "ev-line" }, lvl, h("span", null, e.message)));
+    }
+    case "run.start":
+      return evRow(T, "other", e.ts, "start", h("span", { class: "muted" }, `Run started${e.model ? ` on ${e.model}` : ""}`));
+    case "run.end":
+      return evRow(
+        T,
+        "other",
+        e.ts,
+        "end",
+        h(
+          "div",
+          { class: "ev-line" },
+          chip(statusInfo(e.status), e.error),
+          h("span", { class: "metrics" }, metric(fmtInt(num(e.turns)), "turns"), metric(fmtDur(num(e.durationMs))), metric(fmtUsd(num(e.costUsd)))),
+          e.error ? h("span", null, e.error) : null,
+        ),
+      );
+    default:
+      return evRow(T, "other", e.ts, truncate(e.type, 14), h("span", { class: "muted" }, truncate(safeJson(e), 200)));
+  }
+}
+
+function modelRow(pg, T, it) {
+  const req = it.req;
+  const res = it.res;
+  const u = res ? usageOf(res.usage) : null;
+  const turn = req?.turn ?? res?.turn;
+  const stop = res?.stopReason;
+  const summary = h(
+    "span",
+    { class: "ev-sum" },
+    h(
+      "span",
+      { class: "ev-line" },
+      h("span", { class: "ev-title" }, `Turn ${turn ?? "?"}`),
+      res
+        ? STOP_TONES[stop]
+          ? chip({ tone: STOP_TONES[stop], icon: STOP_TONES[stop] === "critical" ? "cross" : "bang", label: stop })
+          : h("span", { class: "tag mono" }, stop ?? "")
+        : chip({ tone: "info", icon: "dot", label: "waiting" }),
+    ),
+    h(
+      "span",
+      { class: "metrics" },
+      req ? metric(fmtTok(num(req.estInputTokens)), "est. in") : null,
+      u ? metric(fmtTok(promptTokens(u)), "in") : null,
+      u ? metric(fmtTok(u.outputTokens), "out") : null,
+      u && (u.cacheReadTokens || u.cacheWriteTokens) ? metric(`${fmtTok(u.cacheReadTokens)} / ${fmtTok(u.cacheWriteTokens)}`, "cache read / write") : null,
+      res ? metric(fmtUsd(num(res.costUsd))) : null,
+      res ? metric(fmtDur(num(res.latencyMs))) : null,
+    ),
+  );
+  const seg = req?.segments && typeof req.segments === "object" ? Object.entries(req.segments) : [];
+  const colorOf = new Map();
+  for (const g of T.groups) for (const k of g.keys) colorOf.set(k, g.color);
+  const body = h(
+    "div",
+    { class: "ev-body" },
+    seg.length
+      ? [
+          h("h4", null, "Prompt segments (est. tokens)"),
+          h(
+            "dl",
+            { class: "seglist" },
+            seg
+              .sort((a, b) => segmentRank(a[0]) - segmentRank(b[0]) || a[0].localeCompare(b[0]))
+              .map(([k, v]) => [h("dt", { style: { "--c": colorOf.get(k) ?? "var(--other)" } }, k), h("dd", null, fmtInt(num(v)))]),
+          ),
+        ]
+      : null,
+    u
+      ? [
+          h("h4", null, "Usage"),
+          h(
+            "dl",
+            { class: "seglist" },
+            [
+              ["uncached input", u.inputTokens],
+              ["cache read", u.cacheReadTokens],
+              ["cache write", u.cacheWriteTokens],
+              ["output", u.outputTokens],
+            ].map(([k, v]) => [h("dt", { style: { "--c": "transparent" } }, k), h("dd", null, fmtInt(v))]),
+          ),
+        ]
+      : null,
+    res?.text ? [h("h4", null, "Response text"), h("pre", { class: "code" }, res.text)] : null,
+  );
+  return evRow(T, "model", it.ts, "model", keptDetails(pg, `m:${req?.runId ?? res?.runId}:${turn}`, summary, body));
+}
+
+function toolRow(pg, T, it) {
+  const call = it.call;
+  const r = it.result;
+  const name = call?.tool ?? r?.tool ?? "tool";
+  const child = name === "delegate" && call?.input && typeof call.input.agent === "string" ? call.input.agent : null;
+  const summary = h(
+    "span",
+    { class: "ev-sum" },
+    h(
+      "span",
+      { class: "ev-line" },
+      h("span", { class: "ev-title mono" }, name),
+      r ? (r.isError ? chip({ tone: "critical", icon: "cross", label: "error" }) : null) : chip({ tone: "info", icon: "dot", label: "running" }),
+      h("span", { class: "metrics" }, r ? metric(fmtDur(num(r.durationMs))) : null, r ? metric(fmtTok(num(r.estTokens)), "est. tokens") : null),
+    ),
+    call?.input ? h("span", { class: "ev-text clamp-2", title: summarizeInput(call.input) }, child ? `→ ${child}` : summarizeInput(call.input)) : null,
+  );
+  const body = h(
+    "div",
+    { class: "ev-body" },
+    call?.input ? [h("h4", null, "Input"), h("pre", { class: "code" }, safeJson(call.input))] : null,
+    r ? [h("h4", null, r.isError ? "Error" : "Result preview"), h("pre", { class: "code" }, r.preview ?? "")] : null,
+  );
+  return evRow(T, "tool", it.ts, "tool", keptDetails(pg, `t:${call?.toolUseId ?? r?.toolUseId ?? it.ts}`, summary, body));
+}
+
+// ===========================================================================
+// Page: Skills
+// ===========================================================================
+
+function skillsPage() {
+  return createPage({
+    key: "skills",
+    nav: "skills",
+    title: "Skills",
+    fetch: (signal) => getJson("/api/skills", signal),
+    render: renderSkills,
+  });
+}
+
+function renderSkills(pg, d) {
+  const skills = (Array.isArray(d?.skills) ? d.skills : []).filter(Boolean);
+  const errors = Array.isArray(d?.errors) ? d.errors : [];
+  const enabled = skills.filter((s) => s.enabled).length;
+  const issues = skills.flatMap((s) => (Array.isArray(s.issues) ? s.issues : []));
+  const head = pageHead("Skills", [
+    `${skills.length} skill${skills.length === 1 ? "" : "s"} · ${enabled} enabled`,
+    issues.length ? `${plural(issues.filter((i) => i.level === "error").length, "error")} · ${plural(issues.filter((i) => i.level === "warning").length, "warning")}` : null,
+  ]);
+  if (!skills.length && !errors.length) {
+    return [head, h("section", { class: "card" }, emptyState("No skills found", "Add a folder with a SKILL.md (YAML frontmatter: name, description) to the workspace's skills directory and it will be indexed here."))];
+  }
+  const totals = d?.totals ?? {};
+  const prog = num(totals.progressiveBaseline);
+  const eager = num(totals.eagerBaseline);
+  const savedRatio = eager > 0 ? Math.max(0, 1 - prog / eager) : isNum(totals.savingsPct) ? (totals.savingsPct > 1 ? totals.savingsPct / 100 : totals.savingsPct) : 0;
+  const banner = h(
+    "section",
+    { class: "card" },
+    h(
+      "div",
+      { class: "savings" },
+      h("div", { class: "savings-figure" }, fmtPct(savedRatio), h("small", null, "fewer skill tokens up front")),
+      h(
+        "div",
+        null,
+        h("p", { class: "savings-text" }, "Progressive loading: ", h("strong", null, `${fmtInt(prog)} tokens`), " up front vs ", h("strong", null, fmtInt(eager)), " eager (", fmtPct(savedRatio), " saved)."),
+        h(
+          "div",
+          { class: "compare" },
+          [
+            ["Progressive · L1 index", prog, "var(--s1)"],
+            ["Eager · every SKILL.md in context", eager, "var(--other)"],
+          ].map(([lab, v, fill]) =>
+            h(
+              "div",
+              { class: "cmp-row" },
+              h("span", { class: "lab" }, lab),
+              h("span", { class: "bar", "aria-hidden": "true" }, h("span", { style: { width: `${Math.max(prog, eager) > 0 ? ((v / Math.max(prog, eager)) * 100).toFixed(2) : 0}%`, "--fill": fill } })),
+              h("span", { class: "val" }, `${fmtTok(v)} est.`),
+            ),
+          ),
+        ),
+      ),
+    ),
+    h("p", { class: "footnote" }, "Token figures are estimates. L1 = the one-line index entry always in the system prompt · L2 = the SKILL.md body, loaded when an agent asks for it · L3 = bundled resources, loaded one file at a time."),
+  );
+
+  const maxL = [1, 2, 3].map((l) => Math.max(1, ...skills.map((s) => num(s[`l${l}`]))));
+  const lvl = (s, l) =>
+    h(
+      "td",
+      { class: ["c-lvl", `c-l${l}`] },
+      h("span", { class: "lvl-label" }, `L${l} est.`),
+      ibar(num(s[`l${l}`]), maxL[l - 1], fmtTok(num(s[`l${l}`])), { small: true, title: `${fmtInt(num(s[`l${l}`]))} est. tokens` }),
+    );
+  const rows = [...skills]
+    .sort((a, b) => Number(b.enabled) - Number(a.enabled) || String(a.name).localeCompare(String(b.name)))
+    .map((s) => {
+      const res = Array.isArray(s.resources) ? s.resources : [];
+      const iss = Array.isArray(s.issues) ? s.issues : [];
+      return h(
+        "tr",
+        { class: [!s.enabled && "disabled"] },
+        h("td", { class: "c-skill" }, h("div", { class: "skill-name" }, s.name), s.description ? h("div", { class: "skill-desc", title: s.description }, s.description) : null),
+        h("td", { class: "c-src" }, h("span", { class: "tag mono", title: s.source }, s.source)),
+        h("td", { class: "c-status" }, s.enabled ? chip({ tone: "good", icon: "check", label: "enabled" }) : chip({ tone: "neutral", icon: "pause", label: "disabled" })),
+        lvl(s, 1),
+        lvl(s, 2),
+        lvl(s, 3),
+        h(
+          "td",
+          { class: "c-res" },
+          res.length
+            ? keptDetails(pg, `res:${s.name}`, `${res.length} file${res.length === 1 ? "" : "s"}`, h("ul", { class: "reslist" }, res.map((r) => h("li", null, r))))
+            : h("span", { class: "muted small" }, "none"),
+        ),
+        h(
+          "td",
+          { class: "c-issues" },
+          iss.length
+            ? h(
+                "div",
+                { class: "issues" },
+                iss.map((i) =>
+                  h(
+                    "div",
+                    null,
+                    chip(i.level === "error" ? { tone: "critical", icon: "cross", label: i.code ?? "error" } : { tone: "warning", icon: "bang", label: i.code ?? "warning" }),
+                    h("span", { class: "issue-msg" }, i.message),
+                  ),
+                ),
+              )
+            : null,
+        ),
+      );
+    });
+  const thead = h(
+    "thead",
+    null,
+    h(
+      "tr",
+      null,
+      [
+        ["Skill", "c-skill"],
+        ["Source", "c-src"],
+        ["Status", "c-status"],
+        ["L1 (est.)", "c-l1"],
+        ["L2 (est.)", "c-l2"],
+        ["L3 (est.)", "c-l3"],
+        ["Resources", "c-res"],
+        ["Validation", "c-issues"],
+      ].map(([l, c]) => h("th", { scope: "col", class: c }, l)),
+    ),
+  );
+  const table = card("Catalog", "Inline bars compare each level across skills", h("div", { class: "table-wrap" }, h("table", { class: "data skills-table" }, h("caption", { class: "sr-only" }, "Skills"), thead, h("tbody", null, rows))));
+  const errs = errors.length
+    ? card(
+        `${errors.length} skill${errors.length === 1 ? "" : "s"} failed to load`,
+        null,
+        h(
+          "ul",
+          { class: "errlist" },
+          errors.map((e) => h("li", { class: "callout tone-critical" }, h("span", { class: "chip-dot" }, icon("cross")), h("div", null, h("strong", { class: "mono" }, e.path), h("p", null, e.message)))),
+        ),
+      )
+    : null;
+  return [head, banner, table, errs];
+}
+
+// ===========================================================================
+// Page: Memory
+// ===========================================================================
+
+function memoryPage(route) {
+  const st = { q: route.query.get("q") ?? "", scope: route.query.get("scope") ?? "", scopes: new Set() };
+  const search = h("input", { class: "input grow", type: "search", placeholder: "Search memories (BM25)…", "aria-label": "Search memories", value: st.q });
+  const scopeSel = h("select", { class: "select", "aria-label": "Scope" });
+  const count = h("span", { class: "count muted", role: "status" });
+  fillSelect(scopeSel, st.scope ? [st.scope] : [], st.scope, "All scopes");
+  let pgRef;
+  const syncUrl = () => {
+    const p = new URLSearchParams();
+    if (st.q) p.set("q", st.q);
+    if (st.scope) p.set("scope", st.scope);
+    const qs = p.toString();
+    history.replaceState(null, "", `#/memory${qs ? `?${qs}` : ""}`);
+  };
+  search.addEventListener("input", debounce(() => {
+    const q = search.value.trim();
+    if (q === st.q) return;
+    st.q = q;
+    syncUrl();
+    pgRef?.load();
+  }, 250));
+  scopeSel.addEventListener("change", () => {
+    st.scope = scopeSel.value;
+    syncUrl();
+    pgRef?.load();
+  });
+  return createPage({
+    key: "memory",
+    nav: "memory",
+    title: "Memory",
+    controls: (pg) => {
+      pgRef = pg;
+      return [pageHead("Memory", "Persistent scoped memory · searched with BM25"), h("div", { class: "filters" }, search, scopeSel, count)];
+    },
+    fetch: (signal) => {
+      const p = new URLSearchParams({ q: st.q });
+      if (st.scope) p.set("scope", st.scope);
+      p.set("limit", "200");
+      return getJson(`/api/memory?${p}`, signal);
+    },
+    render: (pg, d) => renderMemory(d, st, { scopeSel, count }),
+  });
+}
+
+function highlight(text, query) {
+  const str = String(text ?? "");
+  const terms = [...new Set(String(query ?? "").toLowerCase().split(/[^\p{L}\p{N}_-]+/u).filter((t) => t.length > 1))];
+  if (!terms.length) return [str];
+  const re = new RegExp(`(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "giu");
+  return str.split(re).map((part, i) => (i % 2 ? h("mark", null, part) : part));
+}
+
+function renderMemory(d, st, ui) {
+  const records = (Array.isArray(d?.records) ? d.records : []).filter(Boolean);
+  for (const s of Array.isArray(d?.scopes) ? d.scopes : []) st.scopes.add(s);
+  for (const r of records) if (r.scope) st.scopes.add(r.scope);
+  fillSelect(ui.scopeSel, [...st.scopes].sort(), st.scope, "All scopes");
+  const searching = Boolean(st.q);
+  ui.count.textContent = `${records.length} ${records.length === 1 ? "memory" : "memories"}${searching ? ` match “${truncate(st.q, 40)}”` : ""}`;
+  if (!records.length) {
+    if (searching || st.scope) return h("section", { class: "card" }, emptyState(searching ? `No memories match “${truncate(st.q, 60)}”` : "No memories in this scope", "Try fewer or different words, or another scope."));
+    return h("section", { class: "card" }, emptyState("No memories yet", "Agents with memory enabled save facts, preferences and lessons here as they work."));
+  }
+  const maxImp = Math.max(1, ...records.map((r) => num(r.importance)));
+  return h(
+    "ul",
+    { class: "mem-list" },
+    records.map((r) => {
+      const imp = num(r.importance) / maxImp;
+      return h(
+        "li",
+        { class: "card mem" },
+        h(
+          "div",
+          { class: "mem-head" },
+          h("span", { class: "tag" }, r.kind ?? "memory"),
+          h("span", { class: "tag mono", title: "scope" }, r.scope ?? "?"),
+          h(
+            "span",
+            { class: "imp", title: `importance ${num(r.importance)}` },
+            h("span", { class: "imp-track", "aria-hidden": "true" }, h("span", { class: "imp-fill", style: { display: "block", width: `${(imp * 100).toFixed(1)}%` } })),
+            `importance ${Number(num(r.importance).toFixed(2))}`,
+          ),
+          isNum(r.score) ? h("span", { class: "score sp", title: "BM25 relevance score" }, `score ${r.score.toFixed(2)}`) : null,
+        ),
+        h("p", { class: "mem-text" }, highlight(r.text, st.q)),
+        Array.isArray(r.tags) && r.tags.length ? h("div", { class: "mem-tags" }, r.tags.map((t) => h("span", { class: "hashtag" }, `#${t}`))) : null,
+        h(
+          "div",
+          { class: "mem-foot" },
+          h("span", { title: fmtFull(r.updatedAt) }, `updated ${fmtAgo(r.updatedAt)}`),
+          h("span", { title: fmtFull(r.createdAt) }, `created ${fmtDateTime(r.createdAt)}`),
+          h("span", null, `${fmtInt(num(r.accessCount))} recall${num(r.accessCount) === 1 ? "" : "s"}`),
+          h("span", { class: "mono", title: r.id }, shortId(r.id)),
+        ),
+      );
+    }),
+  );
+}
+
+// ===========================================================================
+// Page: Budgets
+// ===========================================================================
+
+function budgetsPage() {
+  return createPage({
+    key: "budgets",
+    nav: "budgets",
+    title: "Budgets",
+    fetch: (signal) => getJson("/api/budgets", signal),
+    render: renderBudgets,
+  });
+}
+
+function renderBudgets(pg, d) {
+  const limits = (Array.isArray(d?.limits) ? d.limits : []).filter(Boolean);
+  const status = (Array.isArray(d?.status) ? d.status : []).filter(Boolean);
+  const head = pageHead("Budgets", status.length ? `${status.filter((s) => s.state === "exceeded").length} exceeded · ${status.filter((s) => s.state === "warn").length} warning · ${status.filter((s) => s.state === "ok").length} ok` : null);
+  if (!limits.length && !status.length) {
+    return [head, h("section", { class: "card" }, emptyState("No budgets configured", "Add limits (max USD or tokens per run, trace, agent or globally, optionally per day or month) and usage shows up here live."))];
+  }
+  const order = { exceeded: 0, warn: 1, ok: 2 };
+  const usage = card(
+    "Live usage",
+    "Fill = share of the limit used; the color carries the state",
+    status.length ? budgetMeters([...status].sort((a, b) => (order[a.state] ?? 3) - (order[b.state] ?? 3) || num(b.pct) - num(a.pct))) : emptyState("No usage recorded against these limits yet", null),
+  );
+  const byId = new Map(status.map((s) => [s.limitId, s]));
+  const WINDOW = { day: "per day", week: "per week", month: "per month", hour: "per hour" };
+  const limitsTable = card(
+    "Limits",
+    plural(limits.length, "limit"),
+    h(
+      "div",
+      { class: "table-wrap" },
+      dataTable(
+        [{ label: "Limit" }, { label: "Max", r: true }, { label: "Warn at", r: true, cls: "hide-sm" }, { label: "Now", r: true }],
+        limits.map((l, i) => {
+          const s = l.id ? byId.get(l.id) : undefined;
+          const max = [isNum(l.maxUsd) ? fmtUsd(l.maxUsd) : null, isNum(l.maxTokens) ? `${fmtTok(l.maxTokens)} tokens` : null].filter(Boolean);
+          const scope = [l.scope, l.agent, l.window ? WINDOW[l.window] ?? l.window : null].filter(Boolean).join(" · ");
+          return [
+            { v: [h("strong", { class: "cell-title" }, l.id ?? `limit #${i + 1}`), h("span", { class: "cell-sub" }, scope)] },
+            max.length ? max.join(" · ") : "—",
+            { v: isNum(l.warnAt) ? fmtPct(l.warnAt > 1 ? l.warnAt / 100 : l.warnAt) : "—", cls: "hide-sm" },
+            s ? { v: h("span", { class: "now" }, chip(budgetInfo(s.state)), h("span", { class: "pct" }, fmtPct(num(s.pct)))) } : "—",
+          ];
+        }),
+        { caption: "Budget limits" },
+      ),
+    ),
+  );
+  return [head, usage, limitsTable];
+}
+
+// ===========================================================================
+// Not found
+// ===========================================================================
+
+function notFoundPage(route) {
+  return createPage({
+    key: "404",
+    nav: "",
+    title: "Not found",
+    fetch: async () => null,
+    render: () => h("section", { class: "card" }, emptyState("Page not found", `Nothing lives at #/${route.parts.join("/")}.`), h("p", { class: "empty" }, h("a", { href: "#/" }, "Back to the overview"))),
+  });
+}
+
+// ===========================================================================
+// Router
+// ===========================================================================
+
+const ROUTES = { "": overviewPage, runs: runsPage, trace: tracePage, skills: skillsPage, memory: memoryPage, budgets: budgetsPage };
+const main = document.getElementById("main");
+let page = null;
+
+function parseHash() {
+  const raw = location.hash.replace(/^#/, "");
+  const [path, qs] = raw.split("?");
+  let parts;
+  try {
+    parts = (path ?? "").split("/").filter(Boolean).map(decodeURIComponent);
+  } catch {
+    parts = (path ?? "").split("/").filter(Boolean);
+  }
+  return { parts, query: new URLSearchParams(qs ?? "") };
+}
+
+function navigate() {
+  const route = parseHash();
+  const factory = ROUTES[route.parts[0] ?? ""];
+  const key = factory === tracePage ? `trace/${route.parts[1] ?? ""}` : (route.parts[0] ?? "") || "overview";
+  if (page && page.key === key && factory && page.update) {
+    page.update(page, route);
+    return;
+  }
+  if (page && page.key === key && factory) return; // only the query changed (filters sync their own URL)
+  page?.destroy();
+  tooltip.hide();
+  page = (factory ?? notFoundPage)(route);
+  main.replaceChildren();
+  page.mount(main);
+  document.title = `${page.title} · agent-forge`;
+  for (const a of document.querySelectorAll(".nav a")) {
+    if (a.dataset.nav === page.nav) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  window.scrollTo(0, 0);
+  page.load();
+}
+
+// ===========================================================================
+// Live updates: SSE with a polling fallback
+// ===========================================================================
+
+const live = {
+  es: null,
+  pollTimer: null,
+  refreshTimer: null,
+  reconnectTimer: null,
+  mode: "connecting",
+  reachable: true,
+  lastUpdate: 0,
+  el: null,
+  label: null,
+  start() {
+    this.el = document.getElementById("live");
+    this.label = this.el?.querySelector(".live-label");
+    if (typeof EventSource !== "function") {
+      this.startPolling();
+      return;
+    }
+    this.connect();
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && this.mode === "polling") this.refresh();
+    });
+  },
+  connect() {
+    clearTimeout(this.reconnectTimer);
+    let es;
+    try {
+      es = new EventSource("/api/events");
+    } catch {
+      this.startPolling();
+      return;
+    }
+    this.es = es;
+    es.onopen = () => {
+      this.stopPolling();
+      this.setMode("live");
+    };
+    es.onmessage = (ev) => this.onMessage(ev.data);
+    es.onerror = () => {
+      // The browser retries on its own while CONNECTING; poll meanwhile.
+      this.startPolling();
+      if (es.readyState === EventSource.CLOSED) {
+        es.close();
+        if (this.es === es) this.es = null;
+        this.reconnectTimer = setTimeout(() => this.connect(), 15_000);
+      }
+    };
+  },
+  onMessage(raw) {
+    let msg;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg.type !== "string") return;
+    const watched = msg.type === "refresh" || msg.type === "run.end" || msg.type === "model.response";
+    const sameTrace = page?.traceId && msg.traceId === page.traceId;
+    if (watched || sameTrace) this.scheduleRefresh();
+  },
+  /** Coalesce bursts: at most one refetch per ~500ms, never starved by a steady stream. */
+  scheduleRefresh() {
+    if (this.refreshTimer) return;
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = null;
+      this.refresh();
+    }, 500);
+  },
+  refresh() {
+    if (!page) return;
+    if (page.ctrl) {
+      this.scheduleRefresh();
+      return;
+    }
+    this.el?.classList.remove("is-tick");
+    void this.el?.offsetWidth;
+    this.el?.classList.add("is-tick");
+    page.load({ refresh: true });
+  },
+  startPolling() {
+    if (this.pollTimer) return;
+    this.setMode("polling");
+    this.pollTimer = setInterval(() => {
+      if (!document.hidden) this.refresh();
+    }, 5000);
+  },
+  stopPolling() {
+    clearInterval(this.pollTimer);
+    this.pollTimer = null;
+  },
+  markFetched(ok) {
+    this.reachable = ok;
+    if (ok) this.lastUpdate = Date.now();
+    this.paint();
+  },
+  setMode(mode) {
+    this.mode = mode;
+    this.paint();
+  },
+  paint() {
+    if (!this.el) return;
+    const state = !this.reachable ? "offline" : this.mode;
+    const text = { live: "Live", polling: "Polling", offline: "Offline", connecting: "Connecting" }[state];
+    const when = this.lastUpdate ? ` Last update ${dfTime.format(this.lastUpdate)}.` : "";
+    const title = {
+      live: "Live: the page refreshes when runs finish or files change.",
+      polling: "Live stream unavailable — refreshing every 5 seconds.",
+      offline: "Can't reach the dashboard server.",
+      connecting: "Connecting to the live event stream…",
+    }[state];
+    this.el.dataset.state = state;
+    if (this.label) this.label.textContent = text;
+    this.el.title = `${title}${when}`;
+  },
+};
+
+// ===========================================================================
+// Theme toggle (auto → light → dark), remembered per browser
+// ===========================================================================
+
+const theme = {
+  modes: ["auto", "light", "dark"],
+  btn: null,
+  init() {
+    this.btn = document.getElementById("theme");
+    let saved = "auto";
+    try {
+      saved = localStorage.getItem("agent-forge.theme") ?? "auto";
+    } catch {
+      /* storage unavailable */
+    }
+    this.apply(this.modes.includes(saved) ? saved : "auto");
+    this.btn?.addEventListener("click", () => {
+      const next = this.modes[(this.modes.indexOf(this.current) + 1) % this.modes.length];
+      this.apply(next);
+      try {
+        localStorage.setItem("agent-forge.theme", next);
+      } catch {
+        /* storage unavailable */
+      }
+    });
+  },
+  apply(mode) {
+    this.current = mode;
+    if (mode === "auto") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = mode;
+    if (!this.btn) return;
+    const label = `Color theme: ${mode} (click to change)`;
+    this.btn.setAttribute("aria-label", label);
+    this.btn.title = label;
+    this.btn.replaceChildren(themeIcon(mode));
+  },
+};
+
+function themeIcon(mode) {
+  const s = svg("svg", { width: 16, height: 16, viewBox: "0 0 16 16", "aria-hidden": "true" });
+  const stroke = { fill: "none", stroke: "currentColor", "stroke-width": 1.5, "stroke-linecap": "round" };
+  if (mode === "light") {
+    s.append(svg("circle", { cx: 8, cy: 8, r: 3, ...stroke }), svg("path", { d: "M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1", ...stroke }));
+  } else if (mode === "dark") {
+    s.append(svg("path", { d: "M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z", ...stroke, "stroke-linejoin": "round" }));
+  } else {
+    s.append(svg("circle", { cx: 8, cy: 8, r: 5.8, ...stroke }), svg("path", { d: "M8 2.2a5.8 5.8 0 0 1 0 11.6z", fill: "currentColor" }));
+  }
+  return s;
+}
+
+// ===========================================================================
+// Boot
+// ===========================================================================
+
+function boot() {
+  FONT_FAMILY = getComputedStyle(document.body).fontFamily || FONT_FAMILY;
+  tooltip.init();
+  theme.init();
+  live.start();
+  window.addEventListener("hashchange", navigate);
+  window.addEventListener(
+    "resize",
+    debounce(() => {
+      tooltip.hide();
+      if (page?.content) redrawCharts(page.content);
+    }, 120),
+  );
+  navigate();
+}
+
+boot();
