@@ -1,0 +1,69 @@
+# 夜间构建报告 · 2026-12-03（JST 03:00–08:40）
+
+> 本文件由夜间构建自动生成。所有结论都可以用文中的命令复现；没有跑通的功能明确标注为“未验证”。
+
+## 一句话总结
+
+从空仓库做出了一个可运行的 agent 操作平台 **agent-forge**：TypeScript 库 + `forge` 命令行 + 本地可视化面板。
+ROADMAP 中 P0–P3 全部完成，又按“对真实使用者的价值”追加并完成了 P4 的大部分条目；
+共 80+ 个小提交直接推送到 `main`，每个提交都通过了类型检查和全部测试，GitHub Actions（Node 22 / 24：typecheck、test、build）全绿。
+
+## 做了什么
+
+| 支柱 | 内容 |
+| --- | --- |
+| **Skill 渐进加载与管理** | SKILL.md 解析与校验（按 agentskills.io 规则：name 格式、description ≤ 1024、compatibility ≤ 500、正文 < 500 行）；多来源注册表（bundled / 用户 / 工作区，带优先级）；三级渐进披露（L1 索引行 → `load_skill` 加载正文 → 按需读取资源文件）；BM25 自动预载“明显最匹配”的那一个 skill；`forge skills list/show/validate/new/add/remove/enable/disable`，可从目录或 git URL 安装。 |
+| **省 token 的上下文工程** | 中日韩感知的 token 估算（按段统计）；压缩策略：截断大工具结果、重复结果去重（保留第一份，对缓存友好）、清理旧工具结果、在安全切点摘要；预设 off / light / balanced / aggressive / server（Anthropic 服务端 context editing）；提示缓存布局（稳定前缀 + 断点、可选 1h TTL）；`forge context <trace>` 给出上下文构成、缓存命中率和改进建议。历史改写始终保持 Claude API 合法：tool_use/tool_result 成对、无空文本块、改写后剥离 thinking 块；`validateConversation` + 随机脚本 fuzz 测试兜底。 |
+| **多 agent 编排** | 委派（子 agent 独立上下文）、supervisor、handoff、pipeline、parallel、evaluator 循环；DAG Workflow + YAML 工作流 + 检查点续跑（`forge workflow run --resume`）；`.forge/agents/*.md` 定义 agent；`forge init --template team` 生成可直接运行的团队模板。 |
+| **记忆** | 分作用域的 JSONL 记忆库，BM25 召回（中文二元组 + 英文轻量词干）；remember/recall 工具与插件；Mem0 风格的自动抽取（agent 定义写 `memory: auto`，成功运行后一次模型调用，费用计入账本）。 |
+| **预算与成本账本** | 按模型的价格表（输入/输出/缓存读/5m 与 1h 缓存写）；`ledger.jsonl` 成本账本；BudgetGuard（run / trace / agent / 天 等作用域，预警与硬上限，子 agent 与压缩、记忆抽取的花费计入所属 agent）；`forge ledger`、`forge budget`、`forge run --budget-usd`。 |
+| **可视化面板** | `forge dashboard`：总览、运行列表、trace 时间线、skills、记忆、预算、agents/工作流页面；SSE 实时刷新；零构建原生 JS，明暗主题与手机布局。控制面（`--allow-runs`）可从面板直接发起 run 和工作流：每次启动的随机 token + 同源检查 + Host 白名单（防 DNS rebinding），只读模式下隐藏表单。 |
+| **其他** | Anthropic provider（流式、拒答回退 beta、服务端 context editing beta、1h 缓存、重试）；离线 ScriptedProvider/EchoProvider + 提示缓存模拟器；stdio MCP 客户端与插件；OpenTelemetry（OTLP/JSON）导出；`forge prune` 清理旧 trace；`forge doctor`；工作区内受限的文件工具（防符号链接逃逸）与 `run_command`（无 shell、超时、输出上限、凭据环境变量剔除）；有副作用的工具默认拒绝，需交互确认或 `--yes`。 |
+
+## 验证结果
+
+- **测试**：`npm run check` → 49 个测试文件、430 个测试全部通过，`tsc --noEmit` 无错误。
+- **覆盖率**（`npm run coverage`）：语句 92.2%、分支 83.4%、函数 93.2%、行 95.1%。
+- **CI**：GitHub Actions 每个提交都是 success（最新：`7458620`）。
+- **面板端到端**：`scripts/e2e-dashboard.mts` 用 Chromium 打开每个页面：无 console 错误、无 HTTP 错误、无横向溢出、实时刷新正常；控制面 UI 在桌面/手机、明/暗主题下针对 echo、只读、慢速、未配置四种服务器逐项检查（发起 run、发起工作流、400/403/429 错误提示、运行中 trace 实时增长）。
+- **真实世界兼容性**：
+  - 公开仓库 anthropics/skills 的 20 个 skill 全部能解析、安装、加载（其中一个官方 skill 的 description 超过 1024 字符，会给出警告但不阻止安装）。
+  - 官方 MCP 服务器 `@modelcontextprotocol/server-filesystem` 2.4.1（14 个工具、读取/列目录/拒绝访问错误、关闭）和 `server-everything` 2.4.0（文本、图片、结构化内容、资源链接、长任务）均通过。这一测试发现了一个真实漏洞：MCP 子进程继承了全部环境变量（`get-env` 能打印出 `ANTHROPIC_API_KEY`），已修复并复测为不泄露。
+  - `npm pack` → 全局安装到临时前缀 → `forge init --template team`、doctor、run、workflow、skills list、dashboard 都能从安装包运行。
+- **两轮独立代码审查**（只读子 agent，每条问题都写了复现脚本）：
+  - 第一轮 10 个问题，全部修复并加了回归测试（符号链接逃逸、thinking 块重放、拒答回退映射、关闭时压缩记忆会丢数据、hook 抛错、Host 头、预算作用域、CLI 数字校验、面板记忆缓存等）。
+  - 第二轮 12 个问题，已修复：有副作用工具默认拒绝、MCP 只在需要时启动且不继承凭据、`forge mcp` 不再打印展开后的密钥、并行审批提示串行化、CLI 出错时清理进程、超长 `--timeout` 溢出。其余见下文“没做完的”。
+
+## 实测的 token 节省
+
+离线基准（`npm run bench`，结果在 `docs/BENCHMARKS.md`）。真实 runtime 代码 + 固定回复的脚本模型，token 为估算值（与 Claude 分词器相差约 ±15–20%），缓存为模拟，费用按标价计算；适合做**相对**比较。
+
+| 技术 | 场景 | token 变化 | 费用变化 |
+| --- | --- | --- | --- |
+| Skill 渐进披露 + 自动预载 | 100 个 skill 的目录，任务只需 1 个 | −92% | −91% |
+| Skill 渐进披露（真实目录） | anthropics/skills 的 20 个 skill：索引 2.5k vs 全部内联 75k token（每次调用） | −97% | — |
+| 上下文预设 balanced / aggressive | 连续读 48 个文件的长会话 | −29% / −72% | −30% / −54% |
+| 子 agent 隔离 | 把大量阅读委派给子 agent | −31% | −9% |
+| 记忆召回代替重放历史 | 14 个问题，英文与中文各一组，召回准确率 100% | −99% | −99% |
+| 提示缓存断点 | 同一长会话，开/关缓存 | ±0% | −90% |
+
+## 没做完的 / 未验证的
+
+- **所有需要真实 API key 的功能都未在线验证**：夜间环境没有 `ANTHROPIC_API_KEY`。包括请求映射、流式、工具循环、缓存字段、`count_tokens`、**默认开启的服务端拒答回退**（beta `server-side-fallback-2026-07-01`）、服务端 context editing、1h 缓存 TTL、thinking 块剥离在真实 API 上的表现。`examples/live-smoke.ts` 已就绪（无 key 时打印 SKIPPED）。已记录在 ROADMAP 的 Blocked 小节。
+- **第二轮审查尚未修复的问题**（均有复现脚本）：面板控制面的并发上限竞态、关闭时的竞态、`Forge.open` 失败被永久缓存；agent 定义里标量 `mcp:`/`skills:` 被当成 `true`；工作流节点 id 为 `constructor` 等原型属性名时被误判；安装 skill 时相对符号链接被改写成绝对路径；拒答回退轮次的 1h 缓存写入计价偏低；检查点保存失败时 CLI 仍提示“已保存”。
+- 仓库里的 `.mcp.json` 等同于代码：在不可信仓库里运行使用 MCP 的 agent 会执行其中的命令。尚未实现“首次信任确认”。
+- token 数字是启发式估算，未用 `count_tokens` 校准。
+- 没有选择开源许可证（需要仓库主人决定），所以还没有 LICENSE 文件，也没有发布到 npm。
+- `npm audit --omit=dev`：2 个中危，来自 `@anthropic-ai/sdk` 的间接依赖 `standardwebhooks` → `@stablelib/ed25519`（签名可塑性），本项目不使用 webhook 验证，暂未处理。
+- 过程中的意外：
+  - 早期一次 `git add -A` 误把 `.claude/worktrees` 的 gitlink 提交了，随后已移除并加入 `.gitignore`，之后一律显式指定路径提交。
+  - JST 约 04:35–07:00 账号触发了 5 小时用量上限，工作暂停；当时并行修复审查问题的两个子 agent 没有留下任何改动，相关修复由主流程接着做。
+
+## 建议下一步
+
+1. 用真实 key 跑 `npx tsx examples/live-smoke.ts`，重点确认拒答回退（默认开启）和 `--context server` 的服务端 context editing；不符合预期时可用 `refusalFallback: false` 关闭。
+2. 修完第二轮审查剩下的问题（复现脚本可直接改成回归测试）。
+3. 为项目 `.mcp.json` 增加首次信任确认（记录在用户目录而不是仓库里）。
+4. 选定许可证并发布 npm 包（`npm pack` 安装流程已验证）。
+5. 有 key 之后用 `count_tokens` 校准估算器，并在 `docs/BENCHMARKS.md` 里补一组真实 API 的对照数据。
+6. 更远：基于 embedding 的记忆召回（BM25 无法覆盖没有共同词的改写）、OpenAI 兼容 provider、SQLite 账本后端。
