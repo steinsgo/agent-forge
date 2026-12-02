@@ -9,6 +9,8 @@ import type {
   ToolSpec,
 } from "../core/types.js";
 import { userMessage } from "../core/types.js";
+import { ForgeError } from "../core/errors.js";
+import { validateConversation } from "../core/validate.js";
 import { costOf, DEFAULT_MODEL } from "../pricing/models.js";
 import type { CountableRequest, TokenCounter } from "../tokens/counter.js";
 import type { CompleteOptions, ModelProvider } from "./provider.js";
@@ -103,6 +105,11 @@ export class AnthropicProvider implements ModelProvider {
   }
 
   async complete(req: ModelRequest, opts?: CompleteOptions): Promise<ModelResponse> {
+    // Fail fast with a readable error instead of an opaque 400 from the API.
+    const issues = validateConversation(req.messages);
+    if (issues.length) {
+      throw new ForgeError("invalid_conversation", `invalid conversation: ${issues.map((i) => `messages[${i.index}]: ${i.message}`).join("; ")}`);
+    }
     const params = toAnthropicParams(req);
     const started = Date.now();
     const requestOptions = req.signal ? { signal: req.signal } : undefined;

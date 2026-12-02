@@ -303,6 +303,14 @@ describe("Anthropic mapping", () => {
     expect((echoed.messages[1]?.content as { type: string }[]).map((b) => b.type)).toEqual(["fallback", "thinking", "tool_use"]);
   });
 
+  it("rejects structurally invalid conversations before calling the API", async () => {
+    const fake = { messages: { stream: () => { throw new Error("must not be called"); } } } as unknown as Anthropic;
+    const bad = baseReq({ messages: [{ role: "assistant", content: [{ type: "text", text: "hi" }] }] });
+    await expect(new AnthropicProvider({ client: fake, refusalFallback: false }).complete(bad)).rejects.toThrow(/first message must be from the user/);
+    await expect(new ScriptedProvider(["x"]).complete(bad)).rejects.toThrow(/invalid conversation/);
+    await expect(new ScriptedProvider(["x"], { validate: false }).complete(bad)).resolves.toBeDefined();
+  });
+
   it("detects credentials from env", () => {
     expect(hasAnthropicCredentials({})).toBe(false);
     expect(hasAnthropicCredentials({ ANTHROPIC_API_KEY: "x" })).toBe(true);

@@ -1,4 +1,6 @@
+import { ForgeError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
+import { validateConversation } from "../core/validate.js";
 import type { ContentBlock, ModelRequest, ModelResponse, StopReason, Usage } from "../core/types.js";
 import { estimateBlockTokens, estimatePrompt } from "../tokens/estimate.js";
 import { PromptCacheSimulator } from "./cache-sim.js";
@@ -24,6 +26,8 @@ export interface ScriptedProviderOptions {
   simulateCache?: boolean;
   /** Fake latency per call in ms (default 0). */
   latencyMs?: number;
+  /** Reject structurally invalid conversations like the real API would (default true). */
+  validate?: boolean;
 }
 
 /**
@@ -47,6 +51,7 @@ export class ScriptedProvider implements ModelProvider {
       onExhausted: typeof steps === "function" ? "repeat-last" : (opts.onExhausted ?? "repeat-last"),
       simulateCache: opts.simulateCache ?? true,
       latencyMs: opts.latencyMs ?? 0,
+      validate: opts.validate ?? true,
     };
   }
 
@@ -54,6 +59,10 @@ export class ScriptedProvider implements ModelProvider {
     const index = this.calls.length;
     this.calls.push(structuredClone({ ...req, signal: undefined }));
     if (req.signal?.aborted) throw new Error("aborted");
+    if (this.opts.validate) {
+      const issues = validateConversation(req.messages);
+      if (issues.length) throw new ForgeError("invalid_conversation", `invalid conversation sent to the model: ${issues.map((i) => `messages[${i.index}]: ${i.message}`).join("; ")}`);
+    }
     const step = this.pick(index);
     const raw = typeof step === "function" ? await step(req, index) : step;
     const reply: ScriptedReply = typeof raw === "string" ? { content: raw } : raw;
