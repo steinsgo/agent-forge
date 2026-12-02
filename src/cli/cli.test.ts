@@ -79,3 +79,36 @@ describe("cli", () => {
     expect(JSON.parse(io3.stdout.join("\n")).some((m: { id: string }) => m.id === "claude-opus-5-5")).toBe(true);
   });
 });
+
+describe("cost commands", () => {
+  it("summarizes the ledger and manages budgets", async () => {
+    const { CostLedger } = await import("../budget/index.js");
+    await main(["init"], testIo(dir));
+    const bus = new EventBus();
+    const paths = workspacePaths(dir);
+    new CostLedger(paths.ledgerFile).attach(bus);
+    const runtime = new AgentRuntime({ provider: new ScriptedProvider(["one", "two"]), bus });
+    await runtime.run(defineAgent({ name: "alpha", instructions: "i" }), "a");
+    await runtime.run(defineAgent({ name: "beta", instructions: "i" }), "b");
+
+    const io = testIo(dir);
+    expect(await main(["ledger", "--by", "agent"], io)).toBe(0);
+    const out = io.stdout.join("\n");
+    expect(out).toContain("alpha");
+    expect(out).toContain("beta");
+    expect(out).toContain("TOTAL");
+    const ioJson = testIo(dir);
+    await main(["ledger", "--by", "model", "--json"], ioJson);
+    expect(JSON.parse(ioJson.stdout.join("\n")).totals.calls).toBe(2);
+    expect(await main(["ledger", "--by", "nope"], testIo(dir))).toBe(1);
+
+    const io2 = testIo(dir);
+    expect(await main(["budget", "set", "--scope", "agent", "--agent", "alpha", "--window", "day", "--max-usd", "0.5"], io2)).toBe(0);
+    const io3 = testIo(dir);
+    expect(await main(["budget"], io3)).toBe(0);
+    expect(io3.stdout.join("\n")).toContain("agent-alpha-day");
+    expect(io3.stdout.join("\n")).toMatch(/agent:alpha:\d{4}-\d{2}-\d{2}/);
+    expect(await main(["budget", "rm", "agent-alpha-day"], testIo(dir))).toBe(0);
+    expect(await main(["budget", "rm", "agent-alpha-day"], testIo(dir))).toBe(1);
+  });
+});

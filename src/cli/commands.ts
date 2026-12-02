@@ -263,4 +263,9 @@ export const COMMANDS: Record<string, Command> = {
   models: modelsCommand,
 };
 
+/** Register additional commands (keeps feature modules out of this file's imports). */
+export function registerCommands(extra: Record<string, Command>): void {
+  Object.assign(COMMANDS, extra);
+}
+
 export type { RunSummary };

@@ -1,7 +1,10 @@
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { errorMessage } from "../core/errors.js";
 import { processIo, type Io } from "./format.js";
-import { COMMANDS, type Command } from "./commands.js";
+import { COMMANDS, registerCommands, type Command } from "./commands.js";
+import { budgetCommand, ledgerCommand } from "./cost-commands.js";
+
+registerCommands({ ledger: ledgerCommand, budget: budgetCommand });
 
 export const VERSION = "0.1.0";
 
