@@ -1,0 +1,119 @@
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { approvalHooks } from "../agents/approval.js";
+import type { RunInfo } from "../core/plugin.js";
+import type { ToolResultBlock } from "../core/types.js";
+import { Forge } from "../forge.js";
+import { ScriptedProvider } from "../providers/scripted.js";
+import { chatLoop, type ChatIo } from "./chat-command.js";
+import { main } from "./main.js";
+import { cliApprovalHooks, LineReader } from "./session.js";
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "forge-session-"));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const fakeRun = { agent: "a", runId: "r" } as unknown as RunInfo;
+
+describe("approvalHooks", () => {
+  it("gates only the listed tools and chains a base hook", async () => {
+    const asked: string[] = [];
+    const hooks = approvalHooks(
+      { tools: ["write_file"], ask: (req) => (asked.push(req.tool), req.input["path"] === "ok.txt") },
+      { beforeTool: (call) => (call.name === "rm" ? "blocked by base" : undefined) },
+    );
+    expect(await hooks.beforeTool?.({ name: "read_file", input: {}, id: "1" }, fakeRun)).toBeUndefined();
+    expect(await hooks.beforeTool?.({ name: "rm", input: {}, id: "2" }, fakeRun)).toBe("blocked by base");
+    expect(await hooks.beforeTool?.({ name: "write_file", input: { path: "ok.txt" }, id: "3" }, fakeRun)).toBeUndefined();
+    expect(await hooks.beforeTool?.({ name: "write_file", input: { path: "no.txt" }, id: "4" }, fakeRun)).toMatch(/denied/);
+    expect(asked).toEqual(["write_file", "write_file"]);
+  });
+});
+
+describe("LineReader", () => {
+  it("queues lines and resolves null at end of input", async () => {
+    const input = new PassThrough();
+    const reader = new LineReader(input);
+    input.write("one\ntwo\n");
+    expect(await reader.next()).toBe("one");
+    expect(await reader.next()).toBe("two");
+    const pending = reader.next();
+    input.end("three\n");
+    expect(await pending).toBe("three");
+    expect(await reader.next()).toBeNull();
+  });
+});
+
+describe("write approval end-to-end", () => {
+  const writeScript = () =>
+    new ScriptedProvider([{ content: [{ type: "tool_use", id: "w", name: "write_file", input: { path: "out.txt", content: "hi" } }] }, "done"]);
+
+  async function runWith(hooksOpts: Parameters<typeof cliApprovalHooks>[0]) {
+    const provider = writeScript();
+    const hooks = cliApprovalHooks(hooksOpts);
+    const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false, ...(hooks ? { hooks } : {}) });
+    const spec = forge.agent();
+    spec.tools = [...(spec.tools ?? []), forge.builtinTools().get("write_file")!];
+    await forge.run(spec, "write it");
+    await forge.close();
+    return (provider.calls[1]?.messages.at(-1)?.content as ToolResultBlock[])[0];
+  }
+
+  it("denies without a prompt, asks with one, and auto-approves with --yes", async () => {
+    const errs: string[] = [];
+    const denied = await runWith({ allowWrite: true, yes: false, err: (s) => errs.push(s) });
+    expect(denied).toMatchObject({ isError: true });
+    expect(existsSync(join(dir, "out.txt"))).toBe(false);
+    expect(errs.join("\n")).toContain("approval needed");
+
+    const no = new PassThrough();
+    no.end("n\n");
+    expect(await runWith({ allowWrite: true, yes: false, reader: new LineReader(no), err: () => {} })).toMatchObject({ isError: true });
+
+    const yes = new PassThrough();
+    yes.end("y\n");
+    expect((await runWith({ allowWrite: true, yes: false, reader: new LineReader(yes), err: () => {} }))?.isError).toBeUndefined();
+    expect(await readFile(join(dir, "out.txt"), "utf8")).toBe("hi");
+
+    expect(cliApprovalHooks({ allowWrite: false, yes: false, err: () => {} })).toBeUndefined();
+  });
+});
+
+describe("chat", () => {
+  it("keeps history across turns in one trace and handles commands", async () => {
+    const input = new PassThrough();
+    const stdout: string[] = [];
+    const written: string[] = [];
+    const io: ChatIo = { out: (s) => stdout.push(s), err: () => {}, cwd: dir, env: {}, color: false, input, write: (s) => written.push(s) };
+    const provider = new ScriptedProvider((req) => `seen ${req.messages.length} messages`);
+    const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false });
+    input.end("hello\n/cost\n\nsecond question\n/new\nthird\n/exit\nignored\n");
+    const summary = await chatLoop(forge, forge.agent(), new LineReader(input), io);
+    await forge.close();
+    expect(summary.turns).toBe(3);
+    expect(written.join("")).toContain("seen 1 messages");
+    expect(written.join("")).toContain("seen 3 messages");
+    expect(written.join("").match(/seen 1 messages/g)).toHaveLength(2);
+    expect(stdout.some((l) => /1 turns · \$/.test(l))).toBe(true);
+    expect(stdout.some((l) => l.includes("(new conversation)"))).toBe(true);
+    expect(new Set(provider.calls.map((c) => c.metadata?.["runId"])).size).toBe(3);
+  });
+
+  it("runs from the CLI with injected input", async () => {
+    await main(["init"], { out: () => {}, err: () => {}, cwd: dir, env: {}, color: false });
+    const input = new PassThrough();
+    input.end("ping\n");
+    const written: string[] = [];
+    const io: ChatIo = { out: () => {}, err: () => {}, cwd: dir, env: {}, color: false, input, write: (s) => written.push(s) };
+    expect(await main(["chat", "--provider", "echo"], io)).toBe(0);
+    expect(written.join("")).toContain("echo: ping");
+  });
+});

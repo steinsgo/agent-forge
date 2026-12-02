@@ -1,0 +1,99 @@
+import type { AgentSpec } from "../agents/agent.js";
+import { ValidationError } from "../core/errors.js";
+import { newId } from "../core/ids.js";
+import type { Message } from "../core/types.js";
+import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
+import { formatUsd } from "../pricing/models.js";
+import { resolvePaths, type Command } from "./commands.js";
+import { style, type Io } from "./format.js";
+import { cliApprovalHooks, LineReader } from "./session.js";
+
+export interface ChatIo extends Io {
+  input?: NodeJS.ReadableStream;
+  write?: (s: string) => void;
+}
+
+/** Interactive loop: every line is a run that continues the same history and trace. */
+export async function chatLoop(
+  forge: Forge,
+  spec: AgentSpec,
+  reader: LineReader,
+  io: ChatIo,
+): Promise<{ turns: number; costUsd: number; traceId: string }> {
+  const traceId = newId("trace");
+  let history: Message[] = [];
+  let costUsd = 0;
+  let turns = 0;
+  const write = io.write ?? ((s: string) => process.stdout.write(s));
+  io.out(style(io, "gray", `chatting with ${spec.name} · /exit to quit · /new to reset · /cost for spend · trace ${traceId}`));
+  for (;;) {
+    const line = await reader.next(style(io, "cyan", "› "));
+    if (line === null) break;
+    const text = line.trim();
+    if (!text) continue;
+    if (text === "/exit" || text === "/quit") break;
+    if (text === "/new") {
+      history = [];
+      io.out(style(io, "gray", "(new conversation)"));
+      continue;
+    }
+    if (text === "/cost") {
+      io.out(style(io, "gray", `${turns} turns · ${formatUsd(costUsd)} so far`));
+      continue;
+    }
+    let streamed = false;
+    const r = await forge.run(spec, text, {
+      traceId,
+      history,
+      onText: (d) => {
+        streamed = true;
+        write(d);
+      },
+    });
+    if (streamed) write("\n");
+    else if (r.output) io.out(r.output);
+    if (r.status !== "ok") io.err(style(io, "red", `[${r.status}] ${r.error ?? ""}`));
+    history = r.messages;
+    costUsd += r.totalCostUsd;
+    turns++;
+  }
+  return { turns, costUsd, traceId };
+}
+
+export const chatCommand: Command = {
+  usage: "chat [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--allow-write [--yes]]",
+  summary: "Interactive multi-turn session (one trace; history is compacted by the context policy)",
+  options: {
+    agent: { type: "string", short: "a" },
+    model: { type: "string", short: "m" },
+    provider: { type: "string" },
+    context: { type: "string" },
+    "allow-write": { type: "boolean" },
+    yes: { type: "boolean", short: "y" },
+  },
+  async run(args, io) {
+    const chatIo = io as ChatIo;
+    const paths = resolvePaths(args, io);
+    const provider = args.values["provider"] as string | undefined;
+    if (provider !== undefined && provider !== "anthropic" && provider !== "echo") throw new ValidationError("--provider must be anthropic or echo");
+    const input = chatIo.input ?? process.stdin;
+    const reader = new LineReader(input, chatIo.input ? undefined : process.stderr);
+    const allowWrite = Boolean(args.values["allow-write"]);
+    const hooks = cliApprovalHooks({ allowWrite, yes: Boolean(args.values["yes"]), reader, err: io.err });
+    const opts: ForgeOptions = { root: paths.root, context: ((args.values["context"] as string | undefined) ?? "balanced") as ContextPreset };
+    if (provider) opts.provider = provider as "anthropic" | "echo";
+    if (typeof args.values["model"] === "string") opts.defaultModel = args.values["model"] as string;
+    if (hooks) opts.hooks = hooks;
+    const forge = await Forge.open(opts);
+    const spec = forge.agent((args.values["agent"] as string | undefined) ?? "assistant");
+    if (allowWrite && !(spec.tools ?? []).some((t) => t.spec.name === "write_file")) {
+      const w = forge.builtinTools().get("write_file");
+      if (w) spec.tools = [...(spec.tools ?? []), w];
+    }
+    const summary = await chatLoop(forge, spec, reader, chatIo);
+    await forge.close();
+    if (!chatIo.input) process.stdin.pause();
+    io.err(style(io, "gray", `\n${summary.turns} turns · ${formatUsd(summary.costUsd)} · trace ${summary.traceId}`));
+    return 0;
+  },
+};

@@ -4,12 +4,13 @@ import { processIo, type Io } from "./format.js";
 import { COMMANDS, registerCommands, type Command } from "./commands.js";
 import { budgetCommand, ledgerCommand } from "./cost-commands.js";
 import { benchCommand } from "./bench-command.js";
+import { chatCommand } from "./chat-command.js";
 import { dashboardCommand } from "./dashboard-command.js";
 import { memoryCommand } from "./memory-commands.js";
 import { runCommand } from "./run-command.js";
 import { skillsCommand } from "./skill-commands.js";
 
-registerCommands({ run: runCommand, skills: skillsCommand, memory: memoryCommand, ledger: ledgerCommand, budget: budgetCommand, dashboard: dashboardCommand, bench: benchCommand });
+registerCommands({ run: runCommand, chat: chatCommand, skills: skillsCommand, memory: memoryCommand, ledger: ledgerCommand, budget: budgetCommand, dashboard: dashboardCommand, bench: benchCommand });
 
 export const VERSION = "0.1.0";
 

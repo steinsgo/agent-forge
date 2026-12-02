@@ -5,15 +5,17 @@ import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
 import { describeEvent, printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, formatTokens, style } from "./format.js";
+import { cliApprovalHooks, LineReader } from "./session.js";
 
 const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive"];
 
 export const runCommand: Command = {
-  usage: 'run "<task>" [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--budget-usd n] [--max-turns n] [--quiet]',
+  usage: 'run "<task>" [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--budget-usd n] [--max-turns n] [--allow-write [--yes]] [--quiet]',
   summary: "Run an agent on a task with skills, memory, budgets and tracing",
   help:
     "Agents come from .forge/agents/*.md (default: a built-in 'assistant' with read-only file tools, skills and memory).\n" +
-    "Context presets: off, light, balanced (default), aggressive. --budget-usd adds a hard per-run cost cap.",
+    "Context presets: off, light, balanced (default), aggressive. --budget-usd adds a hard per-run cost cap.\n" +
+    "--allow-write gives the agent write_file; each write needs approval (interactive prompt, or --yes to pre-approve).",
   options: {
     agent: { type: "string", short: "a" },
     model: { type: "string", short: "m" },
@@ -22,6 +24,8 @@ export const runCommand: Command = {
     "budget-usd": { type: "string" },
     "max-turns": { type: "string" },
     quiet: { type: "boolean", short: "q" },
+    "allow-write": { type: "boolean" },
+    yes: { type: "boolean", short: "y" },
   },
   async run(args, io) {
     const task = args.positionals.join(" ").trim();
@@ -44,9 +48,17 @@ export const runCommand: Command = {
       opts.budgets = { limits: [...policy.limits.filter((l) => l.id !== "cli-run"), { id: "cli-run", scope: "run", maxUsd }] };
     }
 
+    const allowWrite = Boolean(args.values["allow-write"]);
+    const reader = allowWrite && !args.values["yes"] && process.stdin.isTTY ? new LineReader(process.stdin, process.stderr) : undefined;
+    const hooks = cliApprovalHooks({ allowWrite, yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err });
+    if (hooks) opts.hooks = hooks;
     const forge = await Forge.open(opts);
     for (const e of forge.definitionErrors) io.err(`warning: ${e.file}: ${e.message}`);
     const spec = forge.agent((args.values["agent"] as string | undefined) ?? "assistant");
+    if (allowWrite && !(spec.tools ?? []).some((t) => t.spec.name === "write_file")) {
+      const write = forge.builtinTools().get("write_file");
+      if (write) spec.tools = [...(spec.tools ?? []), write];
+    }
     if (typeof args.values["model"] === "string") spec.model = args.values["model"] as string;
     if (args.values["max-turns"] !== undefined) spec.maxTurns = Number(args.values["max-turns"]);
 
@@ -69,6 +81,7 @@ export const runCommand: Command = {
           }),
     });
     await forge.close();
+    if (reader) process.stdin.pause();
 
     if (json) {
       printJson(io, {

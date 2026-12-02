@@ -56,9 +56,19 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 17. Bundled example skills under `skills/`
 - [x] 18. CI workflow (GitHub Actions: typecheck + test on Node 22)
 
+## P4 — Self-directed (added during the nightly build, by value to real users)
+
+- [ ] 19. MCP stdio client: tools from MCP servers via `.forge/mcp.json`
+      (`mcpServers` format), agent definitions can opt in with `mcp: [...]`
+- [x] 20. `forge chat` (multi-turn session in one trace) and write access with
+      approval (`--allow-write`, interactive confirm, `--yes` to pre-approve)
+- [ ] 21. Dashboard end-to-end check in a real browser (Playwright) against a
+      workspace produced by real runs
+- [ ] 22. Test coverage measurement (`npm run coverage`)
+- [ ] 23. Benchmark-driven tuning: batch compaction so cache invalidations are rarer
+
 ## Later / ideas
 
-- MCP client (stdio) so agents can use MCP servers as tools
 - OpenAI-compatible provider adapter
 - SQLite storage backend for large ledgers
 - Skill marketplace install (`forge skills add <git-url>`)
