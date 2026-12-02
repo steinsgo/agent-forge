@@ -77,3 +77,34 @@ describe("fs tools", () => {
     await expect(call(tools, "write_file", { path: "../evil.txt", content: "x" })).rejects.toThrow(/escapes/);
   });
 });
+
+describe("symlink hardening (review findings)", () => {
+  it("blocks writes through symlinked dirs (even into new subdirs) and dangling symlinks", async () => {
+    const tools = fsTools({ root, allowWrite: true });
+    await symlink(outside, join(root, "linkdir"));
+    await symlink(join(outside, "planted.txt"), join(root, "dangling.md"));
+    await expect(call(tools, "write_file", { path: "linkdir/newdir/pwn.txt", content: "x" })).rejects.toThrow(/escapes/);
+    await expect(call(tools, "write_file", { path: "dangling.md", content: "x" })).rejects.toThrow(/dangling symlink/);
+    const { existsSync: exists } = await import("node:fs");
+    expect(exists(join(outside, "newdir"))).toBe(false);
+    expect(exists(join(outside, "planted.txt"))).toBe(false);
+  });
+
+  it("never follows symlinks in search_text or list_files", async () => {
+    await symlink(join(outside, "secret.txt"), join(root, "notes.txt"));
+    await symlink(outside, join(root, "linked"));
+    const tools = fsTools({ root });
+    expect((await call(tools, "search_text", { pattern: "top secret" })).content).toBe("No matches.");
+    const listing = (await call(tools, "list_files", { depth: 3 })).content;
+    expect(listing).not.toContain("notes.txt");
+    expect(listing).not.toContain("linked");
+  });
+
+  it("allows symlinks that stay inside the workspace and caps huge files", async () => {
+    await symlink(join(root, "src", "a.ts"), join(root, "alias.ts"));
+    const tools = fsTools({ root, maxFileBytes: 10 });
+    expect((await call(tools, "read_file", { path: "alias.ts" })).content).toContain("too large");
+    const tools2 = fsTools({ root });
+    expect((await call(tools2, "read_file", { path: "alias.ts" })).content).toContain("export const a = 1;");
+  });
+});

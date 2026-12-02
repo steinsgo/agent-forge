@@ -1,5 +1,5 @@
-import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { defineTool, optionalNumber, optionalString, requireString, ToolInputError, type Tool } from "../core/tool.js";
 
 /**
@@ -16,30 +16,56 @@ export interface FsToolOptions {
   maxEntries?: number;
   /** Directory names never listed or searched. */
   ignore?: string[];
+  /** read_file refuses files larger than this (default 5 MB). */
+  maxFileBytes?: number;
 }
 
 const DEFAULT_IGNORE = ["node_modules", ".git", "dist", ".forge", "coverage", ".next", "__pycache__", ".venv"];
 
+function assertInside(base: string, candidate: string, userPath: string): void {
+  const rel = relative(base, candidate);
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new ToolInputError(`path escapes the workspace: ${userPath}`);
+}
+
+/**
+ * Resolve a model-supplied path inside the workspace root. Rejects lexical
+ * escapes (`..`, absolute paths elsewhere) and symlink escapes: the nearest
+ * existing ancestor is canonicalized with realpath and must stay inside the
+ * root, and dangling symlinks are refused (writing through one would create a
+ * file wherever it points).
+ */
 export async function resolveInside(root: string, userPath: string): Promise<string> {
   const base = await realpath(resolve(root));
   const target = resolve(base, userPath);
-  const rel = relative(base, target);
-  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new ToolInputError(`path escapes the workspace: ${userPath}`);
-  // Canonicalize existing paths so symlinks can't point outside the root.
-  let real = target;
-  try {
-    real = await realpath(target);
-  } catch {
-    // New file: check its nearest existing parent instead.
+  assertInside(base, target, userPath);
+  const missing: string[] = [];
+  let probe = target;
+  for (;;) {
+    let st;
     try {
-      real = join(await realpath(dirname(target)), target.slice(dirname(target).length + 1));
-    } catch {
-      return target;
+      st = await lstat(probe);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      const parent = dirname(probe);
+      if (parent === probe) throw new ToolInputError(`path escapes the workspace: ${userPath}`);
+      missing.unshift(basename(probe));
+      probe = parent;
+      continue;
     }
+    let real: string;
+    try {
+      real = await realpath(probe);
+    } catch {
+      throw new ToolInputError(`refusing to follow a dangling symlink: ${userPath}`);
+    }
+    if (st.isSymbolicLink() && missing.length === 0) {
+      // the target itself is a symlink: it must resolve inside the workspace
+      assertInside(base, real, userPath);
+      return real;
+    }
+    assertInside(base, real, userPath);
+    return missing.length ? join(real, ...missing) : real;
   }
-  const relReal = relative(base, real);
-  if (relReal === ".." || relReal.startsWith(`..${sep}`) || isAbsolute(relReal)) throw new ToolInputError(`path escapes the workspace: ${userPath}`);
-  return real;
 }
 
 function toPosix(p: string): string {
@@ -56,7 +82,8 @@ async function* walk(dir: string, root: string, ignore: Set<string>, depth: numb
   }
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const e of entries) {
-    if (ignore.has(e.name) || e.name.startsWith(".")) continue;
+    // Never follow symlinks while listing/searching: they may point outside the workspace.
+    if (ignore.has(e.name) || e.name.startsWith(".") || e.isSymbolicLink()) continue;
     const full = join(dir, e.name);
     const isDir = e.isDirectory();
     yield { path: toPosix(relative(root, full)), isDir };
@@ -72,6 +99,7 @@ export function fsTools(opts: FsToolOptions & { allowWrite?: boolean }): Tool[] 
 
 export function readFileTool(opts: FsToolOptions): Tool {
   const maxChars = opts.maxReadChars ?? 60_000;
+  const maxFileBytes = opts.maxFileBytes ?? 5_000_000;
   return defineTool(
     {
       name: "read_file",
@@ -94,6 +122,9 @@ export function readFileTool(opts: FsToolOptions): Tool {
       const full = await resolveInside(opts.root, path);
       const s = await stat(full);
       if (s.isDirectory()) return { content: `${path} is a directory; use list_files`, isError: true };
+      if (s.size > maxFileBytes) {
+        return { content: `${path} is ${(s.size / 1e6).toFixed(1)} MB — too large to read; use search_text to find the relevant lines`, isError: true };
+      }
       const text = await readFile(full, "utf8");
       if (text.includes("\u0000")) return { content: `${path} looks binary; not shown`, isError: true };
       const lines = text.split("\n");
