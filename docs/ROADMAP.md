@@ -108,6 +108,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 41. `run_command` tool (no shell, workspace cwd, timeout, output cap, credentials
       scrubbed from the child env; `--allow-exec`) and a Forge-level approval gate:
       side-effecting built-in tools are denied unless an approver allows them
+- [x] 42. Distribution check: `npm pack` → global install in a temp prefix → `forge init
+      --template team`, doctor, run, workflow, skills list and dashboard all work from
+      the installed package
 
 ## Later / ideas
 

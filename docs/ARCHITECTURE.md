@@ -60,9 +60,12 @@ two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
 | `budget/` | cost ledger, budget policies, `BudgetGuard` |
 | `agents/` | `AgentSpec`, `AgentRuntime`, Markdown agent definitions |
 | `orchestration/` | multi-agent patterns and the DAG workflow engine |
-| `tools/` | workspace-confined file tools |
-| `dashboard/` | local HTTP server (JSON API + SSE) and zero-build UI |
+| `tools/` | workspace-confined file tools (symlink-safe) and `run_command` |
+| `mcp/` | stdio MCP client, `.forge/mcp.json` config, MCP tools as an agent plugin |
+| `dashboard/` | local HTTP server (JSON API + SSE + opt-in control plane) and zero-build UI |
+| `bench/` | offline token-savings scenarios and the markdown report |
 | `cli/` | the `forge` command |
+| `forge.ts` | `Forge` facade wiring a workspace end to end |
 
 ## The run loop (`AgentRuntime.run`)
 
@@ -100,13 +103,41 @@ Statuses: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted`.
 `bench/` measures these offline and deterministically; results are in
 `docs/BENCHMARKS.md`.
 
+## Safety model
+
+- **File tools** resolve every model-supplied path inside the workspace: the
+  nearest existing ancestor is canonicalized (symlinks cannot lead outside),
+  dangling symlinks are refused, directory walks never follow symlinks, and
+  outputs are size-capped.
+- **Side-effecting tools** (`write_file`, `run_command`) go through an approval
+  gate installed by `Forge` for every agent. Default: deny. The CLI approves
+  interactively or with `--yes`; the dashboard control plane never approves.
+- **`run_command`** runs one program without a shell, in the workspace, with a
+  timeout and output cap, and with credential-like environment variables
+  (`*KEY*`, `*TOKEN*`, `*SECRET*`, …) removed from the child environment.
+- **Dashboard** binds 127.0.0.1, only answers requests whose Host header names
+  the server (DNS-rebinding guard), and its control plane (`--allow-runs`)
+  requires a per-start token header plus a same-origin check.
+- **Skills from the internet** are copied, never executed; `forge skills add`
+  validates them first.
+
+## Observability exports
+
+Traces are JSONL event streams under `.forge/traces/`. `forge export` converts a
+trace to OpenTelemetry (OTLP/JSON): one span per run (nested by parent run),
+child spans per model call (`chat <model>`) and tool call (`execute_tool
+<name>`) with gen_ai semantic-convention attributes, other events as span events.
+
 ## Persistence (`.forge/`)
 
 ```
 .forge/
   agents/*.md        agent definitions (commit these)
   skills/<name>/     project skills (commit these; highest precedence)
+  workflows/*.yaml   declarative workflows (commit these)
+  mcp.json           MCP servers (commit if it contains no secrets)
   budgets.json       budget policy (commit this)
+  checkpoints/       workflow resume state
   ledger.jsonl       one line per model call (runtime data)
   runs.jsonl         one summary per finished run
   traces/<id>.jsonl  every event of a trace
