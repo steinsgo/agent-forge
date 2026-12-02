@@ -316,3 +316,24 @@ describe("Anthropic mapping", () => {
     expect(hasAnthropicCredentials({ ANTHROPIC_API_KEY: "x" })).toBe(true);
   });
 });
+
+describe("review fixes (fallback pricing)", () => {
+  it("prices each fallback attempt with its own 1h cache-write split", async () => {
+    const { costOf } = await import("../pricing/models.js");
+    const write = { cache_creation_input_tokens: 10_000, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 10_000 } };
+    const declined = { type: "message", model: "claude-fable-5-2", input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 0, ...write };
+    const served = { type: "fallback_message", model: "claude-opus-5-5", input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 0, ...write };
+    const msg = {
+      id: "m", type: "message", role: "assistant", model: "claude-opus-5-5", stop_reason: "end_turn", stop_sequence: null,
+      content: [{ type: "fallback", from: { model: "claude-fable-5-2" }, to: { model: "claude-opus-5-5" } }, { type: "text", text: "ok" }],
+      usage: { input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 0, ...write, iterations: [declined, served] },
+    };
+    const res = fromAnthropicMessage(msg as unknown as Anthropic.Message);
+    const expected =
+      costOf("claude-fable-5-2", { inputTokens: 100, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 10_000, cacheWrite1hTokens: 10_000 }) +
+      costOf("claude-opus-5-5", { inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 10_000, cacheWrite1hTokens: 10_000 });
+    expect(res.costUsd).toBeCloseTo(expected, 9);
+    expect(res.usage.cacheWrite1hTokens).toBe(20_000);
+    expect(res.usage.cacheWriteTokens).toBe(20_000);
+  });
+});

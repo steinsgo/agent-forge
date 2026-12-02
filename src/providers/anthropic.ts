@@ -7,6 +7,7 @@ import type {
   StopReason,
   SystemBlock,
   ToolSpec,
+  Usage,
 } from "../core/types.js";
 import { userMessage } from "../core/types.js";
 import { ForgeError } from "../core/errors.js";
@@ -238,6 +239,7 @@ interface IterationUsage {
   output_tokens?: number;
   cache_read_input_tokens?: number | null;
   cache_creation_input_tokens?: number | null;
+  cache_creation?: { ephemeral_1h_input_tokens?: number | null; ephemeral_5m_input_tokens?: number | null } | null;
 }
 
 export function fromAnthropicMessage(msg: Anthropic.Message, latencyMs?: number): ModelResponse {
@@ -279,20 +281,26 @@ export function fromAnthropicMessage(msg: Anthropic.Message, latencyMs?: number)
   const iterations = (u as unknown as { iterations?: IterationUsage[] | null }).iterations;
   if (Array.isArray(iterations) && iterations.some((it) => it.type === "fallback_message")) {
     let cost = 0;
-    const total = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    const total: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    let write1h = 0;
     for (const it of iterations) {
-      const usage = {
+      const oneHour = it.cache_creation?.ephemeral_1h_input_tokens ?? 0;
+      const usage: Usage = {
         inputTokens: it.input_tokens ?? 0,
         outputTokens: it.output_tokens ?? 0,
         cacheReadTokens: it.cache_read_input_tokens ?? 0,
         cacheWriteTokens: it.cache_creation_input_tokens ?? 0,
+        // 1h cache writes cost more than 5m ones: keep each attempt's split.
+        ...(oneHour > 0 ? { cacheWrite1hTokens: oneHour } : {}),
       };
       total.inputTokens += usage.inputTokens;
       total.outputTokens += usage.outputTokens;
       total.cacheReadTokens += usage.cacheReadTokens;
       total.cacheWriteTokens += usage.cacheWriteTokens;
+      write1h += oneHour;
       cost += costOf(it.model ?? msg.model, usage);
     }
+    if (write1h > 0) total.cacheWrite1hTokens = write1h;
     response.usage = total;
     response.costUsd = cost;
   }
