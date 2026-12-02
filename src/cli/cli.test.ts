@@ -383,3 +383,21 @@ describe("prune", () => {
     expect(await main(["prune", "--older-than", "soon"], testIo(dir))).toBe(1);
   });
 });
+
+describe("export command", () => {
+  it("writes OTLP JSON for the latest trace and validates the endpoint", async () => {
+    const { readFile } = await import("node:fs/promises");
+    await main(["init"], testIo(dir));
+    await main(["run", "--provider", "echo", "--json", "export me"], testIo(dir));
+    const out = testIo(dir);
+    expect(await main(["export", "latest", "--out", "trace.json"], out)).toBe(0);
+    expect(out.stdout.join("")).toMatch(/wrote \d+ spans/);
+    const payload = JSON.parse(await readFile(join(dir, "trace.json"), "utf8"));
+    expect(payload.resourceSpans[0].scopeSpans[0].spans.length).toBeGreaterThan(1);
+    const stdout = testIo(dir);
+    expect(await main(["export", "latest"], stdout)).toBe(0);
+    expect(JSON.parse(stdout.stdout.join("\n")).resourceSpans).toBeDefined();
+    expect(await main(["export", "latest", "--endpoint", "ftp://x"], testIo(dir))).toBe(1);
+    expect(await main(["export", "trace_nope"], testIo(dir))).toBe(1);
+  });
+});
