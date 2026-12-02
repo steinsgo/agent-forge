@@ -29,9 +29,22 @@ export interface AnthropicProviderOptions {
    * the actual serving model is reported in the response and used for pricing.
    */
   refusalFallback?: boolean;
+  /**
+   * Server-side context editing (beta `context-management-2025-06-27`): the API
+   * clears old tool results itself once the prompt exceeds `triggerTokens`.
+   * Unlike client-side clearing this does not count as a history edit, so
+   * thinking blocks stay valid. Pair with the "server" context preset.
+   */
+  contextEditing?: {
+    triggerTokens?: number;
+    keepToolUses?: number;
+    clearAtLeastTokens?: number;
+    excludeTools?: string[];
+  };
 }
 
 export const FALLBACK_BETA = "server-side-fallback-2026-07-01";
+export const CONTEXT_EDITING_BETA = "context-management-2025-06-27";
 
 /**
  * Claude Messages API adapter built on the official SDK. Credentials resolve
@@ -52,17 +65,46 @@ export class AnthropicProvider implements ModelProvider {
       });
     this.stream = opts.stream ?? true;
     this.refusalFallback = opts.refusalFallback ?? true;
+    this.contextEditing = opts.contextEditing;
   }
 
   private readonly refusalFallback: boolean;
+  private readonly contextEditing: AnthropicProviderOptions["contextEditing"];
+
+  /** Beta flags and extra body fields for this provider's configuration. */
+  betaExtras(): { betas: string[]; extra: Record<string, unknown> } {
+    const betas: string[] = [];
+    const extra: Record<string, unknown> = {};
+    if (this.refusalFallback) {
+      betas.push(FALLBACK_BETA);
+      extra["fallbacks"] = "default";
+    }
+    if (this.contextEditing) {
+      const c = this.contextEditing;
+      betas.push(CONTEXT_EDITING_BETA);
+      extra["context_management"] = {
+        edits: [
+          {
+            type: "clear_tool_uses_20250919",
+            trigger: { type: "input_tokens", value: c.triggerTokens ?? 100_000 },
+            keep: { type: "tool_uses", value: c.keepToolUses ?? 3 },
+            ...(c.clearAtLeastTokens ? { clear_at_least: { type: "input_tokens", value: c.clearAtLeastTokens } } : {}),
+            ...(c.excludeTools?.length ? { exclude_tools: c.excludeTools } : {}),
+          },
+        ],
+      };
+    }
+    return { betas, extra };
+  }
 
   async complete(req: ModelRequest, opts?: CompleteOptions): Promise<ModelResponse> {
     const params = toAnthropicParams(req);
     const started = Date.now();
     const requestOptions = req.signal ? { signal: req.signal } : undefined;
     let message: Anthropic.Message;
-    if (this.refusalFallback) {
-      const betaParams = { ...params, betas: [FALLBACK_BETA], fallbacks: "default" } as unknown as Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
+    const { betas, extra } = this.betaExtras();
+    if (betas.length > 0) {
+      const betaParams = { ...params, ...extra, betas } as unknown as Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
       if (this.stream) {
         const stream = this.client.beta.messages.stream(betaParams, requestOptions);
         if (opts?.onText) {

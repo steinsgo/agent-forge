@@ -127,6 +127,9 @@ All files are append-only JSONL where possible; readers skip a torn last line.
   strips thinking from every message after the first edited one (a trailing run,
   which the API accepts); edits confined to the newest unsent tool result strip
   nothing. The model loses its earlier reasoning after a compaction pass — the
-  price of client-side compaction. Not verified against the live API.
+  price of client-side compaction. The `server` context preset avoids it: the
+  Anthropic provider asks the API to clear old tool results itself
+  (`context_management` / `clear_tool_uses_20250919`, beta), which does not count
+  as a history edit. Not verified against the live API.
 - Live Anthropic calls were not exercised in CI (no credentials); the adapter is
   covered by mapping tests against a fake client.

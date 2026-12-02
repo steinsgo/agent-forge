@@ -222,3 +222,19 @@ describe("stripThinkingAfterEdit (history-editing check)", () => {
     for (let i = firstCleared + 1; i < out.length; i++) expect(out[i]!.content.some((b) => b.type === "thinking")).toBe(false);
   });
 });
+
+describe("server preset", () => {
+  it("never rewrites earlier history but still truncates new oversized results", async () => {
+    const policy = presetContextPolicy("server");
+    const big = "y ".repeat(30_000);
+    const history: Message[] = [userMessage("go")];
+    for (let i = 0; i < 8; i++) {
+      history.push(assistantMessage([{ type: "tool_use", id: `s${i}`, name: "read", input: { i } }]));
+      history.push(userMessage([toolResult(`s${i}`, i === 7 ? big : `small ${i} ` + "z ".repeat(5000))]));
+    }
+    const out = await policy.prepare(history, setup().info);
+    const results = out.flatMap((m) => m.content.filter((b) => b.type === "tool_result"));
+    expect(results.some((b) => b.type === "tool_result" && b.content.startsWith("[cleared"))).toBe(false);
+    expect(results.at(-1)?.type === "tool_result" && results.at(-1)?.content.includes("truncated")).toBe(true);
+  });
+});

@@ -7,14 +7,14 @@ import { describeEvent, printJson, resolvePaths, type Command } from "./commands
 import { formatDuration, formatTokens, style } from "./format.js";
 import { cliApprovalHooks, LineReader } from "./session.js";
 
-const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive"];
+const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "server"];
 
 export const runCommand: Command = {
   usage: 'run "<task>" [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--budget-usd n] [--max-turns n] [--allow-write [--yes]] [--timeout sec] [--quiet]',
   summary: "Run an agent on a task with skills, memory, budgets and tracing",
   help:
     "Agents come from .forge/agents/*.md (default: a built-in 'assistant' with read-only file tools, skills and memory).\n" +
-    "Context presets: off, light, balanced (default), aggressive. --budget-usd adds a hard per-run cost cap.\n" +
+    "Context presets: off, light, balanced (default), aggressive, server (Anthropic server-side clearing). --budget-usd adds a hard per-run cost cap.\n" +
     "--allow-write gives the agent write_file; each write needs approval (interactive prompt, or --yes to pre-approve).",
   options: {
     agent: { type: "string", short: "a" },

@@ -23,7 +23,7 @@ import { fsTools } from "./tools/fs.js";
 import { TraceRecorder } from "./tracing/recorder.js";
 import type { Usage } from "./core/types.js";
 
-export type ContextPreset = "off" | "light" | "balanced" | "aggressive";
+export type ContextPreset = "off" | "light" | "balanced" | "aggressive" | "server";
 
 export interface ForgeOptions {
   /** Workspace root (default: nearest directory with .forge/, else cwd). */
@@ -102,7 +102,10 @@ export class Forge {
     const memory = new FileMemoryStore(paths.memoryDir);
 
     const context = typeof opts.context === "object" ? opts.context : presetContextPolicy(opts.context ?? "balanced");
-    const provider = resolveProvider(opts.provider);
+    const provider = resolveProvider(opts.provider, opts.context === "server");
+    if (opts.context === "server" && !(provider instanceof AnthropicProvider)) {
+      bus.emit({ type: "log", level: "warn", message: `context preset "server" needs the Anthropic provider; ${provider.name} will not clear old tool results` });
+    }
     const runtime = new AgentRuntime({
       provider,
       bus,
@@ -236,10 +239,12 @@ export class Forge {
   }
 }
 
-function resolveProvider(p: ForgeOptions["provider"]): ModelProvider {
+function resolveProvider(p: ForgeOptions["provider"], serverContext = false): ModelProvider {
   if (p && typeof p === "object") return p;
   if (p === "echo") return new EchoProvider();
-  if (p === "anthropic" || hasAnthropicCredentials()) return new AnthropicProvider();
+  if (p === "anthropic" || hasAnthropicCredentials()) {
+    return new AnthropicProvider(serverContext ? { contextEditing: { triggerTokens: 100_000, keepToolUses: 3, clearAtLeastTokens: 20_000 } } : {});
+  }
   return new MissingCredentialsProvider();
 }
 

@@ -247,6 +247,32 @@ describe("Anthropic mapping", () => {
     expect(sent[1]).toMatchObject({ fallbacks: "default", stream: false });
   });
 
+  it("adds server-side context editing to beta requests when configured", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const finalMsg = {
+      id: "m", type: "message", role: "assistant", model: "claude-opus-5-5", stop_reason: "end_turn", stop_sequence: null,
+      content: [{ type: "text", text: "ok" }],
+      usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    };
+    const fake = {
+      beta: { messages: { stream: (params: Record<string, unknown>) => (sent.push(params), { on: () => undefined, finalMessage: async () => finalMsg }) } },
+    } as unknown as Anthropic;
+    const p = new AnthropicProvider({ client: fake, contextEditing: { triggerTokens: 50_000, keepToolUses: 2, clearAtLeastTokens: 10_000, excludeTools: ["load_skill"] } });
+    await p.complete(baseReq());
+    expect(sent[0]?.["betas"]).toEqual(["server-side-fallback-2026-07-01", "context-management-2025-06-27"]);
+    expect(sent[0]?.["context_management"]).toEqual({
+      edits: [{
+        type: "clear_tool_uses_20250919",
+        trigger: { type: "input_tokens", value: 50_000 },
+        keep: { type: "tool_uses", value: 2 },
+        clear_at_least: { type: "input_tokens", value: 10_000 },
+        exclude_tools: ["load_skill"],
+      }],
+    });
+    const plain = new AnthropicProvider({ client: fake, refusalFallback: false, contextEditing: {} });
+    expect(plain.betaExtras().betas).toEqual(["context-management-2025-06-27"]);
+  });
+
   it("detects credentials from env", () => {
     expect(hasAnthropicCredentials({})).toBe(false);
     expect(hasAnthropicCredentials({ ANTHROPIC_API_KEY: "x" })).toBe(true);

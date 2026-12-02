@@ -86,6 +86,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       on run/chat) with 1h/5m write split priced correctly in the ledger
 - [x] 33. Skills `autoPreload`: preload a clearly-best-matching skill (BM25 margin) to
       save the load_skill round trip — measured −1 model call, −5…11 pts tokens
+- [x] 34. Server-side context editing (Anthropic `clear_tool_uses`, beta) via
+      `--context server`: old tool results cleared by the API, which keeps thinking
+      blocks valid (client-side clearing has to strip them). Unverified live.
 
 ## Later / ideas
 

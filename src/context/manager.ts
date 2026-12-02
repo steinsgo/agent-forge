@@ -175,7 +175,7 @@ function emptyStats(): ContextManagerStats {
   return { truncate: zero(), dedupe: zero(), clear: zero(), summarize: zero() };
 }
 
-export type ContextPresetName = "off" | "light" | "balanced" | "aggressive";
+export type ContextPresetName = "off" | "light" | "balanced" | "aggressive" | "server";
 
 /** Option sets behind `presetContextPolicy` (merged under caller options). */
 export const CONTEXT_PRESETS: Readonly<Record<Exclude<ContextPresetName, "off">, Readonly<ContextManagerOptions>>> = {
@@ -183,6 +183,12 @@ export const CONTEXT_PRESETS: Readonly<Record<Exclude<ContextPresetName, "off">,
   light: { maxContextTokens: 150_000, truncateToolResultTokens: 8_000, dedupe: true, keepLastToolResults: 6 },
   /** The defaults: truncate at 4k, clear at 100k down to 60k, summarize with a summarizer if given. */
   balanced: { maxContextTokens: 100_000, truncateToolResultTokens: 4_000, dedupe: true, keepLastToolResults: 3, keepLastTurns: 4 },
+  /**
+   * For providers that clear old tool results server-side (Anthropic context
+   * editing): only tail-safe edits here (truncate new oversized results, mark
+   * later duplicates); never rewrites earlier history.
+   */
+  server: { maxContextTokens: Number.MAX_SAFE_INTEGER, truncateToolResultTokens: 8_000, dedupe: true },
   /** Small working set; falls back to the free extractive summarizer. */
   aggressive: {
     maxContextTokens: 40_000,
@@ -204,6 +210,6 @@ export function presetContextPolicy(name: ContextPresetName, opts?: ContextManag
 export function presetContextPolicy(name: ContextPresetName, opts: ContextManagerOptions = {}): ContextPolicy {
   if (name === "off") return noopPolicy;
   const preset = CONTEXT_PRESETS[name];
-  if (!preset) throw new ValidationError(`unknown context preset "${String(name)}" (expected off, light, balanced or aggressive)`);
+  if (!preset) throw new ValidationError(`unknown context preset "${String(name)}" (expected off, light, balanced, aggressive or server)`);
   return new ContextManager({ ...preset, ...opts });
 }
