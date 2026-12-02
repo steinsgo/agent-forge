@@ -33,6 +33,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 
 ## P2 — Surfaces
 
+- [x] 11b. Built-in workspace tools: read_file (line ranges), list_files, search_text,
+      opt-in write_file — all confined to the workspace (traversal/symlink-safe)
+- [ ] 11c. Agent definition files (`.forge/agents/*.md`, frontmatter like Claude Code
+      subagents: model, tools, skills, memory, delegates)
+
 - [ ] 12. CLI `forge`: init, skills (list/show/validate/new), run, ledger,
       budget, memory, traces, dashboard, bench
 - [ ] 13. Dashboard: local server (JSON API + SSE live events) — overview

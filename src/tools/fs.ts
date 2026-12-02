@@ -1,0 +1,219 @@
+import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { defineTool, optionalNumber, optionalString, requireString, ToolInputError, type Tool } from "../core/tool.js";
+
+/**
+ * Workspace-confined file tools. Every path the model supplies is untrusted:
+ * it is resolved against the root, rejected if it escapes (`..`, absolute
+ * paths elsewhere, symlinks pointing outside), and outputs are size-capped so a
+ * single call can't flood the context window.
+ */
+export interface FsToolOptions {
+  root: string;
+  /** Max characters returned by read_file (default 60k ≈ 15k tokens). */
+  maxReadChars?: number;
+  /** Max entries listed / matches returned (default 200). */
+  maxEntries?: number;
+  /** Directory names never listed or searched. */
+  ignore?: string[];
+}
+
+const DEFAULT_IGNORE = ["node_modules", ".git", "dist", ".forge", "coverage", ".next", "__pycache__", ".venv"];
+
+export async function resolveInside(root: string, userPath: string): Promise<string> {
+  const base = await realpath(resolve(root));
+  const target = resolve(base, userPath);
+  const rel = relative(base, target);
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new ToolInputError(`path escapes the workspace: ${userPath}`);
+  // Canonicalize existing paths so symlinks can't point outside the root.
+  let real = target;
+  try {
+    real = await realpath(target);
+  } catch {
+    // New file: check its nearest existing parent instead.
+    try {
+      real = join(await realpath(dirname(target)), target.slice(dirname(target).length + 1));
+    } catch {
+      return target;
+    }
+  }
+  const relReal = relative(base, real);
+  if (relReal === ".." || relReal.startsWith(`..${sep}`) || isAbsolute(relReal)) throw new ToolInputError(`path escapes the workspace: ${userPath}`);
+  return real;
+}
+
+function toPosix(p: string): string {
+  return p.split(sep).join("/");
+}
+
+async function* walk(dir: string, root: string, ignore: Set<string>, depth: number): AsyncGenerator<{ path: string; isDir: boolean }> {
+  if (depth < 0) return;
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  for (const e of entries) {
+    if (ignore.has(e.name) || e.name.startsWith(".")) continue;
+    const full = join(dir, e.name);
+    const isDir = e.isDirectory();
+    yield { path: toPosix(relative(root, full)), isDir };
+    if (isDir) yield* walk(full, root, ignore, depth - 1);
+  }
+}
+
+export function fsTools(opts: FsToolOptions & { allowWrite?: boolean }): Tool[] {
+  const tools = [readFileTool(opts), listFilesTool(opts), searchTextTool(opts)];
+  if (opts.allowWrite) tools.push(writeFileTool(opts));
+  return tools;
+}
+
+export function readFileTool(opts: FsToolOptions): Tool {
+  const maxChars = opts.maxReadChars ?? 60_000;
+  return defineTool(
+    {
+      name: "read_file",
+      description:
+        "Read a UTF-8 text file from the workspace. Use start_line/end_line (1-based, inclusive) to read only the part you need; output is prefixed with line numbers.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Path relative to the workspace root" },
+          start_line: { type: "number" },
+          end_line: { type: "number" },
+        },
+        required: ["path"],
+      },
+    },
+    async (input) => {
+      const path = requireString(input, "path");
+      const start = optionalNumber(input, "start_line") ?? 1;
+      const end = optionalNumber(input, "end_line");
+      const full = await resolveInside(opts.root, path);
+      const s = await stat(full);
+      if (s.isDirectory()) return { content: `${path} is a directory; use list_files`, isError: true };
+      const text = await readFile(full, "utf8");
+      if (text.includes("\u0000")) return { content: `${path} looks binary; not shown`, isError: true };
+      const lines = text.split("\n");
+      const from = Math.max(1, Math.floor(start));
+      const to = Math.min(lines.length, Math.floor(end ?? lines.length));
+      let out = "";
+      for (let i = from; i <= to; i++) {
+        const line = `${String(i).padStart(5)}  ${lines[i - 1]}\n`;
+        if (out.length + line.length > maxChars) {
+          out += `… [truncated at line ${i - 1} of ${lines.length}; request a narrower range with start_line/end_line]\n`;
+          break;
+        }
+        out += line;
+      }
+      return out || "(empty file)";
+    },
+  );
+}
+
+export function listFilesTool(opts: FsToolOptions): Tool {
+  const maxEntries = opts.maxEntries ?? 200;
+  const ignore = new Set(opts.ignore ?? DEFAULT_IGNORE);
+  return defineTool(
+    {
+      name: "list_files",
+      description: "List files and directories (recursively up to `depth`, default 2) under a workspace path. Hidden and build directories are skipped.",
+      inputSchema: {
+        type: "object",
+        properties: { path: { type: "string", description: "Directory (default: workspace root)" }, depth: { type: "number" } },
+      },
+    },
+    async (input) => {
+      const path = optionalString(input, "path") ?? ".";
+      const depth = Math.min(6, Math.max(0, optionalNumber(input, "depth") ?? 2));
+      const base = await realpath(resolve(opts.root));
+      const dir = await resolveInside(opts.root, path);
+      const lines: string[] = [];
+      for await (const e of walk(dir, base, ignore, depth)) {
+        if (lines.length >= maxEntries) {
+          lines.push(`… (more entries omitted; narrow the path or depth)`);
+          break;
+        }
+        lines.push(e.isDir ? `${e.path}/` : e.path);
+      }
+      return lines.length ? lines.join("\n") : "(empty)";
+    },
+  );
+}
+
+export function searchTextTool(opts: FsToolOptions): Tool {
+  const maxEntries = opts.maxEntries ?? 200;
+  const ignore = new Set(opts.ignore ?? DEFAULT_IGNORE);
+  return defineTool(
+    {
+      name: "search_text",
+      description: "Search workspace text files for a regular expression (case-insensitive). Returns `path:line: text` matches.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          pattern: { type: "string", description: "JavaScript regular expression" },
+          path: { type: "string", description: "Directory to search (default: root)" },
+          glob: { type: "string", description: "Only files whose path ends with this suffix, e.g. .ts" },
+        },
+        required: ["pattern"],
+      },
+    },
+    async (input) => {
+      const pattern = requireString(input, "pattern");
+      const suffix = optionalString(input, "glob");
+      let re: RegExp;
+      try {
+        re = new RegExp(pattern, "i");
+      } catch (err) {
+        throw new ToolInputError(`invalid regular expression: ${(err as Error).message}`);
+      }
+      const base = await realpath(resolve(opts.root));
+      const dir = await resolveInside(opts.root, optionalString(input, "path") ?? ".");
+      const hits: string[] = [];
+      outer: for await (const e of walk(dir, base, ignore, 12)) {
+        if (e.isDir || (suffix && !e.path.endsWith(suffix))) continue;
+        const full = join(base, e.path);
+        const s = await stat(full);
+        if (s.size > 1_000_000) continue;
+        const text = await readFile(full, "utf8");
+        if (text.includes("\u0000")) continue;
+        const lines = text.split("\n");
+        for (let i = 0; i < lines.length; i++) {
+          if (re.test(lines[i] as string)) {
+            hits.push(`${e.path}:${i + 1}: ${(lines[i] as string).trim().slice(0, 200)}`);
+            if (hits.length >= maxEntries) {
+              hits.push("… (more matches omitted; refine the pattern)");
+              break outer;
+            }
+          }
+        }
+      }
+      return hits.length ? hits.join("\n") : "No matches.";
+    },
+  );
+}
+
+export function writeFileTool(opts: FsToolOptions): Tool {
+  return defineTool(
+    {
+      name: "write_file",
+      description: "Create or overwrite a UTF-8 text file in the workspace (parent directories are created).",
+      inputSchema: {
+        type: "object",
+        properties: { path: { type: "string" }, content: { type: "string" } },
+        required: ["path", "content"],
+      },
+    },
+    async (input) => {
+      const path = requireString(input, "path");
+      const content = input["content"];
+      if (typeof content !== "string") throw new ToolInputError(`"content" must be a string`);
+      const full = await resolveInside(opts.root, path);
+      await mkdir(dirname(full), { recursive: true });
+      await writeFile(full, content, "utf8");
+      return `Wrote ${content.length} chars to ${path}`;
+    },
+  );
+}
