@@ -186,3 +186,58 @@ describe("run command", () => {
     expect(JSON.parse(runs.stdout.join("\n"))[0].task).toBe("ping pong");
   });
 });
+
+describe("more cli coverage", () => {
+  it("bench --quick --json returns all scenarios", async () => {
+    const io = testIo(dir);
+    expect(await main(["bench", "--quick", "--json"], io)).toBe(0);
+    const r = JSON.parse(io.stdout.join("\n"));
+    expect(r.scenarios.map((s: { id: string }) => s.id)).toEqual(["skills", "context", "delegation", "memory", "caching"]);
+    const md = testIo(dir);
+    expect(await main(["bench", "--quick", "--markdown"], md)).toBe(0);
+    expect(md.stdout.join("\n")).toContain("# Token-savings benchmarks");
+  });
+
+  it("run --budget-usd stops an over-budget run", async () => {
+    await main(["init"], testIo(dir));
+    const io = testIo(dir);
+    expect(await main(["run", "--provider", "echo", "--budget-usd", "0.0000001", "--json", "hi"], io)).toBe(1);
+    expect(JSON.parse(io.stdout.join("\n")).status).toBe("budget_exceeded");
+    expect(await main(["run", "--provider", "echo", "--budget-usd", "0", "hi"], testIo(dir))).toBe(1);
+    expect(await main(["run", "--provider", "echo", "--context", "weird", "hi"], testIo(dir))).toBe(1);
+  });
+
+  it("describes every event type", async () => {
+    const { describeEvent } = await import("./commands.js");
+    const u = { inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 };
+    const ts = "2026-12-03T00:00:00.000Z";
+    const events = [
+      { type: "run.start", task: "t", model: "m", agent: "a", ts },
+      { type: "run.end", status: "ok", usage: u, costUsd: 0.1, turns: 1, durationMs: 5, agent: "a", ts },
+      { type: "model.request", model: "m", turn: 1, segments: {}, estInputTokens: 10, ts },
+      { type: "model.response", model: "m", turn: 1, usage: u, costUsd: 0.01, stopReason: "end_turn", latencyMs: 3, ts },
+      { type: "tool.call", tool: "x", toolUseId: "1", input: { a: 1 }, ts },
+      { type: "tool.result", tool: "x", toolUseId: "1", isError: true, estTokens: 5, durationMs: 1, preview: "", ts },
+      { type: "context.compact", strategy: "clear", beforeTokens: 100, afterTokens: 10, ts },
+      { type: "skill.load", skill: "s", level: 3, resource: "r.md", estTokens: 9, ts },
+      { type: "memory.recall", query: "q", hits: 2, estTokens: 4, ts },
+      { type: "memory.write", memoryId: "m1", scope: "global", ts },
+      { type: "budget.warn", scope: "run:x", metric: "usd", used: 0.8, limit: 1, ts },
+      { type: "budget.exceeded", scope: "run:x", metric: "tokens", used: 2, limit: 1, ts },
+      { type: "agent.delegate", from: "a", to: "b", task: "do", childRunId: "c", ts },
+      { type: "agent.handoff", from: "a", to: "b", reason: "why", ts },
+      { type: "workflow.node", workflow: "w", node: "n", status: "error", detail: "boom", ts },
+      { type: "log", level: "warn", message: "careful", ts },
+    ] as const;
+    const lines = events.map((e) => describeEvent(e as never));
+    expect(lines.every((l) => typeof l === "string" && l.length > 0)).toBe(true);
+    expect(lines[6]).toContain("100 → 10");
+    expect(lines[13]).toContain("(why)");
+  });
+
+  it("styles text only when color is enabled", async () => {
+    const { style } = await import("./format.js");
+    expect(style({ color: false }, "red", "x")).toBe("x");
+    expect(style({ color: true }, "red", "x")).toBe("\u001b[31mx\u001b[39m");
+  });
+});

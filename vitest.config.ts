@@ -6,5 +6,12 @@ export default defineConfig({
     environment: "node",
     testTimeout: 20_000,
     pool: "threads",
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.ts"],
+      exclude: ["src/**/*.test.ts", "src/**/__fixtures__/**", "src/dashboard/static/**", "src/dashboard/api-types.ts"],
+      reporter: ["text-summary", "json-summary"],
+      reportsDirectory: "coverage",
+    },
   },
 });

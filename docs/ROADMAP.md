@@ -64,7 +64,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       approval (`--allow-write`, interactive confirm, `--yes` to pre-approve)
 - [ ] 21. Dashboard end-to-end check in a real browser (Playwright) against a
       workspace produced by real runs
-- [ ] 22. Test coverage measurement (`npm run coverage`)
+- [x] 22. Test coverage measurement (`npm run coverage`) — 92.7% statements, 83.7% branches, 95.0% lines (2026-12-03)
 - [ ] 23. Benchmark-driven tuning: batch compaction so cache invalidations are rarer
 
 ## Later / ideas
