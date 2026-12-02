@@ -49,7 +49,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 
 ## P3 — Quality & docs
 
-- [ ] 15. End-to-end example: multi-agent workflow on mock provider + live smoke
+- [x] 15. End-to-end example: multi-agent workflow on mock provider + live smoke
       script (skips without `ANTHROPIC_API_KEY`)
 - [ ] 16. Docs: README quickstart, `docs/ARCHITECTURE.md`, `docs/SKILLS.md`
       authoring guide, research notes (which product inspired which feature)
@@ -65,4 +65,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 
 ## Blocked
 
-(none yet)
+- Live Anthropic API verification: no `ANTHROPIC_API_KEY` in the nightly build
+  environment. `examples/live-smoke.ts` is ready (prints SKIPPED without a key);
+  run it with a key to verify request mapping, tool loop, cache fields and
+  count_tokens against the real API.
