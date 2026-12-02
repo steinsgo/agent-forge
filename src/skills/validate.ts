@@ -62,6 +62,14 @@ export function validateSkill(skill: Skill): SkillIssue[] {
         `body is ~${tokens} tokens (recommended max ${SKILL_BODY_MAX_TOKENS}); move detail into references/ files and link to them`,
       );
     }
+    const lines = skill.body.split("\n").length;
+    if (lines > 500) warn("body-too-many-lines", `body has ${lines} lines (spec recommends under 500)`);
+  }
+
+  // Agent Skills spec: optional `compatibility` must be 1-500 characters.
+  const compatibility = skill.frontmatter["compatibility"];
+  if (compatibility !== undefined && (typeof compatibility !== "string" || compatibility.length === 0 || compatibility.length > 500)) {
+    error("compatibility-invalid", "compatibility must be a string of 1-500 characters");
   }
 
   // A capped resource list is incomplete, so link checks would be unreliable.

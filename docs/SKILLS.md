@@ -43,6 +43,12 @@ allowed-tools: read_file            # optional, informational
 2. For the full field list see `references/fields.md`.
 ```
 
+**Compatibility check (2026-12-03):** all 20 skills of the public
+`anthropics/skills` repository parse, install with `forge skills add` and load;
+the validator flags one whose description exceeds the spec's 1024-character limit
+(reported, still installable). The rules follow the Agent Skills specification
+(agentskills.io).
+
 Rules checked by `forge skills validate`:
 
 | Code | Level | Rule |
@@ -55,6 +61,11 @@ Rules checked by `forge skills validate`:
 | `body-empty` | warning | instructions are the point of a skill |
 | `body-too-long` | warning | > 5000 tokens — move detail into `references/` |
 | `broken-link` | warning | relative links in the body must point to files in the folder |
+| `body-too-many-lines` | warning | the spec recommends keeping SKILL.md under 500 lines |
+| `compatibility-invalid` | error | optional `compatibility` must be 1–500 characters |
+
+`forge skills add` only refuses skills that cannot be loaded (parse errors, missing
+or invalid name, missing description); other violations are reported as warnings.
 
 ## Writing good descriptions
 

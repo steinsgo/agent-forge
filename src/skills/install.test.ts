@@ -63,3 +63,14 @@ describe("skill installation", () => {
     await expect(installSkills(join(src, "missing"), target)).rejects.toThrow(/not a directory/);
   });
 });
+
+describe("spec leniency on install", () => {
+  it("installs skills with non-blocking spec violations (e.g. an over-long description) and reports them", async () => {
+    const long = "Handles things. ".repeat(80); // > 1024 chars
+    await mkdir(join(src, "pack", "verbose"), { recursive: true });
+    await writeFile(join(src, "pack", "verbose", "SKILL.md"), `---\nname: verbose\ndescription: ${long}\ncompatibility: Requires git\n---\nBody.\n`);
+    const r = await installSkills(src, target, { only: ["verbose"] });
+    expect(r.installed.map((i) => i.name)).toEqual(["verbose"]);
+    expect(r.installed[0]?.warnings).toBeGreaterThan(0);
+  });
+});

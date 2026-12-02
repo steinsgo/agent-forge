@@ -10,6 +10,9 @@ import { validateSkillDir } from "./validate.js";
 
 const run = promisify(execFile);
 
+/** Errors that make a skill unloadable; other spec violations are reported but installable. */
+const BLOCKING_CODES = new Set(["parse", "name-missing", "name-format", "name-too-long", "description-missing"]);
+
 export interface InstallOptions {
   /** Only install these skill names (when the source holds several). */
   only?: string[];
@@ -79,12 +82,13 @@ export async function installSkills(source: string, targetDir: string, opts: Ins
       const name = skill?.name ?? basename(dir);
       if (opts.only && !opts.only.includes(name)) continue;
       const errors = issues.filter((i: SkillIssue) => i.level === "error");
+      const blocking = errors.filter((i) => BLOCKING_CODES.has(i.code));
       if (!skill || !SKILL_NAME_RE.test(name)) {
         report.skipped.push({ name, reason: errors[0]?.message ?? "could not parse SKILL.md" });
         continue;
       }
-      if (errors.length > 0 && !opts.force) {
-        report.skipped.push({ name, reason: `validation errors: ${errors.map((e) => e.code).join(", ")} (use --force)` });
+      if (blocking.length > 0 && !opts.force) {
+        report.skipped.push({ name, reason: `validation errors: ${blocking.map((e) => e.code).join(", ")} (use --force)` });
         continue;
       }
       const dest = join(targetDir, name);
@@ -99,7 +103,7 @@ export async function installSkills(source: string, targetDir: string, opts: Ins
         recursive: true,
         filter: (src) => !/(^|[\\/])(\.git|node_modules)([\\/]|$)/.test(src.slice(dir.length)),
       });
-      report.installed.push({ name, dir: dest, warnings: issues.filter((i) => i.level === "warning").length });
+      report.installed.push({ name, dir: dest, warnings: issues.length - blocking.length });
     }
     return report;
   } finally {

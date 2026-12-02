@@ -97,6 +97,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       mapping, memory compaction on close, throwing hooks, budget flag scope, CLI
       number validation, stale dashboard memory view
 - [ ] 37. Dashboard UI for the control plane (new-run form, agents/workflows views)
+- [x] 38. Real-world skills compatibility: all 20 skills of the public anthropics/skills
+      repo parse, install and load; spec rules from agentskills.io (compatibility ≤ 500,
+      < 500 lines); install blocks only on unloadable skills
 
 ## Later / ideas
 
