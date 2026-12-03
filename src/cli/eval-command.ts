@@ -11,7 +11,7 @@ import { totalTokens } from "../evals/checks.js";
 import { evalRunsToJUnit } from "../evals/junit.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
-import { positiveInt, printJson, resolvePaths, type Command } from "./commands.js";
+import { docPath, positiveInt, printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, formatPct, formatTokens, style, table, truncate, type Io } from "./format.js";
 import { parseProviderFlags, PROVIDER_HELP, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings } from "./session.js";
@@ -115,7 +115,7 @@ export const evalCommand: Command = {
     'eval [list | run <suite> | history <suite> | show <suite> [run] | compare <suite> [base] [head] | add <suite> --from-trace <id|latest> [--id case]] [--case id] [--agent name] [--model id] [--judge-model id] [--context preset] [--skills on,off,preload] [--provider …] [--access mode] [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec] [--label text] [--junit file] [--baseline run|file.json] [--max-cost-increase pct] [--max-token-increase pct] [--yes]',
   summary: "Run eval suites (.forge/evals/*.yaml): pass rate, cost and tokens per case; compare runs",
   help:
-    "A suite is a list of tasks with checks (contains, notContains, equals, regex, toolCalled, toolNotCalled, maxCostUsd, maxTokens, maxTurns, maxSeconds, status, judge); see docs/EVALS.md.\n" +
+    `A suite is a list of tasks with checks (contains, notContains, equals, regex, toolCalled, toolNotCalled, maxCostUsd, maxTokens, maxTurns, maxSeconds, status, judge); see ${docPath("EVALS.md")}.\n` +
     "run: runs every case (or --case id, repeatable) and saves the result to .forge/eval-runs/<suite>/; exits 1 unless every case passed.\n" +
     "  --model a,b, --context x,y and/or --skills on,off run the suite once per combination and print them side by side (cheapest at the best pass rate first named).\n" +
     "  --skills: on = as the agent definitions say, off = no skills at all, preload = also preload the skill that clearly matches each task.\n" +

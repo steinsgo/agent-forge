@@ -24,7 +24,16 @@
     "bin",
     "skills",
     "README.md",
-    "templates"
+    "templates",
+    "docs/ARCHITECTURE.md",
+    "docs/BACKENDS.md",
+    "docs/BENCHMARKS.md",
+    "docs/EVALS.md",
+    "docs/PROVIDERS.md",
+    "docs/ROADMAP.md",
+    "docs/SKILLS.md",
+    "docs/TROUBLESHOOTING.md",
+    "docs/WORKFLOWS.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",

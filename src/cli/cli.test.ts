@@ -195,6 +195,26 @@ describe("a fresh workspace", () => {
   });
 });
 
+describe("docs for an installed package", () => {
+  it("ships every doc the README links to, and help texts name docs that exist", async () => {
+    const { existsSync, readFileSync } = await import("node:fs");
+    const root = join(import.meta.dirname, "..", "..");
+    const files = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { files: string[] }).files;
+    const readme = readFileSync(join(root, "README.md"), "utf8");
+    const linked = new Set([...readme.matchAll(/\(docs\/([A-Z_]+\.md)(?:#[^)]*)?\)|`docs\/([A-Z_]+\.md)`/g)].map((m) => `docs/${m[1] ?? m[2]}`));
+    expect(linked.size).toBeGreaterThan(3);
+    // The build log is for contributors (the README names it as such); every other doc it names is shipped.
+    for (const doc of [...linked].filter((d) => d !== "docs/NIGHTLY_REPORT.md")) expect(files, doc).toContain(doc);
+    for (const [argv, doc] of [[["models", "--help"], "PROVIDERS.md"], [["eval", "--help"], "EVALS.md"]] as const) {
+      const io = testIo(dir);
+      expect(await main([...argv], io)).toBe(0);
+      const named = io.stdout.join("\n").match(new RegExp(`see (\\S*${doc.replace(".", "\\.")})`))?.[1];
+      expect(named, argv.join(" ")).toBeDefined();
+      expect(existsSync(named as string), named).toBe(true);
+    }
+  });
+});
+
 describe("skills validate and usage", () => {
   it("validates every skill of the workspace: rule issues, and folders that did not load by their short path", async () => {
     await main(["init"], testIo(dir));

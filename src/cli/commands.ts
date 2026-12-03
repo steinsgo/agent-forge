@@ -80,6 +80,12 @@ export function templatesDir(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "templates");
 }
 
+/** Where a doc is on this machine (the package ships docs/), for help texts; `docs/<name>` if it is not there. */
+export function docPath(name: string): string {
+  const file = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "docs", name);
+  return existsSync(file) ? file : `docs/${name}`;
+}
+
 export const initCommand: Command = {
   usage: "init [--force] [--template team|cross-vendor]",
   summary: "Create .forge/ (agents, skills, budgets) in the current directory",
@@ -136,7 +142,7 @@ export const initCommand: Command = {
 export const modelsCommand: Command = {
   usage: "models",
   summary: "List known models and prices (USD per million tokens), including .forge/pricing.json",
-  help: "Add prices for other models (OpenRouter, Azure, self-hosted, fine-tunes) to .forge/pricing.json; see docs/PROVIDERS.md.",
+  help: `Add prices for other models (OpenRouter, Azure, self-hosted, fine-tunes) to .forge/pricing.json; see ${docPath("PROVIDERS.md")}.`,
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const custom = await loadPricingFile(join(paths.forgeDir, "pricing.json"));
