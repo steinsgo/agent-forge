@@ -214,4 +214,20 @@ describe("run_command, twelfth review", () => {
     expect(none.content.length).toBeLessThan(200);
     expect(none.content).toMatch(/1000000 chars omitted/);
   });
+
+  it("a long run of blank lines at the end does not hide the real end of the output", async () => {
+    const tool = execTool({ root, maxOutputChars: 1000 });
+    const script = "for (let i = 1; i <= 3000; i++) process.stdout.write('test ' + i + '\\n'); process.stdout.write('SUMMARY: 2 failed, 2998 passed'); process.stdout.write('\\n'.repeat(30000))";
+    const r = normalizeToolOutput(await tool.run({ command: node, args: ["-e", script] }, ctx));
+    expect(r.content.endsWith("SUMMARY: 2 failed, 2998 passed")).toBe(true);
+    expect(r.content).toMatch(/test 2999\ntest 3000\nSUMMARY/);
+    // Whitespace in the middle is kept in order (and counted when omitted).
+    const mid = normalizeToolOutput(await tool.run({ command: node, args: ["-e", "process.stdout.write('a' + ' '.repeat(50000) + 'b\\n' + ' '.repeat(10) + 'c')"] }, ctx));
+    const body = mid.content.split("\n").slice(2).join("\n");
+    expect(body.startsWith("a     ")).toBe(true);
+    expect(body.endsWith("b\n          c")).toBe(true);
+    const omitted = Number(/…\[(\d+) chars omitted\]…/.exec(body)?.[1]);
+    const kept = body.length - `\n…[${omitted} chars omitted]…\n`.length;
+    expect(kept + omitted).toBe(1 + 50000 + 2 + 10 + 1);
+  });
 });

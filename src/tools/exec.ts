@@ -30,6 +30,14 @@ class OutputTail {
   private dropped = 0;
   private readonly headMax: number;
   private readonly tailMax: number;
+  // Whitespace at the end of the output so far: placed only when more output follows it, so a long run
+  // of blank lines at the very end (trimmed anyway) does not push the real end out of the tail.
+  // Kept whole while short; past that only its first headMax and last tailMax characters.
+  private ws = "";
+  private wsHead = "";
+  private wsTail = "";
+  private wsCount = 0;
+  private wsLong = false;
 
   constructor(max: number) {
     // A cap of 0 (or a bad value) keeps nothing, rather than everything.
@@ -39,6 +47,51 @@ class OutputTail {
   }
 
   push(chunk: string): void {
+    let end = chunk.length;
+    while (end > 0 && /\s/.test(chunk[end - 1] as string)) end--;
+    if (end > 0) {
+      this.flushWhitespace();
+      this.place(chunk.slice(0, end));
+    }
+    if (end < chunk.length) this.holdWhitespace(chunk.slice(end));
+  }
+
+  private holdWhitespace(run: string): void {
+    this.wsCount += run.length;
+    if (!this.wsLong) {
+      if (this.ws.length + run.length <= this.headMax + this.tailMax * 2) {
+        this.ws += run;
+        return;
+      }
+      // Too long to keep whole: its first headMax and last tailMax characters are all that can show.
+      const all = this.ws + run;
+      this.wsLong = true;
+      this.wsHead = all.slice(0, this.headMax);
+      this.wsTail = last(all, this.tailMax);
+      this.ws = "";
+      return;
+    }
+    this.wsTail = last(this.wsTail + run, this.tailMax);
+  }
+
+  private flushWhitespace(): void {
+    if (this.wsCount === 0) return;
+    if (!this.wsLong) {
+      this.place(this.ws);
+    } else {
+      const n = this.headDone ? 0 : this.headMax - this.head.length;
+      this.head += this.wsHead.slice(0, n);
+      // The rest is longer than the tail: everything before its last tailMax characters is omitted.
+      this.headDone = true;
+      this.dropped += this.tail.length + (this.wsCount - n - this.wsTail.length);
+      this.tail = this.wsTail;
+    }
+    this.ws = this.wsHead = this.wsTail = "";
+    this.wsCount = 0;
+    this.wsLong = false;
+  }
+
+  private place(chunk: string): void {
     let rest = chunk;
     if (!this.headDone) {
       let n = this.headMax - this.head.length;
@@ -62,6 +115,7 @@ class OutputTail {
     }
   }
 
+  /** The output without its trailing whitespace, clipped. */
   text(): string {
     const over = tailStart(this.tail, Math.max(0, this.tail.length - this.tailMax));
     const omitted = this.dropped + over;
@@ -69,6 +123,7 @@ class OutputTail {
   }
 }
 
+const last = (s: string, n: number) => (n > 0 ? s.slice(-n) : "");
 const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff;
 const isLowSurrogate = (c: number) => c >= 0xdc00 && c <= 0xdfff;
 /** Where the kept tail may start: never on the second half of a surrogate pair. */
