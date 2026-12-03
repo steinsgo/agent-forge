@@ -465,8 +465,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       runs read "all simulated" — now decided by calls; doctor builds agents (unknown tools,
       delegates, MCP without config); simulated-vs-real comparisons are labelled and eval add takes
       no cost limit from a simulated run; path shortening only rewrites real path prefixes; OTLP run
-      spans and JUnit reports carry the simulated cost. Not done: the dashboard's trace and eval
-      pages do not mark simulated cost; eval runs saved before 113 show plain costs
+      spans, JUnit reports and the dashboard's trace and eval pages carry the simulated cost. Not
+      done: eval runs saved before 113 show plain costs (they do not record which part was simulated)
 
 ## Later / ideas
 
