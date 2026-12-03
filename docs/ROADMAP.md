@@ -467,6 +467,17 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       no cost limit from a simulated run; path shortening only rewrites real path prefixes; OTLP run
       spans, JUnit reports and the dashboard's trace and eval pages carry the simulated cost. Not
       done: eval runs saved before 113 show plain costs (they do not record which part was simulated)
+- [x] 118. Fix the fourteenth review (run_command stop, pid identity): the SIGKILL for a process
+      that ignored SIGTERM was lost when forge exited within the grace period (now also sent from an
+      exit hook); a /proc from another pid namespace could get unrelated processes signalled (now
+      refused); the process tree was built in quadratic time; a CLI backend that had already exited
+      was reported timed out or aborted when the timeout or abort came while its output drained;
+      clipped output could split an emoji into a lone surrogate; `maxOutputChars: 0` kept everything
+      (a 1.2 GB output crashed forge); trailing blank lines hid the real end of clipped output.
+      Not done (low): a busy event loop can still report a command that exited right at the
+      deadline as killed; forge keeps reading (one CPU core) a chatty background process the command
+      left running; double-forked / `setsid` processes escape the tree (by design); start-time
+      identity has 10 ms granularity, and macOS/BSD `ps` gives no start time at all
 
 ## Later / ideas
 
@@ -479,6 +490,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
   a complete last line that has no newline (`{A}{B}`) — a live follower counted A already, a
   fresh `forge ledger` drops both. forge's own writer always adds the newline first
 - Embedding-based memory recall (lexical BM25 misses paraphrases with no shared words)
+- run_command leftovers from the fourteenth review (see 118): stop reading a background process's
+  output once the call returned (pause or close without killing it on its next write), tell a
+  clean exit at the deadline from a kill, and a start-time check on macOS/BSD (`ps -o lstart`)
 
 ## Blocked
 
