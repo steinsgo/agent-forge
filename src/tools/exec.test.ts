@@ -201,4 +201,17 @@ describe("run_command, twelfth review", () => {
     const body = euros.content.split("\n").slice(2).join("\n"); // after the command line and the status
     expect((body.match(/€/g) ?? []).length).toBe(30000);
   });
+
+  it("never cuts an emoji in half when clipping, and a cap of 0 keeps nothing", async () => {
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    const script = "for (let i = 0; i < 300; i++) process.stdout.write('\u{1F4E6} added package-' + i + '@1.0.0\\n')";
+    for (let cap = 41; cap <= 60; cap++) {
+      const r = normalizeToolOutput(await execTool({ root, maxOutputChars: cap }).run({ command: node, args: ["-e", script] }, ctx));
+      expect(r.content).toMatch(/chars omitted/);
+      expect(lone.test(r.content), `cap ${cap}: ${JSON.stringify(r.content)}`).toBe(false);
+    }
+    const none = normalizeToolOutput(await execTool({ root, maxOutputChars: 0 }).run({ command: node, args: ["-e", "process.stdout.write('x'.repeat(1_000_000))"] }, ctx));
+    expect(none.content.length).toBeLessThan(200);
+    expect(none.content).toMatch(/1000000 chars omitted/);
+  });
 });

@@ -25,37 +25,55 @@ const DRAIN_MS = 2_000;
 /** The start and the true end of a command's output, at most `max` characters, with what was left out counted. */
 class OutputTail {
   private head = "";
+  private headDone = false;
   private tail = "";
   private dropped = 0;
   private readonly headMax: number;
   private readonly tailMax: number;
 
   constructor(max: number) {
-    this.headMax = Math.floor(max * 0.6);
-    this.tailMax = max - this.headMax;
+    // A cap of 0 (or a bad value) keeps nothing, rather than everything.
+    const cap = Number.isFinite(max) && max > 0 ? Math.floor(max) : 0;
+    this.headMax = Math.floor(cap * 0.6);
+    this.tailMax = cap - this.headMax;
   }
 
   push(chunk: string): void {
     let rest = chunk;
-    if (this.head.length < this.headMax) {
-      const take = rest.slice(0, this.headMax - this.head.length);
-      this.head += take;
-      rest = rest.slice(take.length);
+    if (!this.headDone) {
+      let n = this.headMax - this.head.length;
+      if (rest.length <= n) {
+        this.head += rest;
+        return;
+      }
+      // Never end the head on half of a surrogate pair (an emoji cut in two is invalid text for the API).
+      if (n > 0 && isHighSurrogate(rest.charCodeAt(n - 1))) n--;
+      this.head += rest.slice(0, n);
+      rest = rest.slice(n);
+      this.headDone = true;
     }
     if (!rest) return;
     this.tail += rest;
     // Trimmed in batches, not on every chunk.
     if (this.tail.length > this.tailMax * 2) {
-      this.dropped += this.tail.length - this.tailMax;
-      this.tail = this.tail.slice(-this.tailMax);
+      const from = tailStart(this.tail, this.tail.length - this.tailMax);
+      this.dropped += from;
+      this.tail = this.tail.slice(from);
     }
   }
 
   text(): string {
-    const over = Math.max(0, this.tail.length - this.tailMax);
+    const over = tailStart(this.tail, Math.max(0, this.tail.length - this.tailMax));
     const omitted = this.dropped + over;
     return omitted > 0 ? `${this.head}\n…[${omitted} chars omitted]…\n${this.tail.slice(over)}` : this.head + this.tail;
   }
+}
+
+const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLowSurrogate = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+/** Where the kept tail may start: never on the second half of a surrogate pair. */
+function tailStart(s: string, from: number): number {
+  return from > 0 && from < s.length && isLowSurrogate(s.charCodeAt(from)) ? from + 1 : from;
 }
 
 /**
