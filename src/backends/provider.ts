@@ -171,11 +171,15 @@ export class CliAgentProvider implements ModelProvider {
     const useBridge = this.opts.toolBridge !== false && backend.supportsToolBridge && bridged.length > 0 && callTool !== undefined;
     let bridge: McpToolServer | undefined;
     let configDir: string | undefined;
+    // Bridged calls end with this run: a call still going when the CLI exits
+    // (e.g. a delegated worker) is aborted, then briefly awaited.
+    const calls = new AbortController();
+    const callSignal = req.signal ? AbortSignal.any([req.signal, calls.signal]) : calls.signal;
     try {
       if (useBridge) {
         bridge = await startMcpToolServer({
           tools: bridged,
-          call: callTool,
+          call: (name, input) => callTool(name, input, callSignal),
           name: "agent-forge",
           instructions: "Tools of the agent-forge workspace that started this run: skills, memory, delegation to other agents and workspace MCP servers.",
         });
@@ -187,6 +191,7 @@ export class CliAgentProvider implements ModelProvider {
       if (key) this.sessions.delete(key);
       throw err;
     } finally {
+      calls.abort(new Error(`the ${backend.label} run ended`));
       await bridge?.close();
       if (configDir) await rm(configDir, { recursive: true, force: true });
     }

@@ -151,9 +151,11 @@ export class AgentRuntime {
       // inside the provider's run goes through the same path as a tool_use —
       // hooks, approvals and tool.call/tool.result events in this run's trace.
       // Control results (handoff, stop) cannot apply mid-call and are ignored.
-      const bridgeCall = async (name: string, input: Record<string, unknown>) => {
+      // `signal` ends calls still running when the provider's own run ends.
+      const bridgeCall = async (name: string, input: Record<string, unknown>, signal?: AbortSignal) => {
         const use: ToolUseBlock = { type: "tool_use", id: newId("toolu_bridge"), name, input };
-        const { blocks } = await this.executeTools([use], tools, run, events, false, false);
+        const callRun = signal ? { ...run, signal: run.signal ? AbortSignal.any([run.signal, signal]) : signal } : run;
+        const { blocks } = await this.executeTools([use], tools, callRun, events, false, false);
         const block = blocks[0];
         return { content: block?.content ?? "(no output)", isError: block?.isError ?? false };
       };

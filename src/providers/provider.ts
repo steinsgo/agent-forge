@@ -9,7 +9,7 @@ export interface CompleteOptions {
    * backends) use it to offer forge's tools to the agent inside one call;
    * API providers ignore it and return tool_use blocks as usual.
    */
-  callTool?: (name: string, input: Record<string, unknown>) => Promise<{ content: string; isError: boolean }>;
+  callTool?: (name: string, input: Record<string, unknown>, signal?: AbortSignal) => Promise<{ content: string; isError: boolean }>;
 }
 
 /**

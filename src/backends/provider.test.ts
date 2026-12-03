@@ -317,3 +317,34 @@ describe("access of calls without an agent", () => {
     expect(bare.args).toContain("dontAsk");
   });
 });
+
+describe("tool bridge calls in flight when the CLI exits", () => {
+  it("are aborted and awaited before the run ends", async () => {
+    const { AgentRuntime, defineAgent } = await import("../agents/index.js");
+    const { defineTool } = await import("../core/tool.js");
+    const { EventBus } = await import("../core/events.js");
+    const seen: string[] = [];
+    const slow = defineTool({ name: "slow", description: "Takes a while", inputSchema: { type: "object" } }, async (_input, ctx) => {
+      seen.push("started");
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, 4_000);
+        ctx.signal?.addEventListener("abort", () => {
+          clearTimeout(t);
+          seen.push("aborted");
+          resolve();
+        });
+      });
+      return "done";
+    });
+    const bus = new EventBus();
+    const order: string[] = [];
+    bus.on("*", (e) => {
+      if (e.type === "tool.result" || e.type === "run.end") order.push(e.type);
+    });
+    const runtime = new AgentRuntime({ provider: provider("claude-code"), bus });
+    const r = await runtime.run(defineAgent({ name: "a", instructions: "x", model: "claude-code", tools: [slow] }), "FAKE:mcp-fire slow");
+    expect(r.status).toBe("ok");
+    expect(seen).toEqual(["started", "aborted"]);
+    expect(order).toEqual(["tool.result", "run.end"]); // nothing of this run happens after it ended
+  });
+});

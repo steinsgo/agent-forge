@@ -29,6 +29,16 @@ if (stdin.includes("FAKE:fail")) {
 // the CLI's MCP client — initialize, list the bridge's tools, call one — and
 // report what came back in the echo.
 let mcp;
+// `FAKE:mcp-fire <tool>`: start a bridged call and exit without waiting for it.
+const fire = /FAKE:mcp-fire (\S+)/.exec(stdin);
+if (fire && args.includes("--mcp-config")) {
+  const { readFileSync } = await import("node:fs");
+  const config = JSON.parse(readFileSync(args[args.indexOf("--mcp-config") + 1], "utf8"));
+  const spec = Object.values(config.mcpServers)[0];
+  const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", ...spec.headers };
+  fetch(spec.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: fire[1], arguments: {} } }) }).catch(() => undefined);
+  await new Promise((r) => setTimeout(r, 300));
+}
 const call = /FAKE:mcp-call (\S+) (\{[^\n]*\})/.exec(stdin);
 if (call && args.includes("--mcp-config")) {
   const { readFileSync, statSync } = await import("node:fs");

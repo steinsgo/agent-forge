@@ -30,7 +30,11 @@ export interface McpToolServer {
   readonly token: string;
   /** Tool calls served so far. */
   readonly calls: number;
-  close(): Promise<void>;
+  /**
+   * Stop serving. Calls still running are awaited for up to `graceMs`
+   * (default 5 s; abort them first through your `call` implementation).
+   */
+  close(graceMs?: number): Promise<void>;
 }
 
 type Json = Record<string, unknown>;
@@ -49,6 +53,7 @@ export async function startMcpToolServer(opts: McpToolServerOptions): Promise<Mc
   const maxBody = opts.maxBodyBytes ?? 4 * 1024 * 1024;
   const allowedHosts = new Set<string>();
   let calls = 0;
+  const inflight = new Set<Promise<unknown>>();
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const send = (status: number, body?: unknown, headers: Record<string, string> = {}) => {
@@ -111,11 +116,15 @@ export async function startMcpToolServer(opts: McpToolServerOptions): Promise<Mc
         if (typeof name !== "string" || !opts.tools.some((t) => t.name === name)) return fail(-32602, `unknown tool: ${String(name)}`);
         if (!isObj(args)) return fail(-32602, "arguments must be an object");
         calls++;
+        const running = opts.call(name, args);
+        inflight.add(running);
         try {
-          const r = await opts.call(name, args);
+          const r = await running;
           return ok({ content: [{ type: "text", text: r.content }], isError: r.isError });
         } catch (err) {
           return ok({ content: [{ type: "text", text: `Error: ${errorMessage(err)}` }], isError: true });
+        } finally {
+          inflight.delete(running);
         }
       }
       default:
@@ -141,11 +150,15 @@ export async function startMcpToolServer(opts: McpToolServerOptions): Promise<Mc
     get calls() {
       return calls;
     },
-    close: () =>
-      new Promise<void>((resolve) => {
+    close: async (graceMs = 5_000) => {
+      if (inflight.size > 0) {
+        await Promise.race([Promise.allSettled([...inflight]), new Promise((r) => setTimeout(r, graceMs).unref())]);
+      }
+      await new Promise<void>((resolve) => {
         server.closeAllConnections();
         server.close(() => resolve());
-      }),
+      });
+    },
   };
 }
 
