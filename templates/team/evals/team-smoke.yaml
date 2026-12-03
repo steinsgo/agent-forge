@@ -13,7 +13,9 @@ cases:
       Answer with their names only.
     expect:
       - contains: [researcher, critic, writer]
+        ignoreCase: true
       - regex: "researcher[\\s\\S]*critic[\\s\\S]*writer"
+        flags: i
       - maxTurns: 8
 
   - id: critic-wants-evidence
@@ -30,5 +32,8 @@ cases:
       Write a two-sentence summary using only these findings:
       (1) The CLI entry point is src/cli/main.ts. (2) Tests run with vitest.
     expect:
+      # Case-insensitive: "Vitest" is as right as "vitest" (a live haiku run wrote the former).
       - contains: [src/cli/main.ts, vitest]
+        ignoreCase: true
       - notContains: [jest, mocha]
+        ignoreCase: true

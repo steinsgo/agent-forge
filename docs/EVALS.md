@@ -236,6 +236,12 @@ trace id, judge cost) and the totals. `listEvalRuns`, `readEvalRun`,
   researcher's `Read` and `Bash` calls were recorded as its tools, the judge's
   PASS came with its reason, and a second run plus `forge eval compare` showed
   per-case cost and token changes (−16% cost, same results).
+- Live sweep, same setup: `--model claude-code:haiku,claude-code:sonnet`
+  → haiku 2/3 for $0.010, sonnet 3/3 for $0.256 (Claude Code writes its
+  prompt cache with the 1-hour TTL, which dominates sonnet's cost here). The
+  haiku "failure" was the template's fault: haiku wrote "Vitest" and the
+  check was case-sensitive. The template now uses `ignoreCase: true`; the
+  case then passed 2/2 (`--repeat 2`, $0.0042). Total live spend on evals: ≈ $0.29.
 - Not verified live: the Anthropic API path (no key in the build
   environment) and the Codex / Gemini CLI paths (no logins).
 
