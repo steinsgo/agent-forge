@@ -96,6 +96,7 @@ description: Finds facts in the codebase
 model: claude-sonnet-5-5
 tools: [read_file, list_files, search_text]
 skills: [token-efficient-exploration]
+preloadSkills: auto        # the skill that clearly matches the task goes in the prompt up front
 memory: true
 delegates: [summarizer]
 maxTurns: 15

@@ -90,4 +90,17 @@ describe("review fixes (definition scalars)", () => {
     expect(def("memory: auto").memory).toBe("auto");
     expect(() => def("memory: sometimes")).toThrow(/"memory" must be true, false or auto/);
   });
+
+  it("reads preloadSkills: auto or skill names, which need skills", () => {
+    expect(def("skills: true\npreloadSkills: auto").preloadSkills).toBe("auto");
+    expect(def("skills: true\npreloadSkills: commit-message, docs").preloadSkills).toEqual(["commit-message", "docs"]);
+    expect(def("skills: [commit-message, docs]\npreloadSkills: [docs]").preloadSkills).toEqual(["docs"]);
+    expect(def("skills: true").preloadSkills).toBeUndefined();
+    expect(() => def("preloadSkills: auto")).toThrow(/"preloadSkills" needs "skills"/);
+    expect(() => def("skills: false\npreloadSkills: [docs]")).toThrow(/"preloadSkills" needs "skills"/);
+    expect(() => def("skills: true\npreloadSkills: true")).toThrow(/"preloadSkills" must be auto or a list of skill names/);
+    expect(() => def("skills: true\npreloadSkills: [auto, docs]")).toThrow(/must be auto or a list/);
+    expect(() => def("skills: true\npreloadSkills: []")).toThrow(/must be auto or a list/);
+    expect(() => def("skills: [docs]\npreloadSkills: [docs, pdf]")).toThrow(/names skills not in "skills": pdf/);
+  });
 });

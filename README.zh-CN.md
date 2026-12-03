@@ -78,6 +78,7 @@ description: 在代码库里查找事实并给出文件路径
 model: claude-sonnet-5-5
 tools: [read_file, list_files, search_text, repo_map]   # repo_map：在 token 预算内列出源文件及其顶层函数/类/类型，可按 query 排序
 skills: [token-efficient-exploration]
+preloadSkills: auto        # 与任务明显匹配的那个技能直接放进提示词（不等 agent 调 load_skill）
 memory: true
 delegates: [summarizer]
 maxTurns: 15

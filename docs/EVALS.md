@@ -154,7 +154,7 @@ fails the check with the reply quoted.
 
 ```
 forge eval run <suite> [--case id]... [--agent name] [--model id] [--judge-model id]
-                       [--context off|light|balanced|aggressive|server] [--skills on,off]
+                       [--context off|light|balanced|aggressive|server] [--skills on,off,preload]
                        [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode]
                        [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec]
                        [--label text] [--junit file] [--baseline run|file.json]
@@ -203,7 +203,10 @@ once.
 `--model` and `--context` take comma-separated lists, and `--skills on,off`
 runs every case with and without skills (no skills index in the prompt, no
 `load_skill`, for delegated agents too) — what the skills add in pass rate,
-and what they cost in tokens. The suite runs once per
+and what they cost in tokens. `preload` is a third mode: skills as configured,
+plus the skill that clearly matches each task put in the prompt up front
+(`preloadSkills: auto`, see [SKILLS.md](SKILLS.md#making-sure-a-skill-gets-used)) —
+whether your agents fail because they never load the skill. The suite runs once per
 combination, each run is saved on its own (labelled with its model and
 preset, after `--label` if you gave one), and a side-by-side table names the
 cheapest variant among those with the best pass rate:

@@ -201,7 +201,16 @@ describe("forge eval", () => {
     expect(r.runs[1]?.totals.tokens).toBeLessThan(r.runs[0]?.totals.tokens ?? 0);
     const bad = testIo();
     expect(await main(["eval", "run", "smoke", "--provider", "echo", "--skills", "maybe"], bad)).toBe(1);
-    expect(bad.stderr.join("\n")).toContain('--skills must be on, off or on,off (got "maybe")');
+    expect(bad.stderr.join("\n")).toContain('--skills takes on, off and/or preload, e.g. on,off (got "maybe")');
+  });
+
+  it("--skills preload saves the mode with the run", async () => {
+    await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
+    const io = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--skills", "on,preload", "--json"], io)).toBe(0);
+    const r = JSON.parse(io.stdout.join("\n")) as { runs: { variant: string; settings: Record<string, unknown> }[] };
+    expect(r.runs.map((x) => x.variant)).toEqual(["skills on", "skills preload"]);
+    expect(r.runs[1]?.settings).toMatchObject({ skills: "preload" });
   });
 
   it("counts earlier variants against --max-cost and rejects empty list entries", async () => {

@@ -23,7 +23,7 @@ import { EchoProvider } from "./providers/scripted.js";
 import { loadPricingFile } from "./pricing/file.js";
 import { registerPricing } from "./pricing/models.js";
 import { OpenAICompatibleProvider, openAIOptionsFromEnv, type OpenAICompatibleOptions } from "./providers/openai-compatible.js";
-import { openWorkspaceSkills, SkillRegistry, skillsPlugin } from "./skills/index.js";
+import { openWorkspaceSkills, SkillRegistry, skillsPlugin, type SkillsPluginOptions } from "./skills/index.js";
 import { ensureWorkspace, findWorkspaceRoot, workspacePaths, type WorkspacePaths } from "./storage/workspace.js";
 import { execTool } from "./tools/exec.js";
 import { fsTools } from "./tools/fs.js";
@@ -82,8 +82,10 @@ export interface ForgeOptions {
   /**
    * false: agents built from definitions get no skills (no index in the
    * prompt, no load_skill), e.g. to measure what skills add (`forge eval run --skills on,off`).
+   * "preload": agents with skills also get the skill that clearly matches the
+   * task preloaded, as if their definitions said `preloadSkills: auto`.
    */
-  skills?: boolean;
+  skills?: boolean | "preload";
   /** Include the skills bundled with agent-forge (default true). */
   bundledSkills?: boolean;
   /** Include ~/.forge/skills (default true). */
@@ -129,7 +131,7 @@ export class Forge {
   /** Problems in .forge/pricing.json (its valid entries are still used). */
   readonly pricingErrors: string[] = [];
   /** Agents get no skills (ForgeOptions.skills === false). */
-  private skillsOff = false;
+  private skillsMode: "on" | "off" | "preload" = "on";
   /** MCP servers from .forge/mcp.json (or .mcp.json); started on first use. */
   mcpServers: McpServerConfig[] = [];
   mcpWarnings: string[] = [];
@@ -240,7 +242,7 @@ export class Forge {
 
     const forge = new Forge(paths, bus, runtime, skills, memory, ledger, budget, recorder);
     forge.pricingErrors.push(...pricing.errors);
-    forge.skillsOff = opts.skills === false;
+    forge.skillsMode = opts.skills === false ? "off" : opts.skills === "preload" ? "preload" : "on";
     const loaded = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
     for (const a of loaded.agents) forge.agents.set(a.name, a);
     forge.definitionErrors.push(...loaded.errors);
@@ -345,9 +347,12 @@ export class Forge {
       tools.push(t);
     }
     const plugins: AgentPlugin[] = [];
-    if (!this.skillsOff) {
-      if (def.skills === true) plugins.push(skillsPlugin(this.skills));
-      else if (Array.isArray(def.skills) && def.skills.length > 0) plugins.push(skillsPlugin(this.skills, { include: def.skills }));
+    if (this.skillsMode !== "off" && (def.skills === true || (Array.isArray(def.skills) && def.skills.length > 0))) {
+      const opts: SkillsPluginOptions = {};
+      if (Array.isArray(def.skills)) opts.include = def.skills;
+      if (def.preloadSkills === "auto" || this.skillsMode === "preload") opts.autoPreload = true;
+      if (Array.isArray(def.preloadSkills)) opts.preload = def.preloadSkills;
+      plugins.push(skillsPlugin(this.skills, opts));
     }
     if (def.memory === "auto") {
       plugins.push(memoryPlugin(this.memory, { extract: { provider: this.runtime.provider, ...(def.model ? { model: def.model } : {}) } }));

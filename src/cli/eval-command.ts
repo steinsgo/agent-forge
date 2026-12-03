@@ -107,12 +107,13 @@ async function gitignoreHint(forgeDir: string, io: Io): Promise<void> {
 
 export const evalCommand: Command = {
   usage:
-    'eval [list | run <suite> | history <suite> | show <suite> [run] | compare <suite> [base] [head] | add <suite> --from-trace <id|latest> [--id case]] [--case id] [--agent name] [--model id] [--judge-model id] [--context preset] [--skills on,off] [--provider …] [--access mode] [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec] [--label text] [--junit file] [--baseline run|file.json] [--max-cost-increase pct] [--max-token-increase pct] [--yes]',
+    'eval [list | run <suite> | history <suite> | show <suite> [run] | compare <suite> [base] [head] | add <suite> --from-trace <id|latest> [--id case]] [--case id] [--agent name] [--model id] [--judge-model id] [--context preset] [--skills on,off,preload] [--provider …] [--access mode] [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec] [--label text] [--junit file] [--baseline run|file.json] [--max-cost-increase pct] [--max-token-increase pct] [--yes]',
   summary: "Run eval suites (.forge/evals/*.yaml): pass rate, cost and tokens per case; compare runs",
   help:
     "A suite is a list of tasks with checks (contains, notContains, equals, regex, toolCalled, toolNotCalled, maxCostUsd, maxTokens, maxTurns, maxSeconds, status, judge); see docs/EVALS.md.\n" +
     "run: runs every case (or --case id, repeatable) and saves the result to .forge/eval-runs/<suite>/; exits 1 unless every case passed.\n" +
     "  --model a,b, --context x,y and/or --skills on,off run the suite once per combination and print them side by side (cheapest at the best pass rate first named).\n" +
+    "  --skills: on = as the agent definitions say, off = no skills at all, preload = also preload the skill that clearly matches each task.\n" +
     "  --model replaces the top-level agent's model, --context picks the context preset, --label names the run for later comparison.\n" +
     "  --repeat N runs each case N times; --max-cost stops starting cases once agent + judge spend reaches the cap.\n" +
     "  Memory writes during a run go to a scratch copy of .forge/memory. Side-effecting tools need --yes, as in workflows.\n" +
@@ -337,7 +338,9 @@ export const evalCommand: Command = {
     for (const c of contexts) if (!PRESETS.includes(c)) throw new ValidationError(`--context must be one of ${PRESETS.join(", ")} (got "${c}")`);
     const models = list("model");
     const skillModes = list("skills") ?? ["on"];
-    for (const m of skillModes) if (m !== "on" && m !== "off") throw new ValidationError(`--skills must be on, off or on,off (got "${m}")`);
+    for (const m of skillModes) {
+      if (m !== "on" && m !== "off" && m !== "preload") throw new ValidationError(`--skills takes on, off and/or preload, e.g. on,off (got "${m}")`);
+    }
     const runOpts: EvalRunOptions = {};
     const caseIds = args.values["case"] as string[] | undefined;
     if (caseIds?.length) runOpts.cases = caseIds;
@@ -393,7 +396,7 @@ export const evalCommand: Command = {
         // Every variant starts from the same memory: writes go to a fresh scratch copy.
         const memory = await snapshotMemory(join(paths.forgeDir, "memory"));
         try {
-          const opts: ForgeOptions = { root: paths.root, context: v.context as ContextPreset, ...flags, cliEnv: io.env, memoryDir: memory.dir, ...(v.skills === "off" ? { skills: false } : {}) };
+          const opts: ForgeOptions = { root: paths.root, context: v.context as ContextPreset, ...flags, cliEnv: io.env, memoryDir: memory.dir, ...(v.skills === "off" ? { skills: false } : v.skills === "preload" ? { skills: "preload" } : {}) };
           // Unattended like workflows: side-effecting tools need --yes, otherwise they are denied.
           if (args.values["yes"]) opts.approve = cliApprover({ yes: true, err: io.err });
           opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), err: io.err });
@@ -407,7 +410,7 @@ export const evalCommand: Command = {
               ...(v.model ? { model: v.model } : {}),
               spentUsd: spent,
               signal: interrupt.signal,
-              settings: { context: v.context, provider: flags.provider ?? "default", ...(flags.cliAccess ? { access: flags.cliAccess } : {}), ...(v.skills === "off" ? { skills: "off" } : {}) },
+              settings: { context: v.context, provider: flags.provider ?? "default", ...(flags.cliAccess ? { access: flags.cliAccess } : {}), ...(v.skills !== "on" ? { skills: v.skills } : {}) },
               ...(json ? {} : { onCaseEnd: (r: EvalCaseResult) => io.err(caseLine(io, r, repeatShown)) }),
             });
           } finally {

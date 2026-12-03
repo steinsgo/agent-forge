@@ -280,4 +280,38 @@ describe("review fixes (Forge)", () => {
     expect(off.tools).not.toContain("load_skill");
     expect(off.labels).not.toContain("skills-index");
   });
+
+  it("preloads the clearly matching skill: skills: \"preload\" or preloadSkills in the definition", async () => {
+    const task = "Write the commit message for this change: the HTTP client now retries failed requests with backoff.";
+    const run = async (opts: { skills?: "preload"; agent?: string; task?: string }) => {
+      const provider = new ScriptedProvider(["done"]);
+      const forge = await Forge.open({ root: dir, provider, record: false, userSkills: false, ...(opts.skills ? { skills: opts.skills } : {}) });
+      const loads: ForgeEvent[] = [];
+      forge.bus.on("*", (e) => {
+        if (e.type === "skill.load") loads.push(e);
+      });
+      await forge.run(opts.agent ?? "assistant", opts.task ?? task);
+      await forge.close();
+      const system = provider.calls[0]?.system ?? [];
+      const preload = system.find((b) => b.label === "skills-preload")?.text ?? "";
+      return { labels: system.map((b) => b.label), preload, tools: (provider.calls[0]?.tools ?? []).map((t) => t.name), loads };
+    };
+    const plain = await run({});
+    expect(plain.labels).not.toContain("skills-preload");
+    const forced = await run({ skills: "preload" });
+    expect(forced.preload).toContain('<skill name="commit-message">');
+    expect(forced.labels).toContain("skills-index");
+    expect(forced.tools).toContain("load_skill");
+    expect(forced.loads).toMatchObject([{ skill: "commit-message", level: 2 }]);
+    // A task no skill clearly covers preloads nothing.
+    expect((await run({ skills: "preload", task: "hi" })).labels).not.toContain("skills-preload");
+
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    await writeFile(join(dir, ".forge", "agents", "writer.md"), "---\nname: writer\nskills: true\npreloadSkills: auto\n---\nYou write.\n");
+    await writeFile(join(dir, ".forge", "agents", "reviewer.md"), "---\nname: reviewer\nskills: [code-review]\npreloadSkills: [code-review]\n---\nYou review.\n");
+    expect((await run({ agent: "writer" })).preload).toContain('<skill name="commit-message">');
+    const reviewer = await run({ agent: "reviewer", task: "hi" });
+    expect(reviewer.preload).toContain('<skill name="code-review">');
+    expect(reviewer.preload).not.toContain("commit-message");
+  });
 });

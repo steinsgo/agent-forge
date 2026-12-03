@@ -274,6 +274,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       `skills: false` builds agents without the index or load_skill), side by side —
       what skills add in pass rate and cost in tokens
 
+- [x] 83. `preloadSkills: auto | [names]` in agent definitions and `forge eval run --skills
+      preload`: live, the agent never called load_skill (0/4) for a task the bundled skill
+      covers; preloading puts the clearly matching skill in the prompt up front (measured)
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

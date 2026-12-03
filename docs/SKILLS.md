@@ -122,6 +122,44 @@ const agent = defineAgent({
 front), `maxIndexTokens` (keep only the most task-relevant index lines and add a
 `search_skills` hint).
 
+## Making sure a skill gets used
+
+With progressive disclosure the agent decides itself whether to call
+`load_skill` — and for a task it believes it can do anyway, it often doesn't.
+`preloadSkills` in an agent definition takes that decision away:
+
+```markdown
+---
+name: writer
+skills: true
+preloadSkills: auto   # or a list: [commit-message]
+---
+```
+
+`auto` puts the single skill that clearly matches the task (BM25 over name,
+description and tags: score ≥ 1.5 and ≥ 1.5× the runner-up) into the system
+prompt up front, as if it had been loaded; tasks no skill clearly covers
+preload nothing, and the index and `load_skill` stay for the rest. A list
+always preloads those skills (they must be among the agent's `skills`).
+Preloads count as loads in `forge skills usage`. `forge eval run <suite>
+--skills on,preload` measures whether preloading changes your results.
+
+Live check (2026-12-04 JST, Claude Code 2.1.335, haiku, the bundled
+`commit-message` skill, "Write the commit message for this change: … Reply with
+the commit message only.", 2 runs per variant, small samples):
+
+| variant | load_skill called | Conventional Commits format | answer in a code fence | prompt |
+|---|---|---|---|---|
+| skills off | — | 0/2 | 2/2 | — |
+| skills on | 0/4 | 3/4 | 3/4 | +526 index tokens (est.) |
+| skills preload | (preloaded 2/2) | 2/2 | 1/2 | +526 index +345 skill tokens (est.) |
+
+The agent never loaded the skill although its instructions say to; the format
+still came through most of the time because the index line itself says
+"Conventional Commits style". Write descriptions that carry the essentials, and
+preload skills whose body matters (the code fences are the model's habit — the
+skill does not mention them).
+
 ## Which skills are actually used
 
 Every enabled skill puts its one-line index entry (L1) into every prompt, used
@@ -153,4 +191,6 @@ Run an eval suite with and without skills and compare pass rate and tokens:
 without skills has no index in the prompt and no `load_skill` tool, for every
 agent of the workspace, so the difference is what the skills add — answers that
 pass only with the skill, and the tokens the index and the loaded bodies cost.
+Add `preload` (`--skills on,off,preload`) to see what changes when the matching
+skill is in the prompt from the start.
 

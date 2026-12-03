@@ -15,6 +15,7 @@ import type { Effort } from "../core/types.js";
  * model: claude-sonnet-5-5
  * tools: [read_file, list_files, search_text]
  * skills: true            # or a list of skill names
+ * preloadSkills: auto     # put the clearly best-matching skill in the prompt up front
  * memory: true
  * delegates: [summarizer] # agents it may delegate to
  * maxTurns: 15
@@ -34,6 +35,12 @@ export interface AgentDefinition {
   cacheTtl?: "5m" | "1h";
   tools: string[];
   skills: boolean | string[];
+  /**
+   * Skill bodies put in the system prompt up front instead of waiting for a
+   * load_skill call: `"auto"` = the single skill that clearly matches the task
+   * (BM25 margin), or a list of skill names. Needs `skills`.
+   */
+  preloadSkills?: "auto" | string[];
   /** true = recall + memory tools; "auto" additionally extracts memories after each successful run. */
   memory: boolean | "auto";
   /** MCP servers whose tools the agent gets (`true` = all configured servers). */
@@ -99,6 +106,22 @@ export function parseAgentDefinition(text: string, file?: string): AgentDefiniti
     mcp: allOrList("mcp"),
     delegates: strList("delegates"),
   };
+  const preload = f["preloadSkills"];
+  if (preload !== undefined && preload !== null) {
+    const bad = () => new ValidationError(`agent definition${where}: "preloadSkills" must be auto or a list of skill names`);
+    if (preload === "auto") def.preloadSkills = "auto";
+    else if (typeof preload === "string" || Array.isArray(preload)) {
+      const names = strList("preloadSkills");
+      if (names.length === 0 || names.includes("auto")) throw bad();
+      def.preloadSkills = names;
+    } else throw bad();
+    if (def.skills === false || (Array.isArray(def.skills) && def.skills.length === 0)) {
+      throw new ValidationError(`agent definition${where}: "preloadSkills" needs "skills" (true or a list of skill names)`);
+    }
+    const listed = def.skills;
+    const outside = Array.isArray(def.preloadSkills) && Array.isArray(listed) ? def.preloadSkills.filter((n) => !listed.includes(n)) : [];
+    if (outside.length > 0) throw new ValidationError(`agent definition${where}: "preloadSkills" names skills not in "skills": ${outside.join(", ")}`);
+  }
   if (typeof f["description"] === "string") def.description = f["description"];
   if (typeof f["model"] === "string") def.model = f["model"];
   if (f["effort"] !== undefined) {
