@@ -42,7 +42,8 @@ export const doctorCommand: Command = {
     const needsAnthropic = defaultProvider === undefined || defaultProvider === "anthropic";
     add(
       "credentials",
-      hasAnthropicCredentials(io.env) ? "ok" : needsAnthropic ? "warn" : "ok",
+      // FORGE_PROVIDER=anthropic without credentials: every run without --provider fails.
+      hasAnthropicCredentials(io.env) ? "ok" : defaultProvider === "anthropic" ? "fail" : needsAnthropic ? "warn" : "ok",
       hasAnthropicCredentials(io.env)
         ? "ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN set"
         : needsAnthropic
@@ -103,7 +104,7 @@ export const doctorCommand: Command = {
         const missingKey = isOpenAIHost(provider.baseUrl) && !openai.apiKey;
         add(
           "openai",
-          missingKey ? (openaiUsers.length ? "fail" : "warn") : "ok",
+          missingKey ? (openaiUsers.length || defaultProvider === "openai" ? "fail" : "warn") : "ok",
           `${provider.baseUrl} (${openai.apiKey ? "key set" : "no key"}${missingKey ? " — set OPENAI_API_KEY, or FORGE_OPENAI_BASE_URL for a local server" : ""}; not contacted)${usedBy}`,
         );
       } catch (err) {

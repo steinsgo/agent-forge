@@ -18,8 +18,9 @@ export const dashboardCommand: Command = {
     }
     const port = Number(rawPort);
     const host = (args.values["host"] as string | undefined) ?? "127.0.0.1";
-    const flags = parseProviderFlags(args.values, io.env);
-    const runs = args.values["allow-runs"] ? flags : undefined;
+    // FORGE_PROVIDER only matters for runs: a read-only dashboard starts whatever it says.
+    const runs = args.values["allow-runs"] ? parseProviderFlags(args.values, io.env) : undefined;
+    if (!runs) parseProviderFlags(args.values); // an explicit bad --provider/--access is still an error
     if (!runs && (args.values["provider"] !== undefined || args.values["access"] !== undefined)) {
       io.err("warning: --provider and --access only matter with --allow-runs; without it the dashboard starts no runs");
     }

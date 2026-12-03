@@ -349,6 +349,30 @@ describe("doctor", () => {
     expect(bad.code).toBe(1);
     expect(bad.check("provider")).toMatchObject({ status: "fail", detail: expect.stringMatching(/FORGE_PROVIDER must be one of/) });
     expect(bad.check("credentials")?.status).toBe("warn");
+    // A default provider without what it needs: every run would fail, so doctor fails.
+    const openai = await doctor({ FORGE_PROVIDER: "openai" });
+    expect(openai.code).toBe(1);
+    expect(openai.check("openai")).toMatchObject({ status: "fail", detail: expect.stringContaining("no key") });
+    const anthropic = await doctor({ FORGE_PROVIDER: "anthropic" });
+    expect(anthropic.code).toBe(1);
+    expect(anthropic.check("credentials")?.status).toBe("fail");
+    expect((await doctor({ FORGE_PROVIDER: "anthropic", ANTHROPIC_API_KEY: "test-key-not-real" })).check("credentials")?.status).toBe("ok");
+  });
+
+  it("a read-only dashboard starts whatever FORGE_PROVIDER says", async () => {
+    await main(["init"], testIo(dir));
+    const err: string[] = [];
+    const ac = new AbortController();
+    const io = { ...testIo(dir), env: { FORGE_PROVIDER: "claud-code" }, err: (s: string) => err.push(s), signal: ac.signal };
+    const running = main(["dashboard", "--port", "0"], io as never);
+    await new Promise((r) => setTimeout(r, 300));
+    ac.abort();
+    expect(await running).toBe(0);
+    expect(err.join("\n")).not.toMatch(/FORGE_PROVIDER/);
+    // With --allow-runs it matters, and is checked.
+    const strict = { ...testIo(dir), env: { FORGE_PROVIDER: "claud-code" } };
+    expect(await main(["dashboard", "--port", "0", "--allow-runs"], strict)).toBe(1);
+    expect(strict.stderr.join("\n")).toMatch(/FORGE_PROVIDER must be one of/);
   });
 
   it("lists eval suites and fails on a broken one", async () => {
