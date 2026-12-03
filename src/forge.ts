@@ -138,6 +138,8 @@ export class Forge {
   readonly pricingErrors: string[] = [];
   private pricingToken: number | undefined;
   private unwatchBudget: (() => void) | undefined;
+  /** The budget guard is this Forge's own (not ForgeOptions.budgetGuard): close() releases it. */
+  private ownsBudget = false;
   /** Agents get no skills (ForgeOptions.skills === false). */
   private skillsMode: "on" | "off" | "preload" = "on";
   /** MCP servers from .forge/mcp.json (or .mcp.json); started on first use. */
@@ -259,6 +261,7 @@ export class Forge {
       forge.pricingErrors.push(...pricing.errors);
       forge.pricingToken = pricingToken;
       forge.unwatchBudget = unwatchBudget;
+      forge.ownsBudget = budget !== undefined && !opts.budgetGuard;
       forge.skillsMode = opts.skills === false ? "off" : opts.skills === "preload" ? "preload" : "on";
       const loaded = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
       for (const a of loaded.agents) forge.agents.set(a.name, a);
@@ -290,7 +293,10 @@ export class Forge {
       // Forges still open, its listeners would keep recording.
       if (pricingToken !== undefined) clearWorkspacePricing(pricingToken);
       unwatchBudget?.();
-      if (!opts.budgetGuard) budget?.detach();
+      if (!opts.budgetGuard) {
+        budget?.detach();
+        budget?.stopFollowing();
+      }
       recorder?.detach();
       ledger?.detach();
       throw err;
@@ -440,6 +446,11 @@ export class Forge {
     this.pricingToken = undefined;
     this.unwatchBudget?.();
     this.unwatchBudget = undefined;
+    // Its own guard: stop counting and release the followed ledger file (a shared guard stays with its owner).
+    if (this.ownsBudget) {
+      this.budget?.detach();
+      this.budget?.stopFollowing();
+    }
     await this.mcpManager?.close();
   }
 }

@@ -642,6 +642,8 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
         while (active > 0) await Promise.race([Promise.allSettled([...jobs]), new Promise((r) => setTimeout(r, 20))]);
         const forge = await forgePromise?.catch(() => undefined);
         await forge?.close();
+        // The dashboard's own budget guard: release the ledger file it follows.
+        (await guardPromise?.catch(() => undefined))?.stopFollowing();
       } finally {
         for (const c of sseClients) c.end();
         sseClients.clear();

@@ -1,5 +1,5 @@
-import { closeSync, openSync, readSync, statSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { closeSync, fstatSync, openSync, read, readSync, statSync } from "node:fs";
+import { promisify } from "node:util";
 import { BudgetExceededError } from "../core/errors.js";
 import type { BudgetMetric, EventBus } from "../core/events.js";
 import type { BudgetGate, BudgetScope } from "../core/plugin.js";
@@ -59,6 +59,40 @@ const WINDOWS: readonly BudgetWindow[] = ["all", "day", "month"];
 const FOLLOW_CHUNK_BYTES = 4 * 1024 * 1024;
 const FOLLOW_MAX_BYTES = 64 * 1024 * 1024;
 const FOLLOW_MAX_LINE_BYTES = 1024 * 1024;
+/** How much of the file's start is kept to notice it being rewritten in place. */
+const FOLLOW_HEAD_BYTES = 256;
+const readAsync = promisify(read);
+
+/** The followed ledger: an open file, how far it was read, and the partial line at the end. */
+interface LedgerFollow {
+  file: string;
+  fd: number | undefined;
+  /** device:inode of `fd`. */
+  id: string | undefined;
+  offset: number;
+  /** The file's first bytes as read. */
+  head: Buffer;
+  rest: Buffer;
+  skip: Set<string>;
+  discarding: boolean;
+}
+
+/** Start over at the beginning of the (new or rewritten) file. */
+function restart(f: LedgerFollow): void {
+  f.offset = 0;
+  f.head = Buffer.alloc(0);
+  f.rest = Buffer.alloc(0);
+  f.discarding = false;
+}
+
+/** Whether the open file still starts with the bytes read from it, and is not shorter than what was read. */
+function sameStart(f: LedgerFollow): boolean {
+  if (f.fd === undefined) return true;
+  if (fstatSync(f.fd).size < f.offset) return false;
+  if (f.head.length === 0) return true;
+  const now = Buffer.alloc(f.head.length);
+  return readSync(f.fd, now, 0, now.length, 0) === now.length && now.equals(f.head);
+}
 
 /** Which file a path names right now (a rotated ledger is a new file at the same path). */
 function fileId(st: { ino: number | bigint; dev: number | bigint }): string {
@@ -94,9 +128,7 @@ export class BudgetGuard implements BudgetGate {
   private bus: EventBus | undefined;
   private unsubscribe: (() => void) | undefined;
   /** The ledger file followed for other processes' spend (see followLedger). */
-  private follow:
-    | { file: string; offset: number; rest: Buffer; skip: Set<string>; id: string | undefined; discarding: boolean }
-    | undefined;
+  private follow: LedgerFollow | undefined;
 
   constructor(policy: BudgetPolicy, opts: BudgetGuardOptions = {}) {
     this.current = validateBudgetPolicy(policy);
@@ -179,56 +211,107 @@ export class BudgetGuard implements BudgetGate {
    * live. Run and trace limits stay per process.
    */
   async followLedger(file: string, skipWriters: readonly string[] = []): Promise<this> {
-    let data: Buffer;
-    let id: string | undefined;
+    const f: LedgerFollow = { file, fd: undefined, id: undefined, offset: 0, head: Buffer.alloc(0), rest: Buffer.alloc(0), skip: new Set(skipWriters), discarding: false };
     try {
-      id = fileId(await stat(file));
-      data = await readFile(file);
+      f.fd = openSync(file, "r");
+      f.id = fileId(fstatSync(f.fd));
+      // The ledger as it is now, in chunks and without blocking: a huge ledger is counted, never loaded whole.
+      for (;;) {
+        const chunk = Buffer.alloc(FOLLOW_CHUNK_BYTES);
+        const { bytesRead } = await readAsync(f.fd, chunk, 0, chunk.length, f.offset);
+        if (bytesRead <= 0) break;
+        this.consume(f, chunk.subarray(0, bytesRead));
+      }
     } catch {
-      data = Buffer.alloc(0);
+      // No ledger yet (or unreadable for now): the first check opens it.
+      if (f.fd !== undefined) closeSync(f.fd);
+      Object.assign(f, { fd: undefined, id: undefined, offset: 0, head: Buffer.alloc(0), rest: Buffer.alloc(0), discarding: false });
     }
-    this.follow = { file, offset: data.length, rest: Buffer.alloc(0), skip: new Set(skipWriters), id, discarding: false };
-    this.countLines(data);
+    this.stopFollowing();
+    this.follow = f;
     return this;
   }
 
-  /** Read what was appended to the followed ledger since the last look (bounded work per call). */
-  private catchUp(): void {
+  /** Stop following the ledger and release its file (Forge.close does this for a guard it made). */
+  stopFollowing(): void {
     const f = this.follow;
-    if (!f) return;
-    let fd: number | undefined;
-    try {
-      const st = statSync(f.file);
-      const id = fileId(st);
-      if (id !== f.id || st.size < f.offset) {
-        // Rotated, deleted and recreated, or truncated: a new file, every line of it new to us.
-        f.id = id;
-        f.offset = 0;
-        f.rest = Buffer.alloc(0);
-        f.discarding = false;
+    this.follow = undefined;
+    if (f?.fd !== undefined) {
+      try {
+        closeSync(f.fd);
+      } catch {
+        // already closed
       }
-      if (st.size === f.offset) return;
-      fd = openSync(f.file, "r");
-      // In chunks, at most FOLLOW_MAX_BYTES per check: a huge append cannot exhaust memory or stall a call.
-      for (let read = 0; f.offset < st.size && read < FOLLOW_MAX_BYTES; ) {
-        const chunk = Buffer.alloc(Math.min(FOLLOW_CHUNK_BYTES, st.size - f.offset));
-        const got = readSync(fd, chunk, 0, chunk.length, f.offset);
-        if (got <= 0) break;
-        f.offset += got;
-        read += got;
-        this.countLines(chunk.subarray(0, got));
-      }
-    } catch {
-      // Missing or unreadable for a moment: try again at the next check.
-    } finally {
-      if (fd !== undefined) closeSync(fd);
     }
   }
 
-  /** Count the complete lines of `data` (after any partial line kept from before); keep a trailing partial line. */
-  private countLines(input: Buffer): void {
+  /**
+   * Read what was written to the followed ledger since the last look (bounded
+   * work per call). The file stays open between checks, so a ledger renamed or
+   * deleted by a rotation is read to its end before the new file at the path is
+   * followed from its start, and its inode cannot be reused meanwhile; a file
+   * rewritten in place (truncated, perhaps regrown past our offset) is noticed
+   * by its first bytes and read again from its start.
+   */
+  private catchUp(): void {
     const f = this.follow;
     if (!f) return;
+    try {
+      if (f.fd === undefined) {
+        f.fd = openSync(f.file, "r");
+        f.id = fileId(fstatSync(f.fd));
+        restart(f);
+      }
+      // Look at the path first: once a rotation shows there, writers (who append by path) no longer
+      // write to the old file, so reading it to its end below misses nothing.
+      let atPath: string | undefined;
+      try {
+        atPath = fileId(statSync(f.file));
+      } catch {
+        atPath = undefined; // deleted, not recreated yet: keep the old file
+      }
+      if (!sameStart(f)) restart(f);
+      if (!this.drain(f, FOLLOW_MAX_BYTES)) return; // more next time
+      if (atPath !== undefined && atPath !== f.id) {
+        // Rotated: the old file was read to its end; the new one is new to us.
+        const fd = openSync(f.file, "r");
+        closeSync(f.fd);
+        f.fd = fd;
+        f.id = fileId(fstatSync(fd));
+        restart(f);
+        this.drain(f, FOLLOW_MAX_BYTES);
+      }
+    } catch {
+      // Unreadable for a moment: try again at the next check.
+    }
+  }
+
+  /** Read from the offset to the end of the open file, at most `max` bytes; true when the end was reached. */
+  private drain(f: LedgerFollow, max: number): boolean {
+    if (f.fd === undefined) return true;
+    const size = fstatSync(f.fd).size;
+    for (let done = 0; f.offset < size; ) {
+      if (done >= max) return false;
+      const chunk = Buffer.alloc(Math.min(FOLLOW_CHUNK_BYTES, size - f.offset));
+      const got = readSync(f.fd, chunk, 0, chunk.length, f.offset);
+      if (got <= 0) break;
+      done += got;
+      this.consume(f, chunk.subarray(0, got));
+    }
+    return true;
+  }
+
+  /** Bytes read at `f.offset`: remember the file's first bytes, then count the lines. */
+  private consume(f: LedgerFollow, data: Buffer): void {
+    if (f.head.length < FOLLOW_HEAD_BYTES && f.offset === f.head.length) {
+      f.head = Buffer.concat([f.head, data.subarray(0, FOLLOW_HEAD_BYTES - f.head.length)]);
+    }
+    f.offset += data.length;
+    this.countLines(f, data);
+  }
+
+  /** Count the complete lines of `data` (after any partial line kept from before); keep a trailing partial line. */
+  private countLines(f: LedgerFollow, input: Buffer): void {
     let data = input;
     if (f.discarding) {
       // The rest of an over-long line: drop it up to its end.

@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -375,6 +375,46 @@ describe("following the ledger (spend of other processes)", () => {
     expect(spent("tokens")).toBe(600);
     expect(() => guard.check({ traceId: "t", runId: "r", agent: "a" }, 500, OPUS)).toThrow(BudgetExceededError);
   });
+
+  it("misses nothing across rotations: lines the old file got after the last look, rewrites in place, recreation", async () => {
+    const file = join(dir, "ledger.jsonl");
+    await writeFile(file, tokens(1, { writer: "other" }));
+    const guard = await new BudgetGuard(policy).followLedger(file);
+    expect(used(guard)).toBe(1);
+    // A line lands in the old file after our last look, then it is renamed away and a new file starts.
+    await appendFile(file, tokens(10, { writer: "other" }));
+    await rename(file, join(dir, "ledger.1.jsonl"));
+    await writeFile(file, tokens(100, { writer: "other" }));
+    expect(used(guard)).toBe(111);
+    // Deleted and recreated, already longer than what was read of the old one.
+    await rm(file);
+    await writeFile(file, tokens(1000, { writer: "other" }) + tokens(1000, { writer: "other" }));
+    expect(used(guard)).toBe(2111);
+    // Rewritten in place (copytruncate) and regrown past the old offset before we look.
+    await writeFile(file, tokens(20_000, { writer: "other" }) + tokens(20_000, { writer: "other" }) + tokens(20_000, { writer: "other" }));
+    expect(used(guard)).toBe(62_111);
+    guard.stopFollowing();
+    await appendFile(file, tokens(5, { writer: "other" }));
+    expect(used(guard)).toBe(62_111); // no longer following
+  });
+
+  it("counts a ledger far larger than one read, at open and when appended, without loading it whole", async () => {
+    const { truncate } = await import("node:fs/promises");
+    const file = join(dir, "ledger.jsonl");
+    // 70 MB of zero bytes (sparse: one over-long "line", dropped), then real lines.
+    await writeFile(file, "");
+    await truncate(file, 70 * 1024 * 1024);
+    await appendFile(file, `\n${tokens(5, { writer: "other" })}`);
+    const guard = await new BudgetGuard(policy).followLedger(file);
+    expect(used(guard)).toBe(5);
+    const { size } = await stat(file);
+    await truncate(file, size + 70 * 1024 * 1024);
+    await appendFile(file, `\n${tokens(7, { writer: "other" })}`);
+    // At most 64 MB per check: the appended region is read over two checks.
+    used(guard);
+    expect(used(guard)).toBe(12);
+    guard.stopFollowing();
+  }, 30_000);
 });
 
 describe("sharing one guard", () => {
