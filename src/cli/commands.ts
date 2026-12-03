@@ -9,7 +9,7 @@ import type { ForgeEvent } from "../core/events.js";
 import { totalInputTokens } from "../core/types.js";
 import { loadPricingFile } from "../pricing/file.js";
 import { clearWorkspacePricing, formatUsd, listPricing, setWorkspacePricing } from "../pricing/models.js";
-import { ensureWorkspace, findWorkspaceRoot, workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
+import { ensureWorkspace, findWorkspaceRoot, homeDir, workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
 import { listRuns, readTrace, type RunSummary } from "../tracing/recorder.js";
 import { formatDuration, formatTokens, style, table, truncate, type Io } from "./format.js";
 
@@ -27,7 +27,7 @@ export interface Command {
 }
 
 export function resolvePaths(args: CommandArgs, io: Io): WorkspacePaths {
-  const root = typeof args.values["root"] === "string" ? (args.values["root"] as string) : findWorkspaceRoot(io.cwd);
+  const root = typeof args.values["root"] === "string" ? (args.values["root"] as string) : findWorkspaceRoot(io.cwd, homeDir(io.env));
   return workspacePaths(root);
 }
 
@@ -78,7 +78,9 @@ eval-runs/
 
 /** A path as a shell argument (quoted when it has spaces or quotes). */
 function shellArg(path: string): string {
-  return /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replace(/'/g, "'\\''")}'`;
+  if (/^[\w@%+=:,./\\-]+$/.test(path)) return path;
+  // cmd.exe and PowerShell take double quotes; POSIX shells single quotes.
+  return process.platform === "win32" ? `"${path}"` : `'${path.replace(/'/g, "'\\''")}'`;
 }
 
 /** `forge init --template team`, for this workspace (with --root when run from below its root). */
@@ -106,8 +108,9 @@ export const initCommand: Command = {
   async run(args, io) {
     const root = typeof args.values["root"] === "string" ? (args.values["root"] as string) : io.cwd;
     // Inside an existing workspace (a parent has .forge/): say so — this makes a separate one, with its own ledger and budgets.
-    const enclosing = findWorkspaceRoot(dirname(resolve(root)));
-    if (!existsSync(join(resolve(root), ".forge")) && existsSync(join(enclosing, ".forge"))) {
+    const enclosing = findWorkspaceRoot(dirname(resolve(root)), homeDir(io.env));
+    // (The home folder's .forge holds personal skills: not a workspace for the folders below it.)
+    if (!existsSync(join(resolve(root), ".forge")) && existsSync(join(enclosing, ".forge")) && enclosing !== resolve(homeDir(io.env))) {
       io.err(
         `note: ${enclosing} is a forge workspace already; this creates a separate one in ${resolve(root)} (its own agents, ledger and budgets). ` +
           `To add to that one instead: forge init${args.values["template"] ? ` --template ${String(args.values["template"])}` : ""} --root ${shellArg(enclosing)}`,
@@ -222,13 +225,13 @@ export const runsCommand: Command = {
           String(r.turns),
           formatTokens(totalInputTokens(r.usage) + r.usage.outputTokens),
           // "sim": made up by an offline provider (echo, scripted), not spent; "~": partly.
-          `${formatUsd(r.costUsd)}${r.simulatedCostUsd ? (r.simulatedCostUsd >= r.costUsd - 1e-9 ? " sim" : " ~sim") : ""}`,
+          `${formatUsd(r.costUsd)}${r.simulatedCostUsd || r.simulatedCalls ? ((r.simulatedCalls !== undefined ? r.simulatedCalls >= r.turns : (r.simulatedCostUsd ?? 0) >= r.costUsd - 1e-9) ? " sim" : " ~sim") : ""}`,
           formatDuration(r.durationMs),
           truncate(r.task, 48),
         ]),
       ),
     );
-    if (runs.some((r) => r.simulatedCostUsd)) io.out(style(io, "gray", "sim: cost simulated by an offline provider (--provider echo), not spent; ~sim: partly"));
+    if (runs.some((r) => r.simulatedCostUsd || r.simulatedCalls)) io.out(style(io, "gray", "sim: cost simulated by an offline provider (--provider echo), not spent; ~sim: partly"));
     return 0;
   },
 };

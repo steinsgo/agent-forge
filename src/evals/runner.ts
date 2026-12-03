@@ -42,11 +42,12 @@ export interface EvalCaseResult {
   /** Calls that did not run: denied (no --yes), unknown tool, input cut off. */
   toolsNotRun?: Record<string, number>;
   traceId?: string;
-  judge?: { costUsd: number; usage: Usage; traceIds: string[]; unpriced?: string[]; simulatedCostUsd?: number };
+  judge?: { costUsd: number; usage: Usage; traceIds: string[]; unpriced?: string[]; calls?: number; simulatedCalls?: number; simulatedCostUsd?: number };
   /** Models the agent called that have no price: their cost is not in `costUsd`. */
   unpriced?: string[];
-  /** The part of `costUsd` an offline provider (echo, scripted) made up: simulated, not spent. */
+  /** The part of `costUsd` an offline provider (echo, scripted) made up: simulated, not spent; and its calls. */
   simulatedCostUsd?: number;
+  simulatedCalls?: number;
 }
 
 /**
@@ -68,8 +69,10 @@ export interface EvalTotals {
   /** Agent spend (judge excluded). */
   costUsd: number;
   judgeCostUsd: number;
-  /** The part of agent and judge spend an offline provider made up (simulated, not spent). */
+  /** The part of agent and judge spend an offline provider made up (simulated, not spent), and its calls of all calls. */
   simulatedCostUsd?: number;
+  simulatedCalls?: number;
+  calls?: number;
   usage: Usage;
   tokens: number;
   durationMs: number;
@@ -262,7 +265,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
     if (!c.expect.some((e) => e.kind === "status")) checks.push(evaluateCheck({ kind: "status", value: "ok" }, observation));
     for (const e of c.expect) if (e.kind !== "judge") checks.push(evaluateCheck(e, observation));
 
-    const judged: { costUsd: number; usage: Usage; traceIds: string[]; simulatedCostUsd?: number } = { costUsd: 0, usage: emptyUsage(), traceIds: [] };
+    const judged: { costUsd: number; usage: Usage; traceIds: string[]; calls: number; simulatedCalls?: number; simulatedCostUsd?: number } = { costUsd: 0, usage: emptyUsage(), traceIds: [], calls: 0 };
     for (const e of c.expect.filter((x): x is Extract<EvalCheck, { kind: "judge" }> => x.kind === "judge")) {
       if (checks.some((x) => !x.pass)) {
         checks.push({ kind: "judge", pass: false, skipped: true, detail: `${describeCheck(e)}: not judged (an earlier check failed)` });
@@ -286,7 +289,11 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
       for (const m of jt.unpriced) judgeUnpriced.add(m);
       spent += jt.costUsd;
       judged.costUsd += jt.costUsd;
-      if (jt.simulatedCostUsd) judged.simulatedCostUsd = (judged.simulatedCostUsd ?? 0) + jt.simulatedCostUsd;
+      judged.calls += jt.calls;
+      if (jt.simulated) {
+        judged.simulatedCalls = (judged.simulatedCalls ?? 0) + jt.simulated;
+        judged.simulatedCostUsd = (judged.simulatedCostUsd ?? 0) + jt.simulatedCostUsd;
+      }
       judged.usage = addUsage(judged.usage, jt.usage);
       judged.traceIds.push(judgeTrace);
       checks.push(verdict ? { kind: "judge", pass: verdict.pass, detail: `${describeCheck(e)}: ${verdict.pass ? "PASS" : "FAIL"} — ${verdict.reason}` } : { kind: "judge", pass: false, detail: `${describeCheck(e)}: ${failure}` });
@@ -309,7 +316,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
       traceId,
       ...(judged.traceIds.length > 0 ? { judge: { ...judged, ...(judgeUnpriced.size ? { unpriced: [...judgeUnpriced].sort() } : {}) } } : {}),
       ...(totals.unpriced.length ? { unpriced: totals.unpriced } : {}),
-      ...(totals.simulatedCostUsd ? { simulatedCostUsd: totals.simulatedCostUsd } : {}),
+      ...(totals.simulated ? { simulatedCostUsd: totals.simulatedCostUsd, simulatedCalls: totals.simulated } : {}),
     };
   };
 
@@ -358,6 +365,8 @@ export function evalTotals(cases: readonly EvalCaseResult[], durationMs: number)
   const passed = ran.filter((c) => c.pass).length;
   const usage = ran.reduce((u, c) => addUsage(u, c.usage), emptyUsage());
   const simulated = ran.reduce((n, c) => n + (c.simulatedCostUsd ?? 0) + (c.judge?.simulatedCostUsd ?? 0), 0);
+  const simulatedCalls = ran.reduce((n, c) => n + (c.simulatedCalls ?? 0) + (c.judge?.simulatedCalls ?? 0), 0);
+  const calls = ran.reduce((n, c) => n + c.modelCalls + (c.judge?.calls ?? 0), 0);
   return {
     attempts: cases.length,
     passed,
@@ -366,7 +375,7 @@ export function evalTotals(cases: readonly EvalCaseResult[], durationMs: number)
     passRate: ran.length > 0 ? passed / ran.length : 0,
     costUsd: ran.reduce((n, c) => n + c.costUsd, 0),
     judgeCostUsd: ran.reduce((n, c) => n + (c.judge?.costUsd ?? 0), 0),
-    ...(simulated > 0 ? { simulatedCostUsd: simulated } : {}),
+    ...(simulatedCalls > 0 ? { simulatedCostUsd: simulated, simulatedCalls, calls } : {}),
     usage,
     tokens: totalTokens(usage),
     durationMs,

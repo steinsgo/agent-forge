@@ -79,8 +79,11 @@ export function table(headers: string[], rows: string[][]): string {
  * After a cost: say how much of it an offline provider (echo, scripted) made up — all of it, or the
  * simulated part — measured from the calls themselves (an agent with its own `model:` still runs for real).
  */
-export function simulatedNote(r: { simulatedCostUsd?: number; costUsd: number }): string {
-  if (!r.simulatedCostUsd) return "";
-  if (r.simulatedCostUsd >= r.costUsd - 1e-9) return " simulated (offline provider, not spent)";
-  return ` (incl. ${formatUsd(r.simulatedCostUsd)} simulated, not spent)`;
+export function simulatedNote(r: { simulatedCostUsd?: number; costUsd: number; simulatedCalls?: number; calls?: number }): string {
+  if (!r.simulatedCostUsd && !r.simulatedCalls) return "";
+  // By calls when known: a real call with no price costs $0 and must not make the rest look like all of it.
+  const all = r.simulatedCalls !== undefined && r.calls !== undefined ? r.simulatedCalls >= r.calls : (r.simulatedCostUsd ?? 0) >= r.costUsd - 1e-9;
+  if (all) return " simulated (offline provider, not spent)";
+  const usd = formatUsd(r.simulatedCostUsd ?? 0);
+  return /^\$0(\.0+)?$/.test(usd) && r.simulatedCalls ? ` (${r.simulatedCalls} call(s) simulated, not spent)` : ` (incl. ${usd} simulated, not spent)`;
 }

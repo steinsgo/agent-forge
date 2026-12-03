@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline";
+import { describeFileError } from "../storage/workspace.js";
 import type { ApprovalRequest } from "../agents/approval.js";
 import { isSecretEnv } from "../core/env.js";
 import type { EventBus } from "../core/events.js";
@@ -180,6 +181,7 @@ export function cliMcpTruster(o: ApprovalCliOptions): (info: { file: string; ser
 
 /** What `printWorkspaceWarnings` and `printWarnings` need of a Forge (kept structural: no import cycle). */
 interface WarningSource {
+  readonly paths?: { readonly root: string };
   readonly definitionErrors: readonly { file: string; message: string }[];
   readonly pricingErrors: readonly string[];
   readonly bus: EventBus;
@@ -187,7 +189,10 @@ interface WarningSource {
 
 /** Problems found when the workspace was opened: agent definitions that did not load, `.forge/pricing.json` errors. */
 export function printWorkspaceWarnings(forge: WarningSource, err: (line: string) => void): void {
-  for (const e of forge.definitionErrors) err(`warning: ${e.file}: ${e.message}`);
+  for (const e of forge.definitionErrors) {
+    const d = forge.paths ? describeFileError(forge.paths.root, e.file, e.message) : e;
+    err(`warning: ${d.file}: ${d.message}`);
+  }
   for (const e of forge.pricingErrors) err(`warning: ${e}`);
 }
 

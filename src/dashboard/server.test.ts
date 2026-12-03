@@ -266,6 +266,7 @@ describe("configuration problems", () => {
     await writeFile(join(paths.forgeDir, "evals", "typo.yaml"), "name: typo\ncases:\n  - id: a\n    task: t\n    expect: [{ contians: x }]\n");
     await mkdir(join(paths.forgeDir, "skills", "broken"), { recursive: true });
     await writeFile(join(paths.forgeDir, "skills", "broken", "SKILL.md"), "no front matter\n");
+    await writeFile(join(paths.forgeDir, "mcp.json"), JSON.stringify({ mcpServers: { x: { command: "" } } }));
     dash = await startDashboard({ root: dir, port: 0 });
     const overview = await get<OverviewResponse>("/api/overview");
     expect(overview.problems.map((p) => [p.area, p.file])).toEqual([
@@ -274,6 +275,7 @@ describe("configuration problems", () => {
       ["pricing", ".forge/pricing.json"],
       ["budgets", ".forge/budgets.json"],
       ["skills", ".forge/skills/broken"],
+      ["mcp", ".forge/mcp.json"],
     ]);
     expect(overview.problems.find((p) => p.area === "pricing")?.message).toBe("models[0] (x): unknown field(s) inputPerMtok");
     // The folder is shown next to the message: not repeated in it.

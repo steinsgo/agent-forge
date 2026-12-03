@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export const FORGE_DIR = ".forge";
@@ -41,12 +42,21 @@ export function workspacePaths(root: string = process.cwd()): WorkspacePaths {
  * Walk up from `start` to the nearest directory containing `.forge/`; falls
  * back to `start` itself so a fresh directory becomes the workspace.
  */
-export function findWorkspaceRoot(start: string = process.cwd()): string {
-  let dir = resolve(start);
+/** The user's home folder, from the environment given (HOME, USERPROFILE) or the system. */
+export function homeDir(env: NodeJS.ProcessEnv = process.env): string {
+  return env["HOME"] || env["USERPROFILE"] || homedir();
+}
+
+export function findWorkspaceRoot(start: string = process.cwd(), home: string = homeDir()): string {
+  const from = resolve(start);
+  // ~/.forge holds personal skills (~/.forge/skills): the home folder is a workspace only when forge
+  // runs in it, never the workspace of every project below it that has no .forge of its own.
+  const homeRoot = resolve(home);
+  let dir = from;
   for (;;) {
-    if (existsSync(join(dir, FORGE_DIR))) return dir;
+    if (existsSync(join(dir, FORGE_DIR)) && (dir !== homeRoot || dir === from)) return dir;
     const parent = dirname(dir);
-    if (parent === dir) return resolve(start);
+    if (parent === dir) return from;
     dir = parent;
   }
 }
@@ -58,9 +68,23 @@ export async function ensureWorkspace(paths: WorkspacePaths): Promise<WorkspaceP
   return paths;
 }
 
-/** `text` with the paths inside the workspace written relative to it (shorter, and no home directory in messages). */
+/**
+ * `text` with the paths inside the workspace written relative to it (shorter, and no home directory in
+ * messages). Only a path that starts the text or follows a space, quote, bracket, `=` or `,` is rewritten
+ * (`/opt/app/x` is not a path inside `/app`), and a filesystem root is left alone.
+ */
 export function relativeToWorkspace(root: string, text: string): string {
-  return text.split(`${resolve(root)}${sep}`).join("");
+  const abs = resolve(root);
+  if (dirname(abs) === abs) return text;
+  const prefix = `${abs}${sep}`;
+  let out = "";
+  for (let i = 0; ; ) {
+    const at = text.indexOf(prefix, i);
+    if (at < 0) return out + text.slice(i);
+    const atBoundary = at === 0 || /[\s"'`([{=,<]/.test(text[at - 1] as string);
+    out += text.slice(i, at) + (atBoundary ? "" : prefix);
+    i = at + prefix.length;
+  }
 }
 
 /** A path relative to the workspace when it is inside it, else as it is. */

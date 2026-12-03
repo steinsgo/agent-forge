@@ -194,6 +194,10 @@ describe("forge eval", () => {
     expect(await text(["--judge-model", "claude-code"])).toMatch(/ \+ judge \$0\.012 \(incl\. \$[0-9.]+ simulated, not spent\)/);
     // All echo: all simulated.
     expect(await text([])).toMatch(/\$[0-9.]+ \+ judge \$[0-9.]+ simulated \(offline provider, not spent\)/);
+    // A real run compared with a simulated one: said so.
+    const cmp = testIo(env);
+    await main(["eval", "run", "mix", "--provider", "echo", "--model", "claude-code", "--judge-model", "claude-code"], cmp);
+    expect(cmp.stdout.join("\n")).toContain("note: the earlier run's cost is (partly) simulated by an offline provider: the cost comparison is not spend against spend");
   });
 
   it("runs one variant per model and context preset and names the cheapest at the best pass rate", async () => {
@@ -204,6 +208,7 @@ describe("forge eval", () => {
     for (const v of ["claude-haiku-4-5 · context off", "claude-haiku-4-5 · context aggressive", "claude-opus-5-5 · context off", "claude-opus-5-5 · context aggressive"]) expect(out).toMatch(new RegExp(`${v}\\s+2/2\\s+\\$`));
     // Echo runs: the compared costs are simulated list prices, and say so.
     expect(out).toMatch(/best: claude-haiku-4-5 · context (off|aggressive) — 100% passed at \$[\d.]+ simulated \(offline provider, not spent\) \(−\d+% cost vs claude-opus-5-5 · context (off|aggressive)\)/);
+    expect(out).toContain("sim: cost simulated by an offline provider (--provider echo), not spent"); // legend under the variant table
     expect(io.stderr.join("\n")).toContain("smoke · claude-opus-5-5 · context aggressive: 2 case run(s)…");
     const history = testIo();
     await main(["eval", "history", "smoke", "--json"], history);

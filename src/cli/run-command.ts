@@ -133,7 +133,7 @@ export const runCommand: Command = {
       const tokens = totalInputTokens(result.totalUsage) + result.totalUsage.outputTokens;
       const status = result.status === "ok" ? style(io, "green", "ok") : style(io, "red", result.status);
       io.err(
-        `\n${status} · ${result.turns} turns · ${result.modelCalls} model calls · ${formatTokens(tokens)} tokens · ${formatUsd(result.totalCostUsd)}${simulatedNote({ simulatedCostUsd: result.simulatedCostUsd, costUsd: result.totalCostUsd })} · ${formatDuration(result.durationMs)} · trace ${result.traceId}`,
+        `\n${status} · ${result.turns} turns · ${result.modelCalls} model calls · ${formatTokens(tokens)} tokens · ${formatUsd(result.totalCostUsd)}${simulatedNote({ simulatedCostUsd: result.simulatedCostUsd, costUsd: result.totalCostUsd, simulatedCalls: result.simulatedCalls ?? 0, calls: result.modelCalls })} · ${formatDuration(result.durationMs)} · trace ${result.traceId}`,
       );
       if (result.error) io.err(style(io, "red", result.error));
     }

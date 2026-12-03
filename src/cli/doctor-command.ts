@@ -13,6 +13,7 @@ import { loadEvalSuites } from "../evals/suite.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { openWorkspaceSkills, skillLoadErrorText, validateSkill } from "../skills/index.js";
 import { describeFileError, relativeToWorkspace, shortWorkspacePath } from "../storage/workspace.js";
+import { Forge } from "../forge.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { parseProviderFlags } from "./provider-flags.js";
 import { style } from "./format.js";
@@ -60,7 +61,27 @@ export const doctorCommand: Command = {
     add("workspace", existsSync(paths.forgeDir) ? "ok" : "warn", existsSync(paths.forgeDir) ? paths.forgeDir : `no .forge/ under ${paths.root} — run forge init`);
 
     const defs = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
-    if (defs.errors.length) add("agents", "fail", defs.errors.map((e) => fileError(e.file, e.message)).join("; "));
+    // Loaded is not usable: build each agent as a run would (its tools, delegates, MCP config), offline.
+    const unbuildable = new Map<string, string>();
+    if (defs.agents.length) {
+      let forge: Forge | undefined;
+      try {
+        forge = await Forge.open({ root: paths.root, record: false, budgets: false, provider: "echo" });
+        for (const a of defs.agents) {
+          try {
+            forge.agent(a.name);
+          } catch (err) {
+            unbuildable.set(a.name, errorMessage(err));
+          }
+        }
+      } catch {
+        // The workspace itself did not open: the checks below say why.
+      } finally {
+        await forge?.close();
+      }
+    }
+    const agentProblems = [...defs.errors.map((e) => fileError(e.file, e.message)), ...unbuildable.values()];
+    if (agentProblems.length) add("agents", "fail", agentProblems.join("; "));
     else add("agents", defs.agents.length ? "ok" : "warn", defs.agents.length ? defs.agents.map((a) => a.name).join(", ") : "none defined (built-in assistant is used)");
 
     try {
@@ -100,10 +121,13 @@ export const doctorCommand: Command = {
       try {
         buildWorkflow(w, (name) => {
           if (!agentNames.has(name)) throw new Error(`unknown agent "${name}" (agents: ${[...agentNames].sort().join(", ")})`);
+          const broken = unbuildable.get(name);
+          if (broken) throw new Error(broken);
           return { name, instructions: "" };
         });
       } catch (err) {
-        unrunnable.push(`${w.name}: ${errorMessage(err)}`);
+        // ("workflow <name>: …" from the builder: the name is in front already.)
+        unrunnable.push(`${w.name}: ${errorMessage(err).replace(`workflow ${w.name}: `, "")}`);
       }
     }
     const workflowProblems = [...workflows.errors.map((e) => fileError(e.file, e.message)), ...unrunnable];

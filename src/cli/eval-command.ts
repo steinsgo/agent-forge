@@ -11,6 +11,7 @@ import { totalTokens } from "../evals/checks.js";
 import { evalRunsToJUnit } from "../evals/junit.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
+import { describeFileError } from "../storage/workspace.js";
 import { docPath, initTeamHint, positiveInt, printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, formatPct, formatTokens, simulatedNote, style, table, truncate, type Io } from "./format.js";
 import { parseProviderFlags, PROVIDER_HELP, providerOptions } from "./provider-flags.js";
@@ -50,10 +51,23 @@ function caseLine(io: Io, r: EvalCaseResult, repeat: number): string {
 function runCostCell(r: Pick<EvalRunRecord, "totals">): string {
   const t = r.totals;
   const total = t.costUsd + t.judgeCostUsd;
-  return `${formatUsd(total)}${t.simulatedCostUsd ? (t.simulatedCostUsd >= total - 1e-9 ? " sim" : " ~sim") : ""}`;
+  if (!t.simulatedCostUsd && !t.simulatedCalls) return formatUsd(total);
+  return `${formatUsd(total)}${allSimulated(t) ? " sim" : " ~sim"}`;
+}
+
+/** Every call of the run was made up by an offline provider (by calls when the record has them: a real unpriced call costs $0). */
+function allSimulated(t: EvalRunRecord["totals"]): boolean {
+  return t.simulatedCalls !== undefined && t.calls !== undefined ? t.simulatedCalls >= t.calls : (t.simulatedCostUsd ?? 0) >= t.costUsd + t.judgeCostUsd - 1e-9;
 }
 
 const SIM_LEGEND = "sim: cost simulated by an offline provider (--provider echo), not spent; ~sim: partly";
+
+/** A note when only one of two compared runs has simulated cost: its cost is list prices, not spend. */
+function simulatedComparisonNote(io: Io, base: Pick<EvalRunRecord, "totals">, head: Pick<EvalRunRecord, "totals">): string | undefined {
+  const sim = (r: Pick<EvalRunRecord, "totals">) => Boolean(r.totals.simulatedCostUsd || r.totals.simulatedCalls);
+  if (sim(base) === sim(head)) return undefined;
+  return style(io, "yellow", `note: the ${sim(base) ? "earlier" : "later"} run's cost is (partly) simulated by an offline provider: the cost comparison is not spend against spend`);
+}
 
 function summaryLine(io: Io, r: EvalRunRecord): string {
   const t = r.totals;
@@ -62,7 +76,7 @@ function summaryLine(io: Io, r: EvalRunRecord): string {
   return [
     t.passed === ran && t.skipped === 0 ? style(io, "green", passed) : style(io, "red", passed),
     ...(t.skipped ? [style(io, "yellow", `${t.skipped} skipped${r.stopped ? ` (${r.stopped})` : ""}`)] : []),
-    `${formatUsd(t.costUsd)}${t.judgeCostUsd > 0 ? ` + judge ${formatUsd(t.judgeCostUsd)}` : ""}${simulatedNote({ simulatedCostUsd: t.simulatedCostUsd, costUsd: t.costUsd + t.judgeCostUsd })}`,
+    `${formatUsd(t.costUsd)}${t.judgeCostUsd > 0 ? ` + judge ${formatUsd(t.judgeCostUsd)}` : ""}${simulatedNote({ simulatedCostUsd: t.simulatedCostUsd, costUsd: t.costUsd + t.judgeCostUsd, ...(t.calls !== undefined ? { simulatedCalls: t.simulatedCalls ?? 0, calls: t.calls } : {}) })}`,
     ...(r.unpriced?.length ? [style(io, "yellow", `no price for ${r.unpriced.join(", ")}: costs incomplete`)] : []),
     `${formatTokens(t.tokens)} tokens`,
     formatDuration(t.durationMs),
@@ -177,7 +191,10 @@ export const evalCommand: Command = {
     if (tokenLimit !== undefined) limits.maxTokenIncreasePct = tokenLimit;
     const gated = costLimit !== undefined || tokenLimit !== undefined;
     const { suites, errors } = await loadEvalSuites(join(paths.forgeDir, "evals"));
-    for (const e of errors) io.err(`warning: ${relative(paths.root, e.file) || e.file}: ${e.message}`);
+    for (const e of errors) {
+      const d = describeFileError(paths.root, e.file, e.message);
+      io.err(`warning: ${d.file}: ${d.message}`);
+    }
     const suiteNamed = (n: string | undefined): EvalSuite => {
       if (!n) throw new ValidationError(`eval ${action} needs a suite name (suites: ${suites.map((s) => s.name).join(", ") || "none"})`);
       const s = suites.find((x) => x.name === n);
@@ -271,6 +288,7 @@ export const evalCommand: Command = {
           startedAt: (conversation[0] ?? root).startedAt,
           status: conversation.find((r) => r.status !== "ok")?.status ?? root.status,
           costUsd: inTrace.filter((r) => runIds.has(r.runId)).reduce((n, r) => n + r.costUsd, 0),
+          simulatedCostUsd: inTrace.filter((r) => runIds.has(r.runId)).reduce((n, r) => n + (r.simulatedCostUsd ?? 0), 0),
           turns: conversation.length > 1 ? conversation.reduce((n, r) => n + r.turns, 0) : root.turns,
           ...(last.output ? { output: last.output } : {}),
           tools: [...tools],
@@ -363,6 +381,8 @@ export const evalCommand: Command = {
       io.out(comparisonLine(cmp));
       const note = settingsNote(io, base, head);
       if (note) io.out(note);
+      const simNote = simulatedComparisonNote(io, base, head);
+      if (simNote) io.out(simNote);
       for (const g of gates) io.out(gateLine(io, g, cmp));
       return failed ? 1 : 0;
     }
@@ -524,6 +544,7 @@ export const evalCommand: Command = {
           }),
         ),
       );
+      if (done.some((d) => d.record.totals.simulatedCostUsd || d.record.totals.simulatedCalls)) io.out(style(io, "gray", SIM_LEGEND));
       // The cheapest variant among those with the best pass rate. A variant whose model has no
       // price costs "$0" only on paper: it is never the cheapest, its cost is unknown.
       const ran = done.filter((d) => d.record.totals.attempts > d.record.totals.skipped);
@@ -537,7 +558,8 @@ export const evalCommand: Command = {
       } else if (best) {
         const vs = priciest && priciest !== best && total(priciest.record) > 0 ? ` (${delta(total(priciest.record), total(best.record))} cost vs ${priciest.name})` : "";
         // Comparing simulated (offline) costs is the point of a dry run, but they are not spend.
-        const sim = simulatedNote({ simulatedCostUsd: best.record.totals.simulatedCostUsd, costUsd: total(best.record) });
+        const bt = best.record.totals;
+        const sim = simulatedNote({ simulatedCostUsd: bt.simulatedCostUsd, costUsd: total(best.record), ...(bt.calls !== undefined ? { simulatedCalls: bt.simulatedCalls ?? 0, calls: bt.calls } : {}) });
         io.out(`best: ${best.name} — ${rate(bestRate)} passed at ${formatUsd(total(best.record))}${sim}${vs}`);
       }
       io.out(style(io, "gray", `saved ${done.length} runs in ${relative(paths.root, join(paths.forgeDir, "eval-runs", suite.name))} · compare two: forge eval compare ${suite.name} <run> <run>`));
@@ -567,6 +589,8 @@ export const evalCommand: Command = {
         io.out(`vs ${runRef(cmp)}${baseline ? " (baseline)" : ""}: ${comparisonLine(comparison)}`);
         const note = settingsNote(io, cmp, record);
         if (note) io.out(note);
+        const simNote = simulatedComparisonNote(io, cmp, record);
+        if (simNote) io.out(simNote);
       }
       for (const g of gates) io.out(gateLine(io, g, comparison as EvalComparison));
       if (gated && !comparison) io.out(style(io, "red", "gate: no earlier run with the same settings to compare with: FAIL"));

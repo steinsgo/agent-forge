@@ -16,6 +16,8 @@ export interface RecordedRun {
   status: string;
   /** Whole trace (sub-agents included). */
   costUsd: number;
+  /** Part of costUsd an offline provider made up (echo, scripted): not a real cost to check against. */
+  simulatedCostUsd?: number;
   turns: number;
   output?: string;
   /** Tools that ran, for the comment. */
@@ -45,10 +47,13 @@ export function caseIdFor(task: string, taken: readonly string[]): string {
   for (let n = 2; ; n++) if (!taken.includes(`${base}-${n}`)) return `${base}-${n}`;
 }
 
-/** Limits that hold for the recorded run with some room: 1.5× its cost (2 significant digits, rounded up) and 2 more turns. */
-export function startingChecks(run: Pick<RecordedRun, "costUsd" | "turns">): Record<string, unknown>[] {
+/**
+ * Limits that hold for the recorded run with some room: 1.5× its cost (2 significant digits, rounded up)
+ * and 2 more turns. No cost limit from a run whose cost was (partly) simulated: it is not what a real run costs.
+ */
+export function startingChecks(run: Pick<RecordedRun, "costUsd" | "turns" | "simulatedCostUsd">): Record<string, unknown>[] {
   const checks: Record<string, unknown>[] = [];
-  if (run.costUsd > 0) {
+  if (run.costUsd > 0 && !run.simulatedCostUsd) {
     const cap = run.costUsd * 1.5;
     const digits = Math.max(0, 1 - Math.floor(Math.log10(cap)));
     checks.push({ maxCostUsd: Math.ceil(cap * 10 ** digits) / 10 ** digits });
@@ -132,7 +137,7 @@ export async function addRecordedCase(evalsDir: string, suite: string, run: Reco
   };
   const answer = run.output ? oneLine(run.output, 200) : "";
   const comment = [
-    ` Recorded from trace ${run.traceId} (${run.agent}, ${run.startedAt.slice(0, 16).replace("T", " ")}, ${run.status}, $${run.costUsd.toFixed(4)}, ${run.turns} turn${run.turns === 1 ? "" : "s"}${run.tools.length ? `, tools: ${run.tools.join(", ")}` : ""})`,
+    ` Recorded from trace ${run.traceId} (${run.agent}, ${run.startedAt.slice(0, 16).replace("T", " ")}, ${run.status}, $${run.costUsd.toFixed(4)}${run.simulatedCostUsd ? " simulated" : ""}, ${run.turns} turn${run.turns === 1 ? "" : "s"}${run.tools.length ? `, tools: ${run.tools.join(", ")}` : ""})`,
     ...(answer ? [` answer: ${answer}`] : []),
     " TODO: add checks for what a correct answer must contain, e.g. - contains: \"…\" or - judge: \"…\"",
   ].join("\n");

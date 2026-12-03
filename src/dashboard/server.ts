@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BudgetGuard, LedgerSnapshot, loadBudgetPolicy, summarizeLedger, unpricedCalls, type BudgetPolicy, type LedgerEntry, type LedgerRow } from "../budget/index.js";
 import { loadPricingFile } from "../pricing/file.js";
@@ -156,7 +156,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
     }
     for (const e of (await skillRegistry()).errors) add("skills", e.dir, skillLoadErrorText(e));
     const mcp = (await mcpStatus(paths)).mcp;
-    if (mcp?.error) out.push({ area: "mcp", file: mcp.file, message: mcp.error });
+    if (mcp?.error) out.push({ area: "mcp", ...describeFileError(paths.root, resolve(paths.root, mcp.file), mcp.error) });
     // Recorded calls whose model still has no price: the spend shown is too low by an unknown amount.
     // (Once the price is added, new calls are priced; the earlier ones stay $0 in the ledger.)
     for (const u of unpricedCalls(entries).filter((x) => !hasPrice(x.model, pricing.models))) {
@@ -672,7 +672,7 @@ async function mcpStatus(paths: WorkspacePaths): Promise<{ mcp?: { file: string;
     const servers = parseMcpConfigText(text, file).servers.map((s) => s.name);
     return { mcp: { file: shown, servers, trusted: servers.length === 0 || (await fileMcpTrustStore().isTrusted(file, mcpConfigDigest(text))) } };
   } catch (err) {
-    return { mcp: { file: shown, servers: [], trusted: false, error: errorMessage(err) } };
+    return { mcp: { file: shown, servers: [], trusted: false, error: describeFileError(paths.root, file, errorMessage(err)).message } };
   }
 }
 

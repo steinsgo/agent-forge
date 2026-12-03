@@ -964,7 +964,7 @@ function renderOverview(pg, d) {
   // Calls an offline provider made up (--provider echo, scripted) cost nothing: say how much of the total they are.
   const simulated = (Array.isArray(d?.byBackend) ? d.byBackend : []).find((r) => r && r.key === "offline (simulated)");
   const spendNote = simulated
-    ? num(simulated.costUsd) >= num(totals.costUsd) - 1e-9
+    ? num(simulated.calls) >= num(totals.calls)
       ? "simulated · not spent"
       : `incl. ${fmtUsd(num(simulated.costUsd))} simulated`
     : runs
@@ -1074,8 +1074,9 @@ function budgetsCard(budgets) {
 function runCost(r) {
   const cost = num(r.costUsd);
   const sim = num(r.simulatedCostUsd);
-  if (!sim) return fmtUsd(cost);
-  const all = sim >= cost - 1e-9;
+  if (!sim && !num(r.simulatedCalls)) return fmtUsd(cost);
+  // By calls when recorded (a real call with no price costs $0), else by cost.
+  const all = isNum(r.simulatedCalls) ? num(r.simulatedCalls) >= num(r.turns) : sim >= cost - 1e-9;
   return h(
     "span",
     { title: all ? "Simulated by an offline provider (--provider echo): nothing was spent" : `Includes ${fmtUsd(sim)} simulated by an offline provider: not spent` },

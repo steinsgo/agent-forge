@@ -31,6 +31,11 @@ describe("format", () => {
     expect(simulatedNote({ costUsd: 1 })).toBe("");
     expect(simulatedNote({ simulatedCostUsd: 0.3, costUsd: 0.1 + 0.2 })).toBe(" simulated (offline provider, not spent)");
     expect(simulatedNote({ simulatedCostUsd: 0.25, costUsd: 1 })).toBe(` (incl. ${formatUsd(0.25)} simulated, not spent)`);
+    // A real call with no price costs $0: by calls, the simulated part is not all of it.
+    expect(simulatedNote({ simulatedCostUsd: 0.0079, costUsd: 0.0079, simulatedCalls: 1, calls: 2 })).toBe(` (incl. ${formatUsd(0.0079)} simulated, not spent)`);
+    expect(simulatedNote({ simulatedCostUsd: 0.0079, costUsd: 0.0079, simulatedCalls: 2, calls: 2 })).toBe(" simulated (offline provider, not spent)");
+    // Too small to show as an amount: counted in calls instead.
+    expect(simulatedNote({ simulatedCostUsd: 0.000001, costUsd: 0.012, simulatedCalls: 1, calls: 2 })).toBe(" (1 call(s) simulated, not spent)");
   });
 
   it("formats numbers and tables", () => {
@@ -246,6 +251,39 @@ describe("a subfolder of a workspace", () => {
     const again = testIo(sub);
     await main(["init"], again);
     expect(again.stderr).toEqual([]);
+  });
+});
+
+describe("the home folder's .forge (personal skills)", () => {
+  it("is not the workspace of the projects below it: hints, init and runs use the project", async () => {
+    const { existsSync } = await import("node:fs");
+    const home = join(dir, "home");
+    await mkdir(join(home, ".forge", "skills", "personal"), { recursive: true });
+    await writeFile(join(home, ".forge", "skills", "personal", "SKILL.md"), "---\nname: personal\ndescription: My own helper; use when I ask for my usual checks.\n---\nBody\n");
+    const proj = join(home, "code", "newproj");
+    const other = join(home, "code", "other");
+    await mkdir(proj, { recursive: true });
+    await mkdir(other, { recursive: true });
+    // The home folder comes from the command's environment (os.homedir() ignores HOME in test workers).
+    const at = (cwd: string) => ({ ...testIo(cwd), env: { HOME: home } });
+    {
+      const evals = at(proj);
+      await main(["eval", "list"], evals);
+      expect(evals.stdout.join("\n")).toContain("forge init --template team (.forge/evals/team-smoke.yaml)");
+      const init = at(proj);
+      expect(await main(["init", "--template", "team"], init)).toBe(0);
+      expect(init.stderr).toEqual([]);
+      expect(existsSync(join(proj, ".forge", "evals", "team-smoke.yaml"))).toBe(true);
+      expect(existsSync(join(home, ".forge", "evals"))).toBe(false);
+      // A run in a project without .forge records there, not in the home folder.
+      expect(await main(["run", "--provider", "echo", "hi"], at(other))).toBe(0);
+      expect(existsSync(join(other, ".forge", "ledger.jsonl"))).toBe(true);
+      expect(existsSync(join(home, ".forge", "ledger.jsonl"))).toBe(false);
+      // In the home folder itself, its .forge is the workspace.
+      const inHome = at(home);
+      await main(["eval", "list"], inHome);
+      expect(inHome.stdout.join("\n")).toContain("forge init --template team (.forge/evals/team-smoke.yaml)");
+    }
   });
 });
 
@@ -510,7 +548,26 @@ describe("doctor", () => {
     const detail = (JSON.parse(io.stdout.join("\n")) as { name: string; status: string; detail: string }[]).find((c) => c.name === "workflows");
     expect(detail?.status).toBe("fail");
     expect(detail?.detail).toContain('typo: unknown agent "asistant" (agents: assistant)');
-    expect(detail?.detail).toContain("cyc: workflow cyc: dependency cycle detected");
+    expect(detail?.detail).toContain("cyc: dependency cycle detected");
+  });
+
+  it("fails agents that load but cannot be built (unknown tool, delegate, MCP without a config), and their workflows", async () => {
+    await main(["init"], testIo(dir));
+    const agent = (name: string, front: string) => writeFile(join(dir, ".forge", "agents", `${name}.md`), `---\nname: ${name}\n${front}\n---\nYou help.\n`);
+    await agent("writer", "tools: [read_file, write_files]");
+    await agent("lead", "delegates: [ghost]");
+    await agent("tooluser", "mcp: true");
+    await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+    await writeFile(join(dir, ".forge", "workflows", "w.yaml"), "name: w\nnodes:\n  - {id: a, agent: writer}\n");
+    const io = testIo(dir);
+    expect(await main(["doctor", "--json"], io)).toBe(1);
+    const checks = JSON.parse(io.stdout.join("\n")) as { name: string; status: string; detail: string }[];
+    const agents = checks.find((c) => c.name === "agents");
+    expect(agents?.status).toBe("fail");
+    expect(agents?.detail).toContain('agent "writer": unknown tool "write_files"');
+    expect(agents?.detail).toContain('agent "lead": unknown delegate "ghost"');
+    expect(agents?.detail).toContain('agent "tooluser" uses MCP but no MCP servers are configured');
+    expect(checks.find((c) => c.name === "workflows")).toMatchObject({ status: "fail", detail: expect.stringContaining('w: agent "writer": unknown tool "write_files"') });
   });
 
   it("knows the default provider from FORGE_PROVIDER: no key needed, its agent CLI required", async () => {
@@ -669,7 +726,8 @@ describe("workflow command", () => {
     await writeFile(join(dir, ".forge", "workflows", "broken.yaml"), "name: broken\nnodes: 5\n");
     const broken = testIo(dir);
     expect(await main(["workflow", "list"], broken)).toBe(1);
-    expect(broken.stderr.join("\n")).toMatch(/warning: .*broken\.yaml: /);
+    expect(broken.stderr.join("\n")).toMatch(/warning: \.forge\/workflows\/broken\.yaml: /);
+    expect(broken.stderr.join("\n")).not.toContain(dir);
   });
 });
 

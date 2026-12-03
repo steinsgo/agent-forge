@@ -68,3 +68,44 @@ describe("TraceRecorder", () => {
     await writeFile(join(dir, "noop"), "");
   });
 });
+
+describe("simulated cost in the run index", () => {
+  it("counts a run's own loop calls only, not helper calls (memory extraction, compaction)", async () => {
+    const paths = workspacePaths(dir);
+    await ensureWorkspace(paths);
+    const bus = new EventBus();
+    new TraceRecorder(paths).attach(bus);
+    const usage = { ...emptyUsage(), inputTokens: 10 };
+    const response = (runId: string, turn: number, costUsd: number, simulated: boolean) =>
+      bus.emit({ type: "model.response", traceId: "tr_sim", runId, agent: "a", model: "m", turn, usage, costUsd, stopReason: "end_turn", latencyMs: 1, ...(simulated ? { simulated: true as const } : {}) });
+    const run = (runId: string, body: () => void, costUsd: number) => {
+      bus.emit({ type: "run.start", traceId: "tr_sim", runId, agent: "a", task: "t", model: "m", history: 0 });
+      body();
+      bus.emit({ type: "run.end", traceId: "tr_sim", runId, agent: "a", status: "ok", output: "", usage, costUsd, turns: 1, durationMs: 1 });
+    };
+    // Simulated loop call; a simulated helper call of the same run is not part of its cost.
+    run("r_sim", () => {
+      response("r_sim", 1, 0.01, true);
+      response("r_sim", -1, 0.02, true);
+    }, 0.01);
+    // A real loop call with a simulated helper call: nothing of the run's cost was simulated.
+    run("r_real", () => {
+      response("r_real", 1, 0.0123, false);
+      response("r_real", -1, 0.02, true);
+    }, 0.0123);
+    const runs = await listRuns(paths, { rootOnly: false });
+    const byId = Object.fromEntries(runs.map((r) => [r.runId, r]));
+    expect(byId["r_sim"]).toMatchObject({ simulatedCostUsd: 0.01, simulatedCalls: 1 });
+    expect(byId["r_real"]?.simulatedCostUsd).toBeUndefined();
+  });
+});
+
+describe("paths in messages", () => {
+  it("shortens only paths inside the workspace, at a word boundary, never with / as the root", async () => {
+    const { relativeToWorkspace } = await import("../storage/workspace.js");
+    expect(relativeToWorkspace("/app", "/app/.forge/x.md: bad")).toBe(".forge/x.md: bad");
+    expect(relativeToWorkspace("/app", 'see "/app/a" and (/app/b), x=/app/c')).toBe('see "a" and (b), x=c');
+    expect(relativeToWorkspace("/app", "resolves to /opt/app/skills/x, not /app2/y")).toBe("resolves to /opt/app/skills/x, not /app2/y");
+    expect(relativeToWorkspace("/", "http://localhost:3000/mcp and /etc/x")).toBe("http://localhost:3000/mcp and /etc/x");
+  });
+});

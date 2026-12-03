@@ -24,8 +24,9 @@ export interface RunSummary {
   endedAt: string;
   /** Messages of an earlier conversation the run continued (0: it started one; absent in runs recorded before 2026-12-04). */
   history?: number;
-  /** The part of `costUsd` an offline provider (echo, scripted) made up: simulated, not spent. */
+  /** The part of `costUsd` an offline provider (echo, scripted) made up: simulated, not spent; and how many of its calls. */
   simulatedCostUsd?: number;
+  simulatedCalls?: number;
 }
 
 /**
@@ -35,8 +36,8 @@ export interface RunSummary {
  */
 export class TraceRecorder {
   private readonly starts = new Map<string, { task: string; model: string; ts: string; history?: number }>();
-  /** Simulated cost so far per run (calls an offline provider made up). */
-  private readonly simulated = new Map<string, number>();
+  /** Per run, its own calls that an offline provider made up: their count and cost. */
+  private readonly simulated = new Map<string, { calls: number; costUsd: number }>();
   private unsubscribe: (() => void) | undefined;
 
   constructor(private readonly paths: WorkspacePaths) {}
@@ -56,8 +57,10 @@ export class TraceRecorder {
     const traceId = event.traceId ?? event.runId;
     if (!traceId) return; // context-free events (e.g. global logs) are not traced
     appendJsonlSync(traceFile(this.paths, traceId), event);
-    if (event.type === "model.response" && event.simulated && event.runId) {
-      this.simulated.set(event.runId, (this.simulated.get(event.runId) ?? 0) + event.costUsd);
+    // The run's own loop calls only (turn ≥ 1): helper calls (memory extraction, compaction; turn −1) are not in its costUsd.
+    if (event.type === "model.response" && event.simulated && event.runId && event.turn >= 1) {
+      const s = this.simulated.get(event.runId) ?? { calls: 0, costUsd: 0 };
+      this.simulated.set(event.runId, { calls: s.calls + 1, costUsd: s.costUsd + event.costUsd });
     } else if (event.type === "run.start" && event.runId) {
       this.starts.set(event.runId, { task: event.task, model: event.model, ts: event.ts, ...(event.history !== undefined ? { history: event.history } : {}) });
     } else if (event.type === "run.end" && event.runId) {
@@ -83,7 +86,10 @@ export class TraceRecorder {
       if (start?.history !== undefined) summary.history = start.history;
       if (event.output !== undefined) summary.output = truncate(event.output, 2000);
       if (event.error !== undefined) summary.error = event.error;
-      if (simulated) summary.simulatedCostUsd = Math.min(simulated, event.costUsd);
+      if (simulated) {
+        summary.simulatedCostUsd = Math.min(simulated.costUsd, event.costUsd);
+        summary.simulatedCalls = simulated.calls;
+      }
       appendJsonlSync(this.paths.runsFile, summary);
     }
   }

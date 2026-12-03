@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { describeFileError } from "../storage/workspace.js";
 import { ValidationError } from "../core/errors.js";
 import { Forge, type ForgeOptions } from "../forge.js";
 import { checkpointPath, fileCheckpoint } from "../orchestration/checkpoint.js";
@@ -20,7 +21,10 @@ export const workflowCommand: Command = {
     const paths = resolvePaths(args, io);
     const [action = "list", name, ...taskParts] = args.positionals;
     const { workflows, errors } = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
-    for (const e of errors) io.err(`warning: ${e.file}: ${e.message}`);
+    for (const e of errors) {
+      const d = describeFileError(paths.root, e.file, e.message);
+      io.err(`warning: ${d.file}: ${d.message}`);
+    }
 
     if (action === "list") {
       if (args.values["json"]) printJson(io, workflows);
@@ -70,7 +74,7 @@ export const workflowCommand: Command = {
             Object.entries(r.nodes).map(([id, n]) => [id, n.status === "ok" ? style(io, "green", "ok") : n.status === "skipped" ? style(io, "gray", "skipped") : style(io, "red", "error"), String(n.attempts), formatDuration(n.durationMs)]),
           ),
         );
-        io.err(`${r.status} · ${r.modelCalls} model calls · ${formatUsd(r.totalCostUsd)}${simulatedNote({ simulatedCostUsd: r.simulatedCostUsd, costUsd: r.totalCostUsd })} · trace ${r.traceId}`);
+        io.err(`${r.status} · ${r.modelCalls} model calls · ${formatUsd(r.totalCostUsd)}${simulatedNote({ simulatedCostUsd: r.simulatedCostUsd, costUsd: r.totalCostUsd, simulatedCalls: r.simulatedCalls ?? 0, calls: r.modelCalls })} · trace ${r.traceId}`);
       }
       return r.status === "ok" ? 0 : 1;
     } finally {

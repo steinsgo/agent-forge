@@ -32,6 +32,8 @@ describe("recording runs as eval cases", () => {
     expect(caseIdFor("Write a two-sentence summary using only these findings: (1) …", [])).toBe("write-a-two-sentence-summary-using-only-these");
     expect(startingChecks({ costUsd: 0.0123, turns: 3 })).toEqual([{ maxCostUsd: 0.019 }, { maxTurns: 5 }]);
     expect(startingChecks({ costUsd: 2, turns: 1 })).toEqual([{ maxCostUsd: 3 }, { maxTurns: 3 }]);
+    // A simulated cost (offline provider) is no basis for a cost limit.
+    expect(startingChecks({ costUsd: 0.0123, turns: 3, simulatedCostUsd: 0.0123 })).toEqual([{ maxTurns: 5 }]);
     expect(startingChecks({ costUsd: 0.00012, turns: 0 })).toEqual([{ maxCostUsd: 0.00018 }, { maxTurns: 3 }]);
     expect(startingChecks({ costUsd: 0, turns: 2 })).toEqual([{ maxTurns: 4 }]);
   });
@@ -65,7 +67,9 @@ describe("recording runs as eval cases", () => {
     const add = testIo();
     expect(await main(["eval", "add", "regressions", "--from-trace", "latest"], add)).toBe(0);
     expect(add.stdout.join("\n")).toContain('created .forge/evals/regressions.yaml: case "summarize-the-readme" (Summarize the README)');
-    expect(add.stdout.join("\n")).toMatch(/checks: maxCostUsd [\d.]+, maxTurns 3 — add what a correct answer must contain/);
+    // An echo run's cost is simulated: no cost limit is derived from it (a real run would cost something else).
+    expect(add.stdout.join("\n")).toMatch(/checks: maxTurns 3 — add what a correct answer must contain/);
+    expect(await readFile(join(dir, ".forge", "evals", "regressions.yaml"), "utf8")).toMatch(/Recorded from trace \S+ \(assistant, [^)]*\$[\d.]+ simulated, 1 turn\)/);
     const runIt = testIo();
     expect(await main(["eval", "run", "regressions", "--provider", "echo"], runIt)).toBe(0);
     // "latest" skips the eval's own case and judge runs: the newest run a person started is used again.
