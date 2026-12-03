@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { scrubbedEnv } from "../core/env.js";
-import { descendants, killAfter, processRef, signalProcesses } from "../core/process-tree.js";
+import { descendants, exitedUnreaped, killAfter, processRef, signalProcesses } from "../core/process-tree.js";
 import { defineTool, optionalNumber, optionalStringArray, requireString, ToolInputError, type Tool } from "../core/tool.js";
 import { resolveInside } from "./fs.js";
 
@@ -197,6 +197,8 @@ export function execTool(opts: ExecToolOptions): Tool {
         // command would leave them running, holding its output open, and the call would not return.
         const stop = (why: "timeout" | "aborted") => {
           if (!running()) return; // it has exited already: nothing to stop, and nothing to report as stopped
+          // It has exited but forge has not seen it yet (a busy event loop at the deadline): it finished by itself.
+          if (child.pid && exitedUnreaped(child.pid)) return;
           stopped ??= why;
           const self = child.pid ? processRef(child.pid) : undefined;
           const tree = child.pid ? descendants(child.pid) : [];

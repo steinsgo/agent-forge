@@ -230,4 +230,20 @@ describe("run_command, twelfth review", () => {
     const kept = body.length - `\n…[${omitted} chars omitted]…\n`.length;
     expect(kept + omitted).toBe(1 + 50000 + 2 + 10 + 1);
   });
+
+  it.skipIf(process.platform !== "linux")("a command that exits by itself while forge is busy at the deadline is not reported as killed", async () => {
+    const tool = execTool({ root, timeoutMs: 1000 });
+    const pending = tool.run({ command: node, args: ["-e", "setTimeout(() => { console.log('all tests passed'); process.exit(0) }, 100)"] }, ctx);
+    // Block forge's event loop across the deadline: the command exits meanwhile, the timer runs first.
+    await wait(100);
+    await new Promise((r) => setImmediate(r)); // busy in the check phase: the next timers phase comes before the exit is seen
+    const until = Date.now() + 1400;
+    while (Date.now() < until) {
+      // busy
+    }
+    const r = normalizeToolOutput(await pending);
+    expect(r.content).toMatch(/exit code 0/);
+    expect(r.content).toMatch(/all tests passed/);
+    expect(r.isError).toBeFalsy();
+  });
 });
