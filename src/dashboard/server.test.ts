@@ -209,6 +209,24 @@ describe("control plane", () => {
   });
 });
 
+describe("recent runs on the overview", () => {
+  it("leave eval-judge runs out (the Runs page still lists them, the totals still count them)", async () => {
+    const { JUDGE_AGENT } = await import("../evals/index.js");
+    const paths = workspacePaths(dir);
+    const bus = new EventBus();
+    new TraceRecorder(paths).attach(bus);
+    new CostLedger(paths.ledgerFile).attach(bus);
+    const runtime = new AgentRuntime({ provider: new ScriptedProvider(["PASS"]), bus });
+    await runtime.run(defineAgent({ name: JUDGE_AGENT, instructions: "Judge." }), "Rubric: gives the date. <answer>…</answer>");
+    dash = await startDashboard({ root: dir, port: 0 });
+    const overview = (await (await fetch(`${dash.url}/api/overview`)).json()) as { recentRuns: { agent: string }[]; totals: { calls: number } };
+    expect(overview.recentRuns.map((r) => r.agent)).toEqual(["writer"]);
+    expect(overview.totals.calls).toBe(2);
+    const runs = (await (await fetch(`${dash.url}/api/runs`)).json()) as { agent: string }[];
+    expect(runs.map((r) => r.agent).sort()).toEqual([JUDGE_AGENT, "writer"]);
+  });
+});
+
 describe("prices added while the dashboard runs", () => {
   it("apply to its next run (and the problem it listed goes away)", async () => {
     await mkdir(join(dir, ".forge", "agents"), { recursive: true });

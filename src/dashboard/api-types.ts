@@ -72,6 +72,7 @@ export interface OverviewResponse {
   byAgent: UsageRow[];
   /** Spend by where it ran: "Anthropic API", "Claude Code", "Codex CLI", "Gemini CLI", "other". */
   byBackend: UsageRow[];
+  /** The latest root runs of agents (eval-judge runs are left out; the Runs page lists them). */
   recentRuns: RunRow[];
   budgets: BudgetRow[];
 }

@@ -14,7 +14,7 @@ import { errorMessage, ValidationError } from "../core/errors.js";
 import { newId, nowIso } from "../core/ids.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { compareEvalRuns, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
+import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
 import { listTraces, listRuns, readTrace } from "../tracing/recorder.js";
 import { skillUsage } from "../tracing/skill-usage.js";
@@ -181,7 +181,8 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
         byAgent: summarizeLedger(entries, "agent").rows.map(toUsageRow),
         // Same spend, grouped by where it ran: an API provider or a vendor agent CLI.
         byBackend: summarizeLedger(entries.map((e) => ({ ...e, model: backendLabel(e.model) })), "model").rows.map(toUsageRow),
-        recentRuns: runs.filter((r) => !r.parentRunId).slice(0, 10) as RunRow[],
+        // The agents' own runs: eval judges are helper calls (their cost is in the totals, their runs on the Runs page).
+        recentRuns: runs.filter((r) => !r.parentRunId && r.agent !== JUDGE_AGENT).slice(0, 10) as RunRow[],
         budgets: status,
       };
     },

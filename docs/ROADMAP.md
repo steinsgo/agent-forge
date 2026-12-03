@@ -408,7 +408,6 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
   `forge ledger` ~1.5 s, so this matters from roughly a million calls
 - Ledger edits: a long-running follower counts a ledger edited in place again (documented in
   TROUBLESHOOTING); per-line identity (e.g. a line hash set) would make edits safe
-- Dashboard: show helper runs (eval judges) apart from the agents' own runs in "Recent runs"
 - Embedding-based memory recall (lexical BM25 misses paraphrases with no shared words)
 
 ## Blocked
