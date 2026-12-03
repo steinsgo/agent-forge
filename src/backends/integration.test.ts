@@ -62,11 +62,12 @@ describe("cross-vendor dispatch through Forge", () => {
       expect(echo.args).toContain('model_reasoning_effort="high"');
       expect(echo.stdin).toContain("You write code.");
       // forge's skill tools reach the Codex agent through the tool bridge (MCP over HTTP).
-      expect(echo.stdin).toMatch(/available as MCP tools from the server named "forge".*: load_skill, read_skill_resource, search_skills/);
+      expect(echo.stdin).toMatch(/available as MCP tools from the server named "forge".*: load_skill\(name, reload\?\), read_skill_resource\(name, path\), search_skills\(query, limit\?\)/);
       expect(echo.args.some((a) => /^mcp_servers\.forge\.url="http:\/\/127\.0\.0\.1:\d+\/mcp"$/.test(a))).toBe(true);
       expect(echo.args).toContain('mcp_servers.forge.bearer_token_env_var="FORGE_MCP_BRIDGE_TOKEN"');
       expect(echo.env).toContain("FORGE_MCP_BRIDGE_TOKEN");
-      expect(echo.stdin).toMatch(/# Skill files[\s\S]*- commit-message: .*SKILL\.md/);
+      // …so the SKILL.md paths are not listed as well (that made agents load each skill twice).
+      expect(echo.stdin).not.toContain("# Skill files");
       expect(echo.stdin.endsWith("Add a health check")).toBe(true);
       // A Codex agent gets OpenAI credentials, never Anthropic's.
       expect(echo.env).toContain("OPENAI_API_KEY");

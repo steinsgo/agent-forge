@@ -78,6 +78,15 @@ describe("renderCliPrompt", () => {
     expect(p.system).not.toContain("NOT available");
   });
 
+  it("points at the bridged load_skill tool instead of the files when the bridge serves it", () => {
+    const p = renderCliPrompt(
+      { system: [{ text: "Skills: commit-message — write commits" }], messages: [], tools: [{ name: "load_skill", description: "", inputSchema: { type: "object" } }] },
+      { label: "Claude Code", skills: [{ name: "commit-message", file: "/s/commit-message/SKILL.md" }], bridged: { server: "forge", tools: ["load_skill"] } },
+    );
+    expect(p.system).toContain('available as MCP tools from the server named "forge"');
+    expect(p.system).not.toContain("# Skill files");
+  });
+
   it("flattens multi-turn history into a labelled transcript without thinking blocks", () => {
     const out = renderMessages([
       { role: "user", content: [text("What is in README?")] },

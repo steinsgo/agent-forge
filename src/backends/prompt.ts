@@ -38,13 +38,18 @@ export function renderCliPrompt(req: Pick<ModelRequest, "system" | "messages" | 
     .map((b) => b.text.trim())
     .filter(Boolean)
     .join("\n\n");
-  const notes = [adapterNote(req, opts.label, opts.bridged), skillsNote(base, opts.skills ?? [])].filter(Boolean);
+  // With load_skill bridged the agent loads skills through forge (tracked,
+  // progressive); listing the files as well made it read each skill twice.
+  const skillTool = opts.bridged?.tools.includes("load_skill") ?? false;
+  const notes = [adapterNote(req, opts.label, opts.bridged), skillTool ? "" : skillsNote(base, opts.skills ?? [])].filter(Boolean);
   return { system: [base, ...notes].filter(Boolean).join("\n\n"), prompt: renderMessages(req.messages) };
 }
 
 function adapterNote(req: Pick<ModelRequest, "tools">, label: string, bridged?: CliPromptOptions["bridged"]): string {
   const served = new Set(bridged?.tools ?? []);
-  const available = (req.tools ?? []).map((t) => t.name).filter((n) => served.has(n));
+  // Signatures, not just names: CLIs may load MCP schemas lazily, and agents
+  // that guessed argument names (`skill_name`, `fact`) wasted a failed call.
+  const available = (req.tools ?? []).filter((t) => served.has(t.name)).map(signature);
   const missing = (req.tools ?? []).map((t) => t.name).filter((n) => !served.has(n));
   const lines = [`# Runtime`, `You are running inside ${label} and act through its built-in tools.`];
   if (bridged && available.length > 0) {
@@ -61,6 +66,14 @@ function adapterNote(req: Pick<ModelRequest, "tools">, label: string, bridged?: 
   }
   lines.push("Your final message is handed to the next step as the result of this task, so end with the complete answer, not a progress note.");
   return lines.join("\n");
+}
+
+/** `load_skill(name)`, `remember(text, kind?, importance?)` — required args first, optional ones marked. */
+function signature(t: { name: string; inputSchema?: { properties?: Record<string, unknown>; required?: readonly string[] } }): string {
+  const props = Object.keys(t.inputSchema?.properties ?? {});
+  const required = new Set(t.inputSchema?.required ?? []);
+  const args = [...props.filter((p) => required.has(p)), ...props.filter((p) => !required.has(p)).map((p) => `${p}?`)];
+  return `${t.name}(${args.join(", ")})`;
 }
 
 function skillsNote(system: string, skills: readonly SkillFile[]): string {

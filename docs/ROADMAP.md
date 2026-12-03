@@ -185,6 +185,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       on the overview when more than one backend ran; `byBackend` in `/api/overview`
 - [x] 63. Verify the no-API-key path end to end: the team template's `report` workflow
       through Claude Code (`--provider claude-code`, haiku) — 3/3 nodes ok, $0.015
+- [x] 64. Tool-bridge prompt fixes found in live runs: with `load_skill` bridged the SKILL.md
+      paths are no longer listed too (the agent read each skill twice), and bridged tools
+      are listed with their arguments (agents guessed `skill_name`/`fact` and failed once)
 
 ## Later / ideas
 
