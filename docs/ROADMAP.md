@@ -406,6 +406,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       counts that bus live (file and size marked when counting starts and stops, rotation-aware);
       an MCP session renewal that failed after its caller aborted could end the process with an
       unhandled rejection; the same workspace through a symlinked root recorded each call twice
+- [x] 105. `forge skills validate` names a skill folder that did not load by its path in the
+      workspace (it printed the absolute path as the name, ~200 columns, and cut the actual reason
+      away); `--json` gives one object per issue with full messages; `skills list` and the
+      dashboard no longer repeat the folder in the message. First tests of workspace-wide
+      validate and of `skills usage` without traces
 
 ## Later / ideas
 
