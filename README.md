@@ -227,12 +227,12 @@ When something does not work: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
 ## Status and honesty notes
 
 v0.1, built over two nights. Everything listed is implemented and covered by
-offline tests (≈650 tests), and checked against real
+offline tests (≈700 tests), and checked against real
 things where possible: the 20 public anthropics/skills skills, the official MCP
 `server-filesystem` and `server-everything` servers and a public remote MCP
 server (DeepWiki), every dashboard page in Chromium, an `npm pack` → global
 install of the CLI, and live runs through Claude Code (evals, workflows, the
-tool bridge, the measurements above — about $0.55 in all).
+tool bridge, the measurements above — about $0.57 in all).
 
 **Not verified against the live Claude API** — the build environment had no API
 key. That covers request mapping, streaming, tool use, cache fields,
