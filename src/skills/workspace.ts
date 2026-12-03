@@ -24,7 +24,7 @@ export async function openWorkspaceSkills(workspaceRoot: string, opts: Workspace
   for (const root of defaultSkillRoots(workspaceRoot)) {
     if (root.label === "bundled" && opts.bundled === false) continue;
     if (root.label === "user" && opts.user === false) continue;
-    if (existsSync(root.dir)) registry.addRoot(root.dir, { label: root.label, precedence: root.precedence });
+    if (existsSync(root.dir)) registry.addRoot(root.dir, { label: root.label, precedence: root.precedence, ...(root.within ? { within: root.within } : {}) });
   }
   await registry.discover();
   await registry.loadState(skillStateFile(workspaceRoot));

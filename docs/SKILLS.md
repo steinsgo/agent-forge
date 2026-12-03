@@ -29,10 +29,12 @@ resend (useful after context compaction cleared the earlier copy).
 L3 resources are the skill folder's files, except dotfiles, `node_modules` and
 well-known secrets files (`.env`, private keys, credential files … — the same
 deny list as forge's file tools): those are never listed or read, also not
-through a symlink. A skill folder may be a symlink to a skill kept elsewhere,
-but not to the skills folder itself or anything above it (e.g.
-`.forge/skills/x -> ../..`, which would make the whole workspace its
-resources): such a skill is not loaded and is reported as a skill error.
+through a symlink. Project skills must really live inside the workspace:
+a project skill folder (or `.forge/skills` itself) that is a symlink leading
+outside it, to the workspace root, or above it (e.g. `.forge/skills/x -> ../..`,
+which would make the whole workspace that skill's resources) is not loaded and
+is reported as a skill error. Keep skills you share between projects in
+`~/.forge/skills` (user skills, which may link anywhere).
 
 ## SKILL.md
 

@@ -96,6 +96,27 @@ describe("SkillRegistry discovery", () => {
     expect(reg.errors.find((e) => basename(e.dir) === "repo-notes")?.message).toMatch(/contains the skills folder itself: not loaded/);
   });
 
+  it("keeps project skills inside the workspace, even when .forge/skills itself is a symlink", async () => {
+    const { openWorkspaceSkills } = await import("./workspace.js");
+    const projects = join(dir, "projects");
+    const workspace = join(projects, "repo");
+    await mkdir(join(workspace, ".forge"), { recursive: true });
+    await writeFile(join(workspace, "SKILL.md"), "---\nname: repo-notes\ndescription: Notes about this repository, use for anything.\n---\nRead the resources.\n");
+    await writeSkill(projects, "other-project"); // a sibling project with a SKILL.md
+    // `.forge/skills -> ../..`: the projects folder becomes the skills root.
+    await symlink("../..", join(workspace, ".forge", "skills"));
+    const linked = await openWorkspaceSkills(workspace, { user: false, bundled: false });
+    expect(linked.list().map((s) => s.name)).toEqual([]);
+    expect(linked.errors.map((e) => e.message).join("\n")).toMatch(/not inside .*: project skills must live in the workspace/);
+    // A real .forge/skills: its own skills load; a skill folder linking outside the workspace does not.
+    await rm(join(workspace, ".forge", "skills"));
+    await writeSkill(join(workspace, ".forge", "skills"), "local-skill");
+    await symlink(join(projects, "other-project"), join(workspace, ".forge", "skills", "borrowed"));
+    const real = await openWorkspaceSkills(workspace, { user: false, bundled: false });
+    expect(real.list().map((s) => s.name)).toEqual(["local-skill"]);
+    expect(real.errors.map((e) => basename(e.dir))).toEqual(["borrowed"]);
+  });
+
   it("merges programmatic skills with discovered ones by precedence", async () => {
     await writeSkill(dir, "pdf", { body: "from disk" });
     const reg = new SkillRegistry().addRoot(dir, { label: "project", precedence: SKILL_PRECEDENCE.project });

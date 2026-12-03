@@ -17,12 +17,19 @@ export interface SkillRootOptions {
   label?: string;
   /** Higher wins on duplicate names (default 0). */
   precedence?: number;
+  /**
+   * Skills from this root must really live inside this directory (real paths,
+   * symlinks resolved): a project's skills stay in its workspace, even when
+   * `.forge/skills` or a skill folder is a symlink pointing elsewhere.
+   */
+  within?: string;
 }
 
 export interface SkillRoot {
   dir: string;
   label: string;
   precedence: number;
+  within?: string;
 }
 
 /** A skill directory that could not be loaded during `discover()`. */
@@ -56,7 +63,7 @@ export class SkillRegistry {
   /** Register a skills root. `~` expands to the home directory. */
   addRoot(dir: string, opts: SkillRootOptions = {}): this {
     const abs = expandHome(dir);
-    this.rootList.push({ dir: abs, label: opts.label ?? abs, precedence: opts.precedence ?? 0 });
+    this.rootList.push({ dir: abs, label: opts.label ?? abs, precedence: opts.precedence ?? 0, ...(opts.within ? { within: resolve(opts.within) } : {}) });
     return this;
   }
 
@@ -79,9 +86,20 @@ export class SkillRegistry {
     const errors: SkillLoadError[] = [];
     const found: Entry[] = [];
     for (const root of this.rootList) {
-      const dirs = await findSkillDirs(root.dir, 2, (dir, err) =>
+      let dirs = await findSkillDirs(root.dir, 2, (dir, err) =>
         errors.push({ dir, source: root.label, message: errorMessage(err) }),
       );
+      if (root.within) {
+        // `.forge/skills -> ../..` would turn the workspace (and projects beside it) into skills.
+        const within = await realpath(root.within).catch(() => root.within as string);
+        const inside = await mapLimit(dirs, 8, async (dir) => {
+          const real = await realpath(dir).catch(() => undefined);
+          if (real !== undefined && isInside(within, real)) return true;
+          errors.push({ dir, source: root.label, message: `resolves to ${real ?? "a missing directory"}, not inside ${within}: ${root.label} skills must live in the workspace (shared skills go in ~/.forge/skills)` });
+          return false;
+        });
+        dirs = dirs.filter((_, i) => inside[i]);
+      }
       const results = await mapLimit(dirs, 8, (dir) =>
         loadSkillDir(dir, root.label).then(
           (skill) => ({ skill, dir }),
@@ -204,7 +222,7 @@ export function bundledSkillsDir(): string {
 /** Project (`.forge/skills`, 30), user (`~/.forge/skills`, 20) and bundled (10) roots. */
 export function defaultSkillRoots(workspaceRoot: string = process.cwd()): SkillRoot[] {
   return [
-    { dir: workspacePaths(workspaceRoot).skillsDir, label: "project", precedence: SKILL_PRECEDENCE.project },
+    { dir: workspacePaths(workspaceRoot).skillsDir, label: "project", precedence: SKILL_PRECEDENCE.project, within: resolve(workspaceRoot) },
     { dir: join(homedir(), ".forge", "skills"), label: "user", precedence: SKILL_PRECEDENCE.user },
     { dir: bundledSkillsDir(), label: "bundled", precedence: SKILL_PRECEDENCE.bundled },
   ];

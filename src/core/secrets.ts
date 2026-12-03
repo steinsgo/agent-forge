@@ -29,8 +29,10 @@ const SECRET_FILES = new Set([
 ]);
 /** OpenSSH private keys, including FIDO (`_sk`) ones. */
 const SSH_KEY = /^id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?$/;
-/** Keys, keystores, PuTTY keys, Terraform state and variables. */
-const SECRET_EXTENSION = /\.(?:pem|key|p12|pfx|jks|keystore|ppk|tfstate|tfvars)$|\.tfstate\.backup$/;
+/** Keys, keystores, PuTTY and Apple (.p8) keys, Terraform state and variables. */
+const SECRET_EXTENSION = /\.(?:pem|key|p12|p8|pfx|jks|keystore|ppk|tfstate|tfvars)$|\.tfstate\.backup$/;
+/** Cloud service-account key files (`service-account.json`, `ci-service_account-key.json`). */
+const SERVICE_ACCOUNT = /service[-_]?account.*\.json$/;
 /** `.env`, `.env.local`, `.env-prod`, `.env~` … */
 const ENV_FILE = /^\.env(?:[.\-_~].*)?$/;
 /** … but not the templates meant to be read and committed. */
@@ -53,7 +55,7 @@ export function isSecretPath(relPath: string): boolean {
   if (parts.some((p, i) => p === ".config" && SECRET_CONFIG_DIRS.has(parts[i + 1] ?? ""))) return true;
   // Claude Code's local settings can hold API keys (`env`); the shared settings.json cannot.
   if (name === "settings.local.json" && parts.at(-2) === ".claude") return true;
-  if (SECRET_FILES.has(name) || SSH_KEY.test(name)) return true;
+  if (SECRET_FILES.has(name) || SSH_KEY.test(name) || SERVICE_ACCOUNT.test(name)) return true;
   if (ENV_FILE.test(name) && !ENV_TEMPLATE.test(name)) return true;
   return SECRET_EXTENSION.test(name);
 }
