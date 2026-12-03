@@ -317,6 +317,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       untrusted MCP configs, Claude Code refusing reads, skills never loaded, eval gates,
       busy dashboard port) — quotes checked against the code
 
+- [x] 91. Calls without a price are marked in the ledger: `forge ledger` says the totals are
+      incomplete and by which models, the dashboard lists them among its problems
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

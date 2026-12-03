@@ -1,4 +1,4 @@
-import { BudgetGuard, CostLedger, LEDGER_GROUP_BYS, loadBudgetPolicy, saveBudgetPolicy, summarizeLedger, type BudgetLimit, type LedgerGroupBy } from "../budget/index.js";
+import { BudgetGuard, CostLedger, LEDGER_GROUP_BYS, loadBudgetPolicy, saveBudgetPolicy, summarizeLedger, unpricedCalls, type BudgetLimit, type LedgerGroupBy } from "../budget/index.js";
 import { ValidationError } from "../core/errors.js";
 import { totalInputTokens } from "../core/types.js";
 import { formatUsd } from "../pricing/models.js";
@@ -17,8 +17,9 @@ export const ledgerCommand: Command = {
     for (const k of ["since", "until", "agent", "model"]) if (typeof args.values[k] === "string") filter[k] = args.values[k] as string;
     const entries = await new CostLedger(paths.ledgerFile).read(filter);
     const summary = summarizeLedger(entries, by as LedgerGroupBy);
+    const unpriced = unpricedCalls(entries);
     if (args.values["json"]) {
-      printJson(io, summary);
+      printJson(io, { ...summary, ...(unpriced.length ? { unpriced } : {}) });
       return 0;
     }
     if (entries.length === 0) {
@@ -44,6 +45,12 @@ export const ledgerCommand: Command = {
       ),
     );
     io.out(style(io, "gray", `${formatTokens(totalInputTokens(summary.totals.usage) + summary.totals.usage.outputTokens)} tokens across ${summary.totals.calls} calls (list prices; offline/scripted runs are simulated).`));
+    if (unpriced.length) {
+      const calls = unpriced.reduce((n, u) => n + u.calls, 0);
+      io.out(
+        style(io, "yellow", `costs incomplete: ${calls} call(s) had no price and count as $0 — ${unpriced.map((u) => `${u.model} (${u.calls})`).join(", ")}; add them to .forge/pricing.json`),
+      );
+    }
     return 0;
   },
 };

@@ -10,6 +10,7 @@ import {
   cacheSavingsOf,
   filterLedger,
   summarizeLedger,
+  unpricedCalls,
   type LedgerEntry,
   type LedgerFilter,
   type LedgerGroupBy,
@@ -221,5 +222,34 @@ describe("cacheSavingsOf", () => {
     // Haiku 5.5: $0.10 / $0.01 up to 100K prompt tokens, $0.50 / $0.05 above.
     expect(cacheSavingsOf("claude-haiku-5-5", usage(0, 0, 100_000))).toBeCloseTo(0.009, 12);
     expect(cacheSavingsOf("claude-haiku-5-5", usage(1, 0, 100_000))).toBeCloseTo(0.045, 12);
+  });
+});
+
+describe("calls without a price", () => {
+  it("are marked in the ledger and called out by forge ledger and the dashboard", async () => {
+    const { main } = await import("../cli/main.js");
+    const { startDashboard } = await import("../dashboard/server.js");
+    const io = () => {
+      const out: string[] = [];
+      return { out: (s: string) => out.push(s), err: (s: string) => out.push(s), cwd: dir, env: {}, color: false, lines: out };
+    };
+    await main(["init"], io());
+    // Two runs on a model forge cannot price, one on a priced model.
+    for (const [model, task] of [["mystery-model-q1", "one"], ["mystery-model-q1", "two"], ["claude-haiku-4-5", "three"]] as const) {
+      expect(await main(["run", "--provider", "echo", "--model", model, "--json", task], io())).toBe(0);
+    }
+    const entries = await new CostLedger(join(dir, ".forge", "ledger.jsonl")).read();
+    expect(entries.map((e) => [e.model, e.unpriced ?? false])).toEqual([["mystery-model-q1", true], ["mystery-model-q1", true], ["claude-haiku-4-5", false]]);
+    expect(unpricedCalls(entries)).toEqual([{ model: "mystery-model-q1", calls: 2 }]);
+    const shown = io();
+    expect(await main(["ledger"], shown)).toBe(0);
+    expect(shown.lines.join("\n")).toContain("costs incomplete: 2 call(s) had no price and count as $0 — mystery-model-q1 (2); add them to .forge/pricing.json");
+    const dash = await startDashboard({ root: dir, port: 0 });
+    try {
+      const overview = (await (await fetch(`${dash.url}/api/overview`)).json()) as { problems: { area: string; message: string }[] };
+      expect(overview.problems).toEqual([expect.objectContaining({ area: "pricing", message: expect.stringContaining('no price for model "mystery-model-q1": 2 call(s) counted as $0') })]);
+    } finally {
+      await dash.close();
+    }
   });
 });

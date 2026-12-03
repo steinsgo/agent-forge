@@ -131,7 +131,9 @@ one-time warning, and USD budgets cannot limit it. Give it a price in
   OpenAI-compatible, a CLI that reports no cost). `forge run`, `chat`,
   `workflow` and `eval` print the warning and the file's errors; in evals a `maxCostUsd` check on such a case fails ("cost unknown"),
   a cost gate fails, and the run's cost is marked incomplete (also on the
-  dashboard) — a $0 → $0 comparison would vouch for nothing.
+  dashboard) — a $0 → $0 comparison would vouch for nothing. The ledger marks
+  such calls too: `forge ledger` ends with `costs incomplete: N call(s) had no
+  price …` and the dashboard's first page lists the models.
 - Loaded when a workspace opens (`forge run`, `chat`, `workflow`, `eval`,
   `dashboard --allow-runs`) and applied until it closes — another workspace
   opened later in the same process (a library user, the dashboard's eval

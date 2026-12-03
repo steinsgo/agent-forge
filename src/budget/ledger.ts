@@ -30,6 +30,15 @@ export interface LedgerEntry {
    * counts live, and counts everyone else's (other processes).
    */
   writer?: string;
+  /** The model had no price: `costUsd` 0 means unknown, not free (recorded since 2026-12-04). */
+  unpriced?: true;
+}
+
+/** Calls per model whose cost is unknown (no price), most first. */
+export function unpricedCalls(entries: readonly LedgerEntry[]): { model: string; calls: number }[] {
+  const by = new Map<string, number>();
+  for (const e of entries) if (e.unpriced) by.set(e.model, (by.get(e.model) ?? 0) + 1);
+  return [...by].map(([model, calls]) => ({ model, calls })).sort((a, b) => b.calls - a.calls || a.model.localeCompare(b.model));
 }
 
 export interface LedgerFilter {
@@ -129,6 +138,7 @@ export function ledgerEntryFromEvent(event: EventOf<"model.response">): LedgerEn
     latencyMs: event.latencyMs,
     turn: event.turn,
     stopReason: event.stopReason,
+    ...(event.unpriced ? { unpriced: true as const } : {}),
   };
 }
 
@@ -272,6 +282,7 @@ export function parseLedgerEntry(raw: unknown): LedgerEntry | undefined {
     turn: num(raw.turn),
     stopReason: typeof raw.stopReason === "string" ? (raw.stopReason as StopReason) : "end_turn",
     ...(typeof raw.writer === "string" ? { writer: raw.writer } : {}),
+    ...(raw.unpriced === true ? { unpriced: true as const } : {}),
   };
 }
 

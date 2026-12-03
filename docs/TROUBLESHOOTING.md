@@ -39,6 +39,10 @@ and cost gates fail. Add the model to `.forge/pricing.json` (`0` for a free
 local model) — see [PROVIDERS.md](PROVIDERS.md#prices-for-other-models) — or
 use token budgets (`forge budget set --max-tokens …`).
 
+**`costs incomplete: 12 call(s) had no price and count as $0 — llama-local (12); add them to .forge/pricing.json`** (end of `forge ledger`)
+The same, after the fact: the totals above it are too low by an unknown
+amount. The dashboard lists these models among its configuration problems.
+
 **`warning: …/.forge/pricing.json: models[0] (…): unknown field(s) inputPerMtok`**
 A typo in the price file; that entry is skipped (a misspelled field must not
 silently price a model at $0). Fields are case-sensitive: `inputPerMTok`.

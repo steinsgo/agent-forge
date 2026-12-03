@@ -3,7 +3,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BudgetGuard, CostLedger, loadBudgetPolicy, summarizeLedger, type BudgetPolicy, type LedgerEntry, type LedgerRow } from "../budget/index.js";
+import { BudgetGuard, CostLedger, loadBudgetPolicy, summarizeLedger, unpricedCalls, type BudgetPolicy, type LedgerEntry, type LedgerRow } from "../budget/index.js";
 import { loadPricingFile } from "../pricing/file.js";
 import { randomBytes } from "node:crypto";
 import { loadAgentDefinitions } from "../agents/definitions.js";
@@ -135,7 +135,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
   const rel = (file: string) => relative(paths.root, file) || file;
 
   /** Every config file that did not load (fully): what `forge doctor` would flag, in one list. */
-  async function problems(): Promise<WorkspaceProblem[]> {
+  async function problems(entries: readonly LedgerEntry[] = []): Promise<WorkspaceProblem[]> {
     const out: WorkspaceProblem[] = [];
     const add = (area: WorkspaceProblem["area"], file: string, message: string) =>
       // Loaders put the file path in front of the message; it is in `file` already.
@@ -153,6 +153,10 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
     for (const e of (await skillRegistry()).errors) add("skills", e.dir, e.message);
     const mcp = (await mcpStatus(paths)).mcp;
     if (mcp?.error) out.push({ area: "mcp", file: mcp.file, message: mcp.error });
+    // Recorded calls whose model has no price: the spend shown is too low by an unknown amount.
+    for (const u of unpricedCalls(entries)) {
+      out.push({ area: "pricing", file: rel(pricingFile), message: `no price for model "${u.model}": ${u.calls} call(s) counted as $0 — add its price (0 if it is free)` });
+    }
     return out;
   }
 
@@ -166,7 +170,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
       return {
         generatedAt: new Date().toISOString(),
         workspace: paths.root,
-        problems: await problems(),
+        problems: await problems(entries),
         totals: { ...toUsageRow({ ...totals, key: "total" }), runs: runs.length, traces: traces.length },
         byDay: summarizeLedger(entries, "day").rows.map(toUsageRow),
         byModel: summarizeLedger(entries, "model").rows.map(toUsageRow),
