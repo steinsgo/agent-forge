@@ -374,6 +374,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       budgets 521 → 138 ms); tests for the stdio MCP client (scripted server), workflow-file
       validation messages and `retries:`
 
+- [x] 100. `forge context <trace>` lists preloaded skill bodies as their own group instead of
+      "skills index" (and does not call them waste); its compaction totals and each saving
+      suggestion are tested. `FORGE_PROVIDER=claude-code` verified live (ledger model
+      `claude-code:claude-haiku-5-5`, $0.0084)
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers
