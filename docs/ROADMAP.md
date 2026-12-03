@@ -427,6 +427,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       `forge run`/`workflow`/`chat`/`eval` print "simulated (offline provider, not spent)",
       `forge ledger` separates them, the dashboard shows them as "offline (simulated)". Budgets
       still count them (so budgets can be tried offline)
+- [x] 110. `npm run bench` is reproducible: the memory-recall rows moved by a few tokens every run
+      (recall lines carry random memory ids); memory stores take a `newId` generator and the
+      scenario uses fixed ids of the real shape. Two runs now give identical output
 
 ## Later / ideas
 
