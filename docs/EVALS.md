@@ -34,8 +34,10 @@ its cost (the run and its sub-agents, two significant digits, rounded up) and `m
 above its turns. A comment above the case records the trace, cost, tools and
 the start of the answer, with a TODO: add the checks that make an answer
 right (`contains`, `judge`, …). The suite file is created when missing; in an
-existing file the case is appended and the rest — comments included — is left
-as it was. `latest` is the newest run someone started: eval case and judge
+existing file only the new case's lines are added at the end of `cases:`, the
+rest stays byte for byte (comments, blank lines, long lines, CRLF line endings;
+a `cases: [ … ]` flow list is the exception and is rewritten as a block list),
+and the file is written only if it still loads with every earlier case unchanged. `latest` is the newest run someone started: eval case and judge
 runs (trace ids `evaltrace_…`) are skipped.
 
 ## Suite files

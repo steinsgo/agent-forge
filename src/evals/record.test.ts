@@ -133,6 +133,44 @@ describe("recording runs as eval cases", () => {
     expect(chatSuite.cases[0]?.turns).toBeUndefined();
   });
 
+  it("adds only the new case's lines to an existing file: long lines, flow lists, blank lines and CRLF stay as written", async () => {
+    const evalsDir = join(dir, ".forge", "evals");
+    await mkdir(evalsDir, { recursive: true });
+    const shipped = await readFile(join(import.meta.dirname, "..", "..", "templates", "team", "evals", "team-smoke.yaml"), "utf8");
+    const crlf = [
+      "# hand-written",
+      "name: crlf",
+      "cases:",
+      `  - id: long`,
+      `    task: ${"a long task that goes on ".repeat(6).trim()}`,
+      "    expect: [{ contains: x }, { maxTurns: 3 }]",
+      "",
+      "  - id: b",
+      "    task: hi",
+      "",
+    ].join("\r\n");
+    for (const [name, original] of [["team-smoke", shipped], ["crlf", crlf]] as const) {
+      const file = join(evalsDir, `${name}.yaml`);
+      await writeFile(file, original);
+      await addRecordedCase(evalsDir, name, run(), { file });
+      const text = await readFile(file, "utf8");
+      const kept = original.slice(0, original.lastIndexOf("\n") + 1);
+      expect(text.startsWith(kept), name).toBe(true);
+      expect(parseEvalSuite(text).cases.at(-1)?.id, name).toBe("what-does-this-repo-do");
+      if (name === "crlf") expect(text.replace(/\r\n/g, "")).not.toContain("\n");
+    }
+  });
+
+  it("new suite files keep names YAML would read as numbers or null as strings", async () => {
+    const evalsDir = join(dir, ".forge", "evals");
+    for (const [suite, agent] of [["2026", "assistant"], ["smoke", "null"], ["other", "0x10"]] as const) {
+      const added = await addRecordedCase(evalsDir, suite, run({ agent }));
+      const parsed = parseEvalSuite(await readFile(added.file, "utf8"));
+      expect(parsed.name).toBe(suite);
+      expect(parsed.agent).toBe(agent);
+    }
+  });
+
   it("an existing suite defined in a differently named file is updated in place", async () => {
     await mkdir(join(dir, ".forge", "evals"), { recursive: true });
     await writeFile(join(dir, ".forge", "evals", "support-cases.yml"), "# hand-written\nname: support\ncases:\n  - id: existing\n    task: hello\n");
