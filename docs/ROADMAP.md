@@ -447,8 +447,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       validate`, the dashboard's error lists and doctor no longer show absolute paths; the init
       hint from a subfolder names `--root` (it created a nested workspace) and `forge init` warns
       inside an existing workspace; doctor fails workflows with unknown agents or cycles; a
-      repeated memory id is refused. Not done: `forge runs`/dashboard runs and OTLP export do not
-      mark simulated runs yet
+      repeated memory id is refused
+- [x] 114. Runs say when their cost was simulated: the run index records each run's simulated
+      cost; `forge runs` and the dashboard's run lists mark it ("sim" / "~sim"), OTLP model spans
+      carry `forge.simulated`. `forge ledger` says "1 of these calls … was"
 
 ## Later / ideas
 

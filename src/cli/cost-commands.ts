@@ -50,7 +50,7 @@ export const ledgerCommand: Command = {
     io.out(style(io, "gray", `${formatTokens(totalInputTokens(summary.totals.usage) + summary.totals.usage.outputTokens)} tokens across ${summary.totals.calls} calls (list prices).`));
     if (simulated.calls) {
       io.out(
-        style(io, "yellow", `${simulated.calls} of these calls (${formatUsd(simulated.costUsd)}) were simulated by an offline provider (--provider echo, scripted): not real spend, though budgets count them.`),
+        style(io, "yellow", `${simulated.calls} of these calls (${formatUsd(simulated.costUsd)}) ${simulated.calls === 1 ? "was" : "were"} simulated by an offline provider (--provider echo, scripted): not real spend, though budgets count them.`),
       );
     }
     if (unpriced.length) {
