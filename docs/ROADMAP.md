@@ -393,6 +393,14 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       live `eval run team-smoke` through Claude Code chosen only by `FORGE_PROVIDER`: 3/3,
       $0.0048 + judge $0.0008 → `forge dashboard` serves its pages and APIs
 
+- [x] 103. Fix the eighth review (6 findings + 1 older): two dashboard requests at once corrupted
+      the cached ledger (20,000 calls shown as 37,771) — reads are serialized; a skill folder in the
+      workspace whose SKILL.md links outside it was loaded — SKILL.md must be inside too; the
+      ledger readers now agree with `forge ledger` on a BOM and an unterminated last line (counted
+      once); an MCP session renewal no longer outlives the caller's abort; a read-only dashboard
+      ignores FORGE_PROVIDER and doctor fails when the default provider cannot work; Forges
+      sharing one bus record each call once (it was written twice)
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers — measured on a 100,000-call (29 MB) ledger: the
