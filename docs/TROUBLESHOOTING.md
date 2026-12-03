@@ -78,6 +78,13 @@ the calls already recorded stay at $0, and `forge ledger` marks the model
 A typo in the price file; that entry is skipped (a misspelled field must not
 silently price a model at $0). Fields are case-sensitive: `inputPerMTok`.
 
+**The dashboard or a chat counts more spend than `forge ledger` shows (after editing the ledger)**
+Long-running processes follow `.forge/ledger.jsonl` as it grows; a ledger
+edited in place (or replaced by an editor's save) is read again from its start,
+so its lines count twice until those processes restart. Do not edit the
+ledger: to start over, move it away (rotation is handled) or restart the
+dashboard and chats after editing.
+
 **Status `budget_exceeded`: `Budget exceeded for global:2026-12-04: 0.5012 usd > limit 0.5 usd`**
 A limit in `.forge/budgets.json` was reached; the call was refused before it
 was made. `forge budget show` lists limits and usage. Agent and global limits

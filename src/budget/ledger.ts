@@ -347,14 +347,14 @@ function compileFilter(filter: LedgerFilter): (entry: LedgerEntry) => boolean {
   };
 }
 
-/** `30m`, `24h`, `7d`, `2w`: that long before now (m = minutes, as in `docker --since`). */
-const AGO = /^(\d+(?:\.\d+)?)\s*(m|h|d|w)$/i;
+/** `30m`, `24h`, `7d`, `2w`: that long before now (m = minutes, as in `docker --since`; lower case, so `1M` is not a minute). */
+const AGO = /^(\d+(?:\.\d+)?)\s*(m|h|d|w)$/;
 const AGO_MS: Record<string, number> = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 };
 
 function instant(value: string | Date, name: "since" | "until"): number {
   if (typeof value === "string") {
     const ago = AGO.exec(value.trim());
-    if (ago) return Date.now() - Number(ago[1]) * (AGO_MS[(ago[2] ?? "").toLowerCase()] ?? Number.NaN);
+    if (ago) return Date.now() - Number(ago[1]) * (AGO_MS[ago[2] ?? ""] ?? Number.NaN);
   }
   const t = value instanceof Date ? value.getTime() : Date.parse(value);
   if (Number.isNaN(t)) {

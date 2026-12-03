@@ -116,7 +116,9 @@ describe("CostLedger", () => {
     const ids = (f: Parameters<typeof filterLedger>[1]) => filterLedger(recent, f).map((e) => e.runId);
     expect(ids({ since: "30m" })).toEqual(["10min"]);
     expect(ids({ since: "24h" })).toEqual(["10min", "5h"]);
-    expect(ids({ since: "7D" })).toEqual(["10min", "5h", "3d"]);
+    expect(ids({ since: "7d" })).toEqual(["10min", "5h", "3d"]);
+    // Upper case is not a unit: "1M" (a month?) must not quietly mean one minute.
+    expect(() => ids({ since: "1M" })).toThrow(/or a time ago such as 30m, 24h, 7d, 2w/);
     expect(ids({ since: "2w" })).toEqual(["10min", "5h", "3d", "10d"]);
     expect(ids({ since: "1.5h" })).toEqual(["10min"]);
     expect(ids({ since: "2w", until: "7d" })).toEqual(["10d"]);
