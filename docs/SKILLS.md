@@ -63,7 +63,7 @@ Rules checked by `forge skills validate`:
 
 | Code | Level | Rule |
 |------|-------|------|
-| `name-format` / `name-too-long` | error | `^[a-z0-9]+(-[a-z0-9]+)*$`, ≤ 64 chars |
+| `name-missing` / `name-format` / `name-too-long` | error | required, `^[a-z0-9]+(-[a-z0-9]+)*$`, ≤ 64 chars |
 | `name-mismatch` | warning | `name` should equal the folder name |
 | `name-reserved` | warning | avoid "anthropic"/"claude" in names |
 | `description-missing` / `-too-long` | error | required, ≤ 1024 chars |
@@ -73,6 +73,9 @@ Rules checked by `forge skills validate`:
 | `broken-link` | warning | relative links in the body must point to files in the folder |
 | `body-too-many-lines` | warning | the spec recommends keeping SKILL.md under 500 lines |
 | `compatibility-invalid` | error | optional `compatibility` must be 1–500 characters |
+| `load` | error | the folder did not load at all (no YAML front matter, unreadable, or a link leading outside the workspace); named by its path, e.g. `.forge/skills/x` |
+
+`--json` prints one object per issue: `{ "skill", "level", "code", "message" }`.
 
 `forge skills add` only refuses skills that cannot be loaded (parse errors, missing
 or invalid name, missing description); other violations are reported as warnings.
