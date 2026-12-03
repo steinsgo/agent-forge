@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { loadAgentDefinitions } from "../agents/definitions.js";
-import { detectBackends, parseBackendModel } from "../backends/index.js";
+import { BACKENDS, detectBackends, parseBackendModel } from "../backends/index.js";
 import { loadBudgetPolicy } from "../budget/index.js";
 import { errorMessage } from "../core/errors.js";
 import { lstat, readFile } from "node:fs/promises";
@@ -63,7 +63,8 @@ export const doctorCommand: Command = {
     for (const b of await detectBackends(io.env, paths.root)) {
       const users = defs.agents.filter((a) => a.model && parseBackendModel(a.model)?.backend === b.id).map((a) => a.name);
       const usedBy = users.length ? `; used by ${users.join(", ")}` : "";
-      if (b.installed) add(b.id, "ok", `${b.detail} (login not checked)${usedBy}`);
+      if (b.installed && b.login && !b.login.loggedIn) add(b.id, wanted.has(b.id) ? "fail" : "warn", `${b.detail}, not logged in — ${BACKENDS[b.id].loginHint}${usedBy}`);
+      else if (b.installed) add(b.id, "ok", `${b.detail}${b.login ? `, logged in${b.login.method ? ` (${b.login.method})` : ""}` : " (login not checked)"}${usedBy}`);
       else add(b.id, wanted.has(b.id) ? "fail" : "warn", `${b.detail}${usedBy}`);
     }
 

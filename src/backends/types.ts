@@ -126,6 +126,12 @@ export interface CliBackend {
   readonly envPrefixes: readonly string[];
   /** Arguments that print the version and exit. */
   readonly versionArgs: readonly string[];
+  /**
+   * Arguments that make the CLI report, offline, whether it is logged in, and
+   * how to read its answer (no model call, nothing secret is kept: only the
+   * logged-in flag and the method's name). Absent: forge cannot tell.
+   */
+  readonly loginStatus?: { args: readonly string[]; parse: (stdout: string) => { loggedIn: boolean; method?: string } | undefined };
   /** How to install / log in, shown when the CLI is missing or unauthenticated. */
   readonly setupHint: string;
   /** How to authenticate the CLI, shown when a run fails for lack of a login. */

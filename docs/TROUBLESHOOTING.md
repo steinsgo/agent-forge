@@ -18,6 +18,12 @@ other OpenAI-compatible API (`--provider openai`, see [PROVIDERS.md](PROVIDERS.m
 The same message exists for Codex CLI (`FORGE_CODEX_BIN`) and Gemini CLI
 (`FORGE_GEMINI_BIN`). Install it, or point the variable at the binary.
 
+**`forge doctor`: `! claude-code … not logged in — log in by running claude once, or set ANTHROPIC_API_KEY`**
+Claude Code answered its own offline login check (`claude auth status`) with
+"not logged in": runs through it would fail. Log in once with `claude`. (Codex
+and Gemini CLI cannot be checked without a model call: doctor says "login not
+checked".)
+
 **`Claude Code failed: … — log in by running claude once, or set ANTHROPIC_API_KEY`**
 The CLI started but refused to work, usually because it is not logged in. Run
 the CLI once by itself and log in. Gemini CLI may also refuse a folder it does

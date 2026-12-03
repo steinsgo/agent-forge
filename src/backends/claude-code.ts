@@ -19,6 +19,20 @@ export const claudeCodeBackend: CliBackend = {
   argsEnv: "FORGE_CLAUDE_CODE_ARGS",
   envPrefixes: ["ANTHROPIC_", "CLAUDE_"],
   versionArgs: ["--version"],
+  // `claude auth status --json` (2.1.x): {"loggedIn": true, "authMethod": "oauth_token", …}; older versions fail it.
+  loginStatus: {
+    args: ["auth", "status", "--json"],
+    parse: (stdout) => {
+      try {
+        const j: unknown = JSON.parse(stdout);
+        if (!j || typeof j !== "object" || typeof (j as { loggedIn?: unknown }).loggedIn !== "boolean") return undefined;
+        const method = (j as { authMethod?: unknown }).authMethod;
+        return { loggedIn: (j as { loggedIn: boolean }).loggedIn, ...(typeof method === "string" && /^[\w-]{1,40}$/.test(method) ? { method } : {}) };
+      } catch {
+        return undefined;
+      }
+    },
+  },
   setupHint: "install Claude Code (npm i -g @anthropic-ai/claude-code) and log in with `claude`, or set ANTHROPIC_API_KEY",
   loginHint: "log in by running `claude` once, or set ANTHROPIC_API_KEY",
 

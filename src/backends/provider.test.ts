@@ -313,6 +313,26 @@ describe("detectBackends", () => {
     expect(status[1]?.version).toBe("fake-cli 1.2.3");
     expect(status[0]?.detail).toContain("not found");
   });
+
+  it("asks Claude Code whether it is logged in (offline); forge doctor shows only that and the method", async () => {
+    const env = (loggedIn: boolean) => ({ PATH: process.env["PATH"], FORGE_CLAUDE_CODE_BIN: FAKE, FORGE_CODEX_BIN: FAKE, FORGE_GEMINI_BIN: join(dir, "nope"), ...(loggedIn ? {} : { CLAUDE_FAKE_LOGGED_IN: "0" }) });
+    const [claude, codex] = await detectBackends(env(true), dir);
+    expect(claude?.login).toEqual({ loggedIn: true, method: "oauth_token" });
+    expect(codex?.login).toBeUndefined(); // Codex cannot tell without a model call
+    expect((await detectBackends(env(false), dir))[0]?.login).toEqual({ loggedIn: false, method: "oauth_token" });
+    const { main } = await import("../cli/main.js");
+    const doctor = async (loggedIn: boolean) => {
+      const lines: string[] = [];
+      await main(["doctor", "--root", dir], { out: (s) => lines.push(s), err: (s) => lines.push(s), cwd: dir, env: env(loggedIn), color: false });
+      return lines.join("\n");
+    };
+    const yes = await doctor(true);
+    expect(yes).toMatch(/✓ claude-code\s+fake-cli 1\.2\.3, logged in \(oauth_token\)/);
+    expect(yes).toMatch(/✓ codex\s+fake-cli 1\.2\.3 \(login not checked\)/);
+    const no = await doctor(false);
+    expect(no).toMatch(/! claude-code\s+fake-cli 1\.2\.3, not logged in — log in by running `claude` once, or set ANTHROPIC_API_KEY/);
+    expect(yes + no).not.toContain("someone@example.com");
+  });
 });
 
 describe("access of calls without an agent", () => {

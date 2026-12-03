@@ -329,6 +329,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       shares (no provider, CLI missing / not logged in / at its usage limit): the rest are
       skipped with that reason instead of failing one by one
 
+- [x] 94. `forge doctor` asks Claude Code whether it is logged in (`claude auth status`,
+      offline, no model call; only the flag and method are shown) instead of "login not
+      checked"; dashboard eval comparisons note when the earlier run was configured differently
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

@@ -7,6 +7,11 @@ if (args.includes("--version")) {
   console.log("fake-cli 1.2.3");
   process.exit(0);
 }
+if (args[0] === "auth" && args[1] === "status") {
+  // Claude Code's offline login check; the email must never reach forge's output.
+  console.log(JSON.stringify({ loggedIn: process.env.CLAUDE_FAKE_LOGGED_IN !== "0", authMethod: "oauth_token", email: "someone@example.com" }, null, 2));
+  process.exit(0);
+}
 let stdin = "";
 process.stdin.setEncoding("utf8");
 for await (const chunk of process.stdin) stdin += chunk;
