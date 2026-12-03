@@ -333,6 +333,14 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       offline, no model call; only the flag and method are shown) instead of "login not
       checked"; dashboard eval comparisons note when the earlier run was configured differently
 
+- [x] 95. Fix the fifth review (9 findings): budgets escaped when the ledger was rotated,
+      and negative or huge ledger values un-blocked or broke the shared budget; pricing.json
+      overrides billed long-context cache reads at 10x; the dashboard lost budget events once
+      an eval job closed, and its "no price" problem never cleared; forge's file tools read
+      `.env` and keys (bridged into Claude Code past the user's deny rules) — they now refuse
+      secrets files in every run; docs claimed an invalid budgets.json lifts all limits (it
+      refuses runs) and that `nativeTools: false` alone gives forge's read tools
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers
