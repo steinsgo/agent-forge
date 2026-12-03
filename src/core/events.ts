@@ -18,7 +18,13 @@ export type RunStatus = "ok" | "error" | "budget_exceeded" | "max_turns" | "abor
 export type BudgetMetric = "usd" | "tokens";
 
 export type ForgeEventBody =
-  | { type: "run.start"; task: string; model: string }
+  | {
+      type: "run.start";
+      task: string;
+      model: string;
+      /** Messages of an earlier conversation this run continues (a chat turn, a multi-turn eval case). */
+      history?: number;
+    }
   | {
       type: "run.end";
       status: RunStatus;

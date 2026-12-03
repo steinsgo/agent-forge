@@ -101,6 +101,38 @@ describe("recording runs as eval cases", () => {
     expect(await main(["eval", "run", "chats", "--provider", "echo"], testIo())).toBe(0);
   });
 
+  it("only runs that continued each other's conversation become turns (not workflow nodes, not a chat after /new)", async () => {
+    // A workflow: two root runs of the same agent in one trace, neither continuing the other.
+    await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+    await writeFile(
+      join(dir, ".forge", "workflows", "w.yaml"),
+      "name: twostep\nnodes:\n  - id: draft\n    agent: assistant\n    prompt: 'Draft an answer: {{task}}'\n  - id: polish\n    agent: assistant\n    deps: [draft]\n    prompt: 'Polish this draft: {{draft}}'\n",
+    );
+    expect(await main(["workflow", "run", "twostep", "What is forge?", "--provider", "echo", "--json"], testIo())).toBe(0);
+    const wf = testIo();
+    expect(await main(["eval", "add", "wf", "--json"], wf)).toBe(0);
+    const added = JSON.parse(wf.stdout.join("\n")) as { id: string; file: string };
+    const wfSuite = parseEvalSuite(await readFile(added.file, "utf8"));
+    expect(wfSuite.cases[0]?.turns).toBeUndefined();
+    expect(wfSuite.cases[0]?.task).toMatch(/^Polish this draft: /);
+
+    // A chat: "My name is Ann." → /new → "What is my name?" (same trace, fresh history).
+    const { Forge } = await import("../forge.js");
+    const { EchoProvider } = await import("../providers/scripted.js");
+    const { chatLoop } = await import("../cli/chat-command.js");
+    const forge = await Forge.open({ root: dir, provider: new EchoProvider(), userSkills: false, bundledSkills: false });
+    const lines = ["My name is Ann.", "/new", "What is my name?"];
+    const reader = { next: async () => lines.shift() ?? null, close() {} };
+    const quiet = { ...testIo(), write: () => undefined };
+    const { traceId } = await chatLoop(forge, forge.agent("assistant"), reader as never, quiet as never);
+    await forge.close();
+    const chat = testIo();
+    expect(await main(["eval", "add", "chats", "--from-trace", traceId, "--json"], chat)).toBe(0);
+    const chatSuite = parseEvalSuite(await readFile(join(dir, ".forge", "evals", "chats.yaml"), "utf8"));
+    expect(chatSuite.cases[0]).toMatchObject({ task: "What is my name?" });
+    expect(chatSuite.cases[0]?.turns).toBeUndefined();
+  });
+
   it("an existing suite defined in a differently named file is updated in place", async () => {
     await mkdir(join(dir, ".forge", "evals"), { recursive: true });
     await writeFile(join(dir, ".forge", "evals", "support-cases.yml"), "# hand-written\nname: support\ncases:\n  - id: existing\n    task: hello\n");

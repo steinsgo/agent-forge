@@ -22,6 +22,8 @@ export interface RunSummary {
   durationMs: number;
   startedAt: string;
   endedAt: string;
+  /** Messages of an earlier conversation the run continued (absent: it started one). */
+  history?: number;
 }
 
 /**
@@ -30,7 +32,7 @@ export interface RunSummary {
  * on-disk order matches emission order and nothing is lost on crash.
  */
 export class TraceRecorder {
-  private readonly starts = new Map<string, { task: string; model: string; ts: string }>();
+  private readonly starts = new Map<string, { task: string; model: string; ts: string; history?: number }>();
   private unsubscribe: (() => void) | undefined;
 
   constructor(private readonly paths: WorkspacePaths) {}
@@ -51,7 +53,7 @@ export class TraceRecorder {
     if (!traceId) return; // context-free events (e.g. global logs) are not traced
     appendJsonlSync(traceFile(this.paths, traceId), event);
     if (event.type === "run.start" && event.runId) {
-      this.starts.set(event.runId, { task: event.task, model: event.model, ts: event.ts });
+      this.starts.set(event.runId, { task: event.task, model: event.model, ts: event.ts, ...(event.history ? { history: event.history } : {}) });
     } else if (event.type === "run.end" && event.runId) {
       const start = this.starts.get(event.runId);
       this.starts.delete(event.runId);
@@ -70,6 +72,7 @@ export class TraceRecorder {
         endedAt: event.ts,
       };
       if (event.parentRunId) summary.parentRunId = event.parentRunId;
+      if (start?.history) summary.history = start.history;
       if (event.output !== undefined) summary.output = truncate(event.output, 2000);
       if (event.error !== undefined) summary.error = event.error;
       appendJsonlSync(this.paths.runsFile, summary);

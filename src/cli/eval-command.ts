@@ -218,11 +218,29 @@ export const evalCommand: Command = {
       const root = ref === "latest" ? roots.find((r) => r.agent !== JUDGE_AGENT && !isEvalTrace(r.traceId)) : roots.find((r) => r.traceId === ref);
       if (!root) throw new ValidationError(ref === "latest" ? "no runs recorded yet (forge runs)" : `no run with trace id "${ref}" (see forge runs)`);
       const inTrace = (await listRuns(paths)).filter((r) => r.traceId === root.traceId);
-      // A chat session is one trace with a root run per message: record the whole conversation.
-      const conversation = inTrace.filter((r) => !r.parentRunId && r.agent === root.agent).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+      // A chat session is one trace with a root run per message: record the conversation that led to
+      // this run — the runs before it that each continued the previous one's history. Runs that started
+      // afresh (workflow nodes sharing a trace, a chat after /new) are not part of it.
+      const turnsOf = inTrace.filter((r) => !r.parentRunId && r.agent === root.agent).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+      const end = turnsOf.findIndex((r) => r.runId === root.runId);
+      let start = end;
+      while (start > 0 && (turnsOf[start]?.history ?? 0) > 0) start--;
+      const conversation = end >= 0 ? turnsOf.slice(start, end + 1) : [root];
       const last = conversation.at(-1) ?? root;
+      // Its runs and every sub-agent run below them: cost and tools of this conversation only.
+      const runIds = new Set(conversation.map((r) => r.runId));
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const r of inTrace) {
+          if (r.parentRunId && runIds.has(r.parentRunId) && !runIds.has(r.runId)) {
+            runIds.add(r.runId);
+            grew = true;
+          }
+        }
+      }
       const tools = new Set<string>();
       for (const e of await readTrace(paths, root.traceId)) {
+        if (!e.runId || !runIds.has(e.runId)) continue;
         if (e.type === "tool.result" && e.executed) tools.add(e.tool);
         if (e.type === "log" && e.activity && !e.activity.bridged) tools.add(e.activity.tool);
       }
@@ -238,7 +256,7 @@ export const evalCommand: Command = {
           traceId: root.traceId,
           startedAt: (conversation[0] ?? root).startedAt,
           status: conversation.find((r) => r.status !== "ok")?.status ?? root.status,
-          costUsd: inTrace.reduce((n, r) => n + r.costUsd, 0),
+          costUsd: inTrace.filter((r) => runIds.has(r.runId)).reduce((n, r) => n + r.costUsd, 0),
           turns: conversation.length > 1 ? conversation.reduce((n, r) => n + r.turns, 0) : root.turns,
           ...(last.output ? { output: last.output } : {}),
           tools: [...tools],

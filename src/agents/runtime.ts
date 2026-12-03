@@ -128,7 +128,7 @@ export class AgentRuntime {
       ...(opts.parentRunId ? { parentRunId: opts.parentRunId } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
     };
-    events.emit({ type: "run.start", task, model });
+    events.emit({ type: "run.start", task, model, ...(opts.history?.length ? { history: opts.history.length } : {}) });
 
     let usage: Usage = emptyUsage();
     let costUsd = 0;

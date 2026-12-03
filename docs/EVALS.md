@@ -30,7 +30,7 @@ forge eval add regressions --from-trace trace_0mx… --id refund-window
 
 The case gets the run's task (and its agent, when it differs from the suite's),
 plus limits that the recorded run met with room to spare: `maxCostUsd` at 1.5×
-its cost (whole trace, two significant digits, rounded up) and `maxTurns` two
+its cost (the run and its sub-agents, two significant digits, rounded up) and `maxTurns` two
 above its turns. A comment above the case records the trace, cost, tools and
 the start of the answer, with a TODO: add the checks that make an answer
 right (`contains`, `judge`, …). The suite file is created when missing; in an
@@ -92,8 +92,11 @@ so chat behaviour and memory can be tested:
 Checks look at the last answer; cost, tokens, `maxTurns` (model calls) and
 time cover the whole conversation, and the judge sees every user turn. If a
 turn does not end `ok`, the later turns are not sent and the case reports
-which turn stopped. `forge eval add` on a `forge chat` trace records all its
-messages as `turns`.
+which turn stopped. `forge eval add` on a `forge chat` trace records the
+conversation that led to the chosen run as `turns` — the runs that each
+continued the previous one's history (after `/new` a new conversation starts).
+Workflow nodes share a trace but do not continue each other: the case is the
+last node's run on its own, with that node's cost and tools.
 
 ## Checks
 
