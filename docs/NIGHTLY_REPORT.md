@@ -27,10 +27,18 @@
 | 69 横向对比 | `--model a,b --context x,y`：每个组合各存一次运行，表格对比通过率、成本、token，并指出“通过率最高的里面最便宜的一个”；`--max-cost` 覆盖整条命令。 |
 | 70 OpenAI 兼容 provider | `--provider openai` 和 agent 定义里的 `model: openai:<模型>`：OpenAI、Ollama、vLLM、LM Studio、OpenRouter 等任何 Chat Completions 接口；forge 自己跑工具循环，所以 skill、记忆、委派、MCP、预算、trace、评测都照常工作；流式（含跨 chunk 拼接工具调用）、缓存 token、重试、`forge doctor` 检查；不新增依赖；docs/PROVIDERS.md。 |
 | 71 审查修复 | 第六轮审查（针对评测）的 10 个问题，见“验证结果”。 |
+| 72 自定义价格 | `.forge/pricing.json` 给 forge 价目表以外的模型（OpenRouter、Azure、自托管、微调模型）定价；校验字段、支持日期/版本变体、可覆盖内置价格、写 0 表示有意免费；`forge models` 显示、`forge doctor` 检查；OpenAI 兼容 provider 遇到无价格模型会提示一次。 |
+| 73 成本闸门 | `--baseline <运行 id 或已提交的运行文件>` 加 `--max-cost-increase` / `--max-token-increase`：共同用例的成本或 token 涨幅超过阈值就让 `forge eval run` / `compare` 失败，CI 里能拦住“用例都过了但贵了一倍”的改动。 |
+| 74 从真实运行生成用例 | `forge eval add <suite> --from-trace <id|latest>`：把一次真实运行变成用例（任务、agent、按实际花费留余量的成本/轮数上限、带 trace 和回答摘要的注释），追加到 YAML 时保留原有注释。 |
+| 75 安装包走查 | 从 `npm pack` 的安装包按 README 走一遍（init → doctor → 经 Claude Code 实跑评测 → JUnit → eval add → models → 面板）：发现 `latest` 会选中评测自己的用例运行（评测 trace 改为 `evaltrace_` 前缀并跳过）、用例 id 在词中间截断、`forge init` 没提示无 key 用户可用 Claude Code。 |
+| 76 多轮用例 | `turns: [...]`：同一个 trace 里按轮发送、带上对话历史，可测聊天和记忆行为；评审能看到每一轮；某一轮失败就停止并说明是哪一轮；`eval add` 能把 `forge chat` 的 trace 记录成多轮用例。 |
+| 77 面板发起评测 | `--allow-runs` 时每个套件有“Run”按钮（二次确认），后台运行时显示进度，结果照常保存；走控制面的 token、同源、并发限制，使用记忆快照。 |
+| 78 OpenAI provider 审查修复 | 第七轮审查的 11 个问题，见“验证结果”。 |
+| 79 技能使用统计 | `forge skills usage`：从最近的 trace 统计每个 skill 被加载几次、读了几个文件、上次使用时间，并列出从没被加载过、却每次调用都占索引 token 的 skill；面板 Skills 页新增“Used (30d)”列。 |
 
 ### 验证结果
 
-- **测试**：62 个测试文件、580 个测试全部通过；每个提交前都跑了类型检查和全部测试（有一次因为命令写法没拦住失败的测试而推送了约 30 秒的红色提交，随即修复，之后的提交都按 `npm run check` 的退出码把关）。GitHub Actions 在已完成的提交上全部 success。
+- **测试**：65 个测试文件、603 个测试全部通过；每个提交前都跑了类型检查和全部测试（有一次因为命令写法没拦住失败的测试而推送了约 30 秒的红色提交，随即修复，之后的提交都按 `npm run check` 的退出码把关）。GitHub Actions 在已完成的提交上全部 success。
 - **用真实 Claude Code 2.1.335 实测**（不需要 API key），总花费约 $0.39：
   - 工具桥：agent 调 `mcp__forge__remember` 写入 forge 记忆；`mcp__forge__load_skill` 加载 skill；`mcp__forge__delegate` 把任务委派给另一个 Claude Code agent（嵌套的第二个 CLI 进程读文件后回答正确）——都出现在同一个 trace 里。
   - 会话续接：第二轮确实带 `--resume` 运行，并从会话里答对了第一轮的数字。
@@ -38,14 +46,16 @@
   - 预算：trace 预算 $0.006 时，前两个节点跑完后第三个节点在调用前被拒（CLI 调用无法中途打断，所以会超出最多一次调用的花费，文档已写明）。
   - 安全：仓库自带 `.claude/settings.json` 的 `SessionStart` hook 在旧参数下**确实执行了命令**，修复后不再执行。
   - 评测：`forge init --template team` 后 `forge eval run team-smoke`（haiku）3/3 通过，agent $0.0086 + 评审 $0.0027；第二次运行后 `forge eval compare` 正确给出逐用例的费用变化。haiku 对 sonnet 横向对比：haiku 2/3、$0.010，sonnet 3/3、$0.256——haiku 那个“失败”其实是**模板的问题**（它写了 “Vitest”，而检查区分大小写），改成不区分大小写后重跑 2/2 通过。这正是评测该发现的那类问题。
+  - 从安装包（`npm pack` → 全局安装到临时前缀）实跑：团队模板评测 3/3、$0.0081 + 评审 $0.0007，JUnit 正常；关掉 Claude Code 自带工具后评审的提示从约 38k 降到约 4k token，**每次评审费用降 73%**（$0.0027 → $0.0007）。多轮用例（先告知截止日期、再提问）实跑通过，$0.0067。
 - **两轮独立审查**（只读子 agent，问题都附复现脚本；修复前先自己确认）：
   - 第五轮（跨厂商模块）7 个：仓库的 Claude Code 设置/hook 绕过只读；记忆抽取等内部调用按用户上限权限运行；超时杀不掉 CLI 启动的子进程且会卡住；运行中途死掉时花费记为 $0；价格按子串匹配给“同族不同档”的模型套错价；工具桥调用在运行结束后还在跑；并发分叉共用同一个会话。
+  - 第七轮（OpenAI 兼容 provider）11 个：API key 中间带换行时，fetch 的报错会带出 key 并写进 trace（现在启动时拒绝、所有报错脱敏）；流被截断、llama.cpp 的 `error:` 行、跨多行的 data 事件都会被当成正常的空回答（现在严格报错/拼接）；`length` 截断时仍按 tool_use 执行半截的工具调用；只认 api.openai.com，EU/Azure 主机拿到错误的参数；对非推理模型也发 `reasoning_effort`；vLLM 默认 16k 输出上限会超上下文（新增上限设置）；`OPENAI_BASE_URL` 会让 Codex agent 也连到 Ollama（新增 `FORGE_OPENAI_*` 变量）；流式工具调用分片缺 index 或复用 index 时拼错；退避等待不响应中止；`forge doctor` 与 provider 的校验不一致且会打印 URL 里的密码；若干报错信息不清楚。全部修复，9 个回归测试在旧代码上确认失败。
   - 第六轮（评测）10 个：被拒绝执行的 `write_file` 也算“调用过”（现在只数真正执行了的，被拒/未知/截断的单独列出）；给不支持 `effort` 参数的模型（Claude Haiku 4.5）发了 effort，请求会失败；`compare --json` 有退步时仍返回 0；评审结论解析会把 “PASS/FAIL: FAIL” 读成通过；通过 Claude Code 运行的评审还能用 CLI 自带的读文件工具（现在 `--tools ""`）；Codex 的桥接调用被数两次；面板只看最新 200 次运行；残缺的保存记录会让 `list` 崩溃；旧工作区的 `.gitignore` 不忽略 `eval-runs/`（现在会提示）；Ctrl-C 后临时记忆副本残留（现在中止、保存并以 130 退出）。文档示例里的 Claude Sonnet 4.5 已于 11 月 30 日退役，改为当前模型。
 - **测试联网事故（已处理）**：新增 `openai` provider 后，一个旧测试原本把 `openai` 当作“非法 provider”的例子，结果真的用测试里的假 key（`sk-test`）向 api.openai.com 发了一次请求（返回 401，没有泄露任何真实凭据）。已改用不存在的名字，并新增 `vitest.setup.ts`：测试中任何发往非本机地址的 `fetch` 都会直接报错。
 
 ### 没做完的 / 未验证的
 
-- **OpenAI 兼容 provider 没有连真实服务器验证**：本环境没有 OpenAI key，安装本地模型服务器（llama.cpp）被环境的权限策略拒绝；只有针对本地仿真服务器的离线测试。已记入 ROADMAP 的 Blocked。
+- **OpenAI 兼容 provider 没有连真实服务器验证**（已经过一轮独立审查并修复）：本环境没有 OpenAI key，安装本地模型服务器（llama.cpp）被环境的权限策略拒绝；只有针对本地仿真服务器的离线测试。已记入 ROADMAP 的 Blocked。
 - **Codex CLI、Gemini CLI 仍未实测**（本环境没有安装、也没有登录）：Codex 的工具桥注册方式按官方配置文档实现、只有离线测试；Gemini 没有工具桥；Codex 的会话续接没有实现；评审在这两个 CLI 上无法关掉它们自带的只读工具。
 - **真实 Anthropic API 仍未验证**（没有 `ANTHROPIC_API_KEY`），同第一晚；`--context` 预设的省 token 效果因此还不能用 `forge eval` 在真实 API 上实测（CLI agent 自己管理上下文，预设对它不起作用）。
 - Claude Code 每次调用都有约 37k–65k token 的固定开销（主要是它自己的系统提示，按缓存读计价）：很小的任务用 API agent 会便宜得多；sonnet 经 Claude Code 的费用主要是 1 小时缓存写入。
