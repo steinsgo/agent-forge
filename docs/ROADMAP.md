@@ -379,6 +379,14 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       suggestion are tested. `FORGE_PROVIDER=claude-code` verified live (ledger model
       `claude-code:claude-haiku-5-5`, $0.0084)
 
+- [x] 101. Fix the seventh review: closing the Forge that made a budget guard turned it off for
+      a Forge sharing it (a regression from 97) — Forges now hold their guard like borrowers and
+      the last one out releases the ledger; a symlinked `.forge/skills` (`-> ../..`) still turned
+      the workspace and sibling projects into skills — project skills must now really live inside
+      the workspace; service-account key files and `.p8` keys on the deny list; follower API
+      edges (follow twice, watch before follow, stop during the first read, attach while
+      watched); `--since 1M` no longer means a minute; "move the ledger, don't edit it" documented
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers
