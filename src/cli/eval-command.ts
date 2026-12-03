@@ -46,6 +46,15 @@ function caseLine(io: Io, r: EvalCaseResult, repeat: number): string {
   return `${mark} ${name}  ${style(io, "gray", stats)}${failed.map((f) => `\n    ${style(io, "red", f)}`).join("")}`;
 }
 
+/** A run's agent + judge cost, "sim" when an offline provider made it all up, "~sim" when part of it. */
+function runCostCell(r: Pick<EvalRunRecord, "totals">): string {
+  const t = r.totals;
+  const total = t.costUsd + t.judgeCostUsd;
+  return `${formatUsd(total)}${t.simulatedCostUsd ? (t.simulatedCostUsd >= total - 1e-9 ? " sim" : " ~sim") : ""}`;
+}
+
+const SIM_LEGEND = "sim: cost simulated by an offline provider (--provider echo), not spent; ~sim: partly";
+
 function summaryLine(io: Io, r: EvalRunRecord): string {
   const t = r.totals;
   const ran = t.attempts - t.skipped;
@@ -197,12 +206,13 @@ export const evalCommand: Command = {
                 String(s.cases.length),
                 last ? last.startedAt.slice(0, 16).replace("T", " ") : "—",
                 last ? rate(last.totals.passRate) : "—",
-                last ? formatUsd(last.totals.costUsd + last.totals.judgeCostUsd) : "—",
+                last ? runCostCell(last) : "—",
                 truncate(s.description ?? "", 50),
               ];
             }),
           ),
         );
+        if (suites.some((s) => runs.find((r) => r.suite === s.name)?.totals.simulatedCostUsd)) io.out(style(io, "gray", SIM_LEGEND));
       }
       return errors.length ? 1 : 0;
     }
@@ -294,12 +304,13 @@ export const evalCommand: Command = {
               truncate(r.label ?? "", 24),
               truncate(String(r.settings["model"] ?? r.settings["provider"] ?? "default"), 24),
               `${r.totals.passed}/${r.totals.attempts - r.totals.skipped}`,
-              formatUsd(r.totals.costUsd + r.totals.judgeCostUsd),
+              runCostCell(r),
               formatTokens(r.totals.tokens),
               formatDuration(r.totals.durationMs),
             ]),
           ),
         );
+      if (!json && runs.some((r) => r.totals.simulatedCostUsd)) io.out(style(io, "gray", SIM_LEGEND));
       return 0;
     }
 
@@ -508,7 +519,7 @@ export const evalCommand: Command = {
           done.map((d) => {
             const t = d.record.totals;
             const ran = t.attempts - t.skipped;
-            const cost = d.record.unpriced?.length ? style(io, "yellow", `unknown (no price: ${d.record.unpriced.join(", ")})`) : formatUsd(total(d.record));
+            const cost = d.record.unpriced?.length ? style(io, "yellow", `unknown (no price: ${d.record.unpriced.join(", ")})`) : runCostCell(d.record);
             return [d.name, `${t.passed}/${ran}${t.skipped ? ` (+${t.skipped} skipped)` : ""}`, cost, formatTokens(t.tokens), formatDuration(t.durationMs), d.record.id];
           }),
         ),

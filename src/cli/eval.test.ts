@@ -68,7 +68,11 @@ describe("forge eval", () => {
 
     const list = testIo();
     expect(await main(["eval", "list"], list)).toBe(0);
-    expect(list.stdout.join("\n")).toMatch(/smoke\s+2\s+\d{4}-\d\d-\d\d \d\d:\d\d\s+100%/);
+    expect(list.stdout.join("\n")).toMatch(/smoke\s+2\s+\d{4}-\d\d-\d\d \d\d:\d\d\s+100%\s+\$[0-9.]+ sim /);
+    expect(list.stdout.join("\n")).toContain("sim: cost simulated by an offline provider (--provider echo), not spent");
+    const historyText = testIo();
+    expect(await main(["eval", "history", "smoke"], historyText)).toBe(0);
+    expect(historyText.stdout.join("\n")).toMatch(/\$[0-9.]+ sim .*\n.*\$[0-9.]+ sim [\s\S]*sim: cost simulated/);
 
     const history = testIo();
     expect(await main(["eval", "history", "smoke", "--json"], history)).toBe(0);
