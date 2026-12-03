@@ -1,14 +1,59 @@
-# 夜间构建报告 · 2026-12-03（JST 03:00–08:40）
+# 夜间构建报告
 
-> 本文件由夜间构建自动生成。所有结论都可以用文中的命令复现；没有跑通的功能明确标注为“未验证”。
+> 本文件由夜间构建自动生成，最新一晚在最前。所有结论都可以用文中的命令复现；没有跑通的功能明确标注为“未验证”。
 
-## 一句话总结
+## 第二晚 · 2026-12-03 23:10 – 12-04 09:00 JST
+
+### 一句话总结
+
+在另一个会话加入的“跨厂商调度”（让 agent 通过 Claude Code / Codex CLI / Gemini CLI 运行）之上，补齐了它留下的 4 个条目（56–59），又按价值追加了 60–65。其中最重要的是两件事：CLI agent 现在能通过**工具桥**调用 forge 自己的工具（skill、记忆、委派），以及一次独立审查发现的 7 个问题全部修复——最严重的一个是：克隆来的仓库里的 `.claude/settings.json` hook 在“只读” agent 下也会执行命令，已实测复现并修复。
+
+### 做了什么
+
+| 条目 | 内容 |
+| --- | --- |
+| 56 工具桥 | 每次 CLI 运行临时起一个本地 MCP 服务器（127.0.0.1、随机 token、Host 校验、拒绝浏览器请求），把该 agent 的 forge 工具（`load_skill`、`remember`/`recall`、`delegate`、工作区 MCP 工具……）提供给 Claude Code 和 Codex。每次调用都走 runtime 的正常工具路径：hook、审批、trace 事件。读写文件和执行命令类工具不桥接，仍由 CLI 自己的权限模式管。 |
+| 57 失败运行也计费 | CLI 运行失败（轮数上限、超时、中断）前已经花掉的 token 和费用会记进账本、预算和运行总计（`stopReason: "error"`）。 |
+| 58 OpenAI/Google 价目 | 18 个 OpenAI 模型、10 个 Google 模型，价格取自两家官方价目页（2026-12-03 读取），含长上下文分档和 Google 已公布的 2027-01-01 调价；Codex/Gemini agent 的花费因此能被美元预算限制。 |
+| 59–60 chat 续接会话 | `forge chat` 里 Claude Code agent 每轮用 `--resume` 接着自己的会话，只发新消息；历史被压缩或改动时自动回退为重放。实测发现续接在短对话里**反而贵 27%**（会话上下文逐轮增长），换来的是 CLI 自己上下文的连续性；因此加了 `--replay` 开关，并把数据写进 docs/BACKENDS.md。 |
+| 61 流式输出 | Claude Code agent 的回答逐字流式显示（`--include-partial-messages`）。 |
+| 62 面板 | 总览页新增“按后端统计费用”（Anthropic API / Claude Code / Codex CLI / Gemini CLI）。 |
+| 63 无 API key 路径 | 只装了 Claude Code、没有 API key，也能完整跑团队模板的工作流（实测见下）。 |
+| 64 工具桥提示词 | 实跑中发现的两个问题：agent 会把 skill 读两遍（文件一遍、工具一遍），以及第一次调用常猜错参数名；改为只提示工具、并列出参数签名后，实测一次成功。 |
+| 65 审查修复 | 见下方“验证结果”。 |
+
+### 验证结果
+
+- **测试**：58 个测试文件、535 个测试全部通过；每个提交前都跑了类型检查和全部测试（有一次因为命令写法没拦住失败的测试而推送了约 30 秒的红色提交，随即修复，之后的提交都按 `npm run check` 的退出码把关）。
+- **用真实 Claude Code 2.1.335（haiku）实测**，总花费约 $0.1：
+  - 工具桥：agent 调 `mcp__forge__remember` 写入 forge 记忆；`mcp__forge__load_skill` 加载 skill；`mcp__forge__delegate` 把任务委派给另一个 Claude Code agent（嵌套的第二个 CLI 进程读文件后回答正确）——都出现在同一个 trace 里。
+  - 会话续接：第二轮确实带 `--resume` 运行，并从会话里答对了第一轮的数字。
+  - 团队模板 `report` 工作流（研究 → 评审 → 撰写）全程走 Claude Code，3/3 节点成功，$0.015。
+  - 预算：trace 预算 $0.006 时，前两个节点跑完后第三个节点在调用前被拒（CLI 调用无法中途打断，所以会超出最多一次调用的花费，文档已写明）。
+  - 安全：仓库自带 `.claude/settings.json` 的 `SessionStart` hook 在旧参数下**确实执行了命令**，修复后不再执行。
+- **第五轮独立审查**（针对跨厂商模块和本晚的改动）发现 7 个问题，全部修复并加了回归测试（每个都确认测试在修复前会失败）：仓库的 Claude Code 设置/hook 绕过只读；记忆抽取等内部调用按用户上限权限运行；超时杀不掉 CLI 启动的子进程且会卡住；运行中途死掉时花费记为 $0；价格按子串匹配给“同族不同档”的模型（如 gpt-5-pro）套错价；工具桥上的调用在运行结束后还在跑；并发分叉会共用同一个会话。
+
+### 没做完的 / 未验证的
+
+- **Codex CLI、Gemini CLI 仍未实测**（本环境没有安装、也没有登录）：Codex 的工具桥注册方式按官方配置文档实现、只有离线测试；Gemini 没有工具桥（它只从设置文件读 MCP 服务器，写设置文件会改动用户配置）；Codex 的会话续接没有实现。
+- **真实 Anthropic API 仍未验证**（没有 `ANTHROPIC_API_KEY`），同第一晚。
+- Claude Code 每次调用都有约 37k–65k token 的固定开销（主要是它自己的系统提示，按缓存读计价）：很小的任务用 API agent 会便宜得多。
+
+### 建议下一步
+
+1. 有 OpenAI / Google 登录的人跑一次 `forge run "say hi" --provider codex` / `--provider gemini`，按 docs/BACKENDS.md 核对解析、用量和工具桥。
+2. 有 API key 时跑 `npx tsx examples/live-smoke.ts`（第一晚遗留）。
+3. 选定许可证、发布 npm 包。
+
+## 第一晚 · 2026-12-03 03:00–08:40 JST
+
+### 一句话总结
 
 从空仓库做出了一个可运行的 agent 操作平台 **agent-forge**：TypeScript 库 + `forge` 命令行 + 本地可视化面板。
 ROADMAP 共 56 项全部勾选：P0–P3 是原计划，P4（第 19–54 项）是按“对真实使用者的价值”自行追加的，Blocked 小节只剩“需要真实 API key 的在线验证”；
 共 119 个小提交直接推送到 `main`，每次提交前都跑了类型检查和全部测试，GitHub Actions（Node 22 / 24：typecheck、test、build）在所有已完成的运行上全绿。
 
-## 做了什么
+### 做了什么
 
 | 支柱 | 内容 |
 | --- | --- |
@@ -22,7 +67,7 @@ ROADMAP 共 56 项全部勾选：P0–P3 是原计划，P4（第 19–54 项）�
 | **可靠性与体验（收尾阶段追加）** | `repo_map` 工具（Aider 风格代码地图）：在 token 预算内列出源文件及其顶层函数/类/类型（TS/JS、Python、Go、Rust、Java/Kotlin/C#、Ruby，正则提取、不依赖解析器），可按 query 用 BM25 排序（标识符会拆词，`BudgetGuard` 能匹配 “budget”）；本仓库整张地图约 4.4k token，查询 “budget enforcement” 会把 `src/budget/*` 排在最前；默认 assistant 与团队模板的 researcher 已启用。JSONL 日志在崩溃留下半行后，下一条记录不再被“粘”到坏行上一起丢失（账本、trace、记忆都受益）；工作流 trace 以用户输入的任务为标题（新增 `workflow.start` 事件）；`forge doctor` 和面板的 Agents 页都会报告 MCP 配置是否已信任（面板发起的运行不会弹出询问，未信任时会明确提示哪些 agent 将缺少 MCP 工具）；README 增加“安全默认值”一节；按 README 快速上手步骤从构建产物完整走了一遍（离线 provider）。 |
 | **其他** | Anthropic provider（流式、拒答回退 beta、服务端 context editing beta、1h 缓存、重试）；离线 ScriptedProvider/EchoProvider + 提示缓存模拟器；stdio MCP 客户端与插件；OpenTelemetry（OTLP/JSON）导出；`forge prune` 清理旧 trace；`forge doctor`。 |
 
-## 验证结果
+### 验证结果
 
 - **测试**：`npm run check` → 53 个测试文件、468 个测试全部通过，`tsc --noEmit` 无错误。
 - **覆盖率**（`npm run coverage`）：语句 92.5%、分支 84.1%、函数 93.4%、行 95.5%。
@@ -38,7 +83,7 @@ ROADMAP 共 56 项全部勾选：P0–P3 是原计划，P4（第 19–54 项）�
   - 第三轮专门审查当晚后半段的安全加固，发现 7 个问题（都在新写的 MCP 信任与 CLI 代码里），全部修复并加回归测试：信任检查改为针对“实际解析的那份字节”（之前存在先检查磁盘文件、再启动早先解析内容的时间差）；信任按加载路径记录，符号链接形式的配置不再加载（之前可借用别处已信任配置的信任）；信任确认会完整列出命令、全部参数、工作目录和 env，并标出 `NODE_OPTIONS` 之类会注入代码的变量和被传入的凭据（之前只显示截断的命令行）；信任询问与工具审批共用同一个提问队列并丢弃提前敲入的行；`forge mcp` 在配置损坏时卡住的问题；MCP 子进程改为白名单环境变量、凭据过滤扩展到 `*_PASS`/`*_PAT`/`*_JWT`/`*_DSN` 和带密码的 URL；skill 安装时符号链接的“链接文本本身”也必须留在 skill 内。
   - 第四轮（08:00 前后）复查第三轮的修复和新功能，又发现 6 个问题，全部修复：服务器名里的终端转义序列可以“擦掉”真实的 `sh -c "curl|sh"` 条目、画出一份无害的假清单（现在每个字段都按转义后的字面量输出，含 C1 与双向控制字符，且这类服务器名在解析时直接拒绝）；信任清单在另一个审批问题还在等待时就打印出来，导致 “y” 回答了别的问题（现在清单只在轮到它时打印）；信任询问在各调用处都会丢弃提前敲入的行；skill 符号链接按“安装后的位置”解析链接文本；带凭据的 URL 改为按浏览器规则解析（`me@corp:密码@proxy` 之前漏掉）；凭据通过 command/args 传入时也会被标注。
 
-## 实测的 token 节省
+### 实测的 token 节省
 
 离线基准（`npm run bench`，结果在 `docs/BENCHMARKS.md`）。真实 runtime 代码 + 固定回复的脚本模型，token 为估算值（与 Claude 分词器相差约 ±15–20%），缓存为模拟，费用按标价计算；适合做**相对**比较。
 
@@ -53,7 +98,7 @@ ROADMAP 共 56 项全部勾选：P0–P3 是原计划，P4（第 19–54 项）�
 
 另外实测了本仓库上代码导航工具的输出大小（这是工具输出的事实，不是对 agent 行为的建模；`npx tsx scripts/navigation-sizes.mts`）：`list_files` 在约 1.3k token 时就碰到 200 条上限，覆盖不了整个目录树；`repo_map` 用约 4.4k token 列出全部 216 个文件及其符号；带 query “budget enforcement” 的 `repo_map` 约 570 token，排在最前的就是预算模块（读其中一个文件约 1.9k token）。
 
-## 没做完的 / 未验证的
+### 没做完的 / 未验证的
 
 - **所有需要真实 API key 的功能都未在线验证**：夜间环境没有 `ANTHROPIC_API_KEY`。包括请求映射、流式、工具循环、缓存字段、`count_tokens`、**默认开启的服务端拒答回退**（beta `server-side-fallback-2026-07-01`）、服务端 context editing、1h 缓存 TTL、thinking 块剥离在真实 API 上的表现。`examples/live-smoke.ts` 已就绪（无 key 时打印 SKIPPED）。已记录在 ROADMAP 的 Blocked 小节。
 - token 数字是启发式估算，未用 `count_tokens` 校准。
@@ -64,7 +109,7 @@ ROADMAP 共 56 项全部勾选：P0–P3 是原计划，P4（第 19–54 项）�
   - 早期一次 `git add -A` 误把 `.claude/worktrees` 的 gitlink 提交了，随后已移除并加入 `.gitignore`，之后一律显式指定路径提交。
   - JST 约 04:35–07:00 账号触发了 5 小时用量上限，工作暂停；当时并行修复审查问题的两个子 agent 没有留下任何改动，相关修复由主流程接着做。
 
-## 建议下一步
+### 建议下一步
 
 1. 用真实 key 跑 `npx tsx examples/live-smoke.ts`，重点确认拒答回退（默认开启）和 `--context server` 的服务端 context editing；不符合预期时可用 `refusalFallback: false` 关闭。
 2. 选定许可证并发布 npm 包（`npm pack` 安装流程已验证）。
