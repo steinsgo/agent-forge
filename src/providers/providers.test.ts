@@ -141,6 +141,17 @@ describe("Anthropic mapping", () => {
     expect(params.messages[2]?.content).toEqual([{ type: "tool_result", tool_use_id: "tu1", content: "bad", is_error: true }]);
   });
 
+  it("sends effort only to models that take it", () => {
+    const base = { maxTokens: 10, system: [], messages: [userMessage("x")], effort: "low" as const };
+    expect(toAnthropicParams({ ...base, model: "claude-opus-5-5" }).output_config).toEqual({ effort: "low" });
+    expect(toAnthropicParams({ ...base, model: "claude-sonnet-4-6" }).output_config).toEqual({ effort: "low" });
+    // Claude Haiku 4.5 has no effort parameter: sending one fails the request.
+    expect(toAnthropicParams({ ...base, model: "claude-haiku-4-5" }).output_config).toBeUndefined();
+    expect(toAnthropicParams({ ...base, model: "claude-haiku-4-5-20251001" }).output_config).toBeUndefined();
+    // Unknown (newer) models get it.
+    expect(toAnthropicParams({ ...base, model: "claude-future-9" }).output_config).toEqual({ effort: "low" });
+  });
+
   it("maps 1h TTL tail caching and the 1h write split", () => {
     const params = toAnthropicParams({ model: "m", maxTokens: 10, system: [], messages: [userMessage("x")], cacheTail: true, cacheTtl: "1h" });
     expect(params.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });

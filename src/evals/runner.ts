@@ -13,8 +13,6 @@ import type { EvalCase, EvalCheck, EvalRunStatus, EvalSuite } from "./suite.js";
 
 /** Name of the agent that grades `judge` checks (shows up in traces and the ledger). */
 export const JUDGE_AGENT = "eval-judge";
-/** Bridged forge tools as Claude Code reports them (`mcp__forge__remember`): already counted as forge tool calls. */
-const BRIDGED_ACTIVITY = /^mcp__forge__/;
 const OUTPUT_CHARS = 4_000;
 
 export interface EvalCaseResult {
@@ -35,7 +33,10 @@ export interface EvalCaseResult {
   turns: number;
   modelCalls: number;
   durationMs: number;
+  /** Tools that ran, with counts (forge tools whose code ran, tools a CLI agent reports using). */
   tools: Record<string, number>;
+  /** Calls that did not run: denied (no --yes), unknown tool, input cut off. */
+  toolsNotRun?: Record<string, number>;
   traceId?: string;
   judge?: { costUsd: number; usage: Usage; traceIds: string[] };
 }
@@ -140,20 +141,30 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
     tools: [],
     plugins: [],
     access: "read-only",
+    // Through a CLI (Claude Code) the judge gets none of the CLI's tools either.
+    nativeTools: false,
     maxTurns: 1,
     effort: "low",
     ...(judgeModel ? { model: judgeModel } : {}),
   };
 
-  // Tools per trace: forge tool calls plus what CLI agents report using.
-  const tools = new Map<string, Record<string, number>>();
-  const count = (traceId: string | undefined, name: string) => {
-    const t = traceId ? tools.get(traceId) : undefined;
+  // Tools per trace: calls that ran (forge tools whose code ran, tools CLI
+  // agents report using) and every attempt (also denied, unknown, cut off).
+  const ran = new Map<string, Record<string, number>>();
+  const attempted = new Map<string, Record<string, number>>();
+  const count = (into: Map<string, Record<string, number>>, traceId: string | undefined, name: string) => {
+    const t = traceId ? into.get(traceId) : undefined;
     if (t) t[name] = (t[name] ?? 0) + 1;
   };
-  const offTool = forge.bus.on("tool.call", (e) => count(e.traceId, e.tool));
+  const offCall = forge.bus.on("tool.call", (e) => count(attempted, e.traceId, e.tool));
+  const offResult = forge.bus.on("tool.result", (e) => {
+    if (e.executed) count(ran, e.traceId, e.tool);
+  });
   const offActivity = forge.bus.on("log", (e) => {
-    if (e.activity && !BRIDGED_ACTIVITY.test(e.activity.tool)) count(e.traceId, e.activity.tool);
+    // A CLI reports its own tool calls as it makes them; bridged ones are traced as forge calls already.
+    if (!e.activity || e.activity.bridged) return;
+    count(ran, e.traceId, e.activity.tool);
+    count(attempted, e.traceId, e.activity.tool);
   });
 
   const startedAt = nowIso();
@@ -175,7 +186,8 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
     }
 
     const traceId = newId("trace");
-    tools.set(traceId, {});
+    ran.set(traceId, {});
+    attempted.set(traceId, {});
     const meter = new TraceMeter(forge.bus, traceId);
     const t0 = Date.now();
     let status: EvalRunStatus = "error";
@@ -194,11 +206,14 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
     }
     const durationMs = Date.now() - t0;
     const totals = meter.stop();
-    const used = tools.get(traceId) ?? {};
-    tools.delete(traceId);
+    const used = ran.get(traceId) ?? {};
+    const tried = attempted.get(traceId) ?? {};
+    ran.delete(traceId);
+    attempted.delete(traceId);
+    const notRun = Object.fromEntries(Object.entries(tried).flatMap(([t, n]) => (n > (used[t] ?? 0) ? [[t, n - (used[t] ?? 0)]] : [])));
     spent += totals.costUsd;
 
-    const observation: EvalObservation = { output, status, costUsd: totals.costUsd, usage: totals.usage, turns, durationMs, tools: used };
+    const observation: EvalObservation = { output, status, costUsd: totals.costUsd, usage: totals.usage, turns, durationMs, tools: used, toolAttempts: tried };
     const checks: EvalCheckResult[] = [];
     if (!c.expect.some((e) => e.kind === "status")) checks.push(evaluateCheck({ kind: "status", value: "ok" }, observation));
     for (const e of c.expect) if (e.kind !== "judge") checks.push(evaluateCheck(e, observation));
@@ -242,6 +257,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
       modelCalls: totals.calls,
       durationMs,
       tools: used,
+      ...(Object.keys(notRun).length ? { toolsNotRun: notRun } : {}),
       traceId,
       ...(judged.traceIds.length > 0 ? { judge: judged } : {}),
     };
@@ -259,7 +275,8 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
   } finally {
-    offTool();
+    offCall();
+    offResult();
     offActivity();
   }
 

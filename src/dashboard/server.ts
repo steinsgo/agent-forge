@@ -90,6 +90,9 @@ export function backendLabel(model: string): string {
   return vendor ? (API_LABELS[vendor] ?? `${vendor} API`) : "other";
 }
 
+/** Saved eval runs listed per request (newest first); `totalRuns` says how many there are. */
+const EVAL_RUNS_SHOWN = 200;
+
 /** Build the JSON API handlers for a workspace (exported for tests). */
 export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions = {}) {
   const ledger = new CostLedger(paths.ledgerFile);
@@ -129,9 +132,10 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
         budgets: status,
       };
     },
-    async evals(): Promise<EvalsResponse> {
+    async evals(suite?: string): Promise<EvalsResponse> {
       const { suites, errors } = await loadEvalSuites(join(paths.forgeDir, "evals"));
       const runs = await listEvalRuns(paths.forgeDir);
+      const shown = suite ? runs.filter((r) => r.suite === suite) : runs;
       return {
         suites: suites.map((s) => ({
           name: s.name,
@@ -139,8 +143,10 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
           cases: s.cases.length,
           ...(s.agent ? { agent: s.agent } : {}),
           lastRun: runs.find((r) => r.suite === s.name) ?? null,
+          runCount: runs.filter((r) => r.suite === s.name).length,
         })),
-        runs: runs.slice(0, 200),
+        runs: shown.slice(0, EVAL_RUNS_SHOWN),
+        totalRuns: shown.length,
         errors: errors.map((e) => ({ file: relative(paths.root, e.file) || e.file, message: e.message })),
       };
     },
@@ -409,7 +415,11 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
         if (!/^[A-Za-z0-9_.-]+$/.test(id)) return sendJson(res, 400, { error: "invalid trace id" });
         return sendJson(res, 200, await api.trace(id));
       }
-      if (p === "/api/evals") return sendJson(res, 200, await api.evals());
+      if (p === "/api/evals") {
+        const suite = url.searchParams.get("suite") || undefined;
+        if (suite !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(suite)) return sendJson(res, 400, { error: "invalid suite name" });
+        return sendJson(res, 200, await api.evals(suite));
+      }
       if (p.startsWith("/api/evals/")) {
         const parts = p.slice("/api/evals/".length).split("/");
         if (parts.length !== 2) return sendJson(res, 404, { error: "not found" });

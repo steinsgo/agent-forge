@@ -32,6 +32,17 @@ export const ENV_PASSTHROUGH_VAR = "FORGE_CLI_ENV_PASSTHROUGH";
 export const TOOL_BRIDGE_NAME = "forge";
 
 /**
+ * True when a CLI reports a call to forge's own tool bridge (Claude Code
+ * `mcp__forge__remember`, Codex `mcp_tool_call` on server `forge`): the call
+ * is already traced as a forge tool call, so counting it again would double it.
+ */
+export function isBridgedActivity(backend: BackendId, a: CliActivity): boolean {
+  if (backend === "claude-code") return a.tool.startsWith(`mcp__${TOOL_BRIDGE_NAME}__`);
+  if (backend === "codex") return a.tool === "mcp_tool_call" && (a.detail ?? "").startsWith(`${TOOL_BRIDGE_NAME}.`);
+  return false;
+}
+
+/**
  * Built-in forge tools a CLI already has its own (better integrated) version
  * of: they are not offered over the bridge. Writes and commands in particular
  * stay under the CLI's access mode instead of a second permission system.
@@ -224,6 +235,7 @@ export class CliAgentProvider implements ModelProvider {
       cwd: this.opts.cwd,
       ...(model ? { model } : {}),
       ...(req.effort ? { effort: req.effort } : {}),
+      ...(req.metadata?.["nativeTools"] === "none" ? { noNativeTools: true } : {}),
       ...(bridge ? { mcp: { name: TOOL_BRIDGE_NAME, url: bridge.bridge.url, token: bridge.bridge.token, configDir: bridge.configDir } } : {}),
       ...(session ? { persistSession: true } : {}),
       ...(session?.resume ? { resumeSession: session.resume } : {}),

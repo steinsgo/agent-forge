@@ -31,6 +31,7 @@ function testcase(suite: string, c: EvalCaseResult, repeat: boolean): string {
     `status: ${c.status} · cost $${c.costUsd.toFixed(6)}${c.judge ? ` + judge $${c.judge.costUsd.toFixed(6)}` : ""} · ${totalTokens(c.usage)} tokens · ${c.turns} turns`,
     ...(c.traceId ? [`trace: ${c.traceId} (forge trace ${c.traceId})`] : []),
     ...(Object.keys(c.tools).length ? [`tools: ${Object.entries(c.tools).map(([t, n]) => `${t}×${n}`).join(", ")}`] : []),
+    ...(c.toolsNotRun && Object.keys(c.toolsNotRun).length ? [`not run (denied, unknown or cut off): ${Object.entries(c.toolsNotRun).map(([t, n]) => `${t}×${n}`).join(", ")}`] : []),
   ];
   body.push(`      <system-out>${esc(`${stats.join("\n")}\n\n${output}`)}</system-out>`);
   return `${open}\n${body.join("\n")}\n    </testcase>`;

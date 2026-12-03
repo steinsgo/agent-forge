@@ -216,6 +216,15 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       OpenRouter …; forge's own tool loop, streaming with split tool calls, cached-token
       usage, retries, `forge doctor` check; docs/PROVIDERS.md (offline-tested only)
 
+- [x] 71. Fix the evals review (10 findings): `toolCalled` counts only calls that ran
+      (denied/unknown/cut-off calls listed as not run, still failing `toolNotCalled`);
+      `effort` is no longer sent to models without it (Claude Haiku 4.5); `compare --json`
+      exits 1 on a regression; stricter judge verdicts ("PASS/FAIL: FAIL", "Fail-safe");
+      the judge gets no Claude Code tools (`--tools ""`); bridged calls are not counted
+      twice (Codex `mcp_tool_call`); the dashboard filters runs per suite on the server;
+      incomplete or misplaced saved runs are skipped; a hint for old `.gitignore`s;
+      Ctrl-C aborts, saves and exits 130; docs use current models
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

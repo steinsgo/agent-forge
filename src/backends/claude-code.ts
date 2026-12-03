@@ -42,6 +42,8 @@ export const claudeCodeBackend: CliBackend = {
     else if (!input.persistSession) args.push("--no-session-persistence");
     if (input.model) args.push("--model", input.model);
     if (input.effort) args.push("--effort", input.effort);
+    // No built-in tools at all (a grader reading untrusted text); bridged forge tools still come via --mcp-config.
+    if (input.noNativeTools) args.push("--tools", "");
 
     // Appended, not replaced: the agent keeps Claude Code's own tool guidance.
     let stdin = input.prompt;

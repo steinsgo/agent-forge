@@ -22,6 +22,13 @@ export interface AgentSpec {
    * (ForgeOptions.cliAccess / --access), never raise it.
    */
   access?: AccessMode;
+  /**
+   * For agents run by a vendor CLI: false asks the CLI to offer none of its
+   * own tools (Claude Code `--tools ""`), e.g. for a grader that must only
+   * read the text it is given. CLIs without such a switch (Codex, Gemini CLI)
+   * keep theirs. forge tools offered through the tool bridge are unaffected.
+   */
+  nativeTools?: boolean;
   tools?: Tool[];
   plugins?: AgentPlugin[];
   /** Max model calls per run (default 20). */

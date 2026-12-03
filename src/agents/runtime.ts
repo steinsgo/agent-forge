@@ -189,7 +189,7 @@ export class AgentRuntime {
           ...(caching ? { cacheTail: true } : {}),
           ...(caching && agent.cacheTtl === "1h" ? { cacheTtl: "1h" as const } : {}),
           ...(opts.signal ? { signal: opts.signal } : {}),
-          metadata: { runId, traceId, agent: agent.name, ...(agent.access ? { access: agent.access } : {}) },
+          metadata: { runId, traceId, agent: agent.name, ...(agent.access ? { access: agent.access } : {}), ...(agent.nativeTools === false ? { nativeTools: "none" } : {}) },
         };
         const estimate = estimatePrompt(req);
         events.emit({ type: "model.request", model, turn: turns, segments: estimate.segments, estInputTokens: estimate.total });
@@ -340,6 +340,7 @@ export class AgentRuntime {
       events.emit({ type: "tool.call", tool: use.name, toolUseId: use.id, input: use.input });
       let content: string;
       let isError = false;
+      let executed = false;
       let control: ToolControl | undefined;
       // Hooks may throw (e.g. an approval prompt whose input closed): that must
       // still produce a tool_result for this tool_use, or the conversation
@@ -368,6 +369,7 @@ export class AgentRuntime {
           content = `Unknown tool "${use.name}". Available tools: ${[...tools.keys()].join(", ") || "(none)"}`;
           isError = true;
         } else {
+          executed = true;
           try {
             const out = normalizeToolOutput(await tool.run(use.input ?? {}, ctx));
             // Empty text is rejected by the Messages API; keep results non-empty.
@@ -386,6 +388,7 @@ export class AgentRuntime {
         tool: use.name,
         toolUseId: use.id,
         isError,
+        executed,
         estTokens: estimateTokens(content),
         durationMs,
         preview: content.slice(0, PREVIEW_CHARS),

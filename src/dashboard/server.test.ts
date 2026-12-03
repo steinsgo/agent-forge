@@ -279,8 +279,13 @@ describe("cost by backend", () => {
     dash = await startDashboard({ root: dir, port: 0 });
 
     const evals = await get<EvalsResponse>("/api/evals");
-    expect(evals.suites).toEqual([{ name: "faq", description: "FAQ answers", cases: 2, lastRun: expect.objectContaining({ id: "eval_0002" }) }]);
+    expect(evals.suites).toEqual([{ name: "faq", description: "FAQ answers", cases: 2, lastRun: expect.objectContaining({ id: "eval_0002" }), runCount: 2 }]);
     expect(evals.runs.map((r) => r.id)).toEqual(["eval_0002", "eval_0001"]);
+    expect(evals.totalRuns).toBe(2);
+    // Filtering happens on the server, so a suite's older runs are reachable however many runs exist.
+    expect((await get<EvalsResponse>("/api/evals?suite=faq")).runs.map((r) => r.id)).toEqual(["eval_0002", "eval_0001"]);
+    expect(await get<EvalsResponse>("/api/evals?suite=other")).toMatchObject({ runs: [], totalRuns: 0 });
+    expect((await fetch((dash as DashboardHandle).url + "/api/evals?suite=..%2Fx")).status).toBe(400);
     expect(evals.errors).toEqual([{ file: join(".forge", "evals", "broken.yaml"), message: expect.stringMatching(/"cases" must be a non-empty list/) }]);
 
     const latest = await get<EvalRunResponse>("/api/evals/faq/eval_0002");

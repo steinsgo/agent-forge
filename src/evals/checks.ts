@@ -13,11 +13,13 @@ export interface EvalObservation {
   turns: number;
   durationMs: number;
   /**
-   * Tools called anywhere in the case's trace, by name, with counts: forge
+   * Tools that ran anywhere in the case's trace, by name, with counts: forge
    * tools (also when a CLI agent calls them through the tool bridge) and the
    * tools a CLI agent reports using natively (Claude Code `Read`, `Bash`, …).
    */
   tools: Record<string, number>;
+  /** Every tool call the agent made, including denied, unknown and cut-off ones (defaults to `tools`). */
+  toolAttempts?: Record<string, number>;
 }
 
 export interface EvalCheckResult {
@@ -85,15 +87,21 @@ export function evaluateCheck(c: Exclude<EvalCheck, { kind: "judge" }>, o: EvalO
       const m = new RegExp(c.pattern, c.flags).exec(o.output);
       return result(m !== null, m ? `matched ${q(m[0])}` : "no match");
     }
-    case "toolCalled":
+    case "toolCalled": {
+      // Only calls that ran count: a denied write_file wrote nothing.
+      const missing = c.tools.filter((t) => !((o.tools[t] ?? 0) > 0));
+      if (missing.length === 0) return result(true, "called");
+      const tried = missing.filter((t) => (o.toolAttempts?.[t] ?? 0) > 0);
+      const seen = Object.keys(o.tools);
+      return result(false, `not called: ${missing.join(", ")}${tried.length ? ` (attempted but not run: ${tried.join(", ")})` : ""} (called: ${seen.join(", ") || "none"})`);
+    }
     case "toolNotCalled": {
-      const used = c.tools.filter((t) => (o.tools[t] ?? 0) > 0);
-      if (c.kind === "toolCalled") {
-        const missing = c.tools.filter((t) => !used.includes(t));
-        const seen = Object.keys(o.tools);
-        return result(missing.length === 0, missing.length === 0 ? "called" : `not called: ${missing.join(", ")} (called: ${seen.join(", ") || "none"})`);
-      }
-      return result(used.length === 0, used.length === 0 ? "not called" : `called ${used.join(", ")}`);
+      // Attempts count too: trying a forbidden tool fails even when it was denied.
+      const attempts = o.toolAttempts ?? o.tools;
+      const used = c.tools.filter((t) => (attempts[t] ?? 0) > 0);
+      if (used.length === 0) return result(true, "not called");
+      const notRun = used.filter((t) => !((o.tools[t] ?? 0) > 0));
+      return result(false, `called ${used.join(", ")}${notRun.length ? ` (${notRun.join(", ")} attempted but not run)` : ""}`);
     }
     case "maxCostUsd":
       return result(o.costUsd <= c.value, `spent ${formatUsd(o.costUsd)}`);
@@ -135,21 +143,38 @@ export function judgePrompt(rubric: string, task: string, output: string): strin
   ].join("\n");
 }
 
-const VERDICT_RE = /^(?:verdict|grade|result)?\s*:?\s*(PASS|FAIL)\b[\s.:,;!)\]–—-]*(.*)$/i;
+/** A verdict word followed by the end of the line, whitespace or punctuation — not "Fail-safe", "PASS/FAIL", "Pass?". */
+const WORD = "(PASS|FAIL)(?=$|[\\s.:,;!)\\]])";
+/** `PASS`, `FAIL — reason`, `**FAIL**: reason` (upper case, the requested form). */
+const LEADING = new RegExp(`^${WORD}[\\s.:,;!)\\]–—-]*(.*)$`);
+/** `pass`, `Fail.` alone on the line, any case. */
+const ALONE = /^(pass|fail)[.!]?$/i;
+/** `Verdict: pass. reason`, `PASS/FAIL: FAIL` — a short label, a colon, then the verdict (any case). */
+const LABELLED = new RegExp(`^[^:]{1,40}:\\s*${WORD}[\\s.:,;!)\\]–—-]*(.*)$`, "i");
 
-/** Read a judge's verdict; undefined when the reply has none. */
+/** `PASS or FAIL`, `PASS | FAIL`: the options restated, not a verdict. */
+const OPTIONS = /^(pass|fail)\s*(?:\/|\||,|or)\s*(pass|fail)\b/i;
+
+function verdictOf(line: string): { pass: boolean; rest: string } | undefined {
+  const alone = ALONE.exec(line);
+  if (alone) return { pass: (alone[1] as string).toUpperCase() === "PASS", rest: "" };
+  // "PASS/FAIL: FAIL" answers after its label; "PASS or FAIL" alone is no verdict.
+  const m = OPTIONS.test(line) ? LABELLED.exec(line) : (LEADING.exec(line) ?? LABELLED.exec(line));
+  if (!m) return undefined;
+  return { pass: (m[1] as string).toUpperCase() === "PASS", rest: (m[2] ?? "").trim() };
+}
+
+/** Read a judge's verdict; undefined when the reply has none. The first line that carries one wins. */
 export function parseJudgeReply(text: string): { pass: boolean; reason: string } | undefined {
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.replace(/[*_`#>]/g, "").trim())
     .filter(Boolean);
-  // The verdict should be the first line; models that reason first usually end with it.
-  for (const [i, line] of [lines[0], lines.at(-1)].entries()) {
-    const m = line === undefined ? null : VERDICT_RE.exec(line);
-    if (!m) continue;
-    const rest = (m[2] ?? "").trim();
-    const reason = rest || (i === 0 ? lines.slice(1).join(" ") : lines.slice(0, -1).join(" ")).trim();
-    return { pass: (m[1] as string).toUpperCase() === "PASS", reason: reason || "(no reason given)" };
+  for (const [i, line] of lines.entries()) {
+    const v = verdictOf(line);
+    if (!v) continue;
+    const others = [...lines.slice(0, i), ...lines.slice(i + 1)].join(" ").trim();
+    return { pass: v.pass, reason: v.rest || others || "(no reason given)" };
   }
   return undefined;
 }

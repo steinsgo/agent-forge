@@ -105,6 +105,10 @@ describe("forge eval", () => {
     const back = testIo();
     expect(await main(["eval", "compare", "strict", runs[0]?.id as string, runs[1]?.id as string], back)).toBe(1);
     expect(back.stdout.join("\n")).toMatch(/wants-30\s+pass\s+FAIL\s+regressed/);
+    // The same exit code with --json, so CI can gate on it.
+    const backJson = testIo();
+    expect(await main(["eval", "compare", "strict", runs[0]?.id as string, runs[1]?.id as string, "--json"], backJson)).toBe(1);
+    expect((JSON.parse(backJson.stdout.join("\n")) as { regressed: number }).regressed).toBe(1);
   });
 
   it("validates flags and names before running anything", async () => {
@@ -197,6 +201,54 @@ describe("forge eval", () => {
     expect(bad.stderr.join("\n")).toContain('--context: empty entry in "off,"');
     expect(await main(["eval", "run", "smoke", "--provider", "echo", "--context", "off,huge"], bad)).toBe(1);
     expect(bad.stderr.join("\n")).toContain('(got "huge")');
+  });
+
+  it("runs the judge through a CLI without the CLI's own tools", async () => {
+    await writeFile(join(dir, ".forge", "evals", "cli.yaml"), "name: cli\ncases:\n  - id: graded\n    task: say something\n    expect: [{ judge: Says something }]\n");
+    const env = { PATH: process.env["PATH"], FORGE_CLAUDE_CODE_BIN: FAKE };
+    const io = testIo(env);
+    expect(await main(["eval", "run", "cli", "--provider", "claude-code", "--json"], io)).toBe(1);
+    const r = JSON.parse(io.stdout.join("\n")) as EvalRunRecord;
+    const judgeTrace = r.cases[0]?.judge?.traceIds[0] as string;
+    const { readTrace } = await import("../tracing/recorder.js");
+    const { workspacePaths } = await import("../storage/workspace.js");
+    const events = await readTrace(workspacePaths(dir), judgeTrace);
+    // The fake CLI echoes its argv: the judge's call carried --tools "".
+    // (The trace keeps the first 2,000 characters of a reply; argv comes first.)
+    const text = (evs: typeof events) => {
+      const reply = evs.find((e) => e.type === "model.response");
+      return reply && "text" in reply ? String(reply.text) : "";
+    };
+    expect(text(events)).toContain('"--tools",""');
+    // The agent under test keeps Claude Code's tools.
+    const agentEvents = await readTrace(workspacePaths(dir), r.cases[0]?.traceId as string);
+    expect(text(agentEvents)).toContain('{"args":["-p"');
+    expect(text(agentEvents)).not.toContain('"--tools"');
+  });
+
+  it("Ctrl-C aborts the running case, skips the rest and still saves the run (exit 130)", async () => {
+    await writeFile(join(dir, ".forge", "evals", "hang.yaml"), "name: hang\ncases:\n  - {id: stuck, task: 'FAKE:hang'}\n  - {id: later, task: never runs}\n");
+    const io = testIo({ PATH: process.env["PATH"], FORGE_CLAUDE_CODE_BIN: FAKE });
+    // Only the command's own handler may see the synthetic signal.
+    const saved = process.listeners("SIGINT");
+    process.removeAllListeners("SIGINT");
+    const timer = setInterval(() => {
+      if (process.listenerCount("SIGINT") > 0) (process.emit as (event: string) => boolean)("SIGINT");
+    }, 300);
+    let code: number;
+    try {
+      code = await main(["eval", "run", "hang", "--provider", "claude-code"], io);
+    } finally {
+      clearInterval(timer);
+      process.removeAllListeners("SIGINT");
+      for (const l of saved) process.on("SIGINT", l as (s: NodeJS.Signals) => void);
+    }
+    expect(code).toBe(130);
+    expect(io.stderr.join("\n")).toContain("interrupted: stopping the running cases");
+    const files = await readdir(join(dir, ".forge", "eval-runs", "hang"));
+    const rec = JSON.parse(await readFile(join(dir, ".forge", "eval-runs", "hang", files[0] as string), "utf8")) as EvalRunRecord;
+    expect(rec.cases.map((c) => [c.id, c.status])).toEqual([["stuck", "aborted"], ["later", "skipped"]]);
+    expect(rec.stopped).toBe("aborted");
   });
 
   it("init --template team adds the example eval suite", async () => {

@@ -33,6 +33,8 @@ export interface ModelPricing {
     outputPerMTok: number;
     cacheReadPerMTok: number;
   };
+  /** false: the model takes no `effort` parameter (Claude Haiku 4.5); requests leave it out. */
+  effort?: false;
   /** A published price change: these prices apply up to (excluding) this ISO date… */
   until?: string;
   /** …and these from that date on. */
@@ -102,7 +104,7 @@ const BUILTIN: ModelPricing[] = [
     ...model("claude-haiku-5-5", "Claude Haiku 5.5", 0.1, 0.5, 0.01),
     longContext: { thresholdTokens: 100_000, inputPerMTok: 0.5, outputPerMTok: 2.5, cacheReadPerMTok: 0.05 },
   },
-  model("claude-haiku-4-5", "Claude Haiku 4.5", 1, 5, 0.1, 200_000, 64_000),
+  { ...model("claude-haiku-4-5", "Claude Haiku 4.5", 1, 5, 0.1, 200_000, 64_000), effort: false },
 
   // OpenAI (Standard tier; long context = more than 272K input tokens)
   vendorModel("openai", "gpt-5", "GPT-5", 1.25, 10, 0.125),
@@ -224,6 +226,11 @@ export function costBreakdown(modelId: string, usage: Usage, opts: CostOptions =
 }
 
 /** USD cost of one call's usage at list price. Unknown models cost 0. */
+/** Whether a request for this model may carry an `effort` level (models not in the table: yes). */
+export function acceptsEffort(modelId: string): boolean {
+  return getPricing(modelId)?.effort !== false;
+}
+
 export function costOf(modelId: string, usage: Usage, opts: CostOptions = {}): number {
   return costBreakdown(modelId, usage, opts).total;
 }

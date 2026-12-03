@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import { compareEvalRuns, listEvalRuns, readEvalRun, saveEvalRun, summarizeCases, type EvalComparison } from "../evals/store.js";
@@ -75,6 +76,14 @@ function comparisonLine(cmp: EvalComparison): string {
 }
 
 const runRef = (r: { id: string; label?: string }) => (r.label ? `${r.id} (${r.label})` : r.id);
+
+/** Workspaces created before evals existed have a .forge/.gitignore that does not exclude saved runs. */
+async function gitignoreHint(forgeDir: string, io: Io): Promise<void> {
+  const file = join(forgeDir, ".gitignore");
+  if (!existsSync(file)) return;
+  const text = await readFile(file, "utf8").catch(() => "");
+  if (!/^\/?eval-runs\/?\s*$/m.test(text)) io.err(style(io, "yellow", "note: .forge/.gitignore does not list eval-runs/ — add it unless you want saved runs (with answers) in git"));
+}
 
 export const evalCommand: Command = {
   usage:
@@ -200,7 +209,7 @@ export const evalCommand: Command = {
       const cmp = compareEvalRuns(base, head);
       if (json) {
         printJson(io, cmp);
-        return 0;
+        return cmp.regressed > 0 ? 1 : 0;
       }
       io.out(`${style(io, "bold", suite)}: ${runRef(base)} → ${runRef(head)}`);
       io.out(
@@ -266,37 +275,52 @@ export const evalCommand: Command = {
     const repeatShown = runOpts.repeat ?? suite.repeat ?? 1;
     const done: { name: string; record: EvalRunRecord; file: string }[] = [];
     let spent = 0;
-    for (const v of variants) {
-      const name = variantName(v);
-      const label = matrix ? [runOpts.label, name].filter(Boolean).join(" · ") : runOpts.label;
-      // Every variant starts from the same memory: writes go to a fresh scratch copy.
-      const memory = await snapshotMemory(join(paths.forgeDir, "memory"));
-      try {
-        const opts: ForgeOptions = { root: paths.root, context: v.context as ContextPreset, ...flags, cliEnv: io.env, memoryDir: memory.dir };
-        // Unattended like workflows: side-effecting tools need --yes, otherwise they are denied.
-        if (args.values["yes"]) opts.approve = cliApprover({ yes: true, err: io.err });
-        opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), err: io.err });
-        const forge = await Forge.open(opts);
-        let record: EvalRunRecord;
+    // Ctrl-C: running cases are aborted, the rest skipped, the partial run saved and the
+    // memory copy removed; a second Ctrl-C quits at once (the default handler).
+    const interrupt = new AbortController();
+    const onSigint = () => {
+      interrupt.abort(new Error("interrupted"));
+      io.err("interrupted: stopping the running cases and saving what finished (Ctrl-C again to quit now)");
+    };
+    process.once("SIGINT", onSigint);
+    try {
+      for (const v of variants) {
+        if (interrupt.signal.aborted) break;
+        const name = variantName(v);
+        const label = matrix ? [runOpts.label, name].filter(Boolean).join(" · ") : runOpts.label;
+        // Every variant starts from the same memory: writes go to a fresh scratch copy.
+        const memory = await snapshotMemory(join(paths.forgeDir, "memory"));
         try {
-          if (!json) io.err(style(io, "gray", `${suite.name}${name ? ` · ${name}` : ""}: ${(runOpts.cases?.length ?? suite.cases.length) * repeatShown} case run(s)…`));
-          record = await runEvalSuite(forge, suite, {
-            ...runOpts,
-            ...(label ? { label } : {}),
-            ...(v.model ? { model: v.model } : {}),
-            spentUsd: spent,
-            settings: { context: v.context, provider: flags.provider ?? "default", ...(flags.cliAccess ? { access: flags.cliAccess } : {}) },
-            ...(json ? {} : { onCaseEnd: (r: EvalCaseResult) => io.err(caseLine(io, r, repeatShown)) }),
-          });
+          const opts: ForgeOptions = { root: paths.root, context: v.context as ContextPreset, ...flags, cliEnv: io.env, memoryDir: memory.dir };
+          // Unattended like workflows: side-effecting tools need --yes, otherwise they are denied.
+          if (args.values["yes"]) opts.approve = cliApprover({ yes: true, err: io.err });
+          opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), err: io.err });
+          const forge = await Forge.open(opts);
+          let record: EvalRunRecord;
+          try {
+            if (!json) io.err(style(io, "gray", `${suite.name}${name ? ` · ${name}` : ""}: ${(runOpts.cases?.length ?? suite.cases.length) * repeatShown} case run(s)…`));
+            record = await runEvalSuite(forge, suite, {
+              ...runOpts,
+              ...(label ? { label } : {}),
+              ...(v.model ? { model: v.model } : {}),
+              spentUsd: spent,
+              signal: interrupt.signal,
+              settings: { context: v.context, provider: flags.provider ?? "default", ...(flags.cliAccess ? { access: flags.cliAccess } : {}) },
+              ...(json ? {} : { onCaseEnd: (r: EvalCaseResult) => io.err(caseLine(io, r, repeatShown)) }),
+            });
+          } finally {
+            await forge.close();
+          }
+          spent += record.totals.costUsd + record.totals.judgeCostUsd;
+          done.push({ name, record, file: await saveEvalRun(paths.forgeDir, record) });
         } finally {
-          await forge.close();
+          await memory.cleanup();
         }
-        spent += record.totals.costUsd + record.totals.judgeCostUsd;
-        done.push({ name, record, file: await saveEvalRun(paths.forgeDir, record) });
-      } finally {
-        await memory.cleanup();
       }
+    } finally {
+      process.off("SIGINT", onSigint);
     }
+    if (!json && done.length > 0) await gitignoreHint(paths.forgeDir, io);
 
     const junitFile = typeof junit === "string" ? resolve(io.cwd, junit) : undefined;
     if (junitFile) {
@@ -304,11 +328,14 @@ export const evalCommand: Command = {
       await writeFile(junitFile, evalRunsToJUnit(done.map((d) => d.record)), "utf8");
     }
     const allPassed = done.every((d) => d.record.totals.passed === d.record.totals.attempts);
+    // 130: interrupted (as for SIGINT), 1: a case failed or was skipped, 0: all passed.
+    const exitCode = interrupt.signal.aborted ? 130 : allPassed ? 0 : 1;
+    if (done.length === 0) return exitCode;
 
     if (matrix) {
       if (json) {
         printJson(io, { runs: done.map((d) => ({ variant: d.name, ...d.record, file: d.file })), ...(junitFile ? { junit: junitFile } : {}) });
-        return allPassed ? 0 : 1;
+        return exitCode;
       }
       const total = (r: EvalRunRecord) => r.totals.costUsd + r.totals.judgeCostUsd;
       io.out(
@@ -332,7 +359,7 @@ export const evalCommand: Command = {
       }
       io.out(style(io, "gray", `saved ${done.length} runs in ${relative(paths.root, join(paths.forgeDir, "eval-runs", suite.name))} · compare two: forge eval compare ${suite.name} <run> <run>`));
       if (junitFile) io.out(style(io, "gray", `JUnit XML: ${relative(io.cwd, junitFile) || junitFile}`));
-      return allPassed ? 0 : 1;
+      return exitCode;
     }
 
     const { record, file } = done[0] as { record: EvalRunRecord; file: string };
@@ -352,6 +379,6 @@ export const evalCommand: Command = {
       io.out(style(io, "gray", `saved ${relative(paths.root, file)} · details: forge eval show ${suite.name} ${record.id}`));
       if (junitFile) io.out(style(io, "gray", `JUnit XML: ${relative(io.cwd, junitFile) || junitFile}`));
     }
-    return allPassed ? 0 : 1;
+    return exitCode;
   },
 };

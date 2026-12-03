@@ -180,10 +180,12 @@ export interface StartRunResponse {
   status: "started";
 }
 
-/** GET /api/evals — suites in .forge/evals and saved runs (newest first, at most 200). */
+/** GET /api/evals[?suite=name] — suites in .forge/evals and saved runs (newest first, at most 200; `?suite` narrows to one suite). */
 export interface EvalsResponse {
-  suites: { name: string; description?: string; cases: number; agent?: string; lastRun: EvalRunSummary | null }[];
+  suites: { name: string; description?: string; cases: number; agent?: string; lastRun: EvalRunSummary | null; runCount: number }[];
   runs: EvalRunSummary[];
+  /** Runs matching the request, including those beyond the 200 listed. */
+  totalRuns: number;
   /** Suite files that failed to parse (paths relative to the workspace). */
   errors: { file: string; message: string }[];
 }

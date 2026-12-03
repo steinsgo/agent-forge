@@ -3006,11 +3006,12 @@ function evalsPage(route) {
     nav: "evals",
     title: "Evals",
     filter: route.query.get("suite") ?? "",
-    fetch: (signal) => getJson("/api/evals", signal),
+    fetch: (signal, pg) => getJson(`/api/evals${pg?.filter ? `?suite=${encodeURIComponent(pg.filter)}` : ""}`, signal),
     render: renderEvals,
     update(pg, r) {
+      // The server filters: a suite's older runs are beyond the first page of all runs.
       pg.filter = r.query.get("suite") ?? "";
-      pg.render();
+      pg.load();
     },
   });
 }
@@ -3019,7 +3020,8 @@ function renderEvals(pg, d) {
   const suites = (Array.isArray(d?.suites) ? d.suites : []).filter((s) => s && typeof s.name === "string");
   const runs = (Array.isArray(d?.runs) ? d.runs : []).filter((r) => r && typeof r.id === "string");
   const errors = (Array.isArray(d?.errors) ? d.errors : []).filter(Boolean);
-  const head = pageHead("Evals", [plural(suites.length, "suite"), plural(runs.length, "saved run")]);
+  const total = isNum(d?.totalRuns) ? d.totalRuns : runs.length;
+  const head = pageHead("Evals", [plural(suites.length, "suite"), pg.filter ? `${plural(total, "run")} of ${pg.filter}` : plural(total, "saved run")]);
   const problems = errors.length
     ? h(
         "div",
@@ -3050,7 +3052,7 @@ function renderEvals(pg, d) {
             [{ label: "Suite" }, { label: "Cases", r: true, cls: "hide-sm" }, { label: "Latest run" }, { label: "Cost", r: true }, { label: "Tokens", r: true, cls: "hide-sm" }, { label: "Runs", r: true, cls: "hide-sm" }],
             suites.map((s) => {
               const last = s.lastRun;
-              const count = runs.filter((r) => r.suite === s.name).length;
+              const count = isNum(s.runCount) ? s.runCount : runs.filter((r) => r.suite === s.name).length;
               return [
                 { v: [h("strong", { class: "cell-title" }, s.name), s.description ? h("span", { class: "cell-sub", title: s.description }, s.description) : null] },
                 { v: fmtInt(num(s.cases)), cls: "hide-sm" },
@@ -3068,9 +3070,10 @@ function renderEvals(pg, d) {
       : emptyState("No suite files", "Saved runs are listed below; their suite files are gone.", null),
   );
   const shown = pg.filter ? runs.filter((r) => r.suite === pg.filter) : runs;
+  const more = total > shown.length ? ` · newest ${fmtInt(shown.length)} of ${fmtInt(total)}` : "";
   const runsCard = card(
     pg.filter ? `Runs of ${pg.filter}` : "Runs",
-    pg.filter ? h("a", { href: "#/evals" }, "Show all suites") : "Newest first · cost includes the judge",
+    pg.filter ? h("span", null, h("a", { href: "#/evals" }, "Show all suites"), more) : `Newest first · cost includes the judge${more}`,
     shown.length
       ? h(
           "div",
@@ -3174,6 +3177,7 @@ function renderEvalRun(pg, d) {
             const checks = (Array.isArray(c.checks) ? c.checks : []).filter(Boolean);
             const ordered = [...checks.filter((x) => !x.pass && !x.skipped), ...checks.filter((x) => x.skipped), ...checks.filter((x) => x.pass)];
             const tools = Object.entries(c.tools ?? {}).filter(([, n]) => num(n) > 0);
+            const notRun = Object.entries(c.toolsNotRun ?? {}).filter(([, n]) => num(n) > 0);
             const name = repeat > 1 ? `${c.id} #${c.attempt}` : c.id;
             return h(
               "li",
@@ -3204,6 +3208,14 @@ function renderEvalRun(pg, d) {
                     ),
                   ),
               tools.length ? h("div", { class: "tags" }, h("span", { class: "muted" }, "Tools: "), tools.map(([n, k]) => h("span", { class: "tag mono" }, num(k) > 1 ? `${n} ×${k}` : n))) : null,
+              notRun.length
+                ? h(
+                    "div",
+                    { class: "tags", title: "Calls that did not run: denied (no --yes), unknown tool, or input cut off" },
+                    h("span", { class: "muted" }, "Not run: "),
+                    notRun.map(([n, k]) => h("span", { class: "tag mono" }, num(k) > 1 ? `${n} ×${k}` : n)),
+                  )
+                : null,
               c.error && c.status !== "skipped" ? h("p", { class: "muted" }, c.error) : null,
               c.output ? keptDetails(pg, `eval-out:${c.id}:${c.attempt}`, `Answer (${fmtInt(String(c.output).length)} chars)`, h("pre", { class: "code" }, c.output), "output") : null,
             );

@@ -53,6 +53,8 @@ export type ForgeEventBody =
       tool: string;
       toolUseId: string;
       isError: boolean;
+      /** The tool's code ran (whatever it returned); false when the call was denied, blocked, unknown or cut off. */
+      executed?: boolean;
       estTokens: number;
       durationMs: number;
       preview: string;
@@ -83,8 +85,11 @@ export type ForgeEventBody =
       type: "log";
       level: "debug" | "info" | "warn" | "error";
       message: string;
-      /** Set when a vendor CLI agent reports using one of its own tools (Claude Code `Read`, Codex `command_execution`, …). */
-      activity?: { backend: string; tool: string };
+      /**
+       * Set when a vendor CLI agent reports using a tool (Claude Code `Read`, Codex `command_execution`, …);
+       * `bridged` when the call went to forge's tool bridge and is also traced as a forge tool call.
+       */
+      activity?: { backend: string; tool: string; bridged?: boolean };
     };
 
 export type ForgeEvent = ForgeEventBody & EventContext & { ts: string };

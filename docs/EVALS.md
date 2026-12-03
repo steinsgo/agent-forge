@@ -10,7 +10,7 @@ and what it costs now.
 ```bash
 forge eval list                                    # suites in .forge/evals/, with their last result
 forge eval run support                             # every case; exit 1 unless all pass
-forge eval run support --model claude-haiku-4-5 --label haiku
+forge eval run support --model claude-haiku-5-5 --label haiku
 forge eval compare support                         # the latest two runs, case by case
 forge eval history support                         # saved runs, newest first
 forge eval show support [run-id]                   # one run with every failed check
@@ -21,14 +21,16 @@ forge eval show support [run-id]                   # one run with every failed c
 ## Suite files
 
 One YAML file per suite in `.forge/evals/` (commit them; results go to
-`.forge/eval-runs/`, which the generated `.gitignore` excludes):
+`.forge/eval-runs/`, which the `.gitignore` that `forge init` writes excludes —
+in a workspace created before evals existed, add `eval-runs/` to
+`.forge/.gitignore` yourself; `forge eval run` reminds you):
 
 ```yaml
 name: support                 # letters, digits, _ and -
 description: FAQ answers stay correct and short
 agent: assistant              # default agent for the cases (default: assistant)
-model: claude-haiku-4-5       # optional: replaces the top-level agent's model
-judgeModel: claude-sonnet-4-5 # optional: model for `judge` checks (default: workspace default)
+model: claude-haiku-5-5       # optional: replaces the top-level agent's model
+judgeModel: claude-sonnet-5-5 # optional: model for `judge` checks (default: workspace default)
 repeat: 1                     # run every case N times (models are not deterministic)
 concurrency: 1                # cases run at once
 timeoutSeconds: 120           # per case (optional)
@@ -83,14 +85,29 @@ agent calls through the tool bridge. For agents run by a vendor CLI
 the name the CLI reports: Claude Code `Read`, `Grep`, `Glob`, `Bash`, `Edit`;
 Codex `command_execution`, `file_change`; Gemini CLI `read_file`, … — a CLI
 agent reads files with its own tools, so `toolCalled: read_file` only holds for
-API-backed agents (and Gemini CLI, whose tool has that name).
+API-backed agents (and Gemini CLI, whose tool has that name). A call through
+the tool bridge counts once, not again under the CLI's name for it.
+
+**Calls that did not run.** `toolCalled` counts only calls whose tool ran: a
+`write_file` denied for lack of `--yes`, a call to a tool the agent does not
+have, or one whose input was cut off does not count (the result lists them as
+not run). `toolNotCalled` fails on any attempt, run or not — trying a tool you
+forbade is a failure even when it was blocked. A CLI agent's own tool calls are
+counted as the CLI reports them; forge cannot see whether the CLI then refused
+one.
 
 **Judge checks** run only when every other check of the case passed (a case
 that already failed is not worth paying a judge for). The judge is a separate
-agent (`eval-judge`, no tools, read-only, low effort) in its own trace; its
-cost is reported apart from the agent's (`+ judge $…`). The graded answer is
-wrapped in tags the answer cannot close, and the judge is told to treat it as
-data. A reply without a PASS/FAIL verdict fails the check with the reply quoted.
+agent (`eval-judge`, no tools, read-only, low effort where the model takes an
+effort level) in its own trace; its cost is reported apart from the agent's
+(`+ judge $…`). Through Claude Code the judge gets none of the CLI's tools
+either (`--tools ""`); Codex and Gemini CLI have no such switch, so a judge
+run there keeps their read-only tools. The graded answer is wrapped in tags the
+answer cannot close, and the judge is told to treat it as data. The verdict is
+the first line that says PASS or FAIL on its own (`PASS`, `FAIL — reason`,
+`Verdict: pass`); a line that only restates the options (`PASS or FAIL`) or uses
+the word inside another (`Fail-safe`) is not one. A reply without a verdict
+fails the check with the reply quoted.
 
 ## Running
 
@@ -130,7 +147,13 @@ of the same run remembered). In the library: `snapshotMemory()` and
 `Forge.open({ memoryDir })`.
 
 **Exit codes.** `run` exits 0 only when every case passed and none was
-skipped, so it can gate CI. `compare` exits 1 when a case regressed.
+skipped, so it can gate CI; 130 when interrupted. `compare` exits 1 when a case
+regressed, with or without `--json`.
+
+**Ctrl-C.** The running cases are aborted (vendor CLIs and the processes they
+started are stopped), the remaining ones are skipped, and the run is still
+saved with what finished; the memory copy is removed. A second Ctrl-C quits at
+once.
 
 ## Several models or context presets in one command
 
@@ -140,13 +163,13 @@ preset, after `--label` if you gave one), and a side-by-side table names the
 cheapest variant among those with the best pass rate:
 
 ```
-$ forge eval run support --model claude-haiku-4-5,claude-sonnet-4-6 --context off,aggressive
+$ forge eval run support --model claude-haiku-5-5,claude-sonnet-5-5 --context off,aggressive
 variant                                 passed  cost     tokens  time  run
-claude-haiku-4-5 · context off          4/4     $0.0058    8.9k  9.1s  eval_0mx7p6…
-claude-haiku-4-5 · context aggressive   4/4     $0.0051    7.2k  8.7s  eval_0mx7p6…
-claude-sonnet-4-6 · context off         4/4      $0.013    8.9k  7.4s  eval_0mx7p6…
-claude-sonnet-4-6 · context aggressive  4/4      $0.011    7.1k  7.0s  eval_0mx7p6…
-best: claude-haiku-4-5 · context aggressive — 100% passed at $0.0051 (−61% cost vs claude-sonnet-4-6 · context off)
+claude-haiku-5-5 · context off          4/4     $0.0058    8.9k  9.1s  eval_0mx7p6…
+claude-haiku-5-5 · context aggressive   4/4     $0.0051    7.2k  8.7s  eval_0mx7p6…
+claude-sonnet-5-5 · context off         4/4      $0.013    8.9k  7.4s  eval_0mx7p6…
+claude-sonnet-5-5 · context aggressive  4/4      $0.011    7.1k  7.0s  eval_0mx7p6…
+best: claude-haiku-5-5 · context aggressive — 100% passed at $0.0051 (−61% cost vs claude-sonnet-5-5 · context off)
 ```
 
 (Illustrative numbers.) Every variant starts from the same memory snapshot.
@@ -229,7 +252,7 @@ trace id, judge cost) and the totals. `listEvalRuns`, `readEvalRun`,
   parsing, its own trace and cost, skipped after a failed check), repeat,
   concurrency, the cost cap, memory isolation, saved runs, comparison and the
   CLI (including a Claude Code stand-in whose `Read` counts for `toolCalled`).
-- Live, 2026-12-04, Claude Code 2.1.335 with haiku and no API key:
+- Live, 2026-12-04 (JST), Claude Code 2.1.335 with haiku and no API key:
   `forge init --template team`, then
   `forge eval run team-smoke --provider claude-code --model claude-code:haiku --judge-model claude-code:haiku`
   → 3/3 passed, $0.0086 for the agents + $0.0027 for the judge, 26 s. The

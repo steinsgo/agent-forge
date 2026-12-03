@@ -30,14 +30,14 @@ forge run "Summarize README.md" --provider openai --model qwen3:8b
 
 # OpenRouter
 export OPENAI_BASE_URL=https://openrouter.ai/api/v1 OPENAI_API_KEY=sk-or-...
-forge chat --provider openai --model anthropic/claude-haiku-4.5
+forge chat --provider openai --model meta-llama/llama-3.3-70b-instruct
 ```
 
 - **Model.** `--model`, else `FORGE_OPENAI_MODEL`, else `gpt-5.4-mini`.
 - **Mixing vendors.** With any default provider, an agent definition with
   `model: openai:<model>` (e.g. `openai:gpt-5.4`, `openai:llama3.3:70b`) is
   sent to the OpenAI-compatible API, prefix stripped; the rest of the team
-  stays on Claude. In evals: `forge eval run s --model claude-haiku-4-5,openai:gpt-5.4-mini`.
+  stays on Claude. In evals: `forge eval run s --model claude-haiku-5-5,openai:gpt-5.4-mini`.
 - **Streaming.** `forge run` / `forge chat` stream text (`stream: true`, with
   `stream_options.include_usage`); tool calls split across chunks are
   reassembled.

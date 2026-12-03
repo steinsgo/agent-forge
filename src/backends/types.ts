@@ -40,6 +40,8 @@ export interface CliRunInput {
   cwd: string;
   /** forge's tool bridge for this run, when the backend supports one (see CliToolBridge). */
   mcp?: CliToolBridge;
+  /** Offer none of the CLI's own tools, where the CLI can switch them off (Claude Code). */
+  noNativeTools?: boolean;
   /** Keep the CLI's session on disk so a later turn can resume it (chat). */
   persistSession?: boolean;
   /** Continue this CLI session instead of starting a new one; `prompt` is then only the new message. */

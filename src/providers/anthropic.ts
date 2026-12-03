@@ -12,7 +12,7 @@ import type {
 import { userMessage } from "../core/types.js";
 import { ForgeError } from "../core/errors.js";
 import { validateConversation } from "../core/validate.js";
-import { costOf, DEFAULT_MODEL } from "../pricing/models.js";
+import { acceptsEffort, costOf, DEFAULT_MODEL } from "../pricing/models.js";
 import type { CountableRequest, TokenCounter } from "../tokens/counter.js";
 import type { CompleteOptions, ModelProvider } from "./provider.js";
 
@@ -193,7 +193,8 @@ export function toAnthropicParams(req: ModelRequest): Anthropic.MessageCreatePar
   };
   if (req.system.length > 0) params.system = req.system.map(toSystemParam);
   if (req.tools && req.tools.length > 0) params.tools = req.tools.map(toToolParam);
-  if (req.effort) params.output_config = { effort: req.effort };
+  // Models without the parameter (Claude Haiku 4.5) reject requests that carry it.
+  if (req.effort && acceptsEffort(req.model)) params.output_config = { effort: req.effort };
   if (req.stopSequences && req.stopSequences.length > 0) params.stop_sequences = req.stopSequences;
   if (req.cacheTail) params.cache_control = req.cacheTtl === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
   return params;

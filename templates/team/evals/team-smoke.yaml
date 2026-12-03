@@ -1,6 +1,6 @@
 # Quick checks that the team's agents work in this workspace.
 #   forge eval run team-smoke            (add --provider claude-code without an API key)
-#   forge eval run team-smoke --model claude-haiku-4-5 --label haiku
+#   forge eval run team-smoke --model claude-haiku-5-5 --label haiku
 #   forge eval compare team-smoke        (the latest two runs, case by case)
 # Replace these cases with tasks from your own project; see docs/EVALS.md.
 name: team-smoke

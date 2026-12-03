@@ -32,10 +32,27 @@ export interface EvalRunSummary {
   stopped?: string;
 }
 
+const TOTAL_FIELDS = ["attempts", "passed", "failed", "skipped", "passRate", "costUsd", "judgeCostUsd", "tokens", "durationMs"] as const;
+
+/** A saved run with everything the CLI and dashboard read; anything else is skipped as unreadable. */
 function isRecord(v: unknown): v is EvalRunRecord {
   if (!v || typeof v !== "object") return false;
   const r = v as Partial<EvalRunRecord>;
-  return r.version === 1 && typeof r.id === "string" && typeof r.suite === "string" && Array.isArray(r.cases) && typeof r.totals === "object" && r.totals !== null;
+  const t = r.totals as unknown as Record<string, unknown> | undefined;
+  return (
+    r.version === 1 &&
+    typeof r.id === "string" &&
+    typeof r.suite === "string" &&
+    typeof r.startedAt === "string" &&
+    !Number.isNaN(Date.parse(r.startedAt)) &&
+    typeof r.settings === "object" &&
+    r.settings !== null &&
+    Array.isArray(r.cases) &&
+    r.cases.every((c) => c && typeof c === "object" && typeof c.id === "string" && Array.isArray(c.checks)) &&
+    typeof t === "object" &&
+    t !== null &&
+    TOTAL_FIELDS.every((k) => typeof t[k] === "number" && Number.isFinite(t[k]))
+  );
 }
 
 /** Saved runs, newest first; `suite` narrows to one suite. Unreadable files are skipped. */
@@ -57,7 +74,8 @@ export async function listEvalRuns(forgeDir: string, suite?: string): Promise<Ev
     }
     for (const f of files) {
       const r = await readJson(join(root, s, f));
-      if (!r) continue;
+      // A file must hold the run its name and directory say it holds.
+      if (!r || r.suite !== s || `${r.id}.json` !== f) continue;
       out.push({ id: r.id, suite: r.suite, ...(r.label ? { label: r.label } : {}), startedAt: r.startedAt, settings: r.settings ?? {}, totals: r.totals, ...(r.stopped ? { stopped: r.stopped } : {}) });
     }
   }
@@ -76,7 +94,8 @@ async function readJson(file: string): Promise<EvalRunRecord | undefined> {
 /** One saved run, or undefined (also for ids that are not eval run ids). */
 export async function readEvalRun(forgeDir: string, suite: string, id: string): Promise<EvalRunRecord | undefined> {
   if (!NAME_RE.test(suite) || !RUN_ID_RE.test(id)) return undefined;
-  return readJson(join(evalRunsDir(forgeDir), suite, `${id}.json`));
+  const r = await readJson(join(evalRunsDir(forgeDir), suite, `${id}.json`));
+  return r && r.suite === suite && r.id === id ? r : undefined;
 }
 
 /** One case across its attempts in a run. */

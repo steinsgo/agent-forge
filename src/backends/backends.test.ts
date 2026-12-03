@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { claudeCodeBackend } from "./claude-code.js";
 import { codexBackend } from "./codex.js";
 import { geminiBackend } from "./gemini.js";
+import { isBridgedActivity } from "./provider.js";
 import { ACCESS_MODES, isAccessMode, minAccess, type CliActivity, type CliBackend, type CliRunInput, type CliRunOutput } from "./types.js";
 
 const fixture = (name: string): string => readFileSync(fileURLToPath(new URL(`./__fixtures__/${name}`, import.meta.url)), "utf8");
@@ -57,6 +58,13 @@ describe("claude-code backend", () => {
     }
     const full = claudeCodeBackend.invocation({ ...base, access: "full" }).args;
     expect(full).not.toContain("--setting-sources");
+  });
+
+  it("offers no built-in tools when asked (graders)", () => {
+    const base = { system: "", prompt: "x", cwd: "/w", access: "read-only" } as const;
+    const off = claudeCodeBackend.invocation({ ...base, noNativeTools: true }).args;
+    expect(off[off.indexOf("--tools") + 1]).toBe("");
+    expect(claudeCodeBackend.invocation(base).args).not.toContain("--tools");
   });
 
   it("builds a print-mode invocation with the prompt on stdin", () => {
@@ -205,5 +213,17 @@ describe("gemini backend", () => {
     const { out } = replay(geminiBackend, "", { code: 41, stderrTail: "Please set an Auth method in your settings.json or specify one of the following environment variables before running: GEMINI_API_KEY\n" });
     expect(out.ok).toBe(false);
     expect(out.error).toContain("Please set an Auth method");
+  });
+});
+
+describe("isBridgedActivity", () => {
+  it("recognizes calls to forge's tool bridge as each CLI reports them", () => {
+    expect(isBridgedActivity("claude-code", { tool: "mcp__forge__remember" })).toBe(true);
+    expect(isBridgedActivity("claude-code", { tool: "mcp__github__search" })).toBe(false);
+    expect(isBridgedActivity("claude-code", { tool: "Read" })).toBe(false);
+    expect(isBridgedActivity("codex", { tool: "mcp_tool_call", detail: "forge.remember" })).toBe(true);
+    expect(isBridgedActivity("codex", { tool: "mcp_tool_call", detail: "github.search" })).toBe(false);
+    expect(isBridgedActivity("codex", { tool: "command_execution", detail: "forge.sh" })).toBe(false);
+    expect(isBridgedActivity("gemini", { tool: "mcp__forge__remember" })).toBe(false);
   });
 });

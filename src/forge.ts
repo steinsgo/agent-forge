@@ -3,7 +3,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { AgentSpec } from "./agents/agent.js";
 import { approvalHooks, type ApprovalRequest } from "./agents/approval.js";
-import { BACKENDS, CliAgentProvider, isBackendId, RouterProvider, type AccessMode, type BackendId } from "./backends/index.js";
+import { BACKENDS, CliAgentProvider, isBackendId, isBridgedActivity, RouterProvider, type AccessMode, type BackendId } from "./backends/index.js";
 import { loadAgentDefinitions, type AgentDefinition } from "./agents/definitions.js";
 import { AgentRuntime, type RunOptions, type RunResult } from "./agents/runtime.js";
 import { BudgetGuard, CostLedger, loadBudgetPolicy, type BudgetPolicy } from "./budget/index.js";
@@ -186,7 +186,7 @@ export class Forge {
             type: "log",
             level: "info",
             message: `${a.agent ? `${a.agent} ` : ""}[${a.backend}] ${a.tool}${a.detail ? `: ${a.detail}` : ""}`,
-            activity: { backend: a.backend, tool: a.tool },
+            activity: { backend: a.backend, tool: a.tool, ...(isBridgedActivity(a.backend, a) ? { bridged: true } : {}) },
             ...(a.traceId ? { traceId: a.traceId } : {}),
             ...(a.runId ? { runId: a.runId } : {}),
             ...(a.agent ? { agent: a.agent } : {}),
