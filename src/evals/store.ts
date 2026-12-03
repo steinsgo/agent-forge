@@ -194,6 +194,65 @@ export function compareEvalRuns(base: EvalRunRecord, head: EvalRunRecord): EvalC
   };
 }
 
+/** Settings that change what a run measures: a default baseline must match them. */
+const COMPARED_SETTINGS = ["agent", "model", "judgeModel", "context", "provider", "access", "skills"] as const;
+/** Older runs recorded the default provider as "default" (CLI) or "unconfigured" (dashboard, no key). */
+const PROVIDER_ALIASES: Record<string, string> = { default: "anthropic", unconfigured: "anthropic" };
+const SETTING_DEFAULTS: Record<string, string> = { context: "balanced", provider: "anthropic", skills: "on" };
+
+function settingValue(s: Readonly<Record<string, string | number>>, key: string): string {
+  const v = s[key];
+  if (v === undefined) return SETTING_DEFAULTS[key] ?? "";
+  const str = String(v);
+  return key === "provider" ? (PROVIDER_ALIASES[str] ?? str) : str;
+}
+
+/** Where two runs' settings differ, as `model claude-haiku-5-5 → claude-opus-5-5` (only settings that change what is measured). */
+export function settingsDiff(base: Readonly<Record<string, string | number>>, head: Readonly<Record<string, string | number>>): string[] {
+  return COMPARED_SETTINGS.filter((k) => settingValue(base, k) !== settingValue(head, k)).map(
+    (k) => `${k} ${settingValue(base, k) || "(default)"} → ${settingValue(head, k) || "(default)"}`,
+  );
+}
+
+/** Ids of the cases a run actually ran (at least one attempt not skipped). */
+export function ranCaseIds(run: Pick<EvalRunRecord, "cases">): string[] {
+  return summarizeCases(run.cases)
+    .filter((c) => c.attempts > 0)
+    .map((c) => c.id);
+}
+
+/**
+ * The run a new run is compared with when no baseline is named: the newest of
+ * `earlier` (newest first, as listEvalRuns returns them) that ran every one of
+ * `caseIds`; failing that, the newest at all (the comparison then shows the
+ * cases it lacks as "added"). A quick `--case a` run is never silently the
+ * yardstick for the whole suite. `sameSettings` (for cost/token gates) only
+ * considers runs with the same agent, model, judge model, context preset,
+ * provider, access and skills mode.
+ */
+export async function pickBaseline(
+  forgeDir: string,
+  earlier: readonly EvalRunSummary[],
+  head: { suite: string; settings: Readonly<Record<string, string | number>>; caseIds: readonly string[] },
+  opts: { sameSettings?: boolean } = {},
+): Promise<EvalRunRecord | undefined> {
+  let partial: EvalRunRecord | undefined;
+  for (const s of earlier) {
+    if (s.suite !== head.suite || (opts.sameSettings && settingsDiff(s.settings, head.settings).length > 0)) continue;
+    const run = await readEvalRun(forgeDir, s.suite, s.id);
+    if (!run) continue;
+    const ran = new Set(ranCaseIds(run));
+    if (head.caseIds.every((id) => ran.has(id))) return run;
+    partial ??= run;
+  }
+  return partial;
+}
+
+/** Cases the head ran that the comparison could not compare (absent or skipped in the base). */
+export function notCompared(cmp: EvalComparison): string[] {
+  return cmp.cases.filter((c) => c.change === "added" && c.head && c.head.attempts > 0).map((c) => c.id);
+}
+
 export interface EvalGateLimits {
   /** Fail when the cost of the cases both runs ran rises by more than this many percent. */
   maxCostIncreasePct?: number;

@@ -175,7 +175,7 @@ forge eval run <suite> [--case id]... [--agent name] [--model id] [--judge-model
   Workspace budgets (`.forge/budgets.json`) apply to every case as usual.
 - Side-effecting tools (`write_file`, `run_command`) are denied unless `--yes`,
   as in workflows; untrusted MCP configs start only with `--yes`.
-- `--json` prints the whole result (and the comparison with the previous run).
+- `--json` prints the whole result (and the comparison with the earlier run, see below).
 
 Each case is an ordinary run: it is in `forge runs`, has a trace
 (`forge trace <id>`, the trace id is in the result) and its spend is in the
@@ -280,12 +280,20 @@ npx forge eval run support --baseline evals-baseline/support.json \
 `--max-cost-increase N` / `--max-token-increase N` fail the command (exit 1)
 when the cases both runs ran cost / use more than N% more than the baseline
 (per-attempt averages, so different `--repeat` counts compare). Without
-`--baseline` the suite's previous saved run is the baseline; with neither, the
-command refuses to start. A baseline from another suite, or a file that is not
-a saved run, is refused before anything runs. `forge eval compare <suite>
-<base> [head]` takes the same flags, and either run may be a file path. With no
-cases in common a gate fails (there is nothing to vouch for); from a $0
-baseline any cost is an increase. Gates take one variant (not `--model a,b`).
+`--baseline` the baseline is the newest saved run with the same settings (agent,
+model, judge model, context preset, provider, access, skills mode) that ran
+every case this run ran — a quick `--case a` run or a run with another model is
+never the yardstick; if no such run ran them all, the newest with the same
+settings. With no run of the same settings and no `--baseline`, the command
+refuses to start. Cases the baseline did not run are not compared, and the
+output names them (`not compared (not run there): c`, `over 2 of 3 cases`), so
+a case added since the baseline is visible rather than silently ungated. A
+baseline from another suite, or a file that is not a saved run, is refused
+before anything runs; a `--baseline` configured differently is used but flagged
+(`note: the runs differ in model …`). `forge eval compare <suite> <base> [head]`
+takes the same flags, and either run may be a file path. With no cases in
+common a gate fails (there is nothing to vouch for); from a $0 baseline any cost
+is an increase. Gates take one variant (not `--model a,b`).
 
 ## Comparing runs
 
@@ -300,8 +308,10 @@ pass 100% → 50% (0 improved, 1 regressed) · cost $0.039 → $0.007 −82% · 
 
 With `repeat`, a case's result is its pass rate (`2/3`), and costs and tokens
 are averages per attempt, so runs with different repeat counts still compare.
-The totals line covers only the cases both runs ran. `forge eval run` prints
-the same line against the suite's previous run when it finishes.
+The totals line covers only the cases both runs ran (the others are named). `forge
+eval run` prints the same line when it finishes, against the newest earlier run
+that ran the same cases (with a note when its settings differ); with gates,
+against the gates' baseline.
 
 ## Dashboard
 

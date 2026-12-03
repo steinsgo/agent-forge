@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
-import { compareEvalRuns, evalGates, listEvalRuns, readEvalRun, readEvalRunFile, saveEvalRun, summarizeCases, type EvalComparison, type EvalGate, type EvalGateLimits } from "../evals/store.js";
+import { compareEvalRuns, evalGates, listEvalRuns, notCompared, pickBaseline, ranCaseIds, readEvalRun, readEvalRunFile, saveEvalRun, settingsDiff, summarizeCases, type EvalComparison, type EvalGate, type EvalGateLimits } from "../evals/store.js";
 import { loadEvalSuites, type EvalSuite } from "../evals/suite.js";
 import { isEvalTrace, JUDGE_AGENT, runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunOptions, type EvalRunRecord } from "../evals/runner.js";
 import { addRecordedCase } from "../evals/record.js";
@@ -68,24 +68,34 @@ function summaryLine(io: Io, r: EvalRunRecord): string {
 
 function comparisonLine(cmp: EvalComparison): string {
   const { base, head, cases } = cmp.common;
-  if (cases === 0) return "no cases in common with the previous run";
+  const missing = notCompared(cmp);
+  const lacking = missing.length ? ` · not compared (not run there): ${missing.join(", ")}` : "";
+  if (cases === 0) return `no cases in common${lacking}`;
   const parts = [
     `pass ${rate(base.passRate)} → ${rate(head.passRate)}${cmp.improved || cmp.regressed ? ` (${cmp.improved} improved, ${cmp.regressed} regressed)` : ""}`,
     `cost ${formatUsd(base.costUsd)} → ${formatUsd(head.costUsd)} ${delta(base.costUsd, head.costUsd)}`.trimEnd(),
     `tokens ${formatTokens(base.tokens)} → ${formatTokens(head.tokens)} ${delta(base.tokens, head.tokens)}`.trimEnd(),
   ];
-  return parts.join(" · ");
+  return parts.join(" · ") + lacking;
+}
+
+/** A note when two compared runs were configured differently (model, context, provider, …). */
+function settingsNote(io: Io, base: EvalRunRecord, head: EvalRunRecord): string | undefined {
+  const diff = settingsDiff(base.settings, head.settings);
+  return diff.length ? style(io, "yellow", `note: the runs differ in ${diff.join(", ")}`) : undefined;
 }
 
 const runRef = (r: { id: string; label?: string }) => (r.label ? `${r.id} (${r.label})` : r.id);
 
 const signedPct = (x: number) => `${x > 0 ? "+" : x < 0 ? "−" : "±"}${Math.abs(x) < 10 ? Math.abs(x).toFixed(1) : Math.round(Math.abs(x))}%`;
 
-function gateLine(io: Io, g: EvalGate): string {
+function gateLine(io: Io, g: EvalGate, cmp: EvalComparison): string {
   const what = g.metric === "cost" ? `cost ${formatUsd(g.base)} → ${formatUsd(g.head)}` : `tokens ${formatTokens(g.base)} → ${formatTokens(g.head)}`;
   const change = g.changePct === null ? (g.head === 0 ? "±0%" : "up from 0") : signedPct(g.changePct);
   const verdict = g.ok ? style(io, "green", "ok") : style(io, "red", "FAIL");
-  return `gate ${what} (${change}, at most +${g.limitPct}%): ${verdict}`;
+  const ran = cmp.cases.filter((c) => c.head && c.head.attempts > 0).length;
+  const over = cmp.common.cases < ran ? `, over ${cmp.common.cases} of ${ran} cases` : "";
+  return `gate ${what} (${change}, at most +${g.limitPct}%${over}): ${verdict}`;
 }
 
 /** A saved run named by id, or by the path of a run JSON file (e.g. a baseline committed to the repository). */
@@ -316,7 +326,9 @@ export const evalCommand: Command = {
         ),
       );
       io.out(comparisonLine(cmp));
-      for (const g of gates) io.out(gateLine(io, g));
+      const note = settingsNote(io, base, head);
+      if (note) io.out(note);
+      for (const g of gates) io.out(gateLine(io, g, cmp));
       return failed ? 1 : 0;
     }
 
@@ -368,14 +380,33 @@ export const evalCommand: Command = {
     const matrix = variants.length > 1;
     const variantName = (v: { model: string | undefined; context: string; skills: string }) =>
       [models && models.length > 1 ? v.model : undefined, contexts.length > 1 ? `context ${v.context}` : undefined, skillModes.length > 1 ? `skills ${v.skills}` : undefined].filter(Boolean).join(" · ");
-    const previous = (await listEvalRuns(paths.forgeDir, suite.name))[0];
+    const earlier = await listEvalRuns(paths.forgeDir, suite.name);
     if ((gated || baselineRef !== undefined) && matrix) {
       throw new ValidationError("--baseline and the cost/token gates take a single variant; compare variants with forge eval compare");
     }
     // Loaded before anything runs: a wrong baseline should not cost a whole eval run.
     const baseline = typeof baselineRef === "string" ? await loadRun(paths.forgeDir, io.cwd, suite.name, baselineRef.trim()) : undefined;
-    if (gated && !baseline && !previous) {
-      throw new ValidationError(`the cost/token gates need a baseline: --baseline <run id or file>, or an earlier saved run of "${suite.name}"`);
+    if (gated && !baseline) {
+      // The default baseline is an earlier run with the same settings (see pickBaseline): check one exists up front.
+      const v = variants[0] as (typeof variants)[number];
+      const model = v.model ?? suite.model;
+      const judgeModel = runOpts.judgeModel ?? suite.judgeModel;
+      const planned: Record<string, string> = {
+        agent: runOpts.agent ?? suite.agent ?? "assistant",
+        ...(model ? { model } : {}),
+        ...(judgeModel ? { judgeModel } : {}),
+        context: v.context,
+        provider: flags.provider ?? "default",
+        ...(flags.cliAccess ? { access: flags.cliAccess } : {}),
+        ...(v.skills !== "on" ? { skills: v.skills } : {}),
+      };
+      if (!earlier.some((r) => settingsDiff(r.settings, planned).length === 0)) {
+        throw new ValidationError(
+          earlier.length
+            ? `the cost/token gates need a baseline: no earlier run of "${suite.name}" has the same settings (agent, model, context, provider, skills); pass --baseline <run id or file>`
+            : `the cost/token gates need a baseline: --baseline <run id or file>, or an earlier saved run of "${suite.name}"`,
+        );
+      }
     }
     const repeatShown = runOpts.repeat ?? suite.repeat ?? 1;
     const done: { name: string; record: EvalRunRecord; file: string }[] = [];
@@ -468,10 +499,12 @@ export const evalCommand: Command = {
     }
 
     const { record, file } = done[0] as { record: EvalRunRecord; file: string };
-    const cmp = baseline ?? (previous ? await readEvalRun(paths.forgeDir, suite.name, previous.id) : undefined);
+    // Gates compare with a run configured the same way; the plain comparison with the newest run that ran these cases.
+    const cmp = baseline ?? (await pickBaseline(paths.forgeDir, earlier, { suite: suite.name, settings: record.settings, caseIds: ranCaseIds(record) }, { sameSettings: gated }));
     const comparison = cmp ? compareEvalRuns(cmp, record) : undefined;
     const gates = comparison ? evalGates(comparison, limits) : [];
-    const gateFailed = gates.some((g) => !g.ok);
+    // Gates without anything to compare with fail: they cannot vouch for the run.
+    const gateFailed = gates.some((g) => !g.ok) || (gated && !comparison);
     if (json) {
       printJson(io, { ...record, file, ...(junitFile ? { junit: junitFile } : {}), ...(comparison ? { comparison } : {}), ...(gated ? { gates } : {}) });
     } else {
@@ -483,8 +516,13 @@ export const evalCommand: Command = {
         ),
       );
       io.out(summaryLine(io, record));
-      if (cmp && comparison) io.out(`vs ${runRef(cmp)}${baseline ? " (baseline)" : ""}: ${comparisonLine(comparison)}`);
-      for (const g of gates) io.out(gateLine(io, g));
+      if (cmp && comparison) {
+        io.out(`vs ${runRef(cmp)}${baseline ? " (baseline)" : ""}: ${comparisonLine(comparison)}`);
+        const note = settingsNote(io, cmp, record);
+        if (note) io.out(note);
+      }
+      for (const g of gates) io.out(gateLine(io, g, comparison as EvalComparison));
+      if (gated && !comparison) io.out(style(io, "red", "gate: no earlier run with the same settings to compare with: FAIL"));
       io.out(style(io, "gray", `saved ${relative(paths.root, file)} · details: forge eval show ${suite.name} ${record.id}`));
       if (junitFile) io.out(style(io, "gray", `JUnit XML: ${relative(io.cwd, junitFile) || junitFile}`));
     }

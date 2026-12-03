@@ -62,6 +62,7 @@ describe("forge eval", () => {
     expect(await main(["eval", "run", "smoke", "--provider", "echo", "--context", "aggressive", "--repeat", "2", "--concurrency", "2"], second)).toBe(0);
     expect(second.stdout.join("\n")).toMatch(/greets\s+2\/2/);
     expect(second.stdout.join("\n")).toMatch(/vs eval_\w+ \(first\): pass 100% → 100% · cost \$[\d.]+ → \$[\d.]+ [−+±][\d.]+% · tokens/);
+    expect(second.stdout.join("\n")).toContain("note: the runs differ in context balanced → aggressive");
     expect(second.stderr.join("\n")).toContain("greets #2");
 
     const list = testIo();
@@ -322,6 +323,41 @@ describe("forge eval", () => {
       expect(await main(argv, io), argv.join(" ")).toBe(1);
       expect(io.stderr.join("\n"), argv.join(" ")).toMatch(msg);
     }
+  });
+
+  it("compares with the newest run with the same settings that ran every case, and says what it did not compare", async () => {
+    const suiteWith = (bTask: string, extra = "") =>
+      writeFile(join(dir, ".forge", "evals", "s.yaml"), `name: s\ncases:\n  - id: a\n    task: short question\n  - id: b\n    task: ${JSON.stringify(bTask)}\n${extra}`);
+    const run = async (...argv: string[]) => {
+      const io = testIo();
+      const code = await main(["eval", "run", "s", "--provider", "echo", ...argv], io);
+      return { code, out: io.stdout.join("\n"), err: io.stderr.join("\n") };
+    };
+    await suiteWith("another short question");
+    const full = await run("--json");
+    const fullId = (JSON.parse(full.out) as EvalRunRecord).id;
+    expect((await run("--context", "light")).code).toBe(0); // another preset: not comparable
+    expect((await run("--case", "a")).code).toBe(0); // then a quick partial run
+    // Case b's prompt grows ~50x: the gates must see it, not hide behind the partial run.
+    await suiteWith(`another short question ${"with a lot more context ".repeat(2000)}`);
+    const gated = await run("--max-cost-increase", "10", "--max-token-increase", "10");
+    expect(gated.code).toBe(1);
+    expect(gated.out).toContain(`vs ${fullId}: `);
+    expect(gated.out).toMatch(/gate cost .*: FAIL/);
+    expect(gated.out).toMatch(/gate tokens .*: FAIL/);
+
+    // A new case no earlier run has: compared over the others, and named.
+    await suiteWith("another short question", "  - id: c\n    task: brand new\n");
+    const added = await run("--max-token-increase", "1000");
+    expect(added.out).toContain("not compared (not run there): c");
+    expect(added.out).toMatch(/gate tokens .*at most \+1000%, over 2 of 3 cases\): ok/);
+
+    // Settings no earlier run had: refused before running; an explicit baseline is compared but flagged.
+    const other = await run("--context", "aggressive", "--max-cost-increase", "10");
+    expect(other.code).toBe(1);
+    expect(other.err).toContain('no earlier run of "s" has the same settings');
+    const named = await run("--context", "aggressive", "--baseline", fullId);
+    expect(named.out).toContain("note: the runs differ in context balanced → aggressive");
   });
 
   it("init --template team adds the example eval suite", async () => {

@@ -13,7 +13,7 @@ import { errorMessage, ValidationError } from "../core/errors.js";
 import { newId, nowIso } from "../core/ids.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { compareEvalRuns, listEvalRuns, loadEvalSuites, readEvalRun, runEvalSuite, saveEvalRun, snapshotMemory } from "../evals/index.js";
+import { compareEvalRuns, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
 import { listTraces, listRuns, readTrace } from "../tracing/recorder.js";
 import { skillUsage } from "../tracing/skill-usage.js";
@@ -166,8 +166,8 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
       if (!run) return undefined;
       const all = await listEvalRuns(paths.forgeDir, suite);
       const at = all.findIndex((r) => r.id === id);
-      const before = at >= 0 ? all[at + 1] : undefined;
-      const prev = before ? await readEvalRun(paths.forgeDir, suite, before.id) : undefined;
+      // As in the CLI: the newest earlier run that ran the same cases (else the newest earlier one).
+      const prev = at >= 0 ? await pickBaseline(paths.forgeDir, all.slice(at + 1), { suite, settings: run.settings, caseIds: ranCaseIds(run) }) : undefined;
       return { run, ...(prev ? { comparison: compareEvalRuns(prev, run) } : {}) };
     },
     async runs(limit: number): Promise<RunRow[]> {
