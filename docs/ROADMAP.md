@@ -341,6 +341,15 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       secrets files in every run; docs claimed an invalid budgets.json lifts all limits (it
       refuses runs) and that `nativeTools: false` alone gives forge's read tools
 
+- [x] 96. Tests for the least-covered paths users hit, and the bugs they found: a remote MCP
+      server that ended the session (HTTP 404) left its tools dead until forge restarted — the
+      client now starts a new session as the spec requires; `forge skills new` without
+      `--description` (or with ": " / " #" in it) created a skill that did not parse; a typo in
+      `--limit` showed "No memories yet" / "No runs yet"; the `model_context_window_exceeded`
+      stop reason was read as a normal end (a cut-off tool call could run). Also covered:
+      workflow failure + `--resume`, dashboard request validation and `/api/agents`, the MCP
+      HTTP client's handshake/paging/abort/SSE edge cases (functions 59% → 86%)
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers
