@@ -210,8 +210,16 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
       const messages = c.turns ?? [c.task];
       // One trace; each turn continues the conversation of the previous one.
       let history: Message[] = [];
+      // The case's time limit covers every turn: report it as the limit, not as the time a turn had left.
+      const timedOut = (i: number) => `timed out after ${timeout}s${messages.length > 1 ? ` (turn ${i + 1} of ${messages.length})` : ""}`;
       for (const [i, message] of messages.entries()) {
-        const left = deadline !== undefined ? Math.max(1, deadline - Date.now()) : undefined;
+        const left = deadline !== undefined ? deadline - Date.now() : undefined;
+        if (left !== undefined && left <= 0) {
+          // No time left: the turn is not sent at all.
+          status = "aborted";
+          error = timedOut(i);
+          break;
+        }
         const r = await forge.run(spec, message, { traceId, history, ...(left !== undefined ? { timeoutMs: left } : {}), ...(opts.signal ? { signal: opts.signal } : {}) });
         status = r.status;
         output = r.output;
@@ -219,7 +227,8 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
         history = r.messages;
         if (r.error) error = messages.length > 1 ? `turn ${i + 1}: ${r.error}` : r.error;
         if (r.status !== "ok") {
-          if (i < messages.length - 1 && !r.error) error = `turn ${i + 1} of ${messages.length} ended ${r.status}`;
+          if (deadline !== undefined && Date.now() >= deadline && !opts.signal?.aborted && r.status === "aborted") error = timedOut(i);
+          else if (i < messages.length - 1 && !r.error) error = `turn ${i + 1} of ${messages.length} ended ${r.status}`;
           break;
         }
       }

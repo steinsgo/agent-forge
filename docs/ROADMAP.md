@@ -278,6 +278,14 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       preload`: live, the agent never called load_skill (0/4) for a task the bundled skill
       covers; preloading puts the clearly matching skill in the prompt up front (measured)
 
+- [x] 84. Fix the third review (10 findings): gates compared with a partial or differently
+      configured run (a 27× rise passed); unpriced models passed cost checks and gates at $0
+      (now "cost unknown"), deployment prices applied by the requested id; `eval add` merged
+      workflow nodes and post-`/new` chats into fake conversations and re-serialized whole
+      suite files; pricing overrides dropped model traits and leaked across workspaces; the
+      dashboard could show "running" forever and its eval jobs bypassed shared budgets;
+      new-suite quoting, multi-turn timeout messages, pricing.json validation gaps
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

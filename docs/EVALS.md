@@ -55,7 +55,7 @@ model: claude-haiku-5-5       # optional: replaces the top-level agent's model
 judgeModel: claude-sonnet-5-5 # optional: model for `judge` checks (default: workspace default)
 repeat: 1                     # run every case N times (models are not deterministic)
 concurrency: 1                # cases run at once
-timeoutSeconds: 120           # per case (optional)
+timeoutSeconds: 120           # per case, all its turns together (optional)
 cases:
   - id: refund-window
     task: How many days do customers have to ask for a refund? Check docs/faq.md.

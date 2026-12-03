@@ -356,6 +356,33 @@ describe("runEvalSuite", () => {
     expect(runs.filter((x) => x.traceId === broken.traceId)).toHaveLength(1);
   });
 
+  it("a conversation that runs out of time reports the case's limit, and no turn starts after it", async () => {
+    // Abort-aware like the real providers: 400 ms per answer.
+    const slow = new ScriptedProvider(async (req) => {
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(resolve, 400);
+        req.signal?.addEventListener("abort", () => {
+          clearTimeout(t);
+          reject(req.signal?.reason);
+        });
+      });
+      return "answer";
+    });
+    let forge = await Forge.open({ root: dir, provider: slow, userSkills: false, bundledSkills: false });
+    const suite = parseEvalSuite("name: s\ntimeoutSeconds: 1\ncases:\n  - id: conv\n    turns: [one, two, three]\n");
+    const [timed] = (await runEvalSuite(forge, suite)).cases as [EvalCaseResult];
+    await forge.close();
+    expect(timed).toMatchObject({ status: "aborted", pass: false, error: "timed out after 1s (turn 3 of 3)" });
+
+    // A provider that ignores the abort overruns the first turn: the second is never sent.
+    const stubborn = new ScriptedProvider(["late", "never"], { latencyMs: 1200 });
+    forge = await Forge.open({ root: dir, provider: stubborn, userSkills: false, bundledSkills: false });
+    const [late] = (await runEvalSuite(forge, parseEvalSuite("name: s\ntimeoutSeconds: 1\ncases:\n  - id: conv\n    turns: [one, two]\n"))).cases as [EvalCaseResult];
+    await forge.close();
+    expect(late).toMatchObject({ status: "aborted", error: "timed out after 1s (turn 2 of 2)" });
+    expect(stubborn.calls).toHaveLength(1);
+  });
+
   it("fails fast on an unknown agent, before any model call", async () => {
     await workspace({ helper: "" });
     const provider = new ScriptedProvider(["x"]);
