@@ -98,6 +98,12 @@ class ClaudeCodeParser implements CliStreamParser {
   private readonly streamed = new Set<string>();
   private emittedText = false;
   private lastAssistantText = "";
+  /**
+   * Usage per assistant message id (every event of a message repeats it; the
+   * latest wins). Only the final `result` has run totals, so this is what is
+   * left to book when the run dies before it (timeout, abort, crash).
+   */
+  private readonly messageUsage = new Map<string, Usage>();
 
   line(line: string, sink: CliParserSink): void {
     const o = parseJsonLine(line);
@@ -125,6 +131,15 @@ class ClaudeCodeParser implements CliStreamParser {
     } else if (type === "assistant") {
       const msg = rec(o["message"]);
       const id = str(msg["id"]);
+      const mu = rec(msg["usage"]);
+      if (id && Object.keys(mu).length > 0) {
+        this.messageUsage.set(id, {
+          inputTokens: num(mu["input_tokens"]),
+          outputTokens: num(mu["output_tokens"]),
+          cacheReadTokens: num(mu["cache_read_input_tokens"]),
+          cacheWriteTokens: num(mu["cache_creation_input_tokens"]),
+        });
+      }
       const topLevel = !o["parent_tool_use_id"];
       let text = "";
       for (const b of arr(msg["content"])) {
@@ -153,7 +168,14 @@ class ClaudeCodeParser implements CliStreamParser {
     const r = this.result;
     if (!r) {
       const why = stderrSummary(exit.stderrTail) || `exited with code ${exit.code ?? "unknown"} before reporting a result`;
-      return { ok: false, text: this.lastAssistantText, usage: emptyUsage(), ...base, error: why, ...(this.initModel ? { model: this.initModel } : {}) };
+      const usage = emptyUsage();
+      for (const u of this.messageUsage.values()) {
+        usage.inputTokens += u.inputTokens;
+        usage.outputTokens += u.outputTokens;
+        usage.cacheReadTokens += u.cacheReadTokens;
+        usage.cacheWriteTokens += u.cacheWriteTokens;
+      }
+      return { ok: false, text: this.lastAssistantText, usage, ...base, error: why, ...(this.initModel ? { model: this.initModel } : {}) };
     }
     const { usage, model } = usageOf(r, this.initModel);
     const out: CliRunOutput = {

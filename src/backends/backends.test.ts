@@ -32,6 +32,22 @@ describe("access modes", () => {
 });
 
 describe("claude-code backend", () => {
+  it("keeps the usage of messages seen before a run dies without a result (timeout, abort, crash)", () => {
+    const msg = (id: string, usage: Record<string, number>, content: unknown[] = [{ type: "text", text: "…" }]) =>
+      JSON.stringify({ type: "assistant", message: { id, content, usage }, parent_tool_use_id: null });
+    const stream = [
+      JSON.stringify({ type: "system", subtype: "init", session_id: "s", model: "claude-haiku-5-5" }),
+      // two events of one message repeat its usage (counted once, latest wins)
+      msg("m1", { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200 }, [{ type: "tool_use", id: "t", name: "Bash", input: { command: "ls" } }]),
+      msg("m1", { input_tokens: 10, output_tokens: 40, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200 }),
+      msg("m2", { input_tokens: 3, output_tokens: 60, cache_read_input_tokens: 1300, cache_creation_input_tokens: 0 }),
+    ].join("\n");
+    const { out } = replay(claudeCodeBackend, stream, { code: null, stderrTail: "" });
+    expect(out.ok).toBe(false);
+    expect(out.usage).toEqual({ inputTokens: 13, outputTokens: 100, cacheReadTokens: 2300, cacheWriteTokens: 200 });
+    expect(out.model).toBe("claude-haiku-5-5");
+  });
+
   it("ignores the repository's Claude Code settings and MCP servers below full access", () => {
     const base = { system: "", prompt: "x", cwd: "/w" } as const;
     for (const access of ["read-only", "workspace-write"] as const) {
