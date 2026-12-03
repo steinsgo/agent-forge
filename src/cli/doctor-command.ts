@@ -7,6 +7,7 @@ import { errorMessage } from "../core/errors.js";
 import { lstat, readFile } from "node:fs/promises";
 import { fileMcpTrustStore, mcpConfigDigest, parseMcpConfigText } from "../mcp/index.js";
 import { hasAnthropicCredentials } from "../providers/anthropic.js";
+import { OPENAI_PREFIX, openAIOptionsFromEnv } from "../providers/openai-compatible.js";
 import { openWorkspaceSkills, validateSkill } from "../skills/index.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { style } from "./format.js";
@@ -30,7 +31,7 @@ export const doctorCommand: Command = {
     add(
       "credentials",
       hasAnthropicCredentials(io.env) ? "ok" : "warn",
-      hasAnthropicCredentials(io.env) ? "ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN set" : "no Anthropic credentials — only --provider echo (offline) will work",
+      hasAnthropicCredentials(io.env) ? "ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN set" : "no Anthropic credentials — use an agent CLI (--provider claude-code|codex|gemini), an OpenAI-compatible API (--provider openai) or --provider echo (offline)",
     );
     add("workspace", existsSync(paths.forgeDir) ? "ok" : "warn", existsSync(paths.forgeDir) ? paths.forgeDir : `no .forge/ under ${paths.root} — run forge init`);
 
@@ -62,6 +63,24 @@ export const doctorCommand: Command = {
       const usedBy = users.length ? `; used by ${users.join(", ")}` : "";
       if (b.installed) add(b.id, "ok", `${b.detail} (login not checked)${usedBy}`);
       else add(b.id, wanted.has(b.id) ? "fail" : "warn", `${b.detail}${usedBy}`);
+    }
+
+    // OpenAI-compatible API (OpenAI, Ollama, vLLM, …): only reported when configured or used.
+    const openai = openAIOptionsFromEnv(io.env);
+    const openaiUsers = defs.agents.filter((a) => a.model?.startsWith(OPENAI_PREFIX)).map((a) => a.name);
+    if (openai.baseUrl || openai.apiKey || openaiUsers.length) {
+      const base = openai.baseUrl ?? "https://api.openai.com/v1";
+      let host = "";
+      try {
+        host = new URL(base).hostname;
+      } catch {
+        add("openai", "fail", `OPENAI_BASE_URL is not a URL: ${base}`);
+      }
+      if (host) {
+        const missingKey = host === "api.openai.com" && !openai.apiKey;
+        const usedBy = openaiUsers.length ? `; used by ${openaiUsers.join(", ")}` : "";
+        add("openai", missingKey ? (openaiUsers.length ? "fail" : "warn") : "ok", `${base} (${openai.apiKey ? "key set" : "no key"}${missingKey ? " — set OPENAI_API_KEY, or OPENAI_BASE_URL for a local server" : ""}; not contacted)${usedBy}`);
+      }
     }
 
     const mcpFile = [join(paths.forgeDir, "mcp.json"), join(paths.root, ".mcp.json")].find((f) => existsSync(f));

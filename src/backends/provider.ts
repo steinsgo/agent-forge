@@ -317,16 +317,33 @@ export class RouterProvider implements ModelProvider {
   readonly name: string;
   readonly fallback: ModelProvider;
   private readonly make: (id: BackendId) => ModelProvider;
-  private readonly cache = new Map<BackendId, ModelProvider>();
+  private readonly cache = new Map<string, ModelProvider>();
+  private readonly apis: Readonly<Record<string, () => ModelProvider>>;
 
-  constructor(fallback: ModelProvider, make: (id: BackendId) => ModelProvider) {
+  /**
+   * `apis` maps further model-id prefixes to providers, e.g.
+   * `{ openai: () => new OpenAICompatibleProvider(…) }` for `openai:gpt-5.4`.
+   */
+  constructor(fallback: ModelProvider, make: (id: BackendId) => ModelProvider, apis: Record<string, () => ModelProvider> = {}) {
     this.fallback = fallback;
     this.name = fallback.name;
     this.make = make;
+    this.apis = apis;
   }
 
   /** The provider that would serve `model`. */
   route(model: string): ModelProvider {
+    const colon = model.indexOf(":");
+    const head = colon > 0 ? model.slice(0, colon) : "";
+    if (head && Object.hasOwn(this.apis, head)) {
+      const key = `api:${head}`;
+      let p = this.cache.get(key);
+      if (!p) {
+        p = (this.apis[head] as () => ModelProvider)();
+        this.cache.set(key, p);
+      }
+      return p;
+    }
     const parsed = parseBackendModel(model);
     if (!parsed) return this.fallback;
     // The default provider may itself be this backend (--provider codex).

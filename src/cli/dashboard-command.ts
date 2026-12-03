@@ -3,7 +3,7 @@ import { resolvePaths, type Command } from "./commands.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
 
 export const dashboardCommand: Command = {
-  usage: "dashboard [--port 4317] [--host 127.0.0.1] [--allow-runs [--provider anthropic|echo|claude-code|codex|gemini] [--access mode]]",
+  usage: "dashboard [--port 4317] [--host 127.0.0.1] [--allow-runs [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode]]",
   summary: "Serve the local web dashboard (runs, traces, costs, skills, memory, budgets)",
   help: "--allow-runs lets the dashboard start agent and workflow runs (protected by a per-start CSRF token); otherwise it is read-only.",
   options: { port: { type: "string" }, host: { type: "string" }, "allow-runs": { type: "boolean" }, ...providerOptions },

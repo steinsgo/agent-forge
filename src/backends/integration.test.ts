@@ -185,8 +185,8 @@ describe("cross-vendor dispatch through the CLI", () => {
     expect(echo.stdin.endsWith("hello there")).toBe(true);
 
     const bad = testIo();
-    expect(await main(["run", "x", "--provider", "openai"], bad)).toBe(1);
-    expect(bad.stderr.join("\n")).toContain("--provider must be one of anthropic, echo, claude-code, codex, gemini");
+    expect(await main(["run", "x", "--provider", "mistral"], bad)).toBe(1);
+    expect(bad.stderr.join("\n")).toContain("--provider must be one of anthropic, openai, echo, claude-code, codex, gemini");
     const bad2 = testIo();
     expect(await main(["run", "x", "--provider", "echo", "--access", "root"], bad2)).toBe(1);
     expect(bad2.stderr.join("\n")).toContain("--access must be one of read-only, workspace-write, full");

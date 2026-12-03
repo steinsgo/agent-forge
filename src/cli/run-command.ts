@@ -13,7 +13,7 @@ const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "s
 const MAX_TIMEOUT_SEC = 2_147_483;
 
 export const runCommand: Command = {
-  usage: 'run "<task>" [--agent name] [--model id] [--provider anthropic|echo|claude-code|codex|gemini] [--access mode] [--context preset] [--budget-usd n] [--max-turns n] [--allow-write] [--allow-exec] [--yes] [--timeout sec] [--quiet]',
+  usage: 'run "<task>" [--agent name] [--model id] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--context preset] [--budget-usd n] [--max-turns n] [--allow-write] [--allow-exec] [--yes] [--timeout sec] [--quiet]',
   summary: "Run an agent on a task with skills, memory, budgets and tracing",
   help:
     "Agents come from .forge/agents/*.md (default: a built-in 'assistant' with read-only file tools, skills and memory).\n" +

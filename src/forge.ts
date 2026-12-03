@@ -20,6 +20,7 @@ import { TraceMeter } from "./orchestration/meter.js";
 import { AnthropicProvider, hasAnthropicCredentials } from "./providers/anthropic.js";
 import type { ModelProvider } from "./providers/provider.js";
 import { EchoProvider } from "./providers/scripted.js";
+import { OpenAICompatibleProvider, openAIOptionsFromEnv, type OpenAICompatibleOptions } from "./providers/openai-compatible.js";
 import { openWorkspaceSkills, SkillRegistry, skillsPlugin } from "./skills/index.js";
 import { ensureWorkspace, findWorkspaceRoot, workspacePaths, type WorkspacePaths } from "./storage/workspace.js";
 import { execTool } from "./tools/exec.js";
@@ -34,13 +35,19 @@ export interface ForgeOptions {
   /** Workspace root (default: nearest directory with .forge/, else cwd). */
   root?: string;
   /**
+   * The OpenAI-compatible API for `provider: "openai"` and `openai:<model>` ids
+   * (OpenAI, Ollama, vLLM, LM Studio, OpenRouter …). Default: OPENAI_BASE_URL
+   * and OPENAI_API_KEY from `cliEnv` (or the process environment).
+   */
+  openai?: OpenAICompatibleOptions;
+  /**
    * Default model backend. "claude-code", "codex" and "gemini" run agents
    * through that vendor's CLI (its own login, no API key needed). Whatever the
    * default, an agent whose model is `claude-code[:model]`, `codex[:model]` or
    * `gemini[:model]` is routed to that CLI. Default: Anthropic when
    * credentials exist, else error on run.
    */
-  provider?: ModelProvider | "anthropic" | "echo" | BackendId;
+  provider?: ModelProvider | "anthropic" | "echo" | "openai" | BackendId;
   defaultModel?: string;
   /**
    * The most a vendor CLI agent may do in the workspace: "read-only" (default),
@@ -187,14 +194,23 @@ export class Forge {
         onNotice: (message) => bus.emit({ type: "log", level: "warn", message }),
       });
     const cliDefault = isBackendId(opts.provider) ? opts.provider : undefined;
-    const base = cliDefault ? makeCli(cliDefault) : resolveProvider(opts.provider as Exclude<ForgeOptions["provider"], BackendId>, opts.context === "server");
+    const env = opts.cliEnv ?? process.env;
+    const openaiOptions = opts.openai ?? openAIOptionsFromEnv(env);
+    const makeOpenAI = (): ModelProvider => new OpenAICompatibleProvider(openaiOptions);
+    const base = cliDefault
+      ? makeCli(cliDefault)
+      : opts.provider === "openai"
+        ? makeOpenAI()
+        : resolveProvider(opts.provider as Exclude<ForgeOptions["provider"], BackendId | "openai">, opts.context === "server");
     if (opts.context === "server" && !(base instanceof AnthropicProvider)) {
       bus.emit({ type: "log", level: "warn", message: `context preset "server" needs the Anthropic provider; ${base.name} will not clear old tool results` });
     }
     // Agents pick a vendor per model id (`codex:…`); everything else goes to the default.
-    const provider = new RouterProvider(base, makeCli);
-    // With a CLI as the default provider, unqualified agents use that CLI's own default model.
-    const defaultModel = opts.defaultModel ?? cliDefault;
+    // `openai:<model>` goes to the OpenAI-compatible API whatever the default provider is.
+    const provider = new RouterProvider(base, makeCli, { openai: makeOpenAI });
+    // With a CLI as the default provider, unqualified agents use that CLI's own default model;
+    // with the OpenAI-compatible API, FORGE_OPENAI_MODEL (default gpt-5.4-mini).
+    const defaultModel = opts.defaultModel ?? cliDefault ?? (opts.provider === "openai" ? env["FORGE_OPENAI_MODEL"]?.trim() || "gpt-5.4-mini" : undefined);
     const approve = opts.approve ?? (() => false);
     const hooks = approvalHooks({ tools: GATED_TOOLS, ask: approve }, opts.hooks ?? {});
     const runtime = new AgentRuntime({

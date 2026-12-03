@@ -14,7 +14,7 @@ TypeScript package with a library, a `forge` CLI and a local dashboard.
 | **Memory** | Scoped persistent memory (global / project / agent), dedupe-merge, BM25 recall with stemming and CJK bigrams, `remember` / `recall` / `forget` tools, budgeted auto-injection, optional automatic extraction after each run (`memory: auto`). |
 | **Budgets & cost ledger** | Every model call priced at list price and recorded; run / trace / agent / global limits with day/month windows, warnings and hard stops. |
 | **Observability** | Typed event stream; traces and run index on disk; `forge trace`; dashboard with cost breakdowns, run waterfalls, context-composition charts and eval results. |
-| **Cross-vendor dispatch** | Run any agent through Claude Code, Codex CLI or Gemini CLI (`model: codex`, `--provider claude-code`) with their own logins — no API key. One workflow can mix vendors; skills, budgets, ledger and traces stay the same. See [docs/BACKENDS.md](docs/BACKENDS.md). |
+| **Cross-vendor dispatch** | Run any agent through Claude Code, Codex CLI or Gemini CLI (`model: codex`, `--provider claude-code`) with their own logins — no API key — or on any OpenAI-compatible API: OpenAI, Ollama, vLLM, LM Studio, OpenRouter (`--provider openai`, `model: openai:<model>`). One workflow can mix vendors; skills, budgets, ledger and traces stay the same. See [docs/BACKENDS.md](docs/BACKENDS.md) and [docs/PROVIDERS.md](docs/PROVIDERS.md). |
 | **Evals** | YAML suites of tasks with checks (contains, regex, tools called, cost/token/turn limits, LLM judge); `forge eval run` saves pass rate, cost and tokens per case, `forge eval compare` shows what a model, skill or context change did. See [docs/EVALS.md](docs/EVALS.md). |
 | **Offline-first** | `ScriptedProvider` + prompt-cache simulator: tests, demos and benchmarks need no API key. |
 
@@ -55,6 +55,7 @@ forge doctor                            # checks Node, credentials, config
 export ANTHROPIC_API_KEY=...            # without a key: add --provider echo (offline)
 forge run "Summarize the architecture of this repository"
 forge run "…" --provider claude-code    # or codex / gemini: use an installed agent CLI, no API key
+forge run "…" --provider openai --model qwen3:8b   # any OpenAI-compatible API (OPENAI_BASE_URL, e.g. Ollama)
                                         # (verified: the whole team workflow runs this way)
 forge chat                              # multi-turn session
 forge workflow run report "How is authentication implemented?"
@@ -68,7 +69,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | Command | What it does |
 |---------|--------------|
 | `forge init [--template team\|cross-vendor]` | create `.forge/` (agents, budgets, gitignore for runtime data) |
-| `forge run "<task>"` | run an agent (`--agent`, `--model`, `--context off\|light\|balanced\|aggressive\|server`, `--budget-usd`, `--timeout`, `--cache-ttl 1h`, `--allow-write`, `--allow-exec`, `--yes`, `--json`; `--provider anthropic\|echo\|claude-code\|codex\|gemini`, `--access read-only\|workspace-write\|full` for agent CLIs) |
+| `forge run "<task>"` | run an agent (`--agent`, `--model`, `--context off\|light\|balanced\|aggressive\|server`, `--budget-usd`, `--timeout`, `--cache-ttl 1h`, `--allow-write`, `--allow-exec`, `--yes`, `--json`; `--provider anthropic\|openai\|echo\|claude-code\|codex\|gemini`, `--access read-only\|workspace-write\|full` for agent CLIs) |
 | `forge chat` | interactive session in one trace (`/new`, `/cost`, `/exit`) |
 | `forge workflow list\|show\|run` | declarative YAML workflows (`--resume` after a failure) |
 | `forge eval list\|run\|history\|show\|compare` | eval suites in `.forge/evals/*.yaml`: pass rate, cost and tokens per case, run-to-run comparison; `--model a,b --context x,y` compares models/presets side by side (`--repeat`, `--max-cost`, `--label`, `--junit` for CI) |
@@ -200,7 +201,7 @@ await forge.close();
 
 Lower-level building blocks (`AgentRuntime`, `skillsPlugin`, `memoryPlugin`,
 `ContextManager`, `BudgetGuard`, `delegateTool`, `Workflow`, …) are documented in
-`docs/ARCHITECTURE.md`, `docs/SKILLS.md`, `docs/WORKFLOWS.md` and `docs/EVALS.md`.
+`docs/ARCHITECTURE.md`, `docs/SKILLS.md`, `docs/WORKFLOWS.md`, `docs/EVALS.md` and `docs/PROVIDERS.md`.
 
 ## Status and honesty notes
 

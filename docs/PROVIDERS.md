@@ -1,0 +1,80 @@
+# Model providers
+
+forge runs the agent loop itself — tools, skills, memory, delegation, MCP,
+context policy, budgets, traces, evals — and asks a *provider* for one model
+reply at a time. Pick one per command with `--provider`, or per agent with its
+`model:` id.
+
+| Provider | Select with | Credentials | Notes |
+|----------|-------------|-------------|-------|
+| Anthropic API (default) | `--provider anthropic`, or nothing when a key is set | `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | prompt caching, server-side context editing (`--context server`), refusal fallback, exact `count_tokens` |
+| OpenAI-compatible API | `--provider openai`, or `model: openai:<model>` | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | OpenAI, Ollama, vLLM, LM Studio, llama.cpp server, OpenRouter, Together, Groq … (this page) |
+| Vendor agent CLIs | `--provider claude-code\|codex\|gemini`, or `model: codex[:model]` … | the CLI's own login | the CLI runs a whole agent per call — see [BACKENDS.md](BACKENDS.md) |
+| Offline | `--provider echo`, `ScriptedProvider` in code | none | replies with the task / a script; tests, demos, benchmarks |
+
+## OpenAI-compatible APIs
+
+Any server that implements the Chat Completions API
+(`POST <base>/chat/completions`). forge sends the conversation, the agent's
+tools as functions, and runs the tool calls that come back through its own
+tool path (approvals, hooks, traces), exactly as it does for Claude.
+
+```bash
+# OpenAI
+export OPENAI_API_KEY=sk-...
+forge run "Summarize README.md" --provider openai --model gpt-5.4-mini
+
+# Ollama (or any local server): no key needed, point the base URL at it
+export OPENAI_BASE_URL=http://localhost:11434/v1
+forge run "Summarize README.md" --provider openai --model qwen3:8b
+
+# OpenRouter
+export OPENAI_BASE_URL=https://openrouter.ai/api/v1 OPENAI_API_KEY=sk-or-...
+forge chat --provider openai --model anthropic/claude-haiku-4.5
+```
+
+- **Model.** `--model`, else `FORGE_OPENAI_MODEL`, else `gpt-5.4-mini`.
+- **Mixing vendors.** With any default provider, an agent definition with
+  `model: openai:<model>` (e.g. `openai:gpt-5.4`, `openai:llama3.3:70b`) is
+  sent to the OpenAI-compatible API, prefix stripped; the rest of the team
+  stays on Claude. In evals: `forge eval run s --model claude-haiku-4-5,openai:gpt-5.4-mini`.
+- **Streaming.** `forge run` / `forge chat` stream text (`stream: true`, with
+  `stream_options.include_usage`); tool calls split across chunks are
+  reassembled.
+- **Usage and cost.** `prompt_tokens` (minus `cached_tokens`, which count as
+  cache reads), `completion_tokens`. Costs use forge's price table
+  (`forge models`), matched on the model id the server reports — OpenAI models
+  are priced, local models cost $0 (token budgets still apply). When a server
+  reports no usage, tokens are estimated like the offline provider does.
+- **Limits and retries.** `max_completion_tokens` for api.openai.com,
+  `max_tokens` elsewhere. 408/409/429/5xx and network errors are retried twice
+  with backoff (honouring `Retry-After`, at most 20 s); other errors fail with
+  the server's message. Requests time out after 10 minutes.
+- **Effort.** An agent's `effort` is sent as `reasoning_effort` to
+  api.openai.com only (`xhigh`/`max` → `high`); other servers may reject
+  unknown fields, so they get none.
+- **Safety.** The base URL and key come from the environment (or
+  `ForgeOptions.openai` in code), never from repository files; the key is only
+  sent as the `Authorization` header and never appears in errors, logs or
+  traces. A base URL with credentials in it is refused.
+- **Not supported here.** Prompt-cache breakpoints (OpenAI caches
+  automatically), thinking blocks (dropped from the history sent), the
+  `server` context preset, exact token counting (estimates are used).
+- `forge doctor` shows the configured base URL and whether a key is set
+  (it does not contact the server).
+
+In code:
+
+```ts
+const forge = await Forge.open({ provider: "openai", openai: { baseUrl: "http://localhost:11434/v1" }, defaultModel: "qwen3:8b" });
+// or a provider directly:
+new OpenAICompatibleProvider({ baseUrl, apiKey, maxTokensParam: "max_tokens", headers: { "HTTP-Referer": "…" } });
+```
+
+**Verification status.** Covered by offline tests against a local stand-in
+server (request mapping, tool loop, streaming with split tool calls, cached
+tokens, retries, errors, timeouts, the CLI flags and `forge doctor`). Not yet
+run against a real OpenAI, Ollama or vLLM server: the build environment has
+no OpenAI key and could not install a local model server. Real servers differ
+in small ways (tool-call ids, streaming chunk shapes, usage reporting);
+please report what you find.

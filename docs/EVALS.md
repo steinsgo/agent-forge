@@ -97,7 +97,7 @@ data. A reply without a PASS/FAIL verdict fails the check with the reply quoted.
 ```
 forge eval run <suite> [--case id]... [--agent name] [--model id] [--judge-model id]
                        [--context off|light|balanced|aggressive|server]
-                       [--provider anthropic|echo|claude-code|codex|gemini] [--access mode]
+                       [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode]
                        [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec]
                        [--label text] [--junit file] [--yes] [--json]
 ```

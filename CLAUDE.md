@@ -34,6 +34,8 @@ src/
                  validateConversation, child-process env filters (env.ts)
   providers/     ModelProvider; AnthropicProvider (SDK; streaming, refusal
                  fallback beta, server-side context editing beta, 1h cache TTL);
+                 OpenAICompatibleProvider (Chat Completions over fetch: OpenAI,
+                 Ollama, vLLM…; `openai:<model>` ids, OPENAI_BASE_URL/API_KEY);
                  ScriptedProvider/EchoProvider + PromptCacheSimulator (offline)
   tokens/        CJK-aware estimator with per-segment breakdown; TokenCounter
   pricing/       per-model USD/MTok table (input/output/cache read/5m+1h writes)
@@ -71,7 +73,7 @@ templates/team/  `forge init --template team` (agents + report workflow + eval s
 templates/cross-vendor/  `forge init --template cross-vendor` (second-opinion workflow)
 skills/          bundled example skills
 scripts/         demo workspace + dashboard e2e, asset copy for build
-docs/            ROADMAP, ARCHITECTURE, SKILLS, WORKFLOWS, EVALS, BACKENDS, BENCHMARKS, RESEARCH,
+docs/            ROADMAP, ARCHITECTURE, SKILLS, WORKFLOWS, EVALS, PROVIDERS, BACKENDS, BENCHMARKS, RESEARCH,
                  NIGHTLY_REPORT
 ```
 

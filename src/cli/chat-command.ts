@@ -64,7 +64,7 @@ export async function chatLoop(
 }
 
 export const chatCommand: Command = {
-  usage: "chat [--agent name] [--model id] [--provider anthropic|echo|claude-code|codex|gemini] [--access mode] [--context preset] [--allow-write] [--allow-exec] [--yes] [--replay]",
+  usage: "chat [--agent name] [--model id] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--context preset] [--allow-write] [--allow-exec] [--yes] [--replay]",
   summary: "Interactive multi-turn session (one trace; history is compacted by the context policy)",
   options: {
     agent: { type: "string", short: "a" },

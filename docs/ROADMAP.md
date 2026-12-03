@@ -211,13 +211,23 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       side-by-side table and the cheapest variant at the best pass rate; `--max-cost`
       spans all variants, `--junit` gets a testsuite per variant
 
+- [x] 70. OpenAI-compatible provider (Chat Completions over fetch, no new dependency):
+      `--provider openai` and `model: openai:<model>` for OpenAI, Ollama, vLLM, LM Studio,
+      OpenRouter …; forge's own tool loop, streaming with split tool calls, cached-token
+      usage, retries, `forge doctor` check; docs/PROVIDERS.md (offline-tested only)
+
 ## Later / ideas
 
-- OpenAI-compatible provider adapter
 - SQLite storage backend for large ledgers
 - Embedding-based memory recall (lexical BM25 misses paraphrases with no shared words)
 
 ## Blocked
+
+- Live verification of the OpenAI-compatible provider: no OpenAI key in the build
+  environment, and installing a local model server (llama.cpp / Ollama) was not
+  permitted there. Offline tests use a local stand-in server. To verify:
+  `OPENAI_BASE_URL=http://localhost:11434/v1 forge run "list the files" --provider openai --model qwen3:8b`
+  with Ollama running, then the same with `OPENAI_API_KEY` against api.openai.com.
 
 - Live verification of the Codex CLI and Gemini CLI backends: the build environment
   has no OpenAI or Google login. Flags are checked against `--help` (codex-cli

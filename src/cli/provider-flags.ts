@@ -1,15 +1,16 @@
 import { ACCESS_MODES, BACKEND_IDS, isAccessMode, isBackendId, type AccessMode, type BackendId } from "../backends/index.js";
 import { ValidationError } from "../core/errors.js";
 
-export type ProviderChoice = "anthropic" | "echo" | BackendId;
+export type ProviderChoice = "anthropic" | "echo" | "openai" | BackendId;
 
-const PROVIDERS: readonly string[] = ["anthropic", "echo", ...BACKEND_IDS];
+const PROVIDERS: readonly string[] = ["anthropic", "openai", "echo", ...BACKEND_IDS];
 
 /** For usage lines. */
 export const PROVIDER_USAGE = `--provider ${PROVIDERS.join("|")}`;
 export const ACCESS_USAGE = `--access ${ACCESS_MODES.join("|")}`;
 
 export const PROVIDER_HELP =
+  "--provider openai uses an OpenAI-compatible API (OPENAI_API_KEY; OPENAI_BASE_URL for Ollama, vLLM, LM Studio, OpenRouter …; models: --model, or openai:<model> in agent definitions).\n" +
   "--provider claude-code, codex or gemini runs agents through that vendor's CLI with its own login (no API key needed); " +
   "an agent whose model is claude-code[:model], codex[:model] or gemini[:model] is routed to that CLI whatever the default provider.\n" +
   "--access is the most a vendor CLI agent may do: read-only (default), workspace-write, or full (no sandbox and no approval prompts — only in a throwaway environment).";
@@ -22,7 +23,7 @@ export function parseProviderFlags(values: Record<string, unknown>): { provider?
   const out: { provider?: ProviderChoice; cliAccess?: AccessMode } = {};
   const provider = values["provider"];
   if (provider !== undefined) {
-    if (provider !== "anthropic" && provider !== "echo" && !isBackendId(provider)) throw new ValidationError(`--provider must be one of ${PROVIDERS.join(", ")}`);
+    if (provider !== "anthropic" && provider !== "echo" && provider !== "openai" && !isBackendId(provider)) throw new ValidationError(`--provider must be one of ${PROVIDERS.join(", ")}`);
     out.provider = provider;
   }
   const access = values["access"];

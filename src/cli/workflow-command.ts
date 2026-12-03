@@ -10,7 +10,7 @@ import { printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, style, table, truncate } from "./format.js";
 
 export const workflowCommand: Command = {
-  usage: 'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume] [--yes]',
+  usage: 'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume] [--yes]',
   summary: "Run declarative multi-agent workflows from .forge/workflows/*.yaml",
   help:
     "Nodes reference agents from .forge/agents (or the built-in assistant). Prompts may use {{task}} and {{<node id>}}.\n" +
