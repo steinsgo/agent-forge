@@ -415,6 +415,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       docs/WORKFLOWS.md, which the npm package does not ship: they now name `forge eval add
       <suite> --from-trace latest` and `forge init --template team`. A test pins the first-run
       message and exit code of every read command in a fresh workspace
+- [x] 107. `forge doctor` checks `.forge/workflows` (a workflow that could not load passed the
+      health check while the dashboard flagged it) and names each broken agent, skill, workflow
+      or eval file once, relative to the workspace (an agent file was printed absolute, twice)
 
 ## Later / ideas
 
