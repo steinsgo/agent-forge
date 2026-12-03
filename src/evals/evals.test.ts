@@ -411,6 +411,38 @@ describe("runEvalSuite", () => {
   });
 });
 
+describe("runs that throw", () => {
+  it("records an agent run that throws as an error case and a judge that throws as a failed check, and goes on", async () => {
+    await workspace({ helper: "tools: []" });
+    const provider = new ScriptedProvider((req) => (isJudge(req) ? "PASS\nfine" : "an answer"));
+    const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false });
+    // What a wrapper around Forge.run might do (the runtime itself reports failures as a status).
+    const run = forge.run.bind(forge);
+    forge.run = async (agent, task, opts) => {
+      const name = typeof agent === "string" ? agent : agent.name;
+      if (name === JUDGE_AGENT && task.includes("judge me")) throw new Error("judge exploded");
+      if (task.includes("explode")) throw new Error("agent exploded");
+      return run(agent, task, opts);
+    };
+    const suite = parseEvalSuite("name: s\nagent: helper\ncases:\n  - {id: boom, task: explode now}\n  - {id: judged, task: judge me, expect: [{judge: is an answer}]}\n  - {id: fine, task: answer, expect: [{judge: is an answer}]}\n");
+    const r = await runEvalSuite(forge, suite);
+    await forge.close();
+    const [boom, judged, fine] = r.cases as [EvalCaseResult, EvalCaseResult, EvalCaseResult];
+    expect(boom).toMatchObject({ status: "error", pass: false, error: "agent exploded" });
+    expect(judged.pass).toBe(false);
+    expect(judged.checks.at(-1)).toMatchObject({ kind: "judge", pass: false, detail: 'judge "is an answer": judge failed: judge exploded' });
+    expect(fine.pass).toBe(true);
+  });
+
+  it("refuses a repeat or concurrency that is not a positive integer", async () => {
+    const forge = await Forge.open({ root: dir, provider: new ScriptedProvider(["x"]), userSkills: false, bundledSkills: false });
+    const suite = parseEvalSuite("name: s\ncases:\n  - {id: a, task: t}\n");
+    await expect(runEvalSuite(forge, suite, { repeat: 0 })).rejects.toThrow("repeat must be a positive integer");
+    await expect(runEvalSuite(forge, suite, { concurrency: 1.5 })).rejects.toThrow("concurrency must be a positive integer");
+    await forge.close();
+  });
+});
+
 describe("memory isolation", () => {
   it("snapshots memory so eval writes never reach the workspace", async () => {
     const memoryDir = join(dir, ".forge", "memory");
