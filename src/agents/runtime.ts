@@ -132,7 +132,7 @@ export class AgentRuntime {
       ...(this.budget ? { budget: this.budget } : {}),
       ...(opts.history?.length ? { history: opts.history.length } : {}),
     };
-    events.emit({ type: "run.start", task, model, ...(opts.history?.length ? { history: opts.history.length } : {}) });
+    events.emit({ type: "run.start", task, model, history: opts.history?.length ?? 0 });
 
     let usage: Usage = emptyUsage();
     let costUsd = 0;

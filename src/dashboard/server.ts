@@ -482,7 +482,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
                     id,
                     signal: shutdown.signal,
                     ...(typeof cap === "number" ? { maxCostUsd: cap } : {}),
-                    settings: { provider: providerName(), context: "balanced", startedFrom: "dashboard" },
+                    settings: { provider: providerName(), context: "balanced", ...(cliAccess ? { access: cliAccess } : {}), startedFrom: "dashboard" },
                     onCaseEnd: (r) => {
                       const state = runningEvals.get(id);
                       if (!state) return;

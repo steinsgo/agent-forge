@@ -396,6 +396,33 @@ describe("forge eval", () => {
     expect(text.stdout.join("\n")).toContain("gate cost unknown (no price for mystery-model-m1: add it to .forge/pricing.json): FAIL");
   });
 
+  it("a variant whose model has no price is never 'the cheapest', and its cost shows as unknown", async () => {
+    await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
+    const io = testIo();
+    await main(["eval", "run", "smoke", "--provider", "echo", "--model", "claude-haiku-4-5,mystery-model-z"], io);
+    const out = io.stdout.join("\n");
+    expect(out).toMatch(/mystery-model-z\s+2\/2\s+unknown \(no price: mystery-model-z\)/);
+    expect(out).toMatch(/best: claude-haiku-4-5 — 100% passed at \$/);
+    const only = testIo();
+    await main(["eval", "run", "smoke", "--provider", "echo", "--model", "mystery-model-z,other-mystery-y"], only);
+    expect(only.stdout.join("\n")).toMatch(/best: mystery-model-z — 100% passed \(cost unknown: no price for mystery-model-z; add it to \.forge\/pricing\.json\)/);
+  });
+
+  it("records the model the agent actually ran on: a run on another model is not the gates' baseline", async () => {
+    await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    const agent = (model: string) => writeFile(join(dir, ".forge", "agents", "assistant.md"), `---\nname: assistant\nmodel: ${model}\n---\nYou help.\n`);
+    await agent("claude-haiku-4-5");
+    const first = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--json"], first)).toBe(0);
+    expect((JSON.parse(first.stdout.join("\n")) as EvalRunRecord).settings).toMatchObject({ model: "claude-haiku-4-5" });
+    // The definition now names another model: the haiku run cannot vouch for its cost.
+    await agent("claude-opus-5-5");
+    const gated = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--max-cost-increase", "10"], gated)).toBe(1);
+    expect(gated.stdout.join("\n")).toContain("gate: no earlier run with the same settings to compare with: FAIL");
+  });
+
   it("init --template team adds the example eval suite", async () => {
     const io = testIo();
     expect(await main(["init", "--template", "team"], io)).toBe(0);

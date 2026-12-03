@@ -318,7 +318,10 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
 
   results.sort((a, b) => a.job.index - b.job.index || a.job.attempt - b.job.attempt);
   const caseResults = results.map((r) => r.result);
-  const settings: Record<string, string | number> = { agent: defaultAgent, repeat, concurrency, ...(model ? { model } : {}), ...(judgeModel ? { judgeModel } : {}), ...(opts.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : {}), ...opts.settings };
+  // The model the default agent actually ran on (its definition's, or the workspace default) when not overridden:
+  // a baseline must not be a run on another model.
+  const usedModel = model ?? specs.get(defaultAgent)?.model ?? forge.runtime.defaultModel;
+  const settings: Record<string, string | number> = { agent: defaultAgent, repeat, concurrency, ...(usedModel ? { model: usedModel } : {}), ...(judgeModel ? { judgeModel } : {}), ...(opts.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : {}), ...opts.settings };
   const record: EvalRunRecord = {
     version: 1,
     id: opts.id ?? newId("eval"),

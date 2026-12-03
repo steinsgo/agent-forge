@@ -171,6 +171,24 @@ describe("recording runs as eval cases", () => {
     }
   });
 
+  it("a chat recorded before runs noted their history still becomes a multi-turn case", async () => {
+    const { Forge } = await import("../forge.js");
+    const { EchoProvider } = await import("../providers/scripted.js");
+    const forge = await Forge.open({ root: dir, provider: new EchoProvider(), userSkills: false, bundledSkills: false });
+    let history = (await forge.run("assistant", "I have a list of names.", { traceId: "trace_old" })).messages;
+    history = (await forge.run("assistant", "Sort them.", { traceId: "trace_old", history })).messages;
+    await forge.run("assistant", "What should I do with it?", { traceId: "trace_old", history });
+    await forge.close();
+    // As an older forge wrote the run index: no history field.
+    const runsFile = join(dir, ".forge", "runs.jsonl");
+    const rows = (await readFile(runsFile, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+    await writeFile(runsFile, rows.map(({ history: _h, ...r }) => JSON.stringify(r)).join("\n") + "\n");
+    const add = testIo();
+    expect(await main(["eval", "add", "old", "--from-trace", "trace_old"], add)).toBe(0);
+    const suite = parseEvalSuite(await readFile(join(dir, ".forge", "evals", "old.yaml"), "utf8"));
+    expect(suite.cases[0]?.turns).toEqual(["I have a list of names.", "Sort them.", "What should I do with it?"]);
+  });
+
   it("an existing suite defined in a differently named file is updated in place", async () => {
     await mkdir(join(dir, ".forge", "evals"), { recursive: true });
     await writeFile(join(dir, ".forge", "evals", "support-cases.yml"), "# hand-written\nname: support\ncases:\n  - id: existing\n    task: hello\n");

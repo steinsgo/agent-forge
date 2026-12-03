@@ -226,7 +226,8 @@ claude-sonnet-5-5 · context aggressive  4/4      $0.011    7.1k  7.0s  eval_0mx
 best: claude-haiku-5-5 · context aggressive — 100% passed at $0.0051 (−61% cost vs claude-sonnet-5-5 · context off)
 ```
 
-(Illustrative numbers.) Every variant starts from the same memory snapshot.
+(Illustrative numbers.) A variant whose model has no price shows its cost as
+unknown and is never named the cheapest. Every variant starts from the same memory snapshot.
 `--max-cost` covers the whole command: variants that start after the cap is
 reached have all their cases skipped. `--junit` writes one report with a
 `<testsuite>` per variant; `--json` prints `{ runs: [...] }`.
@@ -286,7 +287,9 @@ npx forge eval run support --baseline evals-baseline/support.json \
 when the cases both runs ran cost / use more than N% more than the baseline
 (per-attempt averages, so different `--repeat` counts compare). Without
 `--baseline` the baseline is the newest saved run with the same settings (agent,
-model, judge model, context preset, provider, access, skills mode) that ran
+model actually used — an override, the agent definition's or the workspace
+default; runs saved before 2026-12-04 recorded only overrides and are not
+compared on it — judge model, context preset, provider, access, skills mode) that ran
 every case this run ran — a quick `--case a` run or a run with another model is
 never the yardstick; if no such run ran them all, the newest with the same
 settings. With no run of the same settings and no `--baseline`, the command

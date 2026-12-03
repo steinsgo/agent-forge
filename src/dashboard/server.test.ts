@@ -272,6 +272,22 @@ describe("eval runs from the dashboard", () => {
     expect(saved?.run.cases[0]?.status).toBe("budget_exceeded");
   });
 
+  it("records the access mode a dashboard eval run had", async () => {
+    const paths = workspacePaths(dir);
+    await mkdir(join(paths.forgeDir, "evals"), { recursive: true });
+    await writeFile(join(paths.forgeDir, "evals", "s.yaml"), "name: s\ncases:\n  - {id: a, task: say hello}\n");
+    dash = await startDashboard({ root: dir, port: 0, runs: { provider: new ScriptedProvider(["fine"]), cliAccess: "workspace-write" } });
+    const { url, token } = dash as DashboardHandle;
+    const started = (await (await post(`${url}/api/evals/s/runs`, {}, { "x-forge-token": token })).json()) as StartEvalRunResponse;
+    let saved: EvalRunResponse | undefined;
+    for (let i = 0; i < 100 && !saved; i++) {
+      const res = await fetch(`${url}/api/evals/s/${started.evalRunId}`);
+      if (res.status === 200) saved = (await res.json()) as EvalRunResponse;
+      else await new Promise((r) => setTimeout(r, 30));
+    }
+    expect(saved?.run.settings).toMatchObject({ access: "workspace-write", startedFrom: "dashboard", model: expect.any(String) });
+  });
+
   it("refuses eval runs when the control plane is off", async () => {
     dash = await startDashboard({ root: dir, port: 0 });
     expect((await post(`${(dash as DashboardHandle).url}/api/evals/faq/runs`, {}, { "x-forge-token": (dash as DashboardHandle).token })).status).toBe(403);

@@ -304,6 +304,14 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       suites, skills, pricing.json, budgets.json, MCP config — what `forge doctor` flags);
       an invalid budgets.json no longer turns the overview and budgets pages into HTTP 500s
 
+- [x] 89. Fix the fourth review (11 findings): a local model behind an OpenAI-style server was
+      billed at the requested model's price without a warning; no warning for unpriced models
+      via the Anthropic API; pricing.json dropped entries over optional fields and overrides
+      lost cache discounts; dashboard eval jobs ignored budgets.json edits; `watch` double
+      counting; a failed open left its prices installed; auto-preloaded skills vanished on
+      follow-up messages; an unpriced variant named the cheapest; pre-change chats lost their
+      turns in `eval add`; dashboard runs omitted access, runs omitted the model actually used
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

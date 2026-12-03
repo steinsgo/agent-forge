@@ -22,7 +22,7 @@ export type ForgeEventBody =
       type: "run.start";
       task: string;
       model: string;
-      /** Messages of an earlier conversation this run continues (a chat turn, a multi-turn eval case). */
+      /** Messages of an earlier conversation this run continues (a chat turn, a multi-turn eval case); 0 when it starts one. Absent in traces recorded before 2026-12-04. */
       history?: number;
     }
   | {

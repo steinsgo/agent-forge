@@ -221,10 +221,17 @@ export const evalCommand: Command = {
       // A chat session is one trace with a root run per message: record the conversation that led to
       // this run — the runs before it that each continued the previous one's history. Runs that started
       // afresh (workflow nodes sharing a trace, a chat after /new) are not part of it.
-      const turnsOf = inTrace.filter((r) => !r.parentRunId && r.agent === root.agent).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+      // Oldest first; runs started in the same millisecond keep the run index's (chronological) order.
+      const turnsOf = [...inTrace]
+        .reverse()
+        .filter((r) => !r.parentRunId && r.agent === root.agent)
+        .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
       const end = turnsOf.findIndex((r) => r.runId === root.runId);
       let start = end;
-      while (start > 0 && (turnsOf[start]?.history ?? 0) > 0) start--;
+      // Runs recorded before runs noted their history: a chat trace's messages were one conversation.
+      const legacy = turnsOf.every((r) => r.history === undefined);
+      if (legacy) start = 0;
+      else while (start > 0 && (turnsOf[start]?.history ?? 0) > 0) start--;
       const conversation = end >= 0 ? turnsOf.slice(start, end + 1) : [root];
       const last = conversation.at(-1) ?? root;
       // Its runs and every sub-agent run below them: cost and tools of this conversation only.
@@ -504,16 +511,22 @@ export const evalCommand: Command = {
           done.map((d) => {
             const t = d.record.totals;
             const ran = t.attempts - t.skipped;
-            return [d.name, `${t.passed}/${ran}${t.skipped ? ` (+${t.skipped} skipped)` : ""}`, formatUsd(total(d.record)), formatTokens(t.tokens), formatDuration(t.durationMs), d.record.id];
+            const cost = d.record.unpriced?.length ? style(io, "yellow", `unknown (no price: ${d.record.unpriced.join(", ")})`) : formatUsd(total(d.record));
+            return [d.name, `${t.passed}/${ran}${t.skipped ? ` (+${t.skipped} skipped)` : ""}`, cost, formatTokens(t.tokens), formatDuration(t.durationMs), d.record.id];
           }),
         ),
       );
-      // The cheapest variant among those with the best pass rate.
+      // The cheapest variant among those with the best pass rate. A variant whose model has no
+      // price costs "$0" only on paper: it is never the cheapest, its cost is unknown.
       const ran = done.filter((d) => d.record.totals.attempts > d.record.totals.skipped);
       const bestRate = Math.max(...ran.map((d) => d.record.totals.passRate));
-      const best = ran.filter((d) => d.record.totals.passRate === bestRate).sort((a, b) => total(a.record) - total(b.record))[0];
-      const priciest = [...ran].sort((a, b) => total(b.record) - total(a.record))[0];
-      if (best) {
+      const top = ran.filter((d) => d.record.totals.passRate === bestRate);
+      const priced = (d: (typeof done)[number]) => !d.record.unpriced?.length;
+      const best = [...top.filter(priced)].sort((a, b) => total(a.record) - total(b.record))[0] ?? top[0];
+      const priciest = [...ran.filter(priced)].sort((a, b) => total(b.record) - total(a.record))[0];
+      if (best && !priced(best)) {
+        io.out(`best: ${best.name} — ${rate(bestRate)} passed (cost unknown: no price for ${best.record.unpriced?.join(", ")}; add it to .forge/pricing.json)`);
+      } else if (best) {
         const vs = priciest && priciest !== best && total(priciest.record) > 0 ? ` (${delta(total(priciest.record), total(best.record))} cost vs ${priciest.name})` : "";
         io.out(`best: ${best.name} — ${rate(bestRate)} passed at ${formatUsd(total(best.record))}${vs}`);
       }
