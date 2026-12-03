@@ -188,6 +188,25 @@ export interface EvalsResponse {
   totalRuns: number;
   /** Suite files that failed to parse (paths relative to the workspace). */
   errors: { file: string; message: string }[];
+  /** Eval runs started from this dashboard that are still going (served by the HTTP server only). */
+  running?: { suite: string; id: string; startedAt: string; total: number; done: number; failed: number }[];
+  /** Whether POST /api/evals/:suite/runs is enabled (`forge dashboard --allow-runs`). */
+  runsEnabled?: boolean;
+}
+
+/** POST /api/evals/:suite/runs — run a suite in the background (needs --allow-runs and the x-forge-token header). */
+export interface StartEvalRunRequest {
+  /** Stop starting cases once agent + judge spend reaches this (USD). */
+  maxCostUsd?: number;
+}
+
+/** 202 response: the run is saved under this id when it finishes (GET /api/evals/:suite/:evalRunId). */
+export interface StartEvalRunResponse {
+  status: "started";
+  suite: string;
+  evalRunId: string;
+  /** Case runs planned (cases × repeat). */
+  cases: number;
 }
 
 /** GET /api/evals/:suite/:runId — one saved run, compared with the suite's run before it. */

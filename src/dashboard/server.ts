@@ -10,10 +10,10 @@ import { parseBackendModel } from "../backends/provider.js";
 import type { BackendId } from "../backends/types.js";
 import { getPricing } from "../pricing/models.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
-import { newId } from "../core/ids.js";
+import { newId, nowIso } from "../core/ids.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { compareEvalRuns, listEvalRuns, loadEvalSuites, readEvalRun } from "../evals/index.js";
+import { compareEvalRuns, listEvalRuns, loadEvalSuites, readEvalRun, runEvalSuite, saveEvalRun, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
 import { listTraces, listRuns, readTrace } from "../tracing/recorder.js";
 import { FileMemoryStore, type MemoryStore } from "../memory/index.js";
@@ -43,7 +43,7 @@ export interface DashboardOptions {
   /** File-change polling interval for SSE refreshes (ms, default 1000). */
   pollMs?: number;
   /**
-   * Enable the control plane (POST /api/runs, /api/workflows/:name/runs). Off by
+   * Enable the control plane (POST /api/runs, /api/workflows/:name/runs, /api/evals/:suite/runs). Off by
    * default: the dashboard is read-only unless this is set.
    */
   runs?: { provider?: ForgeOptions["provider"]; cliAccess?: ForgeOptions["cliAccess"]; maxConcurrent?: number };
@@ -88,6 +88,16 @@ export function backendLabel(model: string): string {
   if (cli) return CLI_LABELS[cli.backend];
   const vendor = getPricing(model)?.vendor ?? (getPricing(model) ? "anthropic" : undefined);
   return vendor ? (API_LABELS[vendor] ?? `${vendor} API`) : "other";
+}
+
+interface RunningEval {
+  suite: string;
+  id: string;
+  startedAt: string;
+  /** Case runs planned (cases × repeat). */
+  total: number;
+  done: number;
+  failed: number;
 }
 
 /** Saved eval runs listed per request (newest first); `totalRuns` says how many there are. */
@@ -256,6 +266,8 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
   /** Slots in use: reserved by guardMutation before any await, released when the job ends or never starts. */
   let active = 0;
   const jobs = new Set<Promise<unknown>>();
+  /** Eval runs started from the dashboard that have not finished (shown on the Evals page). */
+  const runningEvals = new Map<string, RunningEval>();
   let closing = false;
   const shutdown = new AbortController();
   let forgePromise: Promise<Forge> | undefined;
@@ -374,6 +386,58 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             if (!started) active--;
           }
         }
+        const ev = /^\/api\/evals\/([A-Za-z0-9_-]{1,64})\/runs$/.exec(p);
+        if (ev) {
+          if (!guardMutation(req, res, hostHeader)) return;
+          let started = false;
+          try {
+            const body = await readJsonBody(req);
+            const cap = body["maxCostUsd"];
+            if (cap !== undefined && !(typeof cap === "number" && Number.isFinite(cap) && cap > 0)) throw new ValidationError("maxCostUsd must be a positive number");
+            const { suites } = await loadEvalSuites(join(paths.forgeDir, "evals"));
+            const suite = suites.find((x) => x.name === ev[1]);
+            if (!suite) return sendJson(res, 404, { error: `unknown eval suite ${ev[1]}` });
+            if (closing) return sendJson(res, 503, { error: "the dashboard is shutting down" });
+            const id = newId("eval");
+            const total = suite.cases.length * (suite.repeat ?? 1);
+            runningEvals.set(id, { suite: suite.name, id, startedAt: nowIso(), total, done: 0, failed: 0 });
+            startJob(async () => {
+              // Like `forge eval run`: its own workspace handle, memory writes into a scratch copy.
+              const memory = await snapshotMemory(paths.memoryDir);
+              try {
+                const provider = opts.runs?.provider;
+                const cliAccess = opts.runs?.cliAccess;
+                const forge = await Forge.open({ root: paths.root, ...(provider ? { provider } : {}), ...(cliAccess ? { cliAccess } : {}), memoryDir: memory.dir });
+                forge.bus.on("*", (e) => broadcast(e));
+                try {
+                  const record = await runEvalSuite(forge, suite, {
+                    id,
+                    signal: shutdown.signal,
+                    ...(typeof cap === "number" ? { maxCostUsd: cap } : {}),
+                    settings: { provider: providerName(), context: "balanced", startedFrom: "dashboard" },
+                    onCaseEnd: (r) => {
+                      const state = runningEvals.get(id);
+                      if (!state) return;
+                      state.done++;
+                      if (!r.pass) state.failed++;
+                    },
+                  });
+                  await saveEvalRun(paths.forgeDir, record);
+                } finally {
+                  await forge.close();
+                }
+              } finally {
+                runningEvals.delete(id);
+                await memory.cleanup();
+                broadcast({ type: "log", level: "info", message: `eval ${suite.name} finished`, ts: new Date().toISOString() });
+              }
+            });
+            started = true;
+            return sendJson(res, 202, { status: "started", suite: suite.name, evalRunId: id, cases: total });
+          } finally {
+            if (!started) active--;
+          }
+        }
         return sendJson(res, 404, { error: "not found" });
       } catch (err) {
         return sendJson(res, err instanceof ValidationError ? 400 : 500, { error: errorMessage(err) });
@@ -418,7 +482,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
       if (p === "/api/evals") {
         const suite = url.searchParams.get("suite") || undefined;
         if (suite !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(suite)) return sendJson(res, 400, { error: "invalid suite name" });
-        return sendJson(res, 200, await api.evals(suite));
+        return sendJson(res, 200, { ...(await api.evals(suite)), running: [...runningEvals.values()], runsEnabled });
       }
       if (p.startsWith("/api/evals/")) {
         const parts = p.slice("/api/evals/".length).split("/");

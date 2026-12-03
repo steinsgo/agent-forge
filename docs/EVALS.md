@@ -305,6 +305,16 @@ pass rate, agent and judge cost, tokens and time, the comparison with the
 suite's run before it, and every case with its checks (failed ones first),
 the tools it used, its answer and a link to its trace.
 
+With `forge dashboard --allow-runs` each suite also gets a **Run** button (a
+second click confirms, since every case spends tokens). The suite runs in the
+background like `forge eval run` — with a scratch copy of the memory, the
+dashboard's provider (`--provider`, `--access`), workspace budgets applying —
+shows "running 2/5" while it goes and is saved like any other run
+(`startedFrom=dashboard` in its settings). The same control-plane rules apply
+as for agent and workflow runs: the page's token, same-origin requests only,
+at most two jobs at once. `POST /api/evals/<suite>/runs` takes an optional
+`{ "maxCostUsd": 0.5 }`.
+
 ## Results on disk
 
 `.forge/eval-runs/<suite>/<eval id>.json` holds the settings (agent, model,

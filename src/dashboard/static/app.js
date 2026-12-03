@@ -3016,6 +3016,46 @@ function evalsPage(route) {
   });
 }
 
+/** Start a suite from the dashboard (control plane): the first click asks, the second runs. */
+function evalRunControl(pg, suite, running) {
+  if (running) {
+    return chip({ tone: "info", icon: "dot", label: `running ${fmtInt(num(running.done))}/${fmtInt(num(running.total))}` }, `started ${fmtAgo(running.startedAt)}${num(running.failed) ? ` · ${fmtInt(running.failed)} failed so far` : ""}`);
+  }
+  const cases = num(suite.cases);
+  const msg = h("span", { class: "eval-run-msg", role: "status" });
+  const btn = h("button", { class: "btn", type: "button", "aria-label": `Run the ${suite.name} suite` }, "Run");
+  let armed = false;
+  let timer;
+  const disarm = () => {
+    armed = false;
+    btn.textContent = "Run";
+    btn.classList.remove("btn-primary");
+  };
+  btn.addEventListener("click", async () => {
+    if (!armed) {
+      // A run spends model tokens on every case: ask once more.
+      armed = true;
+      btn.textContent = `Run ${plural(cases, "case")}?`;
+      btn.classList.add("btn-primary");
+      timer = setTimeout(disarm, 4000);
+      return;
+    }
+    clearTimeout(timer);
+    btn.disabled = true;
+    btn.textContent = "Starting…";
+    try {
+      const r = await postJson(`/api/evals/${encodeURIComponent(suite.name)}/runs`, {});
+      msg.textContent = `started · ${plural(num(r?.cases), "case run")}`;
+      pg.load({ refresh: true });
+    } catch (err) {
+      msg.textContent = startErrorText(err);
+      btn.disabled = false;
+      disarm();
+    }
+  });
+  return h("span", { class: "eval-run" }, btn, msg);
+}
+
 function renderEvals(pg, d) {
   const suites = (Array.isArray(d?.suites) ? d.suites : []).filter((s) => s && typeof s.name === "string");
   const runs = (Array.isArray(d?.runs) ? d.runs : []).filter((r) => r && typeof r.id === "string");
@@ -3041,15 +3081,25 @@ function renderEvals(pg, d) {
       ),
     ];
   }
+  const canRun = Boolean(d?.runsEnabled);
+  const running = (Array.isArray(d?.running) ? d.running : []).filter((r) => r && typeof r.suite === "string");
   const suitesCard = card(
     "Suites",
-    h("span", null, "From ", h("code", null, ".forge/evals/*.yaml"), " · latest run of each"),
+    h("span", null, "From ", h("code", null, ".forge/evals/*.yaml"), " · latest run of each", canRun ? " · Run starts one in the background" : ""),
     suites.length
       ? h(
           "div",
           { class: "table-wrap" },
           dataTable(
-            [{ label: "Suite" }, { label: "Cases", r: true, cls: "hide-sm" }, { label: "Latest run" }, { label: "Cost", r: true }, { label: "Tokens", r: true, cls: "hide-sm" }, { label: "Runs", r: true, cls: "hide-sm" }],
+            [
+              { label: "Suite" },
+              { label: "Cases", r: true, cls: "hide-sm" },
+              { label: "Latest run" },
+              { label: "Cost", r: true },
+              { label: "Tokens", r: true, cls: "hide-sm" },
+              { label: "Runs", r: true, cls: "hide-sm" },
+              ...(canRun || running.length ? [{ label: h("span", { class: "sr-only" }, "Actions") }] : []),
+            ],
             suites.map((s) => {
               const last = s.lastRun;
               const count = isNum(s.runCount) ? s.runCount : runs.filter((r) => r.suite === s.name).length;
@@ -3062,6 +3112,7 @@ function renderEvals(pg, d) {
                 last ? fmtUsd(num(last.totals?.costUsd) + num(last.totals?.judgeCostUsd)) : "—",
                 { v: last ? fmtTok(num(last.totals?.tokens)) : "—", cls: "hide-sm" },
                 { v: count ? h("a", { href: `#/evals?suite=${encodeURIComponent(s.name)}` }, fmtInt(count)) : "0", cls: "hide-sm" },
+                ...(canRun || running.length ? [{ v: canRun || running.some((x) => x.suite === s.name) ? evalRunControl(pg, s, running.find((x) => x.suite === s.name)) : "", cls: "r" }] : []),
               ];
             }),
             { caption: "Eval suites" },

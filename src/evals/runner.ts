@@ -78,6 +78,8 @@ export interface EvalRunRecord {
 }
 
 export interface EvalRunOptions {
+  /** Id for the run record (default: a new `eval_…` id), e.g. to link to it before it finishes. */
+  id?: string;
   /** Only these case ids (default: all). */
   cases?: string[];
   /** Agent for cases that name none, instead of the suite's. */
@@ -303,7 +305,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
   const settings: Record<string, string | number> = { agent: defaultAgent, repeat, concurrency, ...(model ? { model } : {}), ...(judgeModel ? { judgeModel } : {}), ...(opts.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : {}), ...opts.settings };
   const record: EvalRunRecord = {
     version: 1,
-    id: newId("eval"),
+    id: opts.id ?? newId("eval"),
     suite: suite.name,
     ...(opts.label ? { label: opts.label } : {}),
     startedAt,

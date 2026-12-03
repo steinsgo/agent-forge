@@ -246,6 +246,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       so far (chat and memory behaviour), checks on the last answer, the judge sees every
       turn, a failing turn stops the rest; `eval add` records a chat trace as turns
 
+- [x] 77. Run eval suites from the dashboard (`--allow-runs`): a two-step Run button per
+      suite, "running x/y" while it goes, saved with `startedFrom=dashboard`; the job uses a
+      memory snapshot and the control plane's token/origin/concurrency guards
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

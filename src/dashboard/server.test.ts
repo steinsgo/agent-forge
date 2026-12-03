@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ import { ensureWorkspace, workspacePaths } from "../storage/workspace.js";
 import { TraceRecorder } from "../tracing/recorder.js";
 import { emptyUsage } from "../core/types.js";
 import { saveEvalRun, type EvalCaseResult, type EvalRunRecord } from "../evals/index.js";
-import type { BudgetsResponse, EvalRunResponse, EvalsResponse, MemoryResponse, OverviewResponse, RunsResponse, SkillsResponse, TraceResponse } from "./api-types.js";
+import type { BudgetsResponse, EvalRunResponse, EvalsResponse, MemoryResponse, OverviewResponse, RunsResponse, SkillsResponse, StartEvalRunResponse, TraceResponse } from "./api-types.js";
 import { startDashboard, type DashboardHandle } from "./server.js";
 
 let dir: string;
@@ -164,6 +164,46 @@ describe("control plane", () => {
     const wfs = (await (await fetch(`${dash.url}/api/workflows`)).json()) as { workflows: { name: string }[]; runsEnabled: boolean };
     expect(wfs.workflows.map((w) => w.name)).toEqual(["two"]);
     expect(wfs.runsEnabled).toBe(true);
+  });
+});
+
+describe("eval runs from the dashboard", () => {
+  const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+  it("starts a suite in the background, reports it as running, and saves it with a scratch memory", async () => {
+    const paths = workspacePaths(dir);
+    await mkdir(join(paths.forgeDir, "evals"), { recursive: true });
+    await writeFile(join(paths.forgeDir, "evals", "faq.yaml"), "name: faq\ncases:\n  - {id: a, task: first, expect: [{contains: answer}]}\n  - {id: b, task: second}\n");
+    const memoryBefore = await readFile(join(paths.memoryDir, "memories.jsonl"), "utf8");
+    dash = await startDashboard({ root: dir, port: 0, runs: { provider: new ScriptedProvider(["the answer"], { latencyMs: 150 }) } });
+    const url = (dash as DashboardHandle).url;
+    const token = (dash as DashboardHandle).token;
+    expect((await post(`${url}/api/evals/faq/runs`, {})).status).toBe(403);
+    expect((await post(`${url}/api/evals/nope/runs`, {}, { "x-forge-token": token })).status).toBe(404);
+    expect((await post(`${url}/api/evals/faq/runs`, { maxCostUsd: -1 }, { "x-forge-token": token })).status).toBe(400);
+    const ok = await post(`${url}/api/evals/faq/runs`, {}, { "x-forge-token": token });
+    expect(ok.status).toBe(202);
+    const started = (await ok.json()) as StartEvalRunResponse;
+    expect(started).toMatchObject({ status: "started", suite: "faq", cases: 2 });
+    const during = await get<EvalsResponse>("/api/evals");
+    expect(during.runsEnabled).toBe(true);
+    expect(during.running).toEqual([expect.objectContaining({ suite: "faq", id: started.evalRunId, total: 2 })]);
+    let saved: EvalRunResponse | undefined;
+    for (let i = 0; i < 100 && !saved; i++) {
+      const res = await fetch(`${url}/api/evals/faq/${started.evalRunId}`);
+      if (res.status === 200) saved = (await res.json()) as EvalRunResponse;
+      else await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(saved?.run).toMatchObject({ id: started.evalRunId, suite: "faq", settings: { startedFrom: "dashboard" }, totals: { attempts: 2, passed: 2 } });
+    expect((await get<EvalsResponse>("/api/evals")).running).toEqual([]);
+    expect(await readFile(join(paths.memoryDir, "memories.jsonl"), "utf8")).toBe(memoryBefore);
+  });
+
+  it("refuses eval runs when the control plane is off", async () => {
+    dash = await startDashboard({ root: dir, port: 0 });
+    expect((await post(`${(dash as DashboardHandle).url}/api/evals/faq/runs`, {}, { "x-forge-token": (dash as DashboardHandle).token })).status).toBe(403);
+    expect((await get<EvalsResponse>("/api/evals")).runsEnabled).toBe(false);
   });
 });
 
