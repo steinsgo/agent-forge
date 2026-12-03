@@ -176,7 +176,7 @@ export class AgentRuntime {
           ...(caching ? { cacheTail: true } : {}),
           ...(caching && agent.cacheTtl === "1h" ? { cacheTtl: "1h" as const } : {}),
           ...(opts.signal ? { signal: opts.signal } : {}),
-          metadata: { runId, agent: agent.name },
+          metadata: { runId, agent: agent.name, ...(agent.access ? { access: agent.access } : {}) },
         };
         const estimate = estimatePrompt(req);
         events.emit({ type: "model.request", model, turn: turns, segments: estimate.segments, estInputTokens: estimate.total });

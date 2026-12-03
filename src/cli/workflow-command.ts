@@ -3,18 +3,19 @@ import { ValidationError } from "../core/errors.js";
 import { Forge, type ForgeOptions } from "../forge.js";
 import { checkpointPath, fileCheckpoint } from "../orchestration/checkpoint.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
+import { parseProviderFlags, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster } from "./session.js";
 import { formatUsd } from "../pricing/models.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, style, table, truncate } from "./format.js";
 
 export const workflowCommand: Command = {
-  usage: 'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|echo] [--concurrency N] [--resume] [--yes]',
+  usage: 'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume] [--yes]',
   summary: "Run declarative multi-agent workflows from .forge/workflows/*.yaml",
   help:
     "Nodes reference agents from .forge/agents (or the built-in assistant). Prompts may use {{task}} and {{<node id>}}.\n" +
     "Progress is checkpointed per (workflow, task); --resume re-uses nodes that already succeeded.",
-  options: { provider: { type: "string" }, concurrency: { type: "string" }, resume: { type: "boolean" }, yes: { type: "boolean", short: "y" } },
+  options: { ...providerOptions, concurrency: { type: "string" }, resume: { type: "boolean" }, yes: { type: "boolean", short: "y" } },
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const [action = "list", name, ...taskParts] = args.positionals;
@@ -30,14 +31,11 @@ export const workflowCommand: Command = {
 
     const def = workflows.find((w) => w.name === name);
     if (!def) throw new ValidationError(`unknown workflow "${name ?? ""}"`);
-    const provider = args.values["provider"] as string | undefined;
-    if (provider !== undefined && provider !== "anthropic" && provider !== "echo") throw new ValidationError("--provider must be anthropic or echo");
-    const opts: ForgeOptions = { root: paths.root };
+    const opts: ForgeOptions = { root: paths.root, ...parseProviderFlags(args.values), cliEnv: io.env };
     // Workflows run unattended: side-effecting tools need --yes, otherwise they are denied.
     if (args.values["yes"]) opts.approve = cliApprover({ yes: true, err: io.err });
     // Untrusted MCP configs start only with --yes (or after `forge mcp trust`).
     opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), err: io.err });
-    if (provider) opts.provider = provider as "anthropic" | "echo";
     const forge = await Forge.open(opts);
     try {
       const wf = buildWorkflow(def, (agentName) => forge.agent(agentName));

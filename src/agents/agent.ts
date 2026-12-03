@@ -1,5 +1,6 @@
 import type { ContextPolicy, AgentPlugin } from "../core/plugin.js";
 import type { Tool } from "../core/tool.js";
+import type { AccessMode } from "../backends/types.js";
 import type { Effort } from "../core/types.js";
 import { ValidationError } from "../core/errors.js";
 
@@ -15,6 +16,12 @@ export interface AgentSpec {
   /** Max output tokens per model call (default 16000). */
   maxTokens?: number;
   effort?: Effort;
+  /**
+   * For agents run by a vendor CLI (model `claude-code`, `codex`, `gemini`):
+   * what the CLI may do. It can only lower the ceiling the user granted
+   * (ForgeOptions.cliAccess / --access), never raise it.
+   */
+  access?: AccessMode;
   tools?: Tool[];
   plugins?: AgentPlugin[];
   /** Max model calls per run (default 20). */

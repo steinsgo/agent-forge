@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { loadAgentDefinitions } from "../agents/definitions.js";
+import { detectBackends, parseBackendModel } from "../backends/index.js";
 import { loadBudgetPolicy } from "../budget/index.js";
 import { errorMessage } from "../core/errors.js";
 import { lstat, readFile } from "node:fs/promises";
@@ -18,7 +19,7 @@ export interface DoctorCheck {
 
 export const doctorCommand: Command = {
   usage: "doctor",
-  summary: "Check Node, credentials, workspace, agents, skills, budgets and MCP trust",
+  summary: "Check Node, credentials, workspace, agents, skills, budgets, agent CLIs and MCP trust",
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const checks: DoctorCheck[] = [];
@@ -52,6 +53,15 @@ export const doctorCommand: Command = {
       add("budgets", policy.limits.length ? "ok" : "warn", policy.limits.length ? `${policy.limits.length} limits` : "no budget limits — runs are uncapped");
     } catch (err) {
       add("budgets", "fail", errorMessage(err));
+    }
+
+    // Agent CLIs for cross-vendor runs. Missing ones only matter if an agent asks for them.
+    const wanted = new Set(defs.agents.map((a) => (a.model ? parseBackendModel(a.model)?.backend : undefined)).filter(Boolean));
+    for (const b of await detectBackends(io.env, paths.root)) {
+      const users = defs.agents.filter((a) => a.model && parseBackendModel(a.model)?.backend === b.id).map((a) => a.name);
+      const usedBy = users.length ? `; used by ${users.join(", ")}` : "";
+      if (b.installed) add(b.id, "ok", `${b.detail} (login not checked)${usedBy}`);
+      else add(b.id, wanted.has(b.id) ? "fail" : "warn", `${b.detail}${usedBy}`);
     }
 
     const mcpFile = [join(paths.forgeDir, "mcp.json"), join(paths.root, ".mcp.json")].find((f) => existsSync(f));

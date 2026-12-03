@@ -8,9 +8,8 @@ import { randomBytes } from "node:crypto";
 import { loadAgentDefinitions } from "../agents/definitions.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
-import { Forge, type ContextPreset } from "../forge.js";
+import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import type { ModelProvider } from "../providers/provider.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
 import { listTraces, listRuns, readTrace } from "../tracing/recorder.js";
 import { FileMemoryStore, type MemoryStore } from "../memory/index.js";
@@ -41,7 +40,7 @@ export interface DashboardOptions {
    * Enable the control plane (POST /api/runs, /api/workflows/:name/runs). Off by
    * default: the dashboard is read-only unless this is set.
    */
-  runs?: { provider?: ModelProvider | "anthropic" | "echo"; maxConcurrent?: number };
+  runs?: { provider?: ForgeOptions["provider"]; cliAccess?: ForgeOptions["cliAccess"]; maxConcurrent?: number };
 }
 
 export interface DashboardHandle {
@@ -214,7 +213,8 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
   const getForge = () => {
     if (!forgePromise) {
       const provider = opts.runs?.provider;
-      const opening = Forge.open({ root: paths.root, ...(provider ? { provider } : {}) }).then((f) => {
+      const cliAccess = opts.runs?.cliAccess;
+      const opening = Forge.open({ root: paths.root, ...(provider ? { provider } : {}), ...(cliAccess ? { cliAccess } : {}) }).then((f) => {
         f.bus.on("*", (e) => broadcast(e));
         return f;
       });

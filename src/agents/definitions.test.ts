@@ -36,6 +36,9 @@ describe("agent definitions", () => {
     });
     const minimal = parseAgentDefinition("---\nname: a\nskills: true\n---\nHi");
     expect(minimal).toMatchObject({ tools: [], skills: true, memory: false, delegates: [] });
+    expect(minimal.access).toBeUndefined();
+    const cli = parseAgentDefinition("---\nname: coder\nmodel: codex:gpt-5.2-codex\naccess: workspace-write\n---\nWrite code.");
+    expect(cli).toMatchObject({ model: "codex:gpt-5.2-codex", access: "workspace-write" });
   });
 
   it("rejects bad definitions with precise messages", () => {
@@ -44,6 +47,7 @@ describe("agent definitions", () => {
     expect(() => parseAgentDefinition("---\nname: a\n---\n  ")).toThrow(/empty/);
     expect(() => parseAgentDefinition("---\nname: a\neffort: huge\n---\nx")).toThrow(/effort/);
     expect(() => parseAgentDefinition("---\nname: a\nmaxTurns: 0\n---\nx")).toThrow(/maxTurns/);
+    expect(() => parseAgentDefinition("---\nname: a\naccess: root\n---\nx")).toThrow(/"access" must be one of read-only, workspace-write, full/);
     expect(() => parseAgentDefinition("---\nname: a\ntools: 3\n---\nx")).toThrow(/tools/);
     expect(() => parseAgentDefinition("---\n: [\n---\nx")).toThrow(/YAML/);
   });

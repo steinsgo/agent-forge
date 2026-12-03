@@ -1,0 +1,187 @@
+import { emptyUsage, type Usage } from "../core/types.js";
+import { arr, isRecord, num, parseJsonLine, preview, rec, stderrSummary, str, type Json } from "./json.js";
+import type { CliBackend, CliInvocation, CliParserSink, CliRunInput, CliRunOutput, CliStreamParser } from "./types.js";
+
+/** argv entries are capped by the OS (128 KiB each on Linux); stay well under. */
+const MAX_ARG_BYTES = 100_000;
+
+/**
+ * Claude Code in print mode: `claude -p --output-format stream-json --verbose`.
+ * Flags and the stream shape were checked against Claude Code 2.1.335
+ * (`claude --help` and a recorded run, see __fixtures__/claude-code-success.jsonl).
+ */
+export const claudeCodeBackend: CliBackend = {
+  id: "claude-code",
+  label: "Claude Code",
+  command: "claude",
+  commandEnv: "FORGE_CLAUDE_CODE_BIN",
+  argsEnv: "FORGE_CLAUDE_CODE_ARGS",
+  envPrefixes: ["ANTHROPIC_", "CLAUDE_"],
+  versionArgs: ["--version"],
+  setupHint: "install Claude Code (npm i -g @anthropic-ai/claude-code) and log in with `claude`, or set ANTHROPIC_API_KEY",
+
+  acceptsModel(model) {
+    return /^claude-/.test(model) || ["fable", "opus", "sonnet", "haiku"].includes(model);
+  },
+
+  invocation(input: CliRunInput): CliInvocation {
+    // stream-json needs --verbose in print mode. Sessions are not persisted:
+    // forge keeps its own traces, and a worker run should not appear in the
+    // user's `claude --resume` list.
+    const args = ["-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence"];
+    if (input.model) args.push("--model", input.model);
+    if (input.effort) args.push("--effort", input.effort);
+
+    // Appended, not replaced: the agent keeps Claude Code's own tool guidance.
+    let stdin = input.prompt;
+    if (input.system) {
+      if (Buffer.byteLength(input.system) <= MAX_ARG_BYTES) args.push("--append-system-prompt", input.system);
+      else stdin = `<instructions>\n${input.system}\n</instructions>\n\n${input.prompt}`;
+    }
+
+    if (input.access === "read-only") {
+      // dontAsk: anything that would need approval is refused instead of
+      // prompting. Edit tools are removed outright so the user's own allow
+      // rules cannot re-enable them for a read-only agent.
+      args.push("--permission-mode", "dontAsk", "--disallowedTools", "Edit,Write,NotebookEdit");
+    } else if (input.access === "workspace-write") {
+      args.push("--permission-mode", "acceptEdits");
+    } else {
+      args.push("--dangerously-skip-permissions");
+    }
+    return { args, stdin };
+  },
+
+  createParser(): CliStreamParser {
+    return new ClaudeCodeParser();
+  },
+};
+
+class ClaudeCodeParser implements CliStreamParser {
+  private result: Json | undefined;
+  private initModel: string | undefined;
+  private sessionId: string | undefined;
+  private toolCalls = 0;
+  /** Messages whose text already arrived as stream deltas. */
+  private readonly streamed = new Set<string>();
+  private emittedText = false;
+  private lastAssistantText = "";
+
+  line(line: string, sink: CliParserSink): void {
+    const o = parseJsonLine(line);
+    if (!o) return;
+    const type = str(o["type"]);
+    if (type === "system" && o["subtype"] === "init") {
+      this.initModel = str(o["model"]);
+      this.sessionId = str(o["session_id"]);
+    } else if (type === "stream_event") {
+      // Only the top-level agent's text is the answer; subagent text is activity.
+      if (o["parent_tool_use_id"]) return;
+      const ev = rec(o["event"]);
+      if (ev["type"] === "message_start") {
+        const id = str(rec(ev["message"])["id"]);
+        if (id) this.streamed.add(id);
+        if (this.emittedText) sink.text("\n\n");
+      } else if (ev["type"] === "content_block_delta") {
+        const delta = rec(ev["delta"]);
+        const t = delta["type"] === "text_delta" ? str(delta["text"]) : undefined;
+        if (t) {
+          sink.text(t);
+          this.emittedText = true;
+        }
+      }
+    } else if (type === "assistant") {
+      const msg = rec(o["message"]);
+      const id = str(msg["id"]);
+      const topLevel = !o["parent_tool_use_id"];
+      let text = "";
+      for (const b of arr(msg["content"])) {
+        if (!isRecord(b)) continue;
+        if (b["type"] === "text") text += str(b["text"]) ?? "";
+        else if (b["type"] === "tool_use") {
+          this.toolCalls++;
+          sink.activity({ tool: str(b["name"]) ?? "tool", detail: toolDetail(rec(b["input"])) });
+        }
+      }
+      if (topLevel && text) {
+        this.lastAssistantText = text;
+        // Without partial-message events the text only arrives here.
+        if (!id || !this.streamed.has(id)) {
+          sink.text(this.emittedText ? `\n\n${text}` : text);
+          this.emittedText = true;
+        }
+      }
+    } else if (type === "result") {
+      this.result = o;
+    }
+  }
+
+  finish(exit: { code: number | null; stderrTail: string }): CliRunOutput {
+    const base = { toolCalls: this.toolCalls, ...(this.sessionId ? { sessionId: this.sessionId } : {}) };
+    const r = this.result;
+    if (!r) {
+      const why = stderrSummary(exit.stderrTail) || `exited with code ${exit.code ?? "unknown"} before reporting a result`;
+      return { ok: false, text: this.lastAssistantText, usage: emptyUsage(), ...base, error: why, ...(this.initModel ? { model: this.initModel } : {}) };
+    }
+    const { usage, model } = usageOf(r, this.initModel);
+    const out: CliRunOutput = {
+      ok: r["is_error"] !== true && r["subtype"] === "success",
+      text: str(r["result"]) ?? this.lastAssistantText,
+      usage,
+      ...base,
+      ...(model ? { model } : {}),
+      ...(typeof r["total_cost_usd"] === "number" ? { costUsd: num(r["total_cost_usd"]) } : {}),
+      ...(num(r["num_turns"]) ? { turns: num(r["num_turns"]) } : {}),
+    };
+    if (!out.sessionId && str(r["session_id"])) out.sessionId = str(r["session_id"]) as string;
+    if (!out.ok) {
+      const errors = arr(r["errors"]).filter((e): e is string => typeof e === "string");
+      out.error = errors.join("; ") || str(r["result"]) || `claude ended with ${str(r["subtype"]) ?? "an error"}`;
+    }
+    return out;
+  }
+}
+
+/**
+ * `modelUsage` covers subagents and compaction as well as the main loop, so it
+ * is preferred over the top-level `usage` (main loop only).
+ */
+function usageOf(result: Json, initModel: string | undefined): { usage: Usage; model?: string } {
+  const perModel = Object.entries(rec(result["modelUsage"])).filter((e): e is [string, Json] => isRecord(e[1]));
+  if (perModel.length > 0) {
+    const usage = emptyUsage();
+    let write1h = 0;
+    let main: { model: string; cost: number } | undefined;
+    for (const [model, u] of perModel) {
+      usage.inputTokens += num(u["inputTokens"]);
+      usage.outputTokens += num(u["outputTokens"]);
+      usage.cacheReadTokens += num(u["cacheReadInputTokens"]);
+      usage.cacheWriteTokens += num(u["cacheCreationInputTokens"]);
+      write1h += num(u["cacheCreationEphemeral1hInputTokens"]);
+      const cost = num(u["costUSD"]);
+      if (!main || cost > main.cost) main = { model, cost };
+    }
+    if (write1h > 0) usage.cacheWrite1hTokens = Math.min(write1h, usage.cacheWriteTokens);
+    // Report the model that did most of the work; the session's model if it is among them.
+    const model = initModel && perModel.some(([m]) => m === initModel) ? initModel : main?.model;
+    return { usage, ...(model ? { model } : {}) };
+  }
+  const u = rec(result["usage"]);
+  return {
+    usage: {
+      inputTokens: num(u["input_tokens"]),
+      outputTokens: num(u["output_tokens"]),
+      cacheReadTokens: num(u["cache_read_input_tokens"]),
+      cacheWriteTokens: num(u["cache_creation_input_tokens"]),
+    },
+    ...(initModel ? { model: initModel } : {}),
+  };
+}
+
+function toolDetail(input: Json): string {
+  for (const key of ["command", "file_path", "path", "pattern", "query", "url", "description"]) {
+    const v = str(input[key]);
+    if (v) return preview(v);
+  }
+  return preview(input, 80);
+}

@@ -5,6 +5,7 @@ import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
 import { describeEvent, printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, formatTokens, style } from "./format.js";
+import { parseProviderFlags, PROVIDER_HELP, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, LineReader } from "./session.js";
 
 const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "server"];
@@ -12,16 +13,17 @@ const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "s
 const MAX_TIMEOUT_SEC = 2_147_483;
 
 export const runCommand: Command = {
-  usage: 'run "<task>" [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--budget-usd n] [--max-turns n] [--allow-write] [--allow-exec] [--yes] [--timeout sec] [--quiet]',
+  usage: 'run "<task>" [--agent name] [--model id] [--provider anthropic|echo|claude-code|codex|gemini] [--access mode] [--context preset] [--budget-usd n] [--max-turns n] [--allow-write] [--allow-exec] [--yes] [--timeout sec] [--quiet]',
   summary: "Run an agent on a task with skills, memory, budgets and tracing",
   help:
     "Agents come from .forge/agents/*.md (default: a built-in 'assistant' with read-only file tools, skills and memory).\n" +
     "Context presets: off, light, balanced (default), aggressive, server (Anthropic server-side clearing). --budget-usd caps the whole job (sub-agents included).\n" +
-    "--allow-write gives the agent write_file; each write needs approval (interactive prompt, or --yes to pre-approve).",
+    "--allow-write gives the agent write_file; each write needs approval (interactive prompt, or --yes to pre-approve).\n" +
+    PROVIDER_HELP,
   options: {
     agent: { type: "string", short: "a" },
     model: { type: "string", short: "m" },
-    provider: { type: "string" },
+    ...providerOptions,
     context: { type: "string" },
     "budget-usd": { type: "string" },
     "max-turns": { type: "string" },
@@ -36,15 +38,13 @@ export const runCommand: Command = {
     const task = args.positionals.join(" ").trim();
     if (!task) throw new ValidationError('run needs a task, e.g. forge run "summarize README.md"');
     const paths = resolvePaths(args, io);
-    const provider = args.values["provider"] as string | undefined;
-    if (provider !== undefined && provider !== "anthropic" && provider !== "echo") throw new ValidationError("--provider must be anthropic or echo");
+    const flags = parseProviderFlags(args.values);
     const context = (args.values["context"] as string | undefined) ?? "balanced";
     if (!PRESETS.includes(context)) throw new ValidationError(`--context must be one of ${PRESETS.join(", ")}`);
     const json = Boolean(args.values["json"]);
     const quiet = Boolean(args.values["quiet"]) || json;
 
-    const opts: ForgeOptions = { root: paths.root, context: context as ContextPreset };
-    if (provider) opts.provider = provider as "anthropic" | "echo";
+    const opts: ForgeOptions = { root: paths.root, context: context as ContextPreset, ...flags, cliEnv: io.env };
     if (typeof args.values["model"] === "string") opts.defaultModel = args.values["model"] as string;
     if (args.values["budget-usd"] !== undefined) {
       const maxUsd = Number(args.values["budget-usd"]);
@@ -91,7 +91,7 @@ export const runCommand: Command = {
 
       if (!quiet) {
         forge.bus.on("*", (e) => {
-          if (e.type === "tool.call" || e.type === "agent.delegate" || e.type === "context.compact" || e.type === "skill.load" || e.type === "budget.warn" || e.type === "budget.exceeded" || e.type === "memory.write") {
+          if (e.type === "log" || e.type === "tool.call" || e.type === "agent.delegate" || e.type === "context.compact" || e.type === "skill.load" || e.type === "budget.warn" || e.type === "budget.exceeded" || e.type === "memory.write") {
             io.err(style(io, "gray", describeEvent(e).trim()));
           }
         });

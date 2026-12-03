@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { ACCESS_MODES, isAccessMode, type AccessMode } from "../backends/types.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import type { Effort } from "../core/types.js";
 
@@ -26,6 +27,8 @@ export interface AgentDefinition {
   description?: string;
   model?: string;
   effort?: Effort;
+  /** Access for agents run by a vendor CLI; only ever lowers what the user granted. */
+  access?: AccessMode;
   maxTurns?: number;
   maxTokens?: number;
   cacheTtl?: "5m" | "1h";
@@ -103,6 +106,10 @@ export function parseAgentDefinition(text: string, file?: string): AgentDefiniti
       throw new ValidationError(`agent definition${where}: "effort" must be one of ${EFFORTS.join(", ")}`);
     }
     def.effort = f["effort"] as Effort;
+  }
+  if (f["access"] !== undefined) {
+    if (!isAccessMode(f["access"])) throw new ValidationError(`agent definition${where}: "access" must be one of ${ACCESS_MODES.join(", ")}`);
+    def.access = f["access"];
   }
   const maxTurns = posInt("maxTurns");
   if (maxTurns !== undefined) def.maxTurns = maxTurns;

@@ -38,7 +38,8 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv, extra: string[] = []): NodeJ
   return out;
 }
 
-const MCP_ENV_NAMES = new Set(
+/** Names every local child process needs to start (shared by MCP servers and CLI agent backends). */
+const BASE_ENV_NAMES = new Set(
   [
     // POSIX basics (the MCP SDK's default inheritance) + locale, temp dirs, XDG dirs
     "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "COLORTERM", "LANG", "LANGUAGE", "TZ", "TMPDIR", "TEMP", "TMP",
@@ -51,7 +52,7 @@ const MCP_ENV_NAMES = new Set(
     "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NIX_SSL_CERT_FILE",
   ].map((n) => n.toUpperCase()),
 );
-const MCP_ENV_PREFIXES = ["LC_", "NPM_CONFIG_"];
+const BASE_ENV_PREFIXES = ["LC_", "NPM_CONFIG_"];
 
 /**
  * Environment for MCP servers: an allowlist (what a server needs to start and
@@ -62,7 +63,30 @@ export function mcpServerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(env)) {
     const upper = k.toUpperCase();
-    if (!MCP_ENV_NAMES.has(upper) && !MCP_ENV_PREFIXES.some((p) => upper.startsWith(p))) continue;
+    if (!BASE_ENV_NAMES.has(upper) && !BASE_ENV_PREFIXES.some((p) => upper.startsWith(p))) continue;
+    if (isSecretEnv(k, v)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * Environment for a vendor agent CLI (Claude Code, Codex, Gemini CLI): the same
+ * base allowlist, plus that vendor's own variables (`prefixes`, e.g. `OPENAI_`)
+ * and any `names` the user chose to pass through. Unlike MCP servers these
+ * CLIs must receive their vendor's credentials — but only their own vendor's:
+ * a Codex agent never sees ANTHROPIC_API_KEY or GITHUB_TOKEN.
+ */
+export function cliAgentEnv(env: NodeJS.ProcessEnv, prefixes: readonly string[], names: readonly string[] = []): NodeJS.ProcessEnv {
+  const extra = new Set(names.map((n) => n.toUpperCase()));
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    const upper = k.toUpperCase();
+    if (extra.has(upper) || prefixes.some((p) => upper.startsWith(p))) {
+      out[k] = v;
+      continue;
+    }
+    if (!BASE_ENV_NAMES.has(upper) && !BASE_ENV_PREFIXES.some((p) => upper.startsWith(p))) continue;
     if (isSecretEnv(k, v)) continue;
     out[k] = v;
   }

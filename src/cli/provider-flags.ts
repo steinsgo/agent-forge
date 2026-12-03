@@ -1,0 +1,34 @@
+import { ACCESS_MODES, BACKEND_IDS, isAccessMode, isBackendId, type AccessMode, type BackendId } from "../backends/index.js";
+import { ValidationError } from "../core/errors.js";
+
+export type ProviderChoice = "anthropic" | "echo" | BackendId;
+
+const PROVIDERS: readonly string[] = ["anthropic", "echo", ...BACKEND_IDS];
+
+/** For usage lines. */
+export const PROVIDER_USAGE = `--provider ${PROVIDERS.join("|")}`;
+export const ACCESS_USAGE = `--access ${ACCESS_MODES.join("|")}`;
+
+export const PROVIDER_HELP =
+  "--provider claude-code, codex or gemini runs agents through that vendor's CLI with its own login (no API key needed); " +
+  "an agent whose model is claude-code[:model], codex[:model] or gemini[:model] is routed to that CLI whatever the default provider.\n" +
+  "--access is the most a vendor CLI agent may do: read-only (default), workspace-write, or full (no sandbox and no approval prompts — only in a throwaway environment).";
+
+/** Shared option declarations for commands that start runs. */
+export const providerOptions = { provider: { type: "string" }, access: { type: "string" } } as const;
+
+/** Validate --provider and --access. */
+export function parseProviderFlags(values: Record<string, unknown>): { provider?: ProviderChoice; cliAccess?: AccessMode } {
+  const out: { provider?: ProviderChoice; cliAccess?: AccessMode } = {};
+  const provider = values["provider"];
+  if (provider !== undefined) {
+    if (provider !== "anthropic" && provider !== "echo" && !isBackendId(provider)) throw new ValidationError(`--provider must be one of ${PROVIDERS.join(", ")}`);
+    out.provider = provider;
+  }
+  const access = values["access"];
+  if (access !== undefined) {
+    if (!isAccessMode(access)) throw new ValidationError(`--access must be one of ${ACCESS_MODES.join(", ")}`);
+    out.cliAccess = access;
+  }
+  return out;
+}

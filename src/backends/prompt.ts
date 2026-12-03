@@ -1,0 +1,91 @@
+import type { Message, ModelRequest } from "../core/types.js";
+
+/** Cap for one replayed tool result in a flattened transcript. */
+const MAX_TOOL_RESULT_CHARS = 2_000;
+
+export interface SkillFile {
+  name: string;
+  /** Absolute path of the skill's SKILL.md. */
+  file: string;
+}
+
+export interface CliPromptOptions {
+  /** Human name of the CLI, e.g. "Codex CLI". */
+  label: string;
+  /** Skills known to the workspace; those named in the instructions get their file path listed. */
+  skills?: readonly SkillFile[];
+}
+
+export interface CliPrompt {
+  system: string;
+  prompt: string;
+}
+
+/**
+ * Turn a model request into what a headless agent CLI takes: one block of
+ * instructions and one prompt.
+ *
+ * A CLI agent brings its own tools and cannot call forge's (load_skill,
+ * read_file, delegate, …), so the instructions end with a note that says so
+ * and, for skills, where the files are — the agent reads SKILL.md itself,
+ * which keeps progressive disclosure working on every vendor.
+ */
+export function renderCliPrompt(req: Pick<ModelRequest, "system" | "messages" | "tools">, opts: CliPromptOptions): CliPrompt {
+  const base = req.system
+    .map((b) => b.text.trim())
+    .filter(Boolean)
+    .join("\n\n");
+  const notes = [adapterNote(req, opts.label), skillsNote(base, opts.skills ?? [])].filter(Boolean);
+  return { system: [base, ...notes].filter(Boolean).join("\n\n"), prompt: renderMessages(req.messages) };
+}
+
+function adapterNote(req: Pick<ModelRequest, "tools">, label: string): string {
+  const names = (req.tools ?? []).map((t) => t.name);
+  const lines = [`# Runtime`, `You are running inside ${label} and act through its built-in tools.`];
+  if (names.length > 0) {
+    lines.push(
+      `These orchestrator tools are mentioned above but are NOT available in this session: ${names.join(", ")}. ` +
+        `Use your built-in tools for reading, searching and editing files instead.`,
+    );
+  }
+  lines.push("Your final message is handed to the next step as the result of this task, so end with the complete answer, not a progress note.");
+  return lines.join("\n");
+}
+
+function skillsNote(system: string, skills: readonly SkillFile[]): string {
+  // Only skills the instructions actually mention: the index is already
+  // relevance-capped, and listing every installed skill would undo that.
+  const listed = skills.filter((s) => s.file && system.includes(s.name));
+  if (listed.length === 0) return "";
+  return [
+    "# Skill files",
+    "To load a skill, read its SKILL.md file (and any file it references, relative to that folder):",
+    ...listed.map((s) => `- ${s.name}: ${s.file}`),
+  ].join("\n");
+}
+
+/** A single user message is the prompt itself; longer histories become a labelled transcript. */
+export function renderMessages(messages: readonly Message[]): string {
+  const rendered = messages.map((m) => ({ role: m.role, text: renderBlocks(m) })).filter((m) => m.text);
+  if (rendered.length === 0) return "";
+  const last = rendered[rendered.length - 1] as { role: string; text: string };
+  if (rendered.length === 1 && last.role === "user") return last.text;
+  const history = rendered.slice(0, last.role === "user" ? -1 : undefined);
+  const transcript = history.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text}`).join("\n\n");
+  const current = last.role === "user" ? last.text : "Continue from where the conversation left off.";
+  return `Conversation so far:\n\n${transcript}\n\nCurrent request:\n\n${current}`;
+}
+
+function renderBlocks(m: Message): string {
+  const parts: string[] = [];
+  for (const b of m.content) {
+    if (b.type === "text") parts.push(b.text);
+    else if (b.type === "tool_use") parts.push(`[called tool ${b.name}]`);
+    else if (b.type === "tool_result") {
+      const body = b.content.length > MAX_TOOL_RESULT_CHARS ? `${b.content.slice(0, MAX_TOOL_RESULT_CHARS)}… [truncated]` : b.content;
+      parts.push(`[tool result${b.isError ? " (error)" : ""}: ${body}]`);
+    }
+    // thinking and opaque blocks belong to another model and are not replayed
+  }
+  return parts.join("\n").trim();
+}

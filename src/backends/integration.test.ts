@@ -1,0 +1,171 @@
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Io } from "../cli/format.js";
+import { main } from "../cli/main.js";
+import type { ForgeEvent } from "../core/events.js";
+import { Forge } from "../forge.js";
+
+const FAKE = fileURLToPath(new URL("./__fixtures__/fake-cli.mjs", import.meta.url));
+/** Every vendor CLI resolves to the offline stand-in; no real CLI or network is touched. */
+const cliEnv = { PATH: process.env["PATH"], FORGE_CLAUDE_CODE_BIN: FAKE, FORGE_CODEX_BIN: FAKE, FORGE_GEMINI_BIN: FAKE, OPENAI_API_KEY: "sk-test", ANTHROPIC_API_KEY: "sk-ant-test" };
+
+interface Echo {
+  args: string[];
+  stdin: string;
+  env: string[];
+  cwd: string;
+}
+
+let dir: string;
+beforeEach(async () => {
+  dir = await realpath(await mkdtemp(join(tmpdir(), "forge-xvendor-")));
+  await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+  await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+  const agent = (name: string, front: string, body: string) => writeFile(join(dir, ".forge", "agents", `${name}.md`), `---\nname: ${name}\n${front}\n---\n${body}\n`);
+  await agent("planner", "description: Plans the work", "You plan.");
+  await agent("coder", "model: codex:gpt-5.2-codex\naccess: workspace-write\neffort: high\nskills: [commit-message]", "You write code. Use the commit-message skill for commits.");
+  await agent("reviewer", "model: gemini\naccess: read-only", "You review changes.");
+  await agent("auditor", "model: claude-code:haiku", "You audit.");
+  await writeFile(
+    join(dir, ".forge", "workflows", "ship.yaml"),
+    ["name: ship", "nodes:", "  - id: plan", "    agent: planner", "  - id: code", "    agent: coder", "    deps: [plan]", "    prompt: 'Implement: {{plan}}'", "  - id: review", "    agent: reviewer", "    deps: [code]", "    prompt: 'Review this change'", "  - id: audit", "    agent: auditor", "    deps: [code]", "    prompt: 'Audit this change'", ""].join("\n"),
+  );
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+function testIo(env: NodeJS.ProcessEnv = cliEnv): Io & { stdout: string[]; stderr: string[] } {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  return { out: (s) => stdout.push(s), err: (s) => stderr.push(s), cwd: dir, env, color: false, stdout, stderr };
+}
+
+describe("cross-vendor dispatch through Forge", () => {
+  it("routes an agent to the CLI its model names, with access capped by the user", async () => {
+    const events: ForgeEvent[] = [];
+    const forge = await Forge.open({ root: dir, provider: "echo", userSkills: false, cliEnv, cliAccess: "workspace-write" });
+    forge.bus.on("*", (e) => events.push(e));
+    try {
+      const r = await forge.run("coder", "Add a health check");
+      expect(r.status).toBe("ok");
+      expect(r.turns).toBe(1);
+      const echo = JSON.parse(r.output) as Echo;
+      expect(echo.cwd).toBe(dir);
+      expect(echo.args).toContain("exec");
+      expect(echo.args[echo.args.indexOf("-s") + 1]).toBe("workspace-write");
+      expect(echo.args[echo.args.indexOf("-m") + 1]).toBe("gpt-5.2-codex");
+      expect(echo.args).toContain('model_reasoning_effort="high"');
+      expect(echo.stdin).toContain("You write code.");
+      expect(echo.stdin).toContain("NOT available in this session: load_skill");
+      expect(echo.stdin).toMatch(/# Skill files[\s\S]*- commit-message: .*SKILL\.md/);
+      expect(echo.stdin.endsWith("Add a health check")).toBe(true);
+      // A Codex agent gets OpenAI credentials, never Anthropic's.
+      expect(echo.env).toContain("OPENAI_API_KEY");
+      expect(echo.env).not.toContain("ANTHROPIC_API_KEY");
+
+      const logs = events.filter((e) => e.type === "log").map((e) => (e.type === "log" ? e.message : ""));
+      expect(logs).toContain("coder [codex] command_execution: ls -la");
+      expect(logs.some((m) => m.includes("no price registered"))).toBe(true);
+
+      // Tokens are recorded even though the model has no price.
+      const entries = await forge.ledger?.read();
+      expect(entries).toHaveLength(1);
+      expect(entries?.[0]).toMatchObject({ agent: "coder", model: "codex:gpt-5.2-codex", costUsd: 0, usage: { inputTokens: 200, cacheReadTokens: 1000, outputTokens: 50 } });
+
+      // The reviewer asks for less than the ceiling and gets it; unqualified agents stay on the default provider.
+      const review = JSON.parse((await forge.run("reviewer", "Check it")).output) as Echo;
+      expect(review.args[review.args.indexOf("--approval-mode") + 1]).toBe("default");
+      expect((await forge.run("planner", "Plan it")).output).toBe("echo: Plan it");
+    } finally {
+      await forge.close();
+    }
+  });
+
+  it("never lets an agent definition raise access above the default read-only ceiling", async () => {
+    const forge = await Forge.open({ root: dir, provider: "echo", userSkills: false, cliEnv, record: false });
+    try {
+      const echo = JSON.parse((await forge.run("coder", "Edit files")).output) as Echo;
+      expect(echo.args[echo.args.indexOf("-s") + 1]).toBe("read-only");
+    } finally {
+      await forge.close();
+    }
+  });
+
+  it("uses a CLI as the default provider with its own default model, and records its reported cost", async () => {
+    const forge = await Forge.open({ root: dir, provider: "claude-code", userSkills: false, cliEnv });
+    try {
+      const r = await forge.run("planner", "Plan it");
+      const echo = JSON.parse(r.output) as Echo;
+      expect(echo.args).not.toContain("--model"); // not forge's API default model
+      expect(echo.args).toContain("dontAsk");
+      expect(r.totalCostUsd).toBe(0.0123);
+      const entries = await forge.ledger?.read();
+      expect(entries?.[0]?.model).toBe("claude-code:claude-haiku-5-5");
+    } finally {
+      await forge.close();
+    }
+  });
+
+  it("turns a failed CLI run into a failed agent run with the reason", async () => {
+    const forge = await Forge.open({ root: dir, provider: "echo", userSkills: false, cliEnv, record: false });
+    try {
+      const r = await forge.run("reviewer", "FAKE:fail");
+      expect(r.status).toBe("error");
+      expect(r.error).toMatch(/^Gemini CLI failed: .*fatal: not logged in.*npm i -g @google\/gemini-cli/);
+    } finally {
+      await forge.close();
+    }
+  });
+});
+
+describe("cross-vendor dispatch through the CLI", () => {
+  it("runs one workflow across four backends", async () => {
+    const io = testIo();
+    expect(await main(["workflow", "run", "ship", "add a health check", "--provider", "echo", "--access", "workspace-write", "--json"], io)).toBe(0);
+    const out = JSON.parse(io.stdout.join("\n")) as { status: string; nodes: Record<string, { status: string; output: string }>; modelCalls: number };
+    expect(out.status).toBe("ok");
+    expect(out.modelCalls).toBe(4);
+    expect(out.nodes["plan"]?.output).toBe("echo: add a health check");
+    const code = JSON.parse(out.nodes["code"]?.output ?? "{}") as Echo;
+    expect(code.args).toContain("exec");
+    expect(code.stdin).toContain("Implement: echo: add a health check");
+    expect((JSON.parse(out.nodes["review"]?.output ?? "{}") as Echo).args).toContain("stream-json");
+    expect((JSON.parse(out.nodes["audit"]?.output ?? "{}") as Echo).args).toContain("--no-session-persistence");
+  });
+
+  it("run --provider codex --access … reaches the CLI; bad flag values are rejected", async () => {
+    const io = testIo();
+    expect(await main(["run", "hello there", "--provider", "codex", "--access", "full", "--json"], io)).toBe(0);
+    const result = JSON.parse(io.stdout.join("\n")) as { output: string; costUsd: number };
+    const echo = JSON.parse(result.output) as Echo;
+    expect(echo.args[echo.args.indexOf("-s") + 1]).toBe("danger-full-access");
+    expect(echo.args).not.toContain("-m");
+    expect(echo.stdin.endsWith("hello there")).toBe(true);
+
+    const bad = testIo();
+    expect(await main(["run", "x", "--provider", "openai"], bad)).toBe(1);
+    expect(bad.stderr.join("\n")).toContain("--provider must be one of anthropic, echo, claude-code, codex, gemini");
+    const bad2 = testIo();
+    expect(await main(["run", "x", "--provider", "echo", "--access", "root"], bad2)).toBe(1);
+    expect(bad2.stderr.join("\n")).toContain("--access must be one of read-only, workspace-write, full");
+  });
+
+  it("doctor reports agent CLIs and fails when an agent needs a missing one", async () => {
+    const ok = testIo();
+    await main(["doctor", "--json"], ok);
+    const checks = JSON.parse(ok.stdout.join("\n")) as { name: string; status: string; detail: string }[];
+    const codex = checks.find((c) => c.name === "codex");
+    expect(codex).toMatchObject({ status: "ok" });
+    expect(codex?.detail).toContain("fake-cli 1.2.3 (login not checked); used by coder");
+
+    const missing = testIo({ ...cliEnv, FORGE_GEMINI_BIN: join(dir, "nope"), FORGE_CLAUDE_CODE_BIN: join(dir, "nope") });
+    await main(["doctor", "--json"], missing);
+    const checks2 = JSON.parse(missing.stdout.join("\n")) as { name: string; status: string; detail: string }[];
+    expect(checks2.find((c) => c.name === "gemini")).toMatchObject({ status: "fail" });
+    expect(checks2.find((c) => c.name === "gemini")?.detail).toContain("used by reviewer");
+  });
+});

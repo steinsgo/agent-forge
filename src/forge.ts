@@ -3,6 +3,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { AgentSpec } from "./agents/agent.js";
 import { approvalHooks, type ApprovalRequest } from "./agents/approval.js";
+import { BACKENDS, CliAgentProvider, isBackendId, RouterProvider, type AccessMode, type BackendId } from "./backends/index.js";
 import { loadAgentDefinitions, type AgentDefinition } from "./agents/definitions.js";
 import { AgentRuntime, type RunOptions, type RunResult } from "./agents/runtime.js";
 import { BudgetGuard, CostLedger, loadBudgetPolicy, type BudgetPolicy } from "./budget/index.js";
@@ -32,9 +33,25 @@ export type ContextPreset = "off" | "light" | "balanced" | "aggressive" | "serve
 export interface ForgeOptions {
   /** Workspace root (default: nearest directory with .forge/, else cwd). */
   root?: string;
-  /** Model backend. Default: Anthropic when credentials exist, else error on run. */
-  provider?: ModelProvider | "anthropic" | "echo";
+  /**
+   * Default model backend. "claude-code", "codex" and "gemini" run agents
+   * through that vendor's CLI (its own login, no API key needed). Whatever the
+   * default, an agent whose model is `claude-code[:model]`, `codex[:model]` or
+   * `gemini[:model]` is routed to that CLI. Default: Anthropic when
+   * credentials exist, else error on run.
+   */
+  provider?: ModelProvider | "anthropic" | "echo" | BackendId;
   defaultModel?: string;
+  /**
+   * The most a vendor CLI agent may do in the workspace: "read-only" (default),
+   * "workspace-write" or "full" (no sandbox, no approval prompts). An agent
+   * definition's `access` can lower this, never raise it.
+   */
+  cliAccess?: AccessMode;
+  /** Stop a vendor CLI run after this long (default 30 minutes). */
+  cliTimeoutMs?: number;
+  /** Environment vendor CLIs are started from (default process.env; filtered per vendor). */
+  cliEnv?: NodeJS.ProcessEnv;
   /** Context policy preset or custom policy (default "balanced"). */
   context?: ContextPreset | ContextPolicy;
   /** Budget policy; default loads .forge/budgets.json. `false` disables budgets. */
@@ -132,10 +149,26 @@ export class Forge {
     const memory = new FileMemoryStore(paths.memoryDir);
 
     const context = typeof opts.context === "object" ? opts.context : presetContextPolicy(opts.context ?? "balanced");
-    const provider = resolveProvider(opts.provider, opts.context === "server");
-    if (opts.context === "server" && !(provider instanceof AnthropicProvider)) {
-      bus.emit({ type: "log", level: "warn", message: `context preset "server" needs the Anthropic provider; ${provider.name} will not clear old tool results` });
+    const makeCli = (id: BackendId): CliAgentProvider =>
+      new CliAgentProvider({
+        backend: BACKENDS[id],
+        cwd: paths.root,
+        access: opts.cliAccess ?? "read-only",
+        ...(opts.cliEnv ? { env: opts.cliEnv } : {}),
+        ...(opts.cliTimeoutMs !== undefined ? { timeoutMs: opts.cliTimeoutMs } : {}),
+        skills: () => skills.list().map((s) => ({ name: s.name, file: s.file })),
+        onActivity: (a) => bus.emit({ type: "log", level: "info", message: `${a.agent ? `${a.agent} ` : ""}[${a.backend}] ${a.tool}${a.detail ? `: ${a.detail}` : ""}` }),
+        onNotice: (message) => bus.emit({ type: "log", level: "warn", message }),
+      });
+    const cliDefault = isBackendId(opts.provider) ? opts.provider : undefined;
+    const base = cliDefault ? makeCli(cliDefault) : resolveProvider(opts.provider as Exclude<ForgeOptions["provider"], BackendId>, opts.context === "server");
+    if (opts.context === "server" && !(base instanceof AnthropicProvider)) {
+      bus.emit({ type: "log", level: "warn", message: `context preset "server" needs the Anthropic provider; ${base.name} will not clear old tool results` });
     }
+    // Agents pick a vendor per model id (`codex:…`); everything else goes to the default.
+    const provider = new RouterProvider(base, makeCli);
+    // With a CLI as the default provider, unqualified agents use that CLI's own default model.
+    const defaultModel = opts.defaultModel ?? cliDefault;
     const approve = opts.approve ?? (() => false);
     const hooks = approvalHooks({ tools: GATED_TOOLS, ask: approve }, opts.hooks ?? {});
     const runtime = new AgentRuntime({
@@ -144,7 +177,7 @@ export class Forge {
       context,
       hooks,
       ...(budget ? { budget } : {}),
-      ...(opts.defaultModel ? { defaultModel: opts.defaultModel } : {}),
+      ...(defaultModel ? { defaultModel } : {}),
     });
 
     const forge = new Forge(paths, bus, runtime, skills, memory, ledger, budget, recorder);
@@ -277,6 +310,7 @@ export class Forge {
     if (def.description) spec.description = def.description;
     if (def.model) spec.model = def.model;
     if (def.effort) spec.effort = def.effort;
+    if (def.access) spec.access = def.access;
     if (def.maxTurns) spec.maxTurns = def.maxTurns;
     if (def.maxTokens) spec.maxTokens = def.maxTokens;
     if (def.cacheTtl) spec.cacheTtl = def.cacheTtl;
@@ -311,7 +345,7 @@ export class Forge {
   }
 }
 
-function resolveProvider(p: ForgeOptions["provider"], serverContext = false): ModelProvider {
+function resolveProvider(p: ModelProvider | "anthropic" | "echo" | undefined, serverContext = false): ModelProvider {
   if (p && typeof p === "object") return p;
   if (p === "echo") return new EchoProvider();
   if (p === "anthropic" || hasAnthropicCredentials()) {
@@ -325,7 +359,7 @@ class MissingCredentialsProvider implements ModelProvider {
   readonly name = "unconfigured";
   async complete(): Promise<never> {
     throw new ValidationError(
-      "No model provider configured: set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), or use the offline echo provider (--provider echo).",
+      "No model provider configured: set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), run through an installed agent CLI (--provider claude-code, codex or gemini), or use the offline echo provider (--provider echo).",
     );
   }
 }

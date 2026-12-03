@@ -15,3 +15,4 @@ export * from "./context/index.js";
 export * from "./forge.js";
 export * from "./bench/index.js";
 export * from "./mcp/index.js";
+export * from "./backends/index.js";

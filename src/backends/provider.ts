@@ -1,0 +1,222 @@
+import { cliAgentEnv } from "../core/env.js";
+import { ForgeError } from "../core/errors.js";
+import { newId } from "../core/ids.js";
+import { text, type ModelRequest, type ModelResponse } from "../core/types.js";
+import { getPricing } from "../pricing/models.js";
+import type { CompleteOptions, ModelProvider } from "../providers/provider.js";
+import { claudeCodeBackend } from "./claude-code.js";
+import { codexBackend } from "./codex.js";
+import { geminiBackend } from "./gemini.js";
+import { runProcess } from "./process.js";
+import { renderCliPrompt, type SkillFile } from "./prompt.js";
+import { BACKEND_IDS, isAccessMode, minAccess, type AccessMode, type BackendId, type CliActivity, type CliBackend } from "./types.js";
+
+export const BACKENDS: Readonly<Record<BackendId, CliBackend>> = {
+  "claude-code": claudeCodeBackend,
+  codex: codexBackend,
+  gemini: geminiBackend,
+};
+
+/** Default wall-clock limit for one CLI agent run. */
+export const DEFAULT_CLI_TIMEOUT_MS = 30 * 60_000;
+
+/** User-chosen extra variable names forwarded to agent CLIs (comma separated). */
+export const ENV_PASSTHROUGH_VAR = "FORGE_CLI_ENV_PASSTHROUGH";
+
+export function isBackendId(v: unknown): v is BackendId {
+  return typeof v === "string" && (BACKEND_IDS as readonly string[]).includes(v);
+}
+
+/**
+ * Parse a backend-qualified model: `codex`, `codex:gpt-5.2-codex`,
+ * `claude-code:sonnet`. Returns undefined for plain model ids.
+ */
+export function parseBackendModel(model: string): { backend: BackendId; model?: string } | undefined {
+  const colon = model.indexOf(":");
+  const head = colon < 0 ? model : model.slice(0, colon);
+  if (!isBackendId(head)) return undefined;
+  const rest = colon < 0 ? "" : model.slice(colon + 1).trim();
+  return rest ? { backend: head, model: rest } : { backend: head };
+}
+
+export interface CliAgentActivity extends CliActivity {
+  backend: BackendId;
+  agent?: string;
+}
+
+export interface CliAgentProviderOptions {
+  backend: CliBackend;
+  /** Working directory the CLI agent runs in (the workspace root). */
+  cwd: string;
+  /**
+   * The most a CLI agent may do (default "read-only"). A request can lower it
+   * through `metadata.access`, never raise it.
+   */
+  access?: AccessMode;
+  /** Environment to derive the child's environment from (default process.env). */
+  env?: NodeJS.ProcessEnv;
+  /** Executable override; wins over the backend's command and its env override. */
+  command?: string;
+  /** Arguments placed before the backend's own (wrappers, tests). */
+  commandArgs?: string[];
+  /** Kill the CLI after this long (default 30 minutes). */
+  timeoutMs?: number;
+  /** Workspace skills, so instructions that mention one can point at its file. */
+  skills?: () => readonly SkillFile[];
+  /** Tool calls the CLI agent makes, for live progress and traces. */
+  onActivity?: (a: CliAgentActivity) => void;
+  /** One-off warnings worth showing the user (e.g. a model without a price). */
+  onNotice?: (message: string) => void;
+}
+
+/**
+ * A vendor agent CLI as a ModelProvider. One "model call" is a whole headless
+ * agent run: the CLI plans, uses its own tools and returns a final answer, so
+ * forge's tool loop sees a single end_turn response. That keeps every
+ * orchestration pattern (pipeline, parallel, delegate, workflows), the ledger,
+ * budgets and traces working unchanged across vendors.
+ */
+export class CliAgentProvider implements ModelProvider {
+  readonly name: string;
+  readonly backend: CliBackend;
+  private readonly opts: CliAgentProviderOptions;
+  private readonly noticed = new Set<string>();
+
+  constructor(opts: CliAgentProviderOptions) {
+    this.opts = opts;
+    this.backend = opts.backend;
+    this.name = opts.backend.id;
+  }
+
+  /** The `--model` value for a request model, or undefined for the CLI's default. */
+  resolveModel(requested: string): string | undefined {
+    const parsed = parseBackendModel(requested);
+    if (parsed) return parsed.backend === this.backend.id ? parsed.model : undefined;
+    // An unqualified id from another vendor (e.g. the workspace default
+    // claude-opus-5-5 reaching Codex) must not be forced onto this CLI.
+    return this.backend.acceptsModel(requested) ? requested : undefined;
+  }
+
+  async complete(req: ModelRequest, opts?: CompleteOptions): Promise<ModelResponse> {
+    const { backend } = this;
+    const env = this.opts.env ?? process.env;
+    const model = this.resolveModel(req.model);
+    const ceiling = this.opts.access ?? "read-only";
+    const requested = req.metadata?.["access"];
+    const access = isAccessMode(requested) ? minAccess(ceiling, requested) : ceiling;
+
+    const prompt = renderCliPrompt(req, { label: backend.label, ...(this.opts.skills ? { skills: this.opts.skills() } : {}) });
+    const invocation = backend.invocation({
+      system: prompt.system,
+      prompt: prompt.prompt,
+      access,
+      cwd: this.opts.cwd,
+      ...(model ? { model } : {}),
+      ...(req.effort ? { effort: req.effort } : {}),
+    });
+    const extraArgs = (env[backend.argsEnv] ?? "").split(/\s+/).filter(Boolean);
+    const command = this.opts.command ?? env[backend.commandEnv] ?? backend.command;
+    const passthrough = (env[ENV_PASSTHROUGH_VAR] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+
+    const parser = backend.createParser();
+    const agent = req.metadata?.["agent"];
+    const sink = {
+      text: (delta: string) => opts?.onText?.(delta),
+      activity: (a: CliActivity) => this.opts.onActivity?.({ ...a, backend: backend.id, ...(agent ? { agent } : {}) }),
+    };
+
+    const started = Date.now();
+    const proc = await runProcess({
+      command,
+      args: [...(this.opts.commandArgs ?? []), ...invocation.args, ...extraArgs],
+      cwd: this.opts.cwd,
+      env: cliAgentEnv(env, backend.envPrefixes, passthrough),
+      stdin: invocation.stdin,
+      timeoutMs: this.opts.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS,
+      ...(req.signal ? { signal: req.signal } : {}),
+      onLine: (line) => parser.line(line, sink),
+    });
+    const latencyMs = Date.now() - started;
+
+    if (proc.spawnError) {
+      const missing = proc.spawnError.code === "ENOENT";
+      throw new ForgeError(
+        missing ? "backend_missing" : "backend_failed",
+        missing
+          ? `${backend.label} is not installed or not on PATH (looked for "${command}"): ${backend.setupHint}. Set ${backend.commandEnv} to use another path.`
+          : `${backend.label} could not be started: ${proc.spawnError.message}`,
+        { cause: proc.spawnError },
+      );
+    }
+    if (proc.aborted) throw new ForgeError("aborted", `${backend.label} run was aborted`);
+    if (proc.timedOut) {
+      throw new ForgeError("backend_timeout", `${backend.label} did not finish within ${Math.round((this.opts.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS) / 1000)}s and was stopped`);
+    }
+
+    const out = parser.finish({ code: proc.code, stderrTail: proc.stderrTail });
+    if (!out.ok) {
+      const hint = /auth|login|credential|api[ _-]?key|unauthorized|401/i.test(out.error ?? "") ? ` (${backend.setupHint})` : "";
+      throw new ForgeError("backend_failed", `${backend.label} failed: ${out.error ?? "unknown error"}${hint}`);
+    }
+    const responseModel = `${backend.id}:${out.model ?? model ?? "default"}`;
+    if (out.costUsd === undefined && !getPricing(responseModel) && !this.noticed.has(responseModel)) {
+      this.noticed.add(responseModel);
+      this.opts.onNotice?.(
+        `${backend.label} reports tokens but no cost, and "${responseModel}" has no price registered: its runs are recorded as $0. ` +
+          `USD budgets do not limit it; use token budgets or registerPricing().`,
+      );
+    }
+    return {
+      id: out.sessionId ?? newId("cli"),
+      model: responseModel,
+      // An empty text block would make the conversation invalid for API-backed agents later in a handoff.
+      content: out.text ? [text(out.text)] : [],
+      stopReason: "end_turn",
+      usage: out.usage,
+      latencyMs,
+      ...(out.costUsd !== undefined ? { costUsd: out.costUsd } : {}),
+    };
+  }
+}
+
+/**
+ * Routes each request by its model id: `claude-code[:model]`, `codex[:model]`
+ * and `gemini[:model]` go to that agent CLI, everything else to the default
+ * provider. This is what lets one workflow mix vendors per agent.
+ */
+export class RouterProvider implements ModelProvider {
+  readonly name: string;
+  readonly fallback: ModelProvider;
+  private readonly make: (id: BackendId) => ModelProvider;
+  private readonly cache = new Map<BackendId, ModelProvider>();
+
+  constructor(fallback: ModelProvider, make: (id: BackendId) => ModelProvider) {
+    this.fallback = fallback;
+    this.name = fallback.name;
+    this.make = make;
+  }
+
+  /** The provider that would serve `model`. */
+  route(model: string): ModelProvider {
+    const parsed = parseBackendModel(model);
+    if (!parsed) return this.fallback;
+    // The default provider may itself be this backend (--provider codex).
+    if (this.fallback instanceof CliAgentProvider && this.fallback.backend.id === parsed.backend) return this.fallback;
+    let p = this.cache.get(parsed.backend);
+    if (!p) {
+      p = this.make(parsed.backend);
+      this.cache.set(parsed.backend, p);
+    }
+    return p;
+  }
+
+  complete(req: ModelRequest, opts?: CompleteOptions): Promise<ModelResponse> {
+    return this.route(req.model).complete(req, opts);
+  }
+
+  async countTokens(req: Omit<ModelRequest, "maxTokens">): Promise<number> {
+    const p = this.route(req.model);
+    if (!p.countTokens) throw new ForgeError("unsupported", `${p.name} cannot count tokens`);
+    return p.countTokens(req);
+  }
+}

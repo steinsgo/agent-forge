@@ -6,6 +6,7 @@ import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
 import { resolvePaths, type Command } from "./commands.js";
 import { style, type Io } from "./format.js";
+import { parseProviderFlags, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, LineReader } from "./session.js";
 
 const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "server"];
@@ -63,12 +64,12 @@ export async function chatLoop(
 }
 
 export const chatCommand: Command = {
-  usage: "chat [--agent name] [--model id] [--provider anthropic|echo] [--context preset] [--allow-write] [--allow-exec] [--yes]",
+  usage: "chat [--agent name] [--model id] [--provider anthropic|echo|claude-code|codex|gemini] [--access mode] [--context preset] [--allow-write] [--allow-exec] [--yes]",
   summary: "Interactive multi-turn session (one trace; history is compacted by the context policy)",
   options: {
     agent: { type: "string", short: "a" },
     model: { type: "string", short: "m" },
-    provider: { type: "string" },
+    ...providerOptions,
     context: { type: "string" },
     "allow-write": { type: "boolean" },
     "allow-exec": { type: "boolean" },
@@ -78,8 +79,7 @@ export const chatCommand: Command = {
   async run(args, io) {
     const chatIo = io as ChatIo;
     const paths = resolvePaths(args, io);
-    const provider = args.values["provider"] as string | undefined;
-    if (provider !== undefined && provider !== "anthropic" && provider !== "echo") throw new ValidationError("--provider must be anthropic or echo");
+    const flags = parseProviderFlags(args.values);
     const context = (args.values["context"] as string | undefined) ?? "balanced";
     if (!PRESETS.includes(context)) throw new ValidationError(`--context must be one of ${PRESETS.join(", ")}`);
     const ttl = args.values["cache-ttl"];
@@ -89,8 +89,7 @@ export const chatCommand: Command = {
     const allowWrite = Boolean(args.values["allow-write"]);
     const allowExec = Boolean(args.values["allow-exec"]);
     const approve = cliApprover({ yes: Boolean(args.values["yes"]), reader, err: io.err, discardTypeAhead: !chatIo.input && Boolean(process.stdin.isTTY) });
-    const opts: ForgeOptions = { root: paths.root, context: context as ContextPreset };
-    if (provider) opts.provider = provider as "anthropic" | "echo";
+    const opts: ForgeOptions = { root: paths.root, context: context as ContextPreset, ...flags, cliEnv: io.env };
     if (typeof args.values["model"] === "string") opts.defaultModel = args.values["model"] as string;
     opts.approve = approve;
     opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), reader, err: io.err, discardTypeAhead: !chatIo.input && Boolean(process.stdin.isTTY) });
