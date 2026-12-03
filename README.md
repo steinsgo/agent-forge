@@ -120,7 +120,10 @@ usual format — `{"mcpServers": {"files": {"command": "npx", "args": ["-y",
 --connect` shows what each server offers. Remote servers speak Streamable HTTP:
 `{"type": "http", "url": "https://…/mcp", "headers": {"Authorization": "Bearer ${TOKEN}"}}`
 (`${VAR}` is expanded only after the config is trusted; the trust prompt shows the URL
-and headers as written; the legacy SSE transport is not supported). Verified against the official
+and headers as written; the legacy SSE transport is not supported). Remote servers were
+verified live against DeepWiki's public MCP server (4.0.2: initialize, tools/list,
+tools/call), including a Claude Code agent calling it through the tool bridge
+($0.0032). Local servers were verified against the official
 `@modelcontextprotocol/server-filesystem` 2.4.1 (14 tools listed; reads, listings and
 its access-denied errors flow through an agent run; servers stop on close) and
 `@modelcontextprotocol/server-everything` 2.4.0 (text, images, structured content,
