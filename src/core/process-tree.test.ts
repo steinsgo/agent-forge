@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { descendants, killAfter, processRef, signalProcesses, type ProcessRef } from "./process-tree.js";
 
@@ -64,6 +66,23 @@ describe("process tree", () => {
     } finally {
       a.kill("SIGKILL");
       b.kill("SIGKILL");
+    }
+  });
+
+  it.skipIf(process.platform !== "linux")("a pending SIGKILL is sent when forge exits before the grace ends", async () => {
+    const stubborn = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    try {
+      await wait(200);
+      const mod = pathToFileURL(resolve(import.meta.dirname, "process-tree.ts")).href;
+      // Another forge process schedules the SIGKILL a minute out, then exits at once.
+      const script = `import { killAfter, processRef } from ${JSON.stringify(mod)}; killAfter([processRef(${stubborn.pid})], 60000);`;
+      const forge = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], { stdio: "ignore" });
+      const code = await new Promise((r) => forge.on("exit", r));
+      expect(code).toBe(0);
+      for (let i = 0; i < 40 && alive(stubborn.pid as number); i++) await wait(50);
+      expect(alive(stubborn.pid as number)).toBe(false);
+    } finally {
+      stubborn.kill("SIGKILL");
     }
   });
 });

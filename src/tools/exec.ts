@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { scrubbedEnv } from "../core/env.js";
-import { descendants, signalProcesses } from "../core/process-tree.js";
+import { descendants, killAfter, processRef, signalProcesses } from "../core/process-tree.js";
 import { defineTool, optionalNumber, optionalStringArray, requireString, ToolInputError, type Tool } from "../core/tool.js";
 import { resolveInside } from "./fs.js";
 
@@ -109,7 +109,7 @@ export function execTool(opts: ExecToolOptions): Tool {
         let collecting = true;
         let stopped: "timeout" | "aborted" | undefined;
         let settled = false;
-        let killTimer: NodeJS.Timeout | undefined;
+        let killScheduled = false;
         const child = spawn(command, args, { cwd, env: scrubbedEnv(process.env, opts.scrubEnv), shell: false, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
         const running = () => child.exitCode === null && child.signalCode === null;
         // Decoded as UTF-8 across chunk boundaries (a character cut by a read is not mangled).
@@ -125,18 +125,17 @@ export function execTool(opts: ExecToolOptions): Tool {
         const stop = (why: "timeout" | "aborted") => {
           if (!running()) return; // it has exited already: nothing to stop, and nothing to report as stopped
           stopped ??= why;
+          const self = child.pid ? processRef(child.pid) : undefined;
           const tree = child.pid ? descendants(child.pid) : [];
           signalProcesses(tree, "SIGTERM");
           child.kill("SIGTERM");
-          // Whatever ignored SIGTERM gets SIGKILL — after the call has returned too (the timer does not keep
-          // forge alive). Only the same processes (a reused pid is left alone), and the command's new children
-          // while it still runs.
-          killTimer ??= setTimeout(() => {
-            const later = running() && child.pid ? descendants(child.pid) : [];
-            signalProcesses([...tree, ...later], "SIGKILL");
-            if (running()) child.kill("SIGKILL");
-          }, KILL_GRACE_MS);
-          killTimer.unref();
+          // Whatever ignored SIGTERM gets SIGKILL — after the call has returned too, and at once if forge exits
+          // first (the timer does not keep it alive). Only the same processes (a reused pid is left alone), and
+          // the command's new children while it still runs.
+          if (killScheduled) return;
+          killScheduled = true;
+          const known = self?.start !== undefined ? [self, ...tree] : tree;
+          killAfter(known, KILL_GRACE_MS, () => (running() && child.pid ? [{ pid: child.pid }, ...descendants(child.pid)] : []));
         };
         const timer = setTimeout(() => stop("timeout"), timeout);
         const abort = () => stop("aborted");

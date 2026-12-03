@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { descendants, signalProcesses } from "../core/process-tree.js";
+import { descendants, killAfter, processRef, signalProcesses } from "../core/process-tree.js";
 import { createInterface } from "node:readline";
 
 export interface ProcessRequest {
@@ -48,7 +48,7 @@ export function runProcess(req: ProcessRequest): Promise<ProcessResult> {
     let timedOut = false;
     let aborted = false;
     let settled = false;
-    let killTimer: NodeJS.Timeout | undefined;
+    let killScheduled = false;
     let timeout: NodeJS.Timeout | undefined;
 
     if (req.signal?.aborted) {
@@ -62,19 +62,21 @@ export function runProcess(req: ProcessRequest): Promise<ProcessResult> {
     const kill = (): void => {
       if (!running()) return;
       // Descendants first (they are found through the child), then the child.
+      const self = child.pid ? processRef(child.pid) : undefined;
       const tree = child.pid ? descendants(child.pid) : [];
       signalProcesses(tree, "SIGTERM");
       child.kill("SIGTERM");
-      // SIGKILL for whatever ignored SIGTERM, even after the result settled (the timer does not keep the
-      // process alive); only the same processes (a reused pid is left alone) and, while the CLI still runs, its new children.
-      killTimer ??= setTimeout(() => {
-        const later = running() && child.pid ? descendants(child.pid) : [];
-        signalProcesses([...tree, ...later], "SIGKILL");
-        if (running()) child.kill("SIGKILL");
-      }, KILL_GRACE_MS);
-      killTimer.unref();
+      // SIGKILL for whatever ignored SIGTERM, even after the result settled, and at once if forge exits first
+      // (the timer does not keep it alive); only the same processes (a reused pid is left alone) and, while
+      // the CLI still runs, its new children.
+      if (killScheduled) return;
+      killScheduled = true;
+      const known = self?.start !== undefined ? [self, ...tree] : tree;
+      killAfter(known, KILL_GRACE_MS, () => (running() && child.pid ? [{ pid: child.pid }, ...descendants(child.pid)] : []));
     };
+    // A CLI that already exited (its output still draining) was neither aborted nor timed out.
     const onAbort = (): void => {
+      if (!running()) return;
       aborted = true;
       kill();
     };
@@ -89,6 +91,7 @@ export function runProcess(req: ProcessRequest): Promise<ProcessResult> {
     req.signal?.addEventListener("abort", onAbort, { once: true });
     if (req.timeoutMs !== undefined && req.timeoutMs > 0) {
       timeout = setTimeout(() => {
+        if (!running()) return;
         timedOut = true;
         kill();
       }, req.timeoutMs);

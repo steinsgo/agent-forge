@@ -63,4 +63,22 @@ describe.skipIf(process.platform === "win32")("runProcess and processes the CLI 
     expect(lines).toEqual(["started"]);
     expect(Date.now() - started).toBeLessThan(5_000);
   });
+
+  it("an abort after the CLI exited (its output still held open) is not reported as aborted", async () => {
+    const pidFile = join(dir, "child.pid");
+    const ctl = new AbortController();
+    const r = await runProcess({
+      command: process.execPath,
+      args: ["-e", cliWithChild(pidFile, "exit")],
+      cwd: dir,
+      env: { PATH: process.env["PATH"] },
+      signal: ctl.signal,
+      // The CLI exits right after this line; the abort comes while its output is still draining.
+      onLine: () => setTimeout(() => ctl.abort(), 500),
+    });
+    leftovers.push(Number(await readFile(pidFile, "utf8")));
+    expect(r.code).toBe(0);
+    expect(r.aborted).toBe(false);
+    expect(r.timedOut).toBe(false);
+  });
 });
