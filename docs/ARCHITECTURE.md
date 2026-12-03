@@ -25,11 +25,17 @@ two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
      calls from events and follows `.forge/ledger.jsonl` for everyone else's:
      each ledger line names its writer (one random id per `CostLedger`), and a
      check first reads the bytes appended since the last one, skipping the
-     lines of ledgers it already counts live. Agent and global windows thus hold
-     across processes (a dashboard, a chat and a cron job on one workspace); run
-     and trace limits are per process. Calls already in flight elsewhere are not
-     visible until they are written, so parallel processes can overshoot by up
-     to one call each.
+     lines of ledgers it already counts live. The ledger stays open between
+     checks, so a rotated ledger (renamed or deleted and recreated) is read to
+     its end before the new file is followed from its start, a rewrite in place
+     is noticed by the file's first bytes, and reads are chunked (a huge ledger
+     never loads whole). One guard can serve several Forges (`budgetGuard`):
+     each holds it through `watch()`, and the last one to close releases the
+     file. Agent and global windows thus hold across processes (a dashboard, a
+     chat and a cron job on one workspace); run and trace limits are per
+     process. Calls already in flight elsewhere are not visible until they are
+     written, so parallel processes can overshoot by up to one call each, and
+     a ledger edited in place is counted again (move it away instead).
    - `RunnerHooks` — before/after model and tool calls (approval gates, logging).
 3. **Provider-neutral core.** `Message`/`ContentBlock` mirror the Anthropic
    Messages API block model (text, tool_use, tool_result, thinking) but belong to
