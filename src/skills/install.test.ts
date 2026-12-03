@@ -121,3 +121,32 @@ describe("review fixes (skill symlinks, destination)", () => {
     expect(r.installed[0]?.droppedLinks).toEqual(["ref"]);
   });
 });
+
+describe("installing what a repository really contains", () => {
+  it("skips unreadable skills, leaves out .git, node_modules and dangling links, and does not dig deeper than 3 levels", async () => {
+    const { symlink } = await import("node:fs/promises");
+    await mkdir(join(src, "pack", "nofront"), { recursive: true });
+    await writeFile(join(src, "pack", "nofront", "SKILL.md"), "just text, no front matter\n");
+    for (const d of [".git", "node_modules/dep"]) {
+      await mkdir(join(src, "pack", "alpha", d), { recursive: true });
+      await writeFile(join(src, "pack", "alpha", d, "x.txt"), "not part of the skill");
+    }
+    await symlink("missing.md", join(src, "pack", "alpha", "references", "dangling.md"));
+    await mkdir(join(src, "a", "b", "c", "deep"), { recursive: true });
+    await writeFile(join(src, "a", "b", "c", "deep", "SKILL.md"), skill("deep"));
+
+    const r = await installSkills(src, target);
+    expect(r.installed.map((i) => i.name)).toEqual(["alpha", "beta"]);
+    expect(r.installed[0]?.droppedLinks).toEqual([join("references", "dangling.md")]);
+    expect(r.skipped.map((s) => s.name).sort()).toEqual(["Broken Name", "nofront"]); // named as written, or by folder
+    expect(r.skipped.find((s) => s.name === "nofront")?.reason).toMatch(/frontmatter/i);
+    expect(existsSync(join(target, "alpha", ".git"))).toBe(false);
+    expect(existsSync(join(target, "alpha", "node_modules"))).toBe(false);
+    expect(existsSync(join(target, "alpha", "references", "more.md"))).toBe(true);
+    expect(existsSync(join(target, "deep"))).toBe(false); // 4 levels down: not looked for
+  });
+
+  it("names a git source that cannot be cloned (a local path, no network)", async () => {
+    await expect(installSkills(join(src, "no-such-repo.git"), target)).rejects.toThrow(/^git clone failed for .*no-such-repo\.git: /);
+  });
+});
