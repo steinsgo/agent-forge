@@ -369,10 +369,13 @@ describe("calls an offline provider made up", () => {
     expect(listed.lines.join("\n")).toContain("sim: cost simulated by an offline provider (--provider echo), not spent");
     const exported = io();
     expect(await main(["export", "latest"], exported)).toBe(0);
-    const spans = (JSON.parse(exported.lines.join("\n")) as { resourceSpans: { scopeSpans: { spans: { name: string; attributes: { key: string; value: { boolValue?: boolean } }[] }[] }[] }[] }).resourceSpans
-      .flatMap((r) => r.scopeSpans.flatMap((x) => x.spans))
-      .filter((sp) => sp.name.startsWith("chat "));
+    const allSpans = (JSON.parse(exported.lines.join("\n")) as { resourceSpans: { scopeSpans: { spans: { name: string; attributes: { key: string; value: { boolValue?: boolean; doubleValue?: number } }[] }[] }[] }[] }).resourceSpans.flatMap((r) => r.scopeSpans.flatMap((x) => x.spans));
+    const spans = allSpans.filter((sp) => sp.name.startsWith("chat "));
     expect(spans.map((sp) => sp.attributes.find((a) => a.key === "forge.simulated")?.value.boolValue)).toEqual([true]);
+    // The run span says how much of its cost was simulated.
+    const runSpan = allSpans.find((sp) => sp.name.startsWith("invoke_agent "));
+    const attr = (key: string) => runSpan?.attributes.find((a) => a.key === key)?.value.doubleValue;
+    expect(attr("forge.simulated_cost_usd")).toBe(attr("forge.cost_usd"));
     // A real call (another process, written by hand here) is not simulated.
     const file = join(dir, ".forge", "ledger.jsonl");
     await appendFile(file, `${JSON.stringify({ ts: new Date().toISOString(), agent: "assistant", model: "claude-haiku-4-5", usage: usage(1000, 100), costUsd: 0.5, latencyMs: 9, turn: 1, stopReason: "end_turn", simulated: "yes" })}\n`);

@@ -49,6 +49,11 @@ describe("evalRunToJUnit", () => {
     expect(xml).toContain('<property name="label" value="pr &lt;42&gt; &amp; &quot;co&quot;"/>');
     expect(xml).toContain('<property name="model" value="claude-haiku-4-5"/>');
     expect(xml).toContain('<property name="costUsd" value="0.005000"/>');
+    expect(xml).not.toContain("simulatedCostUsd");
+    // A run whose cost an offline provider made up says how much.
+    const sim = record([base({ id: "ok-case" })]);
+    sim.totals.simulatedCostUsd = 0.004;
+    expect(evalRunToJUnit(sim)).toContain('<property name="simulatedCostUsd" value="0.004000"/>');
     expect(xml).toMatch(/<testcase classname="support" name="ok-case" time="1.500">\n {6}<system-out>agent: assistant\nstatus: ok · cost \$0.001000 · 100 tokens · 1 turns\ntrace: trace_1 \(forge trace trace_1\)\ntools: read_file×2\n\nfine<\/system-out>\n {4}<\/testcase>/);
     expect(xml).toContain('<failure message="contains &quot;30 days&quot;: missing &quot;30 days&quot;" type="contains">contains &quot;30 days&quot;: missing &quot;30 days&quot;</failure>');
     expect(xml).toContain("+ judge $0.000500");

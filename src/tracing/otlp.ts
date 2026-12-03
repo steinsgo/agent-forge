@@ -85,6 +85,11 @@ export function traceToOtlp(traceId: string, events: readonly ForgeEvent[], opts
   const lastTs = events.at(-1)?.ts ?? new Date().toISOString();
 
   const runSpanFor = (e: ForgeEvent): OtlpSpan | undefined => (e.runId ? runSpans.get(e.runId) : undefined);
+  // Per run, the cost of its own calls (turn ≥ 1) that an offline provider made up: simulated, not spent.
+  const simulatedByRun = new Map<string, number>();
+  for (const e of events) {
+    if (e.type === "model.response" && e.simulated && e.runId && e.turn >= 1) simulatedByRun.set(e.runId, (simulatedByRun.get(e.runId) ?? 0) + e.costUsd);
+  }
 
   for (const e of events) {
     switch (e.type) {
@@ -120,6 +125,7 @@ export function traceToOtlp(traceId: string, events: readonly ForgeEvent[], opts
           ...attr("forge.status", e.status),
           ...attr("forge.turns", e.turns),
           ...attr("forge.cost_usd", e.costUsd),
+          ...(e.runId && simulatedByRun.has(e.runId) ? attr("forge.simulated_cost_usd", Math.min(simulatedByRun.get(e.runId) as number, e.costUsd)) : []),
           ...attr("gen_ai.usage.input_tokens", e.usage.inputTokens + e.usage.cacheReadTokens + e.usage.cacheWriteTokens),
           ...attr("gen_ai.usage.output_tokens", e.usage.outputTokens),
         );

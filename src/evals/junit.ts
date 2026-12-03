@@ -73,7 +73,15 @@ export function evalRunsToJUnit(runs: readonly EvalRunRecord[]): string {
     const t = r.totals;
     const name = runs.length > 1 ? `${r.suite} (${r.label ?? r.id})` : r.suite;
     const repeat = r.cases.some((c) => c.attempt > 1);
-    const props = Object.entries({ ...r.settings, ...(r.label ? { label: r.label } : {}), evalRun: r.id, costUsd: (t.costUsd + t.judgeCostUsd).toFixed(6), tokens: t.tokens });
+    const props = Object.entries({
+      ...r.settings,
+      ...(r.label ? { label: r.label } : {}),
+      evalRun: r.id,
+      costUsd: (t.costUsd + t.judgeCostUsd).toFixed(6),
+      // The part of it an offline provider (echo, scripted) made up: simulated, not spent.
+      ...(t.simulatedCostUsd ? { simulatedCostUsd: t.simulatedCostUsd.toFixed(6) } : {}),
+      tokens: t.tokens,
+    });
     return [
       `  <testsuite name="${esc(name)}" ${attrs(all[i] as Counts)} timestamp="${esc(r.startedAt)}">`,
       `    <properties>`,
