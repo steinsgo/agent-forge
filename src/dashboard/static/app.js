@@ -919,6 +919,30 @@ function overviewPage() {
   });
 }
 
+/** Config files that did not load, linked to the page that shows the area; null when all is well. */
+const PROBLEM_PAGES = { agents: "#/agents", evals: "#/evals", skills: "#/skills", budgets: "#/budgets" };
+function problemsCard(problems) {
+  const list = (Array.isArray(problems) ? problems : []).filter((p) => p && typeof p.message === "string");
+  if (!list.length) return null;
+  return card(
+    `${plural(list.length, "configuration problem")}`,
+    "These files did not load (fully) — what forge doctor reports; fix them before trusting the numbers below",
+    h(
+      "div",
+      { class: "table-wrap" },
+      dataTable(
+        [{ label: "Area" }, { label: "File" }, { label: "Problem" }],
+        list.map((p) => [
+          PROBLEM_PAGES[p.area] ? { v: h("a", { href: PROBLEM_PAGES[p.area] }, String(p.area)) } : String(p.area ?? ""),
+          { v: h("span", { class: "mono" }, String(p.file ?? "")) },
+          String(p.message),
+        ]),
+        { caption: "Configuration problems" },
+      ),
+    ),
+  );
+}
+
 function renderOverview(pg, d) {
   const totals = d?.totals ?? {};
   const u = usageOf(totals.usage);
@@ -928,9 +952,11 @@ function renderOverview(pg, d) {
     d?.generatedAt ? h("span", { title: fmtFull(d.generatedAt) }, `updated ${fmtAgo(d.generatedAt)}`) : null,
   ]);
   const recent = Array.isArray(d?.recentRuns) ? d.recentRuns : [];
+  const problems = problemsCard(d?.problems);
   if (!num(totals.calls) && !recent.length) {
     return [
       head,
+      problems,
       h("section", { class: "card" }, emptyState("No runs yet", "Cost, tokens, cache savings and traces appear here once an agent has run. Try", 'forge run "…"')),
     ];
   }
@@ -952,6 +978,7 @@ function renderOverview(pg, d) {
   );
   return [
     head,
+    problems,
     kpis,
     h("div", { class: "grid grid-main-side" }, costPerDayCard(pg, d?.byDay), budgetsCard(d?.budgets)),
     h("div", { class: "grid grid-2" }, breakdownCard("Cost by agent", d?.byAgent, "agent"), breakdownCard("Cost by model", d?.byModel, "model")),
@@ -2767,6 +2794,9 @@ function renderBudgets(pg, d) {
   const limits = (Array.isArray(d?.limits) ? d.limits : []).filter(Boolean);
   const status = (Array.isArray(d?.status) ? d.status : []).filter(Boolean);
   const head = pageHead("Budgets", status.length ? `${status.filter((s) => s.state === "exceeded").length} exceeded · ${status.filter((s) => s.state === "warn").length} warning · ${status.filter((s) => s.state === "ok").length} ok` : null);
+  if (typeof d?.error === "string") {
+    return [head, h("section", { class: "card" }, emptyState("budgets.json did not load — no limits apply", d.error, "forge budget show"))];
+  }
   if (!limits.length && !status.length) {
     return [head, h("section", { class: "card" }, emptyState("No budgets configured", "Add limits (max USD or tokens per run, trace, agent or globally, optionally per day or month) and usage shows up here live."))];
   }

@@ -53,9 +53,19 @@ export interface BudgetRow {
 }
 
 /** GET /api/overview */
+/** A configuration file of the workspace that did not load (fully), as `forge doctor` would report it. */
+export interface WorkspaceProblem {
+  area: "agents" | "workflows" | "evals" | "skills" | "pricing" | "budgets" | "mcp";
+  /** Relative to the workspace root when inside it. */
+  file: string;
+  message: string;
+}
+
 export interface OverviewResponse {
   generatedAt: string;
   workspace: string;
+  /** Configuration that did not load: shown first, so a typo is not discovered by its effects. */
+  problems: WorkspaceProblem[];
   totals: UsageRow & { runs: number; traces: number };
   byDay: UsageRow[];
   byModel: UsageRow[];
@@ -118,6 +128,8 @@ export interface MemoryResponse {
 export interface BudgetsResponse {
   limits: { id?: string; scope: string; agent?: string; maxUsd?: number; maxTokens?: number; window?: string; warnAt?: number }[];
   status: BudgetRow[];
+  /** budgets.json could not be loaded: no limits apply until it is fixed. */
+  error?: string;
 }
 
 /**

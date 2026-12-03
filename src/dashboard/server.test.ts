@@ -169,6 +169,31 @@ describe("control plane", () => {
   });
 });
 
+describe("configuration problems", () => {
+  it("lists config files that did not load, and a broken budgets.json no longer takes the pages down", async () => {
+    const paths = workspacePaths(dir);
+    await writeFile(paths.budgetsFile, '{"limits": [{"scope": "global", "maxUsd": "five"}]}');
+    await writeFile(join(paths.forgeDir, "pricing.json"), '{"models": [{"id": "x", "inputPerMtok": 1, "outputPerMTok": 1}]}');
+    await mkdir(join(paths.forgeDir, "agents"), { recursive: true });
+    await writeFile(join(paths.forgeDir, "agents", "bad.md"), "no frontmatter here\n");
+    await mkdir(join(paths.forgeDir, "evals"), { recursive: true });
+    await writeFile(join(paths.forgeDir, "evals", "typo.yaml"), "name: typo\ncases:\n  - id: a\n    task: t\n    expect: [{ contians: x }]\n");
+    dash = await startDashboard({ root: dir, port: 0 });
+    const overview = await get<OverviewResponse>("/api/overview");
+    expect(overview.problems.map((p) => [p.area, p.file])).toEqual([
+      ["agents", ".forge/agents/bad.md"],
+      ["evals", ".forge/evals/typo.yaml"],
+      ["pricing", ".forge/pricing.json"],
+      ["budgets", ".forge/budgets.json"],
+    ]);
+    expect(overview.problems.find((p) => p.area === "pricing")?.message).toBe("models[0] (x): unknown field(s) inputPerMtok");
+    expect(overview.budgets).toEqual([]);
+    expect(overview.totals.runs).toBe(1); // the rest of the page still works
+    const budgets = await get<BudgetsResponse>("/api/budgets");
+    expect(budgets).toMatchObject({ limits: [], status: [], error: expect.stringContaining("maxUsd must be a positive number") });
+  });
+});
+
 describe("eval runs from the dashboard", () => {
   const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
     fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });

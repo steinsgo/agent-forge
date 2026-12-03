@@ -3,7 +3,8 @@ import { lstat, readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BudgetGuard, CostLedger, loadBudgetPolicy, summarizeLedger, type LedgerEntry, type LedgerRow } from "../budget/index.js";
+import { BudgetGuard, CostLedger, loadBudgetPolicy, summarizeLedger, type BudgetPolicy, type LedgerEntry, type LedgerRow } from "../budget/index.js";
+import { loadPricingFile } from "../pricing/file.js";
 import { randomBytes } from "node:crypto";
 import { loadAgentDefinitions } from "../agents/definitions.js";
 import { parseBackendModel } from "../backends/provider.js";
@@ -22,6 +23,7 @@ import { fileMcpTrustStore, mcpConfigDigest, parseMcpConfigText } from "../mcp/i
 import { openWorkspaceSkills, SkillRegistry, skillTokenReport, validateSkill } from "../skills/index.js";
 import { workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
 import type {
+  BudgetRow,
   BudgetsResponse,
   EvalRunResponse,
   EvalsResponse,
@@ -31,6 +33,7 @@ import type {
   SkillsResponse,
   TraceResponse,
   UsageRow,
+  WorkspaceProblem,
 } from "./api-types.js";
 
 export interface DashboardOptions {
@@ -115,12 +118,42 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
     return opts.skills ?? (await openWorkspaceSkills(paths.root));
   }
 
-  async function budgetRows(entries: LedgerEntry[]) {
-    const policy = await loadBudgetPolicy(paths.budgetsFile);
+  async function budgetRows(entries: LedgerEntry[]): Promise<{ policy: BudgetPolicy; status: BudgetRow[]; error?: string }> {
+    let policy: BudgetPolicy;
+    try {
+      policy = await loadBudgetPolicy(paths.budgetsFile);
+    } catch (err) {
+      // A broken budgets.json must not take the pages down: it is reported as a problem instead.
+      return { policy: { limits: [] }, status: [], error: errorMessage(err) };
+    }
     const guard = new BudgetGuard(policy);
     guard.seed(entries);
     // The guard reports pct as 0..100+; the API contract uses a fraction.
     return { policy, status: guard.status().map((r) => ({ ...r, pct: r.pct / 100 })) };
+  }
+
+  const rel = (file: string) => relative(paths.root, file) || file;
+
+  /** Every config file that did not load (fully): what `forge doctor` would flag, in one list. */
+  async function problems(): Promise<WorkspaceProblem[]> {
+    const out: WorkspaceProblem[] = [];
+    const add = (area: WorkspaceProblem["area"], file: string, message: string) =>
+      // Loaders put the file path in front of the message; it is in `file` already.
+      out.push({ area, file: rel(file), message: message.startsWith(`${file}: `) ? message.slice(file.length + 2) : message });
+    for (const e of (await loadAgentDefinitions(join(paths.forgeDir, "agents"))).errors) add("agents", e.file, e.message);
+    for (const e of (await loadWorkflowFiles(join(paths.forgeDir, "workflows"))).errors) add("workflows", e.file, e.message);
+    for (const e of (await loadEvalSuites(join(paths.forgeDir, "evals"))).errors) add("evals", e.file, e.message);
+    const pricingFile = join(paths.forgeDir, "pricing.json");
+    for (const e of (await loadPricingFile(pricingFile)).errors) add("pricing", pricingFile, e);
+    try {
+      await loadBudgetPolicy(paths.budgetsFile);
+    } catch (err) {
+      add("budgets", paths.budgetsFile, errorMessage(err));
+    }
+    for (const e of (await skillRegistry()).errors) add("skills", e.dir, e.message);
+    const mcp = (await mcpStatus(paths)).mcp;
+    if (mcp?.error) out.push({ area: "mcp", file: mcp.file, message: mcp.error });
+    return out;
   }
 
   return {
@@ -133,6 +166,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
       return {
         generatedAt: new Date().toISOString(),
         workspace: paths.root,
+        problems: await problems(),
         totals: { ...toUsageRow({ ...totals, key: "total" }), runs: runs.length, traces: traces.length },
         byDay: summarizeLedger(entries, "day").rows.map(toUsageRow),
         byModel: summarizeLedger(entries, "model").rows.map(toUsageRow),
@@ -215,8 +249,8 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
       return { query: q, scopes, records };
     },
     async budgets(): Promise<BudgetsResponse> {
-      const { policy, status } = await budgetRows(await ledger.read());
-      return { limits: policy.limits, status };
+      const { policy, status, error } = await budgetRows(await ledger.read());
+      return { limits: policy.limits, status, ...(error ? { error } : {}) };
     },
   };
 }

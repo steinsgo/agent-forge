@@ -300,6 +300,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       provider without a check; over budget they now skip / fall back to the extractive
       summary, and their cost uses the provider's own figure and the same price lookup
 
+- [x] 88. Dashboard: a "configuration problems" card on the overview (agents, workflows, eval
+      suites, skills, pricing.json, budgets.json, MCP config — what `forge doctor` flags);
+      an invalid budgets.json no longer turns the overview and budgets pages into HTTP 500s
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

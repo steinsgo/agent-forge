@@ -65,6 +65,29 @@ const after = await live.evaluate(() => document.body.innerText.includes("live-r
 if (before || !after) problems.push(`live refresh: before=${before} after=${after}`);
 await live.close();
 
+// Broken config: the overview lists it (and still renders), the budgets page explains it.
+const { readFile, writeFile } = await import("node:fs/promises");
+const paths = workspacePaths(ws);
+const budgetsBefore = await readFile(paths.budgetsFile, "utf8").catch(() => undefined);
+await writeFile(paths.budgetsFile, '{"limits": [{"scope": "global", "maxUsd": "five"}]}');
+const broken = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+broken.on("pageerror", (err: Error) => problems.push(`[broken config] pageerror: ${err.message}`));
+broken.on("response", (res: { status(): number; url(): string }) => {
+  if (res.status() >= 400) problems.push(`[broken config] HTTP ${res.status()} ${res.url()}`);
+});
+await broken.goto(`${dash.url}/#/`, { waitUntil: "networkidle" });
+await broken.waitForTimeout(400);
+const shown = await broken.evaluate(() => document.body.innerText);
+if (!shown.includes("configuration problem") || !shown.includes(".forge/budgets.json")) problems.push("broken config: the overview does not list budgets.json as a problem");
+if (!shown.includes("Total spend")) problems.push("broken config: the overview's figures are gone");
+await broken.screenshot({ path: join(shots, "overview-problems-desktop.png") });
+await broken.goto(`${dash.url}/#/budgets`, { waitUntil: "networkidle" });
+await broken.waitForTimeout(400);
+if (!(await broken.evaluate(() => document.body.innerText.includes("budgets.json did not load")))) problems.push("broken config: the budgets page does not explain the error");
+await broken.close();
+if (budgetsBefore === undefined) await writeFile(paths.budgetsFile, "{}");
+else await writeFile(paths.budgetsFile, budgetsBefore);
+
 await browser.close();
 await dash.close();
-console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, live refresh works");
+console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, live refresh works, config problems shown");
