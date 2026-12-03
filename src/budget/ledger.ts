@@ -35,6 +35,8 @@ export interface LedgerEntry {
   unpriced?: true;
   /** An offline provider (scripted, `--provider echo`) made the call up: usage and cost are simulated, not spent. */
   simulated?: true;
+  /** The call's id (from its model.response event): a budget guard that counted the call live skips this line. */
+  callId?: string;
 }
 
 /** Calls an offline provider made up, and their simulated cost: not real spend. */
@@ -282,6 +284,7 @@ export function ledgerEntryFromEvent(event: EventOf<"model.response">): LedgerEn
     stopReason: event.stopReason,
     ...(event.unpriced ? { unpriced: true as const } : {}),
     ...(event.simulated ? { simulated: true as const } : {}),
+    ...(event.callId ? { callId: event.callId } : {}),
   };
 }
 
@@ -438,6 +441,7 @@ export function parseLedgerEntry(raw: unknown): LedgerEntry | undefined {
     ...(typeof raw.writer === "string" ? { writer: raw.writer } : {}),
     ...(raw.unpriced === true ? { unpriced: true as const } : {}),
     ...(raw.simulated === true ? { simulated: true as const } : {}),
+    ...(typeof raw.callId === "string" && raw.callId.length > 0 && raw.callId.length <= 64 ? { callId: raw.callId } : {}),
   };
 }
 

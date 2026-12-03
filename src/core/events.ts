@@ -1,4 +1,4 @@
-import { nowIso } from "./ids.js";
+import { newId, nowIso } from "./ids.js";
 import type { StopReason, Usage } from "./types.js";
 
 /**
@@ -56,6 +56,8 @@ export type ForgeEventBody =
       unpriced?: true;
       /** An offline provider (scripted, echo) made the reply up: usage and cost are simulated, not spent. */
       simulated?: true;
+      /** This call's id (set by the bus when the emitter gives none): the ledger writes it, budget guards match it. */
+      callId?: string;
     }
   | { type: "tool.call"; tool: string; toolUseId: string; input: Record<string, unknown> }
   | {
@@ -135,6 +137,9 @@ export class EventBus {
    */
   emit(input: ForgeEventInput): ForgeEvent {
     const event = { ...input, ts: input.ts ?? nowIso() } as ForgeEvent;
+    // Each model call gets an id: its ledger line carries it, so a budget guard that counted the call
+    // live (from this event) can skip exactly that line when it reads the ledger.
+    if (event.type === "model.response" && event.callId === undefined) event.callId = newId("call");
     for (const key of [event.type, "*"]) {
       const set = this.handlers.get(key);
       if (!set) continue;

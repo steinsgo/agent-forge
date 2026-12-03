@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -460,14 +460,14 @@ describe("seventh review (guard ownership and follower API)", () => {
     const file = join(dir, "ledger.jsonl");
     await writeFile(file, tokens(10, { writer: "other" }));
     const guard = new BudgetGuard(policy);
-    // watch() before followLedger: that writer's lines from then on are still skipped.
+    // watch() before followLedger: the calls counted live are still skipped in the ledger.
     const bus = new EventBus();
-    guard.watch(bus, { writer: "mine", file });
+    new CostLedger(file).attach(bus);
+    guard.watch(bus);
     await guard.followLedger(file);
     await guard.followLedger(file);
     expect(used(guard)).toBe(10);
-    await appendFile(file, tokens(1, { writer: "mine" }));
-    spend(bus, 1); // the same call, counted live
+    spend(bus, 1); // counted live, and written to the ledger with its callId
     expect(used(guard)).toBe(11);
     // Stopped while the first read is in flight: nothing counted, nothing followed.
     const late = new BudgetGuard(policy);
@@ -603,85 +603,113 @@ describe("sharing one guard", () => {
   });
 });
 
-describe("ninth review (a watched bus's ledger lines are skipped only while it is counted)", () => {
+describe("calls counted live are skipped in the ledger by their id, whatever happens to the file", () => {
   const line = (o: Record<string, unknown>) => `${JSON.stringify({ ts: new Date().toISOString(), model: OPUS, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0, ...o })}\n`;
   const tokens = (n: number, extra: Record<string, unknown> = {}) => line({ usage: { inputTokens: n, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, ...extra });
-  const policy: BudgetPolicy = { limits: [{ id: "all", scope: "global", window: "day", maxTokens: 1000 }] };
+  const policy: BudgetPolicy = { limits: [{ id: "all", scope: "global", window: "day", maxTokens: 1_000_000 }] };
   const used = (g: BudgetGuard) => g.status().find((r) => r.limitId === "all")?.used ?? 0;
   const spend = (bus: EventBus, n: number) =>
     bus.emit({ type: "model.response", model: OPUS, turn: 1, usage: { inputTokens: n, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0, stopReason: "end_turn", latencyMs: 1 });
+  /** A bus with a ledger on it, as a Forge has (every call written with its callId). */
+  const recorded = (file: string) => {
+    const bus = new EventBus();
+    new CostLedger(file).attach(bus);
+    return bus;
+  };
 
-  it("counts that writer's lines from before the watch and after the last unwatch, across a rotation", async () => {
+  it("the bus stamps each call with an id that the ledger writes", async () => {
     const file = join(dir, "ledger.jsonl");
-    // Written before this guard counted the bus (another Forge on it): the follower's to count.
-    await writeFile(file, tokens(100, { writer: "shared" }) + tokens(10, { writer: "other" }));
+    const bus = recorded(file);
+    const a = spend(bus, 1);
+    const b = spend(bus, 2);
+    expect(a.type === "model.response" && a.callId).toMatch(/^call_/);
+    expect((await new CostLedger(file).read()).map((e) => e.callId)).toEqual([a.type === "model.response" ? a.callId : "", b.type === "model.response" ? b.callId : ""]);
+  });
+
+  it("counts what another Forge on the bus wrote before the watch and after the last unwatch, across a rotation", async () => {
+    const file = join(dir, "ledger.jsonl");
+    await writeFile(file, tokens(10, { writer: "other" }));
+    const bus = recorded(file);
+    spend(bus, 100); // before this guard counted the bus: the follower's to count
     const guard = await new BudgetGuard(policy).followLedger(file);
     expect(used(guard)).toBe(110);
-    await appendFile(file, tokens(5, { writer: "shared" })); // after the first read, still before the watch
-    const bus = new EventBus();
-    const off = guard.watch(bus, { writer: "shared", file });
-    const off2 = guard.watch(bus, { writer: "shared", file }); // a second Forge on the bus: the span stays as it is
+    spend(bus, 5); // after the first read, still before the watch
+    const off = guard.watch(bus);
+    const off2 = guard.watch(bus); // a second Forge on the bus
     expect(used(guard)).toBe(115);
-    // Counted live while watched: its line is not counted again, even in a new file after a rotation.
-    await appendFile(file, tokens(7, { writer: "shared" }));
-    spend(bus, 7);
+    spend(bus, 7); // counted live: its line is not counted again
     expect(used(guard)).toBe(122);
     await rename(file, join(dir, "ledger.1.jsonl"));
-    await writeFile(file, tokens(3, { writer: "shared" }));
-    spend(bus, 3);
+    spend(bus, 3); // a new file at the path
     expect(used(guard)).toBe(125);
     off();
-    await appendFile(file, tokens(1, { writer: "shared" }));
-    spend(bus, 1); // one handle is still open: live
+    spend(bus, 1); // one handle still open: live
     expect(used(guard)).toBe(126);
-    // The last handle goes (that Forge closed) while the writer goes on: its lines are the follower's again.
-    off2();
-    await appendFile(file, tokens(20, { writer: "shared" }));
+    off2(); // that Forge closed; the other one goes on spending
+    spend(bus, 20);
     expect(used(guard)).toBe(146);
-    // Watched again later: from then on live again.
-    guard.watch(bus, { writer: "shared", file });
-    await appendFile(file, tokens(2, { writer: "shared" }));
+    guard.watch(bus);
     spend(bus, 2);
     expect(used(guard)).toBe(148);
   });
 
-  it("counts a writer's lines in the file it was reading when the watch began, if the path was rotated meanwhile", async () => {
+  it("counts each call once across a copytruncate rotation, for a guard watching the bus and one that stopped", async () => {
     const file = join(dir, "ledger.jsonl");
-    await writeFile(file, tokens(10, { writer: "other" }));
-    const guard = await new BudgetGuard(policy).followLedger(file);
-    expect(used(guard)).toBe(10);
-    // Written, then rotated away, before the guard looked again: the old file holds earlier lines.
-    await appendFile(file, tokens(30, { writer: "shared" }));
-    await rename(file, join(dir, "ledger.1.jsonl"));
-    await writeFile(file, tokens(40, { writer: "shared" }));
-    const bus = new EventBus();
-    guard.watch(bus, { writer: "shared", file });
-    await appendFile(file, tokens(5, { writer: "shared" }));
-    spend(bus, 5);
-    expect(used(guard)).toBe(85);
+    const bus = recorded(file);
+    for (let i = 0; i < 5; i++) spend(bus, 1000);
+    const watching = await new BudgetGuard(policy).followLedger(file);
+    watching.watch(bus);
+    const borrowed = await new BudgetGuard(policy).followLedger(file);
+    const off = borrowed.watch(bus);
+    expect([used(watching), used(borrowed)]).toEqual([5000, 5000]);
+    spend(bus, 1000);
+    off(); // the borrower closed: from now on the borrowed guard counts this bus from the ledger
+    // copytruncate: the content is copied away and the file emptied in place.
+    await writeFile(join(dir, "ledger.1.jsonl"), await readFile(file));
+    await writeFile(file, "");
+    expect([used(watching), used(borrowed)]).toEqual([6000, 6000]);
+    spend(bus, 1637);
+    spend(bus, 3);
+    expect(used(watching)).toBe(7640); // live only, not again from the ledger
+    expect(used(borrowed)).toBe(7640); // from the ledger only
   });
 
-  it("the attached bus stops being live when detached or replaced", async () => {
+  it("is not fooled by a ledger deleted and recreated (an inode may be reused)", async () => {
     const file = join(dir, "ledger.jsonl");
-    await writeFile(file, "");
+    const bus = recorded(file);
+    const guard = new BudgetGuard(policy);
+    const off = guard.watch(bus); // before following: supported
+    spend(bus, 50);
+    await guard.followLedger(file);
+    expect(used(guard)).toBe(50);
+    off();
+    await rm(file);
+    spend(bus, 5000); // recreated by the writer; not counted live any more
+    await appendFile(file, tokens(7, { writer: "other" }));
+    expect(used(guard)).toBe(5057);
+  });
+
+  it("knows every ledger on a bus: a recording replaced while watched, and two workspaces sharing one bus", async () => {
+    const file = join(dir, "ledger.jsonl");
+    const other = join(dir, "other-ledger.jsonl");
+    const bus = new EventBus();
+    const first = new CostLedger(file).attach(bus);
     const guard = await new BudgetGuard(policy).followLedger(file);
-    const a = new EventBus();
-    guard.watch(a, { writer: "a", file }); // the first bus watched is the attached one
-    await appendFile(file, tokens(4, { writer: "a" }));
-    spend(a, 4);
-    expect(used(guard)).toBe(4);
-    guard.attach(new EventBus()); // replaced, but its watch handle keeps it counted
-    await appendFile(file, tokens(6, { writer: "a" }));
-    spend(a, 6);
-    expect(used(guard)).toBe(10);
-    const b = new EventBus();
-    const g2 = await new BudgetGuard(policy).followLedger(file);
-    expect(used(g2)).toBe(10);
-    g2.attach(b);
-    g2.watch(b, { writer: "b", file });
-    g2.detach(); // no longer counted at all: b's lines are the follower's
-    await appendFile(file, tokens(8, { writer: "b" }));
-    spend(b, 8);
-    expect(used(g2)).toBe(18);
+    guard.watch(bus);
+    spend(bus, 100);
+    first.detach();
+    new CostLedger(file).attach(bus); // a new recording (new writer) on the same, still watched bus
+    spend(bus, 200);
+    new CostLedger(other).attach(bus); // and a second workspace's ledger on it too
+    spend(bus, 300);
+    expect(used(guard)).toBe(600);
+  });
+
+  it("remembers a bounded number of live calls", () => {
+    const guard = new BudgetGuard(policy);
+    const bus = new EventBus();
+    guard.watch(bus);
+    for (let i = 0; i < 50_010; i++) spend(bus, 1);
+    expect((guard as unknown as { liveCalls: Set<string> }).liveCalls.size).toBe(50_000);
   });
 });

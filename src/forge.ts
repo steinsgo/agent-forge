@@ -185,17 +185,17 @@ export class Forge {
     try {
       if (opts.budgetGuard) {
         budget = opts.budgetGuard;
-        unwatchBudget = budget.watch(bus, ledger);
+        unwatchBudget = budget.watch(bus);
       } else if (opts.budgets !== false) {
         const policy = opts.budgets ?? (await loadBudgetPolicy(paths.budgetsFile));
         if (policy.limits.length > 0) {
           budget = new BudgetGuard(policy);
           forgeGuards.add(budget);
           // Earlier spend (also what other Forges on this bus wrote before), and from then on what
-          // other processes append: this bus's calls count live from the watch below.
+          // other processes append: this bus's calls count live from the watch below (by callId).
           if (ledger) await budget.followLedger(ledger.file);
           // Held like a shared guard: other Forges may borrow it (budgetGuard) and outlive this one.
-          unwatchBudget = budget.watch(bus, ledger);
+          unwatchBudget = budget.watch(bus);
         }
       }
 
