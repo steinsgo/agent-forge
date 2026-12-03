@@ -477,6 +477,7 @@ export function llmSummarizer(opts: LlmSummarizerOptions): TranscriptSummarizer 
         latencyMs: res.latencyMs ?? Date.now() - started,
         text: summary,
         ...(priced.unpriced ? { unpriced: true as const } : {}),
+        ...(res.simulated ? { simulated: true as const } : {}),
       });
     }
     return summary || extractiveSummary(transcript);

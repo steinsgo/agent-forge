@@ -570,7 +570,7 @@ describe("workflow command", () => {
     expect(err).toContain("progress saved — rerun with --resume to skip the 1 finished node(s)");
     expect(err).toMatch(/draft\s+ok\s+1/);
     expect(err).toMatch(/refine\s+error/);
-    expect(err).toMatch(/^error · 1 model calls · \$[\d.]+ · trace \S+$/m);
+    expect(err).toMatch(/^error · 1 model calls · \$[\d.]+ simulated \(offline provider, not spent\) · trace \S+$/m);
     expect(await calls()).toEqual(["assistant"]);
 
     // The user raises the budget and resumes: only the failed node runs.

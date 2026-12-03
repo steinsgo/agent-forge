@@ -86,6 +86,9 @@ function toUsageRow(r: LedgerRow): UsageRow {
 const CLI_LABELS: Record<BackendId, string> = { "claude-code": "Claude Code", codex: "Codex CLI", gemini: "Gemini CLI" };
 const API_LABELS: Record<string, string> = { anthropic: "Anthropic API", openai: "OpenAI API", google: "Google API" };
 
+/** The "where it ran" of calls an offline provider (echo, scripted) made up: simulated cost, nothing spent. */
+export const SIMULATED_BACKEND = "offline (simulated)";
+
 /** Where a ledger model id ran: a vendor agent CLI (`codex:…`) or a model API. */
 export function backendLabel(model: string): string {
   const cli = parseBackendModel(model);
@@ -180,7 +183,8 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
         byModel: summarizeLedger(entries, "model").rows.map(toUsageRow),
         byAgent: summarizeLedger(entries, "agent").rows.map(toUsageRow),
         // Same spend, grouped by where it ran: an API provider or a vendor agent CLI.
-        byBackend: summarizeLedger(entries.map((e) => ({ ...e, model: backendLabel(e.model) })), "model").rows.map(toUsageRow),
+        // Calls an offline provider made up ran nowhere: they are not shown as API spend.
+        byBackend: summarizeLedger(entries.map((e) => ({ ...e, model: e.simulated ? SIMULATED_BACKEND : backendLabel(e.model) })), "model").rows.map(toUsageRow),
         // The agents' own runs: eval judges are helper calls (their cost is in the totals, their runs on the Runs page).
         recentRuns: runs.filter((r) => !r.parentRunId && r.agent !== JUDGE_AGENT).slice(0, 10) as RunRow[],
         budgets: status,

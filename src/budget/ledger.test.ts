@@ -10,6 +10,7 @@ import {
   LedgerSnapshot,
   cacheSavingsOf,
   filterLedger,
+  simulatedSpend,
   summarizeLedger,
   unpricedCalls,
   type LedgerEntry,
@@ -339,5 +340,50 @@ describe("calls without a price", () => {
     } finally {
       await dash.close();
     }
+  });
+});
+
+describe("calls an offline provider made up", () => {
+  it("are marked simulated in the ledger and told apart by forge run, forge ledger and the dashboard", async () => {
+    const { main } = await import("../cli/main.js");
+    const { startDashboard } = await import("../dashboard/server.js");
+    const io = () => {
+      const out: string[] = [];
+      return { out: (s: string) => out.push(s), err: (s: string) => out.push(s), cwd: dir, env: {}, color: false, lines: out };
+    };
+    await main(["init"], io());
+    const run = io();
+    expect(await main(["run", "--provider", "echo", "offline try"], run)).toBe(0);
+    expect(run.lines.join("\n")).toMatch(/ · 1 model calls · .* tokens · \$[0-9.]+ simulated \(offline provider, not spent\) · /);
+    const json = io();
+    expect(await main(["run", "--provider", "echo", "--json", "again"], json)).toBe(0);
+    expect(JSON.parse(json.lines.join("\n"))).toMatchObject({ modelCalls: 1, simulatedCalls: 1 });
+    // A real call (another process, written by hand here) is not simulated.
+    const file = join(dir, ".forge", "ledger.jsonl");
+    await appendFile(file, `${JSON.stringify({ ts: new Date().toISOString(), agent: "assistant", model: "claude-haiku-4-5", usage: usage(1000, 100), costUsd: 0.5, latencyMs: 9, turn: 1, stopReason: "end_turn", simulated: "yes" })}\n`);
+    const entries = await new CostLedger(file).read();
+    expect(entries.map((e) => e.simulated ?? false)).toEqual([true, true, false]); // only `true` marks a line
+    const sim = simulatedSpend(entries);
+    expect(sim.calls).toBe(2);
+    expect(sim.costUsd).toBeCloseTo((entries[0]?.costUsd ?? 0) + (entries[1]?.costUsd ?? 0), 10);
+    const shown = io();
+    expect(await main(["ledger"], shown)).toBe(0);
+    expect(shown.lines.join("\n")).toContain(" tokens across 3 calls (list prices).");
+    expect(shown.lines.join("\n")).toMatch(/2 of these calls \(\$[0-9.]+\) were simulated by an offline provider \(--provider echo, scripted\): not real spend, though budgets count them\./);
+    const shownJson = io();
+    expect(await main(["ledger", "--json"], shownJson)).toBe(0);
+    expect(JSON.parse(shownJson.lines.join("\n")).simulated).toEqual({ calls: 2, costUsd: sim.costUsd });
+    const dash = await startDashboard({ root: dir, port: 0 });
+    try {
+      const o = (await (await fetch(`${dash.url}/api/overview`)).json()) as { byBackend: { key: string; calls: number; costUsd: number }[] };
+      expect(Object.fromEntries(o.byBackend.map((r) => [r.key, r.calls]))).toEqual({ "Anthropic API": 1, "offline (simulated)": 2 });
+    } finally {
+      await dash.close();
+    }
+    // Only real calls: no note.
+    await writeFile(file, `${JSON.stringify({ ts: new Date().toISOString(), model: "claude-haiku-4-5", usage: usage(10, 1), costUsd: 0.01, latencyMs: 1, turn: 1, stopReason: "end_turn" })}\n`);
+    const real = io();
+    expect(await main(["ledger"], real)).toBe(0);
+    expect(real.lines.join("\n")).not.toContain("simulated");
   });
 });

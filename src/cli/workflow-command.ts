@@ -7,7 +7,7 @@ import { parseProviderFlags, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings } from "./session.js";
 import { formatUsd } from "../pricing/models.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
-import { formatDuration, style, table, truncate } from "./format.js";
+import { formatDuration, simulatedNote, style, table, truncate } from "./format.js";
 
 export const workflowCommand: Command = {
   usage: 'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume] [--yes]',
@@ -70,7 +70,7 @@ export const workflowCommand: Command = {
             Object.entries(r.nodes).map(([id, n]) => [id, n.status === "ok" ? style(io, "green", "ok") : n.status === "skipped" ? style(io, "gray", "skipped") : style(io, "red", "error"), String(n.attempts), formatDuration(n.durationMs)]),
           ),
         );
-        io.err(`${r.status} · ${r.modelCalls} model calls · ${formatUsd(r.totalCostUsd)} · trace ${r.traceId}`);
+        io.err(`${r.status} · ${r.modelCalls} model calls · ${formatUsd(r.totalCostUsd)}${simulatedNote(r)} · trace ${r.traceId}`);
       }
       return r.status === "ok" ? 0 : 1;
     } finally {

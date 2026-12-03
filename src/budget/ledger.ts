@@ -33,6 +33,20 @@ export interface LedgerEntry {
   writer?: string;
   /** The model had no price: `costUsd` 0 means unknown, not free (recorded since 2026-12-04). */
   unpriced?: true;
+  /** An offline provider (scripted, `--provider echo`) made the call up: usage and cost are simulated, not spent. */
+  simulated?: true;
+}
+
+/** Calls an offline provider made up, and their simulated cost: not real spend. */
+export function simulatedSpend(entries: readonly LedgerEntry[]): { calls: number; costUsd: number } {
+  let calls = 0;
+  let costUsd = 0;
+  for (const e of entries) {
+    if (!e.simulated) continue;
+    calls++;
+    costUsd += e.costUsd;
+  }
+  return { calls, costUsd };
 }
 
 /** Calls per model whose cost is unknown (no price), most first. */
@@ -267,6 +281,7 @@ export function ledgerEntryFromEvent(event: EventOf<"model.response">): LedgerEn
     turn: event.turn,
     stopReason: event.stopReason,
     ...(event.unpriced ? { unpriced: true as const } : {}),
+    ...(event.simulated ? { simulated: true as const } : {}),
   };
 }
 
@@ -422,6 +437,7 @@ export function parseLedgerEntry(raw: unknown): LedgerEntry | undefined {
     stopReason: typeof raw.stopReason === "string" ? (raw.stopReason as StopReason) : "end_turn",
     ...(typeof raw.writer === "string" ? { writer: raw.writer } : {}),
     ...(raw.unpriced === true ? { unpriced: true as const } : {}),
+    ...(raw.simulated === true ? { simulated: true as const } : {}),
   };
 }
 

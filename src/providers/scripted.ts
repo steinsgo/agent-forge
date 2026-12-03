@@ -81,7 +81,7 @@ export class ScriptedProvider implements ModelProvider {
     if (opts?.onText) {
       for (const b of content) if (b.type === "text") opts.onText(b.text);
     }
-    return { id: newId("msg"), model: req.model, content, stopReason, usage, latencyMs: this.opts.latencyMs };
+    return { id: newId("msg"), model: req.model, content, stopReason, usage, latencyMs: this.opts.latencyMs, simulated: true };
   }
 
   private pick(index: number): ScriptStep {

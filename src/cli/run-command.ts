@@ -4,7 +4,7 @@ import { loadBudgetPolicy } from "../budget/index.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
 import { describeEvent, printJson, resolvePaths, type Command } from "./commands.js";
-import { formatDuration, formatTokens, style } from "./format.js";
+import { formatDuration, formatTokens, simulatedNote, style } from "./format.js";
 import { parseProviderFlags, PROVIDER_HELP, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, LineReader, printWarnings, printWorkspaceWarnings } from "./session.js";
 
@@ -125,6 +125,7 @@ export const runCommand: Command = {
         costUsd: result.totalCostUsd,
         usage: result.totalUsage,
         modelCalls: result.modelCalls,
+        ...(result.simulatedCalls ? { simulatedCalls: result.simulatedCalls } : {}),
       });
     } else {
       if (!streamed && result.output) io.out(result.output);
@@ -132,7 +133,7 @@ export const runCommand: Command = {
       const tokens = totalInputTokens(result.totalUsage) + result.totalUsage.outputTokens;
       const status = result.status === "ok" ? style(io, "green", "ok") : style(io, "red", result.status);
       io.err(
-        `\n${status} · ${result.turns} turns · ${result.modelCalls} model calls · ${formatTokens(tokens)} tokens · ${formatUsd(result.totalCostUsd)} · ${formatDuration(result.durationMs)} · trace ${result.traceId}`,
+        `\n${status} · ${result.turns} turns · ${result.modelCalls} model calls · ${formatTokens(tokens)} tokens · ${formatUsd(result.totalCostUsd)}${simulatedNote(result)} · ${formatDuration(result.durationMs)} · trace ${result.traceId}`,
       );
       if (result.error) io.err(style(io, "red", result.error));
     }

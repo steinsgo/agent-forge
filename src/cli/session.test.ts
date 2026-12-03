@@ -135,7 +135,7 @@ describe("chat", () => {
     expect(errors.join("\n")).toMatch(/\[budget_exceeded\] Budget exceeded for global:all: \d+ tokens > limit 3000 tokens/);
     // Both turns are counted; the session ended normally after /cost.
     expect(out.some((l) => /^2 turns · \$/.test(l))).toBe(true);
-    expect(errors.join("\n")).toMatch(/2 turns · \$[\d.]+ · trace trace_/);
+    expect(errors.join("\n")).toMatch(/2 turns · \$[\d.]+ simulated \(offline provider, not spent\) · trace trace_/);
   });
 });
 

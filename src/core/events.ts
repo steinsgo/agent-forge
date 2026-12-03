@@ -54,6 +54,8 @@ export type ForgeEventBody =
       text?: string;
       /** The model has no price (none in forge's table or .forge/pricing.json, none reported): costUsd 0 means "unknown". */
       unpriced?: true;
+      /** An offline provider (scripted, echo) made the reply up: usage and cost are simulated, not spent. */
+      simulated?: true;
     }
   | { type: "tool.call"; tool: string; toolUseId: string; input: Record<string, unknown> }
   | {

@@ -244,6 +244,7 @@ export class AgentRuntime {
           latencyMs: res.latencyMs ?? 0,
           ...(replyText ? { text: replyText.slice(0, 2000) } : {}),
           ...(priced.unpriced ? { unpriced: true as const } : {}),
+          ...(res.simulated ? { simulated: true as const } : {}),
         });
         await this.hooks.afterModel?.(res, run);
 

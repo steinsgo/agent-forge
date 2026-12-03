@@ -50,6 +50,7 @@ describe("forge eval", () => {
     expect(out).toMatch(/greets\s+pass/);
     expect(out).toMatch(/counts\s+pass/);
     expect(out).toContain("2/2 passed (100%)");
+    expect(out).toMatch(/\$[0-9.]+ simulated \(offline provider, not spent\)/); // echo spends nothing
     expect(out).toMatch(/saved \.forge\/eval-runs\/smoke\/eval_\w+\.json · details: forge eval show smoke eval_\w+/);
     expect(first.stderr.join("\n")).toMatch(/smoke: 2 case run\(s\)…\n✓ greets {2}\$[\d.]+ · [\d.k]+ tok · \d+ms/);
     const saved = await readdir(join(dir, ".forge", "eval-runs", "smoke"));

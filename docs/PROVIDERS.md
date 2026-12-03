@@ -12,7 +12,7 @@ environment only, never from the repository.
 | Anthropic API (default) | `--provider anthropic`, or nothing when a key is set | `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` | prompt caching, server-side context editing (`--context server`), refusal fallback, exact `count_tokens` |
 | OpenAI-compatible API | `--provider openai`, or `model: openai:<model>` | `FORGE_OPENAI_API_KEY` / `OPENAI_API_KEY`, `FORGE_OPENAI_BASE_URL` / `OPENAI_BASE_URL` | OpenAI, Ollama, vLLM, LM Studio, llama.cpp server, OpenRouter, Together, Groq … (this page) |
 | Vendor agent CLIs | `--provider claude-code\|codex\|gemini`, or `model: codex[:model]` … | the CLI's own login | the CLI runs a whole agent per call — see [BACKENDS.md](BACKENDS.md) |
-| Offline | `--provider echo`, `ScriptedProvider` in code | none | replies with the task / a script; tests, demos, benchmarks |
+| Offline | `--provider echo`, `ScriptedProvider` in code | none | replies with the task / a script; tests, demos, benchmarks. Usage and cost are simulated at list prices and marked `simulated` (not spent) |
 
 ## OpenAI-compatible APIs
 

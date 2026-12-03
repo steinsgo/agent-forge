@@ -1,4 +1,4 @@
-import { BudgetGuard, CostLedger, LEDGER_GROUP_BYS, loadBudgetPolicy, saveBudgetPolicy, summarizeLedger, unpricedCalls, type BudgetLimit, type LedgerGroupBy } from "../budget/index.js";
+import { BudgetGuard, CostLedger, LEDGER_GROUP_BYS, loadBudgetPolicy, saveBudgetPolicy, simulatedSpend, summarizeLedger, unpricedCalls, type BudgetLimit, type LedgerGroupBy } from "../budget/index.js";
 import { ValidationError } from "../core/errors.js";
 import { totalInputTokens } from "../core/types.js";
 import { join } from "node:path";
@@ -20,8 +20,9 @@ export const ledgerCommand: Command = {
     const entries = await new CostLedger(paths.ledgerFile).read(filter);
     const summary = summarizeLedger(entries, by as LedgerGroupBy);
     const unpriced = unpricedCalls(entries);
+    const simulated = simulatedSpend(entries);
     if (args.values["json"]) {
-      printJson(io, { ...summary, ...(unpriced.length ? { unpriced } : {}) });
+      printJson(io, { ...summary, ...(unpriced.length ? { unpriced } : {}), ...(simulated.calls ? { simulated } : {}) });
       return 0;
     }
     if (entries.length === 0) {
@@ -46,7 +47,12 @@ export const ledgerCommand: Command = {
         [...summary.rows.map((r) => row(r)), row(summary.totals, style(io, "bold", "TOTAL"))],
       ),
     );
-    io.out(style(io, "gray", `${formatTokens(totalInputTokens(summary.totals.usage) + summary.totals.usage.outputTokens)} tokens across ${summary.totals.calls} calls (list prices; offline/scripted runs are simulated).`));
+    io.out(style(io, "gray", `${formatTokens(totalInputTokens(summary.totals.usage) + summary.totals.usage.outputTokens)} tokens across ${summary.totals.calls} calls (list prices).`));
+    if (simulated.calls) {
+      io.out(
+        style(io, "yellow", `${simulated.calls} of these calls (${formatUsd(simulated.costUsd)}) were simulated by an offline provider (--provider echo, scripted): not real spend, though budgets count them.`),
+      );
+    }
     if (unpriced.length) {
       const calls = unpriced.reduce((n, u) => n + u.calls, 0);
       // A model priced since then: its new calls are priced, the recorded ones stay $0.

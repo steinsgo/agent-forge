@@ -78,6 +78,14 @@ the calls already recorded stay at $0, and `forge ledger` marks the model
 A typo in the price file; that entry is skipped (a misspelled field must not
 silently price a model at $0). Fields are case-sensitive: `inputPerMTok`.
 
+**`… $0.011 simulated (offline provider, not spent)` / `3 of these calls ($0.033) were simulated by an offline provider`**
+Calls made with `--provider echo` (or a `ScriptedProvider` in code) never reach a
+model: forge simulates their tokens, prompt caching and cost at list prices so
+that budgets, cost reports and eval cost gates can be tried offline. They are
+marked `simulated` in the ledger, shown as "offline (simulated)" on the
+dashboard, and still count against budgets. To start over, move
+`.forge/ledger.jsonl` away.
+
 **The dashboard or a chat counts more spend than `forge ledger` shows (after editing the ledger)**
 Long-running processes follow `.forge/ledger.jsonl` as it grows; a ledger
 edited in place (or replaced by an editor's save) is read again from its start,

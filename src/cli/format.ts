@@ -73,3 +73,9 @@ export function table(headers: string[], rows: string[][]): string {
   const sep = widths.map((w) => "─".repeat(w)).join("  ");
   return [fmt(headers), sep, ...rows.map(fmt)].join("\n");
 }
+
+/** After a cost: say when (some of) it was simulated by an offline provider (echo, scripted), not spent. */
+export function simulatedNote(r: { simulatedCalls?: number; modelCalls?: number }): string {
+  if (!r.simulatedCalls) return "";
+  return r.modelCalls === undefined || r.simulatedCalls >= r.modelCalls ? " simulated (offline provider, not spent)" : ` (${r.simulatedCalls} call(s) simulated)`;
+}

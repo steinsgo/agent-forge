@@ -961,10 +961,24 @@ function renderOverview(pg, d) {
     ];
   }
   const runs = num(totals.runs);
+  // Calls an offline provider made up (--provider echo, scripted) cost nothing: say how much of the total they are.
+  const simulated = (Array.isArray(d?.byBackend) ? d.byBackend : []).find((r) => r && r.key === "offline (simulated)");
+  const spendNote = simulated
+    ? num(simulated.costUsd) >= num(totals.costUsd) - 1e-9
+      ? "simulated · not spent"
+      : `incl. ${fmtUsd(num(simulated.costUsd))} simulated`
+    : runs
+      ? `${fmtUsd(num(totals.costUsd) / runs)} per run`
+      : null;
   const kpis = h(
     "div",
     { class: "kpis" },
-    kpi("Total spend", fmtUsd(num(totals.costUsd)), runs ? `${fmtUsd(num(totals.costUsd) / runs)} per run` : null),
+    kpi(
+      "Total spend",
+      fmtUsd(num(totals.costUsd)),
+      spendNote,
+      simulated ? `${fmtUsd(num(simulated.costUsd))} of it was made up by an offline provider (--provider echo, scripted runs) at list prices: nothing was spent` : undefined,
+    ),
     kpi("Model calls", fmtInt(num(totals.calls)), isNum(totals.avgLatencyMs) ? `avg latency ${fmtDur(totals.avgLatencyMs)}` : null),
     kpi(
       "Total tokens",
@@ -1058,7 +1072,7 @@ function budgetsCard(budgets) {
 /** Spend per backend (model API vs vendor agent CLIs) — only when it says more than the model table. */
 function backendCard(rows) {
   const list = Array.isArray(rows) ? rows.filter((r) => r && typeof r.key === "string") : [];
-  const cli = list.some((r) => /CLI$|^Claude Code$/.test(r.key));
+  const cli = list.some((r) => /CLI$|^Claude Code$|^offline \(simulated\)$/.test(r.key));
   if (list.length < 2 && !cli) return null;
   return breakdownCard("Cost by backend", list, "backend");
 }

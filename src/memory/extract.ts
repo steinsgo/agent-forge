@@ -84,6 +84,7 @@ export async function extractMemories(run: RunInfo, outcome: RunOutcome, opts: M
     stopReason: res.stopReason,
     latencyMs: res.latencyMs ?? 0,
     ...(priced.unpriced ? { unpriced: true as const } : {}),
+    ...(res.simulated ? { simulated: true as const } : {}),
   });
   return parseExtractedMemories(textOf(res.content), opts.maxFacts ?? 5);
 }

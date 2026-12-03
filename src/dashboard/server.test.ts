@@ -473,7 +473,9 @@ describe("cost by backend", () => {
     const keys = Object.fromEntries(o.byBackend.map((r) => [r.key, r.costUsd]));
     expect(keys["Codex CLI"]).toBe(0.5);
     expect(keys["Claude Code"]).toBe(0.25);
-    expect(keys["Anthropic API"]).toBeGreaterThan(0); // the scripted run recorded in beforeEach
+    // The scripted run recorded in beforeEach ran nowhere: its cost is simulated, not Anthropic API spend.
+    expect(keys["offline (simulated)"]).toBeGreaterThan(0);
+    expect(keys["Anthropic API"]).toBeUndefined();
   });
 
   it("lists eval suites and saved runs, and serves one run compared with the run before it", async () => {

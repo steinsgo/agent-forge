@@ -53,7 +53,7 @@ function summaryLine(io: Io, r: EvalRunRecord): string {
   return [
     t.passed === ran && t.skipped === 0 ? style(io, "green", passed) : style(io, "red", passed),
     ...(t.skipped ? [style(io, "yellow", `${t.skipped} skipped${r.stopped ? ` (${r.stopped})` : ""}`)] : []),
-    `${formatUsd(t.costUsd)}${t.judgeCostUsd > 0 ? ` + judge ${formatUsd(t.judgeCostUsd)}` : ""}`,
+    `${formatUsd(t.costUsd)}${t.judgeCostUsd > 0 ? ` + judge ${formatUsd(t.judgeCostUsd)}` : ""}${r.settings.provider === "echo" ? " simulated (offline provider, not spent)" : ""}`,
     ...(r.unpriced?.length ? [style(io, "yellow", `no price for ${r.unpriced.join(", ")}: costs incomplete`)] : []),
     `${formatTokens(t.tokens)} tokens`,
     formatDuration(t.durationMs),

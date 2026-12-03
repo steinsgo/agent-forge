@@ -5,7 +5,7 @@ import type { Message } from "../core/types.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
 import { resolvePaths, type Command } from "./commands.js";
-import { style, type Io } from "./format.js";
+import { simulatedNote, style, type Io } from "./format.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, LineReader, printWarnings, printWorkspaceWarnings } from "./session.js";
 
@@ -22,10 +22,11 @@ export async function chatLoop(
   spec: AgentSpec,
   reader: LineReader,
   io: ChatIo,
-): Promise<{ turns: number; costUsd: number; traceId: string }> {
+): Promise<{ turns: number; costUsd: number; traceId: string; simulatedCalls?: number }> {
   const traceId = newId("trace");
   let history: Message[] = [];
   let costUsd = 0;
+  let simulatedCalls = 0;
   let turns = 0;
   const write = io.write ?? ((s: string) => process.stdout.write(s));
   io.out(style(io, "gray", `chatting with ${spec.name} · /exit to quit · /new to reset · /cost for spend · trace ${traceId}`));
@@ -41,7 +42,7 @@ export async function chatLoop(
       continue;
     }
     if (text === "/cost") {
-      io.out(style(io, "gray", `${turns} turns · ${formatUsd(costUsd)} so far`));
+      io.out(style(io, "gray", `${turns} turns · ${formatUsd(costUsd)}${simulatedNote({ simulatedCalls })} so far`));
       continue;
     }
     let streamed = false;
@@ -60,9 +61,10 @@ export async function chatLoop(
     if (r.status !== "ok") io.err(style(io, "red", `[${r.status}] ${r.error ?? ""}`));
     history = r.messages;
     costUsd += r.totalCostUsd;
+    simulatedCalls += r.simulatedCalls ?? 0;
     turns++;
   }
-  return { turns, costUsd, traceId };
+  return { turns, costUsd, traceId, ...(simulatedCalls ? { simulatedCalls } : {}) };
 }
 
 export const chatCommand: Command = {
@@ -118,7 +120,7 @@ export const chatCommand: Command = {
       await forge?.close();
       if (!chatIo.input) process.stdin.pause();
     }
-    io.err(style(io, "gray", `\n${summary.turns} turns · ${formatUsd(summary.costUsd)} · trace ${summary.traceId}`));
+    io.err(style(io, "gray", `\n${summary.turns} turns · ${formatUsd(summary.costUsd)}${simulatedNote(summary)} · trace ${summary.traceId}`));
     return 0;
   },
 };

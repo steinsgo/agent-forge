@@ -125,6 +125,8 @@ export interface ForgeRunResult extends RunResult {
   totalCostUsd: number;
   totalUsage: Usage;
   modelCalls: number;
+  /** How many of those calls an offline provider made up (scripted, echo): their cost is simulated. */
+  simulatedCalls?: number;
 }
 
 /**
@@ -426,7 +428,7 @@ export class Forge {
     try {
       const result = await this.runtime.run(spec, task, { ...opts, traceId });
       const totals = meter.stop();
-      return { ...result, totalCostUsd: totals.costUsd, totalUsage: totals.usage, modelCalls: totals.calls };
+      return { ...result, totalCostUsd: totals.costUsd, totalUsage: totals.usage, modelCalls: totals.calls, ...(totals.simulated ? { simulatedCalls: totals.simulated } : {}) };
     } catch (err) {
       meter.stop();
       throw err;

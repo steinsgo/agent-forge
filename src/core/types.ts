@@ -146,6 +146,11 @@ export interface ModelResponse {
    * pair — e.g. a refusal fallback billed per attempt at each model's price.
    */
   costUsd?: number;
+  /**
+   * An offline provider made the reply up (scripted, echo): its usage and cost
+   * are simulated at list prices, nothing was spent.
+   */
+  simulated?: boolean;
 }
 
 export function emptyUsage(): Usage {
