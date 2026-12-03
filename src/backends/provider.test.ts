@@ -187,10 +187,8 @@ describe("CliAgentProvider", () => {
     expect(echo.env).not.toContain("GITHUB_TOKEN");
 
     expect(activity).toEqual([{ tool: "command_execution", detail: "ls -la", backend: "codex", agent: "reviewer", runId: "r1" }]);
-    expect(notices).toHaveLength(1);
-    expect(notices[0]).toContain("no price registered");
-    await p.complete(req({ model: "codex:gpt-9-preview" }));
-    expect(notices).toHaveLength(1); // once per model
+    // No cost reported and no price: the runtime flags the call and warns (once per model), not the provider.
+    expect(notices).toEqual([]);
   });
 
   it("runs Claude Code and keeps the cost it reports", async () => {

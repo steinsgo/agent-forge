@@ -241,7 +241,7 @@ describe("OpenAICompatibleProvider against a local server", () => {
     const r = JSON.parse(out.join("\n")) as { status: string; output: string; model?: string };
     expect(r).toMatchObject({ status: "ok", output: "Hello from the local model." });
     // stdout stays JSON; the unpriced-model warning goes to stderr, also with --json.
-    expect(err.join("\n")).toContain('warning: openai: "qwen3:8b" has no price');
+    expect(err.join("\n")).toContain('warning: no price for model "qwen3:8b"');
     expect(fake.seen[0]?.body["model"]).toBe("qwen3:8b");
     expect(fake.seen[0]?.headers["authorization"]).toBe("Bearer ollama");
     const bad: string[] = [];

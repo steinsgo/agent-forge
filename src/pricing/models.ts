@@ -37,6 +37,8 @@ export interface ModelPricing {
   effort?: false;
   /** Registered from the workspace's `.forge/pricing.json`, not forge's own table. */
   custom?: true;
+  /** Cache rates a pricing file left out (filled with defaults; an override of a known model scales the model's own instead). */
+  defaulted?: ("cacheReadPerMTok" | "cacheWrite5mPerMTok" | "cacheWrite1hPerMTok")[];
   /** A published price change: these prices apply up to (excluding) this ISO date… */
   until?: string;
   /** …and these from that date on. */
@@ -163,15 +165,24 @@ const ROUTING_PREFIX = /^(?:openai|codex|gemini|claude-code):/;
 /**
  * The model id a call is priced by: a `.forge/pricing.json` price for the
  * requested id first (e.g. an Azure deployment name, whose server reports the
- * underlying model), then the id the provider reported, then the requested id
- * (routing prefix removed). Undefined when none of them has a price.
+ * underlying model), then the id the provider reported, then — only when the
+ * provider reported no other model — the requested id (routing prefix
+ * removed). A server that answers with a model forge cannot price (a local
+ * model behind an OpenAI-style endpoint that ignores `model`) is unpriced, not
+ * billed as whatever was asked for. Undefined when there is no price.
  */
 export function pricedModelId(reported: string | undefined, requested: string): string | undefined {
   const asked = requested.replace(ROUTING_PREFIX, "");
   if (getPricing(asked)?.custom) return asked;
   if (reported && getPricing(reported)) return reported;
-  if (getPricing(asked)) return asked;
+  const sameModel = !reported || reported.replace(ROUTING_PREFIX, "") === asked;
+  if (sameModel && getPricing(asked)) return asked;
   return undefined;
+}
+
+/** The built-in (or registerPricing) entry for exactly this id, ignoring workspace prices. */
+export function basePricing(id: string): ModelPricing | undefined {
+  return base.get(id);
 }
 
 /**
@@ -202,9 +213,14 @@ export function overridePricing(known: ModelPricing | undefined, p: ModelPricing
   if (!known) return p;
   const now = effective(known, new Date());
   const scaled = (tier: number, was: number, is: number) => (was > 0 ? (tier * is) / was : tier);
-  const { until: _until, then: _then, longContext: _lc, effort: _effort, vendor: _vendor, ...rest } = p;
+  const { until: _until, then: _then, longContext: _lc, effort: _effort, vendor: _vendor, defaulted, ...rest } = p;
+  // Cache rates the file left out keep the model's own discount/premium, scaled like the input rate.
+  const cache = Object.fromEntries(
+    (defaulted ?? []).map((k) => [k, scaled(now[k], now.inputPerMTok, p.inputPerMTok)]),
+  ) as Partial<Pick<ModelPricing, "cacheReadPerMTok" | "cacheWrite5mPerMTok" | "cacheWrite1hPerMTok">>;
   return {
     ...rest,
+    ...cache,
     label: p.label && p.label !== p.id ? p.label : known.label,
     contextWindow: p.contextWindow || known.contextWindow,
     maxOutputTokens: p.maxOutputTokens || known.maxOutputTokens,

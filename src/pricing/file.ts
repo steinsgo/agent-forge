@@ -66,20 +66,27 @@ export function parsePricingText(text: string, file = "pricing.json"): PricingFi
     const input = values.inputPerMTok;
     const output = values.outputPerMTok;
     if (input === undefined || output === undefined || input === null || output === null) return void out.errors.push(`${at} (${id}): inputPerMTok and outputPerMTok are required`);
-    const int = (k: string): number | undefined | null => {
+    // Optional fields: a bad value is reported and ignored; it never costs the model its price.
+    const int = (k: string): number | undefined => {
       const v = m[k];
-      if (v === undefined) return undefined;
-      return typeof v === "number" && Number.isInteger(v) && v > 0 && v <= 100_000_000 ? v : null;
+      if (v === undefined || v === 0) return undefined; // 0 = unknown, as in forge's own table
+      if (typeof v === "number" && Number.isInteger(v) && v > 0) return v;
+      out.errors.push(`${at} (${id}): ${k} ignored: it must be a whole number of tokens`);
+      return undefined;
     };
-    const badInts = ["contextWindow", "maxOutputTokens"].filter((k) => int(k) === null);
-    if (badInts.length) return void out.errors.push(`${at} (${id}): ${badInts.join(", ")} must be a positive whole number of tokens`);
-    const label = m["label"];
-    if (label !== undefined && (typeof label !== "string" || !label.trim() || label.length > 200)) return void out.errors.push(`${at} (${id}): label must be a non-empty string (at most 200 characters)`);
+    const rawLabel = m["label"];
+    if (rawLabel !== undefined && typeof rawLabel !== "string") out.errors.push(`${at} (${id}): label ignored: it must be a string`);
+    const label = typeof rawLabel === "string" && rawLabel.trim() ? rawLabel.trim().slice(0, 200) : undefined;
     const write5m = values.cacheWritePerMTok ?? input;
+    const defaulted = [
+      ...(values.cacheReadPerMTok === undefined ? (["cacheReadPerMTok"] as const) : []),
+      ...(values.cacheWritePerMTok === undefined ? (["cacheWrite5mPerMTok"] as const) : []),
+      ...(values.cacheWrite1hPerMTok === undefined && values.cacheWritePerMTok === undefined ? (["cacheWrite1hPerMTok"] as const) : []),
+    ];
     seen.add(id);
     out.models.push({
       id,
-      label: typeof label === "string" ? label.trim() : id,
+      label: label ?? id,
       inputPerMTok: input,
       outputPerMTok: output,
       cacheReadPerMTok: values.cacheReadPerMTok ?? input,
@@ -88,6 +95,7 @@ export function parsePricingText(text: string, file = "pricing.json"): PricingFi
       contextWindow: int("contextWindow") ?? 0,
       maxOutputTokens: int("maxOutputTokens") ?? 0,
       custom: true,
+      ...(defaulted.length ? { defaulted } : {}),
     });
   });
   return out;

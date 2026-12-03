@@ -105,24 +105,31 @@ one-time warning, and USD budgets cannot limit it. Give it a price in
 
 - `cacheReadPerMTok` and `cacheWritePerMTok` default to the input price;
   `cacheWrite1hPerMTok` defaults to `cacheWritePerMTok`. Optional: `label`,
-  `contextWindow`, `maxOutputTokens` (positive whole numbers). Unknown fields
-  and bad values are errors (a typo must not silently price a model at $0).
+  `contextWindow`, `maxOutputTokens` (whole numbers; 0 = unknown). Unknown
+  fields and bad prices are errors and skip the entry (a typo must not silently
+  price a model at $0); a bad optional field is reported and ignored, the price
+  still applies.
 - Ids match like built-in ones, including dated or versioned variants
   (`my-model-20260101`, `…@2026-11`); an `openai:` prefix is dropped (the id is
   priced as `qwen3:8b`, however it is asked for). An entry with a built-in id
   replaces that model's prices (e.g. a negotiated rate) but not what it is:
-  effort support, context window, output limit and label stay, and a
+  effort support, context window, output limit and label stay; cache rates you
+  leave out keep the model's own discount and premiums, scaled like the input
+  rate (Claude Opus 5.5 at $3.60 input reads cache at $0.18); and a
   long-context tier keeps its threshold with its rates scaled like the base
   rates (gpt-5.4 at $2/$12 instead of $2.50/$15 costs $4/$18 above 272k tokens).
 - A call is priced by the id you asked for when this file prices it (an Azure
   deployment name, although the server reports the underlying model), else by
-  the model the server reports, else by the id you asked for (`openai:` prefix
-  removed).
+  the model the server reports, else — only when the server reports no other
+  model — by the id you asked for (`openai:` prefix removed). A local server
+  that ignores `model` and answers as `llama-…` is unpriced, not billed as the
+  `gpt-…` you asked for.
 - A price of 0 marks a model as free on purpose (a local model) and silences
   the warning.
-- A model with no price at all is not free: its calls are flagged as unpriced.
-  `forge run`, `chat`, `workflow` and `eval` print the warning and the file's
-  errors; in evals a `maxCostUsd` check on such a case fails ("cost unknown"),
+- A model with no price at all is not free: its calls are flagged as unpriced,
+  and the runtime warns once per model, whatever the provider (Anthropic API,
+  OpenAI-compatible, a CLI that reports no cost). `forge run`, `chat`,
+  `workflow` and `eval` print the warning and the file's errors; in evals a `maxCostUsd` check on such a case fails ("cost unknown"),
   a cost gate fails, and the run's cost is marked incomplete (also on the
   dashboard) — a $0 → $0 comparison would vouch for nothing.
 - Loaded when a workspace opens (`forge run`, `chat`, `workflow`, `eval`,

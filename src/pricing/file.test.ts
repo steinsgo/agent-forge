@@ -41,7 +41,10 @@ describe("pricing file", () => {
       "pricing.json",
     );
     expect(r.models.map((m) => m.id)).toEqual(["meta-llama/llama-3.3-70b-instruct", "qwen3:8b", "azure-gpt"]);
-    expect(r.models[0]).toEqual({ id: "meta-llama/llama-3.3-70b-instruct", label: "meta-llama/llama-3.3-70b-instruct", inputPerMTok: 0.12, outputPerMTok: 0.3, cacheReadPerMTok: 0.12, cacheWrite5mPerMTok: 0.12, cacheWrite1hPerMTok: 0.12, contextWindow: 0, maxOutputTokens: 0, custom: true });
+    expect(r.models[0]).toEqual({
+      id: "meta-llama/llama-3.3-70b-instruct", label: "meta-llama/llama-3.3-70b-instruct", inputPerMTok: 0.12, outputPerMTok: 0.3, cacheReadPerMTok: 0.12, cacheWrite5mPerMTok: 0.12, cacheWrite1hPerMTok: 0.12, contextWindow: 0, maxOutputTokens: 0, custom: true,
+      defaulted: ["cacheReadPerMTok", "cacheWrite5mPerMTok", "cacheWrite1hPerMTok"],
+    });
     expect(r.models[1]).toMatchObject({ label: "Qwen3 8B (local)", contextWindow: 32768 });
     expect(r.models[2]).toMatchObject({ cacheReadPerMTok: 0.5, cacheWrite5mPerMTok: 2.5, cacheWrite1hPerMTok: 4 });
     expect(r.errors).toEqual([
@@ -56,24 +59,32 @@ describe("pricing file", () => {
     expect(parsePricingText("[]").errors).toEqual(['pricing.json: expected { "models": [ … ] }']);
   });
 
-  it("rejects bad limits and labels, and prices openai:-prefixed ids without the prefix", () => {
+  it("reports bad optional fields but keeps the price, and prices openai:-prefixed ids without the prefix", () => {
     const r = parsePricingText(
       JSON.stringify({
         models: [
           { id: "cw", inputPerMTok: 1, outputPerMTok: 1, contextWindow: "big" },
           { id: "mo", inputPerMTok: 1, outputPerMTok: 1, maxOutputTokens: 0.5 },
           { id: "lbl", inputPerMTok: 1, outputPerMTok: 1, label: 5 },
+          { id: "unknown-window", inputPerMTok: 1, outputPerMTok: 1, contextWindow: 0, label: "" },
           { id: "openai:routed-r1", inputPerMTok: 1, outputPerMTok: 1, contextWindow: 32768 },
           { id: "routed-r1", inputPerMTok: 2, outputPerMTok: 2 },
         ],
       }),
     );
-    expect(r.models.map((m) => [m.id, m.contextWindow])).toEqual([["routed-r1", 32768]]);
+    // A bad optional field never costs a model its price (the model would turn "unpriced").
+    expect(r.models.map((m) => [m.id, m.label, m.contextWindow, m.inputPerMTok])).toEqual([
+      ["cw", "cw", 0, 1],
+      ["mo", "mo", 0, 1],
+      ["lbl", "lbl", 0, 1],
+      ["unknown-window", "unknown-window", 0, 1],
+      ["routed-r1", "routed-r1", 32768, 1],
+    ]);
     expect(r.errors).toEqual([
-      "pricing.json: models[0] (cw): contextWindow must be a positive whole number of tokens",
-      "pricing.json: models[1] (mo): maxOutputTokens must be a positive whole number of tokens",
-      "pricing.json: models[2] (lbl): label must be a non-empty string (at most 200 characters)",
-      'pricing.json: models[4]: "routed-r1" is listed twice',
+      "pricing.json: models[0] (cw): contextWindow ignored: it must be a whole number of tokens",
+      "pricing.json: models[1] (mo): maxOutputTokens ignored: it must be a whole number of tokens",
+      "pricing.json: models[2] (lbl): label ignored: it must be a string",
+      'pricing.json: models[5]: "routed-r1" is listed twice',
     ]);
   });
 
@@ -112,7 +123,7 @@ describe("pricing file", () => {
     expect(costOf("proxy-model-x1-20260101", { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })).toBeCloseTo(1, 6);
     await forge.close();
     expect(free.costUsd).toBe(0);
-    expect(warnings).toEqual([expect.stringContaining('openai: "unpriced-model-y1" has no price in forge\'s table or .forge/pricing.json')]);
+    expect(warnings).toEqual([expect.stringContaining('no price for model "unpriced-model-y1" (not in forge\'s table or .forge/pricing.json)')]);
     // The workspace's prices apply while it is open, not to whatever the process opens next.
     expect(getPricing("proxy-model-x1")).toBeUndefined();
   });
@@ -125,7 +136,8 @@ describe("pricing file", () => {
       req.on("end", () => {
         // Like an Azure deployment: the reply names the underlying model, not the id asked for.
         const asked = (JSON.parse(raw) as { model: string }).model;
-        const model = asked.startsWith("anon-") ? "underlying-u1" : "gpt-5";
+        // gpt-5.4-mini: a local server that ignores `model` and answers with its own.
+        const model = asked.startsWith("anon-") ? "underlying-u1" : asked === "gpt-5.4-mini" ? "llama-local-l1" : "gpt-5";
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "c", model, choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 1_000_000, completion_tokens: 500_000 } }));
       });
     });
@@ -140,9 +152,12 @@ describe("pricing file", () => {
     // Otherwise the reported model's price applies (gpt-5: 1M × $1.25 + 0.5M × $10).
     expect((await forge.run({ name: "a", instructions: "x", model: "other-deploy" }, "hi")).costUsd).toBeCloseTo(6.25, 6);
     const unknown = await forge.run({ name: "a", instructions: "x", model: "anon-deploy" }, "hi");
+    // Asked for a priced model, answered by one forge cannot price: unpriced, not billed at gpt-5.4-mini's list price.
+    const local = await forge.run({ name: "a", instructions: "x", model: "gpt-5.4-mini" }, "hi");
     await forge.close();
     expect(unknown.costUsd).toBe(0);
-    expect(responses.map((e) => [e.model, e.unpriced ?? false])).toEqual([["gpt-5", false], ["gpt-5", false], ["underlying-u1", true]]);
+    expect(local.costUsd).toBe(0);
+    expect(responses.map((e) => [e.model, e.unpriced ?? false])).toEqual([["gpt-5", false], ["gpt-5", false], ["underlying-u1", true], ["llama-local-l1", true]]);
   });
 
   it("forge models lists the workspace's prices; forge doctor validates the file", async () => {

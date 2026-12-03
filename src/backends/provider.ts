@@ -6,7 +6,6 @@ import { cliAgentEnv } from "../core/env.js";
 import { ForgeError, ModelCallError, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
 import { text, type Message, type ModelRequest, type ModelResponse } from "../core/types.js";
-import { pricedModelId } from "../pricing/models.js";
 import type { CompleteOptions, ModelProvider } from "../providers/provider.js";
 import { claudeCodeBackend } from "./claude-code.js";
 import { codexBackend } from "./codex.js";
@@ -105,7 +104,7 @@ export interface CliAgentProviderOptions {
   skills?: () => readonly SkillFile[];
   /** Tool calls the CLI agent makes, for live progress and traces. */
   onActivity?: (a: CliAgentActivity) => void;
-  /** One-off warnings worth showing the user (e.g. a model without a price). */
+  /** One-off warnings worth showing the user. (A model without a price is reported by the runtime.) */
   onNotice?: (message: string) => void;
   /**
    * Offer the agent's forge tools (skills, memory, delegate, workspace MCP
@@ -138,7 +137,6 @@ export class CliAgentProvider implements ModelProvider {
   readonly name: string;
   readonly backend: CliBackend;
   private readonly opts: CliAgentProviderOptions;
-  private readonly noticed = new Set<string>();
   /** `traceId:agent` → the CLI session holding that conversation, and the conversation it holds. */
   private readonly sessions = new Map<string, { sessionId: string; holds: string; busy?: boolean }>();
 
@@ -307,13 +305,7 @@ export class CliAgentProvider implements ModelProvider {
       const hint = /auth|login|credential|api[ _-]?key|unauthorized|401/i.test(out.error ?? "") ? ` — ${backend.loginHint}` : "";
       fail("backend_failed", `${backend.label} failed: ${out.error ?? "unknown error"}${hint}`);
     }
-    if (out.costUsd === undefined && !pricedModelId(responseModel, req.model) && !this.noticed.has(responseModel)) {
-      this.noticed.add(responseModel);
-      this.opts.onNotice?.(
-        `${backend.label} reports tokens but no cost, and "${responseModel}" has no price registered: its runs are recorded as $0. ` +
-          `USD budgets do not limit it; add its price to .forge/pricing.json or use token budgets.`,
-      );
-    }
+    // No cost reported and no price known: the runtime reports the model once (for every provider).
     const content = out.text ? [text(out.text)] : [];
     if (session && out.sessionId) {
       this.sessions.set(session.key, { sessionId: out.sessionId, holds: fingerprint([...req.messages, { role: "assistant", content }]) });

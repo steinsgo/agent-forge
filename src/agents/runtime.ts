@@ -78,6 +78,8 @@ export class AgentRuntime {
   readonly hooks: RunnerHooks;
   readonly defaultModel: string;
   private readonly volatileLabels: Set<string>;
+  /** Models already reported as having no price (one warning each). */
+  private readonly warnedUnpriced = new Set<string>();
 
   constructor(opts: RuntimeOptions) {
     this.provider = opts.provider;
@@ -208,6 +210,7 @@ export class AgentRuntime {
             // The call failed but spent tokens: book them (ledger, budgets, run totals), then fail as before.
             const spent = err.spent;
             const priced = callCost(spent, model);
+            if (priced.unpriced) this.warnUnpriced(events, spent.model || model);
             const spentCost = priced.costUsd;
             usage = addUsage(usage, spent.usage);
             costUsd += spentCost;
@@ -226,6 +229,7 @@ export class AgentRuntime {
         }
         // A provider-reported cost wins; otherwise the price table (see pricedModelId for which id).
         const priced = callCost(res, model);
+        if (priced.unpriced) this.warnUnpriced(events, res.model || model);
         usage = addUsage(usage, res.usage);
         costUsd += priced.costUsd;
         const replyText = textOf(res.content);
@@ -308,6 +312,19 @@ export class AgentRuntime {
     if (error !== undefined) result.error = error;
     if (handoff) result.handoff = handoff;
     return result;
+  }
+
+  /** Once per model: its calls count as $0, which USD budgets and cost checks cannot vouch for. */
+  private warnUnpriced(events: ContextEmitter, model: string): void {
+    if (this.warnedUnpriced.has(model)) return;
+    this.warnedUnpriced.add(model);
+    events.emit({
+      type: "log",
+      level: "warn",
+      message:
+        `no price for model "${model}" (not in forge's table or .forge/pricing.json): its calls are recorded as $0 and USD budgets do not limit them. ` +
+        `Add its price to .forge/pricing.json (0 for a free local model) or use token budgets.`,
+    });
   }
 
   private async collectSystem(agent: AgentSpec, run: RunInfo): Promise<SystemBlock[]> {

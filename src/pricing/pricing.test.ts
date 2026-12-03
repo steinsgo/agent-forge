@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptsEffort, clearWorkspacePricing, costBreakdown, costOf, formatUsd, getPricing, registerPricing, setWorkspacePricing, type ModelPricing } from "./index.js";
+import { acceptsEffort, clearWorkspacePricing, costBreakdown, costOf, formatUsd, getPricing, parsePricingText, registerPricing, setWorkspacePricing, type ModelPricing } from "./index.js";
 
 describe("pricing", () => {
   it("prices the default model including cache read/write", () => {
@@ -126,6 +126,27 @@ describe("workspace prices (.forge/pricing.json)", () => {
     }
     expect(getPricing("claude-haiku-4-5")?.custom).toBeUndefined();
     expect(getPricing("gpt-5.4")?.inputPerMTok).toBe(2.5);
+  });
+
+  it("an override that leaves cache rates out keeps the model's cache discount, scaled like its input rate", () => {
+    // A 10% discount on Claude Opus 5.5 ($4 → $3.60 input): cache reads stay a tenth of input, writes a premium.
+    const parsed = parsePricingText(JSON.stringify({ models: [{ id: "claude-opus-5-5", inputPerMTok: 3.6, outputPerMTok: 18 }] }));
+    const token = setWorkspacePricing(parsed.models);
+    try {
+      const p = getPricing("claude-opus-5-5");
+      expect(p?.cacheReadPerMTok).toBeCloseTo(0.18, 9);
+      expect(p?.cacheWrite5mPerMTok).toBeCloseTo(4.5, 9);
+      expect(p?.cacheWrite1hPerMTok).toBeCloseTo(7.2, 9);
+      expect(p).not.toHaveProperty("defaulted");
+      // A rate the file does give is taken as written.
+      clearWorkspacePricing(token);
+      const given = setWorkspacePricing(parsePricingText(JSON.stringify({ models: [{ id: "claude-opus-5-5", inputPerMTok: 3.6, outputPerMTok: 18, cacheReadPerMTok: 1 }] })).models);
+      expect(getPricing("claude-opus-5-5")?.cacheReadPerMTok).toBe(1);
+      expect(getPricing("claude-opus-5-5")?.cacheWrite5mPerMTok).toBeCloseTo(4.5, 9);
+      clearWorkspacePricing(given);
+    } finally {
+      clearWorkspacePricing(token);
+    }
   });
 
   it("the newest workspace's prices apply; clearing one falls back to the previous; registerPricing stays", () => {

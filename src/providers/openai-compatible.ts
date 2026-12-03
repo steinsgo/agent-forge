@@ -1,7 +1,6 @@
 import { ForgeError, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
 import type { ContentBlock, Message, ModelRequest, ModelResponse, StopReason, Usage } from "../core/types.js";
-import { pricedModelId } from "../pricing/models.js";
 import { estimateBlockTokens, estimatePrompt } from "../tokens/estimate.js";
 import type { CompleteOptions, ModelProvider } from "./provider.js";
 
@@ -39,7 +38,7 @@ export interface OpenAICompatibleOptions {
   headers?: Record<string, string>;
   /** Injected for tests. */
   fetch?: typeof fetch;
-  /** Told once per model that has no price (its calls are recorded as $0). */
+  /** One-off warnings worth showing the user. (A model without a price is reported by the runtime.) */
   onNotice?: (message: string) => void;
 }
 
@@ -212,8 +211,6 @@ export class OpenAICompatibleProvider implements ModelProvider {
   readonly name: string;
   readonly baseUrl: string;
   private readonly opts: OpenAICompatibleOptions;
-  private readonly noticed = new Set<string>();
-
   constructor(opts: OpenAICompatibleOptions = {}) {
     this.baseUrl = validateOpenAIBaseUrl(opts.baseUrl ?? "https://api.openai.com/v1");
     // A key with whitespace inside cannot be a header value; fetch's error would quote it.
@@ -280,13 +277,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       if (timeout.aborted) this.fail(`no complete reply from ${this.baseUrl} within ${Math.round(timeoutMs / 1000)}s`);
       throw err;
     }
-    if (!pricedModelId(out.model, req.model) && !this.noticed.has(out.model)) {
-      this.noticed.add(out.model);
-      this.opts.onNotice?.(
-        `${this.name}: "${out.model}" has no price in forge's table or .forge/pricing.json, so its calls are recorded as $0 ` +
-          `and USD budgets do not limit them. Add its price to .forge/pricing.json (0 for a free local model) or use token budgets.`,
-      );
-    }
+    // A model without a price is reported by the runtime (once per model, for every provider).
     return { ...out, latencyMs: Date.now() - started };
   }
 

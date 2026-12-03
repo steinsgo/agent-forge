@@ -181,6 +181,20 @@ describe("AgentRuntime", () => {
   });
 });
 
+describe("models without a price", () => {
+  it("flags the call and warns once per model, whatever the provider (here a scripted one, like the Anthropic SDK path)", async () => {
+    const { runtime, events } = setup(["one", "two", "three"]);
+    const agent = defineAgent({ name: "a", instructions: "x", model: "claude-opus-6-0" });
+    await runtime.run(agent, "first");
+    await runtime.run(agent, "second");
+    await runtime.run(defineAgent({ name: "a", instructions: "x" }), "priced"); // the default model has a price
+    const warnings = events.filter((e) => e.type === "log" && e.level === "warn").map((e) => (e.type === "log" ? e.message : ""));
+    expect(warnings).toEqual([expect.stringMatching(/^no price for model "claude-opus-6-0" \(not in forge's table or \.forge\/pricing\.json\)/)]);
+    const responses = events.filter((e) => e.type === "model.response");
+    expect(responses.map((e) => (e.type === "model.response" ? Boolean(e.unpriced) : null))).toEqual([true, true, false]);
+  });
+});
+
 describe("markCachePrefix", () => {
   it("orders volatile blocks last and marks the stable tail once", () => {
     const out = markCachePrefix(

@@ -76,7 +76,7 @@ describe("cross-vendor dispatch through Forge", () => {
       const logs = events.filter((e) => e.type === "log").map((e) => (e.type === "log" ? e.message : ""));
       expect(logs).toContain("coder [codex] command_execution: ls -la");
       // gpt-5.2-codex is not on OpenAI's price list (a sibling of gpt-5.2, not a variant): $0 with a notice.
-      expect(logs.some((m) => m.includes('"codex:gpt-5.2-codex" has no price registered'))).toBe(true);
+      expect(logs.some((m) => m.includes('no price for model "codex:gpt-5.2-codex"'))).toBe(true);
 
       // The CLI's tool calls are part of the run's trace.
       const traced = await readTrace(forge.paths, r.traceId);
@@ -93,7 +93,7 @@ describe("cross-vendor dispatch through Forge", () => {
       // Gemini CLI has no per-run MCP registration: its prompt still says the tools are unavailable.
       expect(review.stdin).not.toContain("available as MCP tools");
       // The fake Gemini reports "gemini-3-pro", which has no registered price: recorded as $0 with a notice.
-      const notices = events.filter((e) => e.type === "log" && e.message.includes("no price registered"));
+      const notices = events.filter((e) => e.type === "log" && e.message.startsWith("no price for model"));
       expect(notices.map((e) => (e.type === "log" ? e.message : ""))).toEqual([expect.stringContaining('"codex:gpt-5.2-codex"'), expect.stringContaining('"gemini:gemini-3-pro"')]);
       expect((await forge.run("planner", "Plan it")).output).toBe("echo: Plan it");
     } finally {
