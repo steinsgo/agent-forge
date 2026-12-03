@@ -197,6 +197,31 @@ describe("memory command", () => {
     expect(await main(["memory", "add", "x", "--kind", "weird"], testIo(dir))).toBe(1);
     expect(await main(["memory", "compact"], testIo(dir))).toBe(0);
   });
+
+  it("prints tables, says when nothing matches, and refuses a --limit typo instead of showing nothing", async () => {
+    await main(["init"], testIo(dir));
+    const empty = testIo(dir);
+    expect(await main(["memory", "list"], empty)).toBe(0);
+    expect(empty.stdout.join("\n")).toContain("No memories yet.");
+    await main(["memory", "add", "Deploys happen on Tuesdays after the standup", "--kind", "fact", "--importance", "4"], testIo(dir));
+    const table = testIo(dir);
+    expect(await main(["memory", "list", "--kind", "fact"], table)).toBe(0);
+    expect(table.stdout.join("\n")).toMatch(/global\s+fact\s+4\s+\d{4}-\d\d-\d\d\s+Deploys happen on Tuesdays/);
+    const hit = testIo(dir);
+    expect(await main(["memory", "search", "when", "do", "deploys", "happen"], hit)).toBe(0);
+    expect(hit.stdout.join("\n")).toMatch(/\d\.\d\d\s+mem_\S+\s+global\s+fact\s+Deploys happen/);
+    const miss = testIo(dir);
+    expect(await main(["memory", "search", "kubernetes"], miss)).toBe(0);
+    expect(miss.stdout.join("\n")).toContain("No matching memories.");
+    for (const bad of [["memory", "list", "--limit", "abc"], ["memory", "search", "deploys", "--limit", "0"], ["runs", "--limit", "ten"]]) {
+      const io = testIo(dir);
+      expect(await main(bad, io), bad.join(" ")).toBe(1);
+      expect(io.stderr.join("\n")).toMatch(/--limit must be a positive integer \(got "(abc|0|ten)"\)/);
+    }
+    for (const missing of [["memory", "add"], ["memory", "forget"], ["memory", "search"], ["memory", "frobnicate"]]) {
+      expect(await main(missing, testIo(dir)), missing.join(" ")).toBe(1);
+    }
+  });
 });
 
 describe("run command", () => {

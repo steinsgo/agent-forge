@@ -1,6 +1,6 @@
 import { ValidationError } from "../core/errors.js";
 import { FileMemoryStore, isMemoryKind, type MemoryKind } from "../memory/index.js";
-import { printJson, resolvePaths, type Command } from "./commands.js";
+import { positiveInt, printJson, resolvePaths, type Command } from "./commands.js";
 import { table, truncate } from "./format.js";
 
 export const memoryCommand: Command = {
@@ -22,7 +22,7 @@ export const memoryCommand: Command = {
     const kindArg = args.values["kind"] as string | undefined;
     if (kindArg !== undefined && !isMemoryKind(kindArg)) throw new ValidationError(`--kind must be fact, preference, episode or note`);
     const kind = kindArg as MemoryKind | undefined;
-    const limit = Number(args.values["limit"] ?? 50);
+    const limit = positiveInt(args.values["limit"], "limit") ?? 50;
 
     if (action === "add") {
       const text = rest.join(" ").trim();

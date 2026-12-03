@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ParseArgsConfig } from "node:util";
 import { loadAgentDefinitions } from "../agents/definitions.js";
+import { ValidationError } from "../core/errors.js";
 import type { ForgeEvent } from "../core/events.js";
 import { totalInputTokens } from "../core/types.js";
 import { loadPricingFile } from "../pricing/file.js";
@@ -28,6 +29,14 @@ export interface Command {
 export function resolvePaths(args: CommandArgs, io: Io): WorkspacePaths {
   const root = typeof args.values["root"] === "string" ? (args.values["root"] as string) : findWorkspaceRoot(io.cwd);
   return workspacePaths(root);
+}
+
+/** A whole-number option above zero (`--limit`, `--repeat`); undefined when not given. A typo is an error, never NaN. */
+export function positiveInt(v: unknown, flag: string): number | undefined {
+  if (v === undefined) return undefined;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1) throw new ValidationError(`--${flag} must be a positive integer (got ${JSON.stringify(v)})`);
+  return n;
 }
 
 export function printJson(io: Io, value: unknown): void {
@@ -167,7 +176,7 @@ export const runsCommand: Command = {
   options: { limit: { type: "string" }, all: { type: "boolean" } },
   async run(args, io) {
     const paths = resolvePaths(args, io);
-    const limit = Number(args.values["limit"] ?? 20);
+    const limit = positiveInt(args.values["limit"], "limit") ?? 20;
     const runs = await listRuns(paths, { limit, rootOnly: !args.values["all"] });
     if (args.values["json"]) {
       printJson(io, runs);

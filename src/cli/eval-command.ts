@@ -11,7 +11,7 @@ import { totalTokens } from "../evals/checks.js";
 import { evalRunsToJUnit } from "../evals/junit.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
-import { printJson, resolvePaths, type Command } from "./commands.js";
+import { positiveInt, printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, formatPct, formatTokens, style, table, truncate, type Io } from "./format.js";
 import { parseProviderFlags, PROVIDER_HELP, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings } from "./session.js";
@@ -19,13 +19,6 @@ import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings } fro
 const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "server"];
 /** Pass rates as whole percents ("67%"); formatPct's extra digit below 10% is noise here. */
 const rate = (x: number) => `${Math.round(x * 100)}%`;
-
-function positiveInt(v: unknown, flag: string): number | undefined {
-  if (v === undefined) return undefined;
-  const n = Number(v);
-  if (!Number.isInteger(n) || n < 1) throw new ValidationError(`--${flag} must be a positive integer`);
-  return n;
-}
 
 function positiveNum(v: unknown, flag: string): number | undefined {
   if (v === undefined) return undefined;
