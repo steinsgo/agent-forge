@@ -97,6 +97,15 @@ export class BudgetGuard implements BudgetGate {
     return this;
   }
 
+  /**
+   * Also count the spend on another bus (another Forge of the same workspace in
+   * this process, e.g. a dashboard eval job), so one set of limits covers both.
+   * Events are still emitted on the attached bus. Returns the unsubscribe function.
+   */
+  watch(bus: EventBus): () => void {
+    return bus.on("model.response", (event) => this.record(event));
+  }
+
   /** Stop tracking spend and stop emitting events. Accumulated spend is kept. */
   detach(): void {
     this.unsubscribe?.();

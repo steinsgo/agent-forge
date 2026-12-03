@@ -77,6 +77,12 @@ export interface ForgeOptions {
   context?: ContextPreset | ContextPolicy;
   /** Budget policy; default loads .forge/budgets.json. `false` disables budgets. */
   budgets?: BudgetPolicy | false;
+  /**
+   * Share another Forge's budget guard (same workspace, same process) instead of
+   * creating one: spend on either counts against the same limits. The dashboard
+   * passes its own to the eval runs it starts. Wins over `budgets`.
+   */
+  budgetGuard?: BudgetGuard;
   /** Where agents read and write memories (default `.forge/memory`); evals point it at a scratch copy. */
   memoryDir?: string;
   /**
@@ -131,6 +137,7 @@ export class Forge {
   /** Problems in .forge/pricing.json (its valid entries are still used). */
   readonly pricingErrors: string[] = [];
   private pricingToken: number | undefined;
+  private unwatchBudget: (() => void) | undefined;
   /** Agents get no skills (ForgeOptions.skills === false). */
   private skillsMode: "on" | "off" | "preload" = "on";
   /** MCP servers from .forge/mcp.json (or .mcp.json); started on first use. */
@@ -167,7 +174,11 @@ export class Forge {
     const ledger = record ? new CostLedger(paths.ledgerFile).attach(bus) : undefined;
 
     let budget: BudgetGuard | undefined;
-    if (opts.budgets !== false) {
+    let unwatchBudget: (() => void) | undefined;
+    if (opts.budgetGuard) {
+      budget = opts.budgetGuard;
+      unwatchBudget = budget.watch(bus);
+    } else if (opts.budgets !== false) {
       const policy = opts.budgets ?? (await loadBudgetPolicy(paths.budgetsFile));
       if (policy.limits.length > 0) {
         budget = new BudgetGuard(policy, { bus });
@@ -244,6 +255,7 @@ export class Forge {
     const forge = new Forge(paths, bus, runtime, skills, memory, ledger, budget, recorder);
     forge.pricingErrors.push(...pricing.errors);
     forge.pricingToken = pricingToken;
+    forge.unwatchBudget = unwatchBudget;
     forge.skillsMode = opts.skills === false ? "off" : opts.skills === "preload" ? "preload" : "on";
     const loaded = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
     for (const a of loaded.agents) forge.agents.set(a.name, a);
@@ -412,6 +424,8 @@ export class Forge {
     this.ledger?.detach();
     if (this.pricingToken !== undefined) clearWorkspacePricing(this.pricingToken);
     this.pricingToken = undefined;
+    this.unwatchBudget?.();
+    this.unwatchBudget = undefined;
     await this.mcpManager?.close();
   }
 }

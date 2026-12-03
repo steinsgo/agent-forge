@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -200,6 +200,29 @@ describe("eval runs from the dashboard", () => {
     expect(saved?.run).toMatchObject({ id: started.evalRunId, suite: "faq", settings: { startedFrom: "dashboard" }, totals: { attempts: 2, passed: 2 } });
     expect((await get<EvalsResponse>("/api/evals")).running).toEqual([]);
     expect(await readFile(join(paths.memoryDir, "memories.jsonl"), "utf8")).toBe(memoryBefore);
+  });
+
+  it("a run that fails before it starts is not left 'running': the failure is shown until the suite runs again", async () => {
+    const paths = workspacePaths(dir);
+    await mkdir(join(paths.forgeDir, "evals"), { recursive: true });
+    await writeFile(join(paths.forgeDir, "evals", "faq.yaml"), "name: faq\ncases:\n  - {id: a, task: first}\n");
+    // A dangling symlink in .forge/memory: the scratch copy cannot be made.
+    await symlink(join(dir, "moved-away.jsonl"), join(paths.memoryDir, "old.jsonl"));
+    dash = await startDashboard({ root: dir, port: 0, runs: { provider: new ScriptedProvider(["the answer"]) } });
+    const { url, token } = dash as DashboardHandle;
+    expect((await post(`${url}/api/evals/faq/runs`, {}, { "x-forge-token": token })).status).toBe(202);
+    let evals: EvalsResponse | undefined;
+    for (let i = 0; i < 100; i++) {
+      evals = await get<EvalsResponse>("/api/evals");
+      if (evals.failed?.length) break;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    expect(evals?.running).toEqual([]);
+    expect(evals?.failed).toEqual([expect.objectContaining({ suite: "faq", error: expect.stringContaining("old.jsonl") })]);
+    // The next run of the suite clears it (and, the link fixed, succeeds).
+    await rm(join(paths.memoryDir, "old.jsonl"));
+    expect((await post(`${url}/api/evals/faq/runs`, {}, { "x-forge-token": token })).status).toBe(202);
+    expect((await get<EvalsResponse>("/api/evals")).failed).toEqual([]);
   });
 
   it("refuses eval runs when the control plane is off", async () => {

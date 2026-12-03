@@ -3108,6 +3108,7 @@ function renderEvals(pg, d) {
   }
   const canRun = Boolean(d?.runsEnabled);
   const running = (Array.isArray(d?.running) ? d.running : []).filter((r) => r && typeof r.suite === "string");
+  const failed = (Array.isArray(d?.failed) ? d.failed : []).filter((f) => f && typeof f.suite === "string" && typeof f.error === "string");
   const suitesCard = card(
     "Suites",
     h("span", null, "From ", h("code", null, ".forge/evals/*.yaml"), " · latest run of each", canRun ? " · Run starts one in the background" : ""),
@@ -3129,7 +3130,15 @@ function renderEvals(pg, d) {
               const last = s.lastRun;
               const count = isNum(s.runCount) ? s.runCount : runs.filter((r) => r.suite === s.name).length;
               return [
-                { v: [h("strong", { class: "cell-title" }, s.name), s.description ? h("span", { class: "cell-sub", title: s.description }, s.description) : null] },
+                {
+                  v: [
+                    h("strong", { class: "cell-title" }, s.name),
+                    s.description ? h("span", { class: "cell-sub", title: s.description }, s.description) : null,
+                    ...failed
+                      .filter((f) => f.suite === s.name)
+                      .map((f) => h("span", { class: "cell-sub eval-failed", title: f.error }, chip({ tone: "critical", icon: "cross", label: "dashboard run failed" }), ` ${f.error.length > 140 ? `${f.error.slice(0, 140)}…` : f.error}`)),
+                  ],
+                },
                 { v: fmtInt(num(s.cases)), cls: "hide-sm" },
                 last
                   ? { v: h("a", { class: "eval-last", href: evalHref(s.name, last.id), title: fmtFull(last.startedAt) }, evalPassChip(last.totals?.passed, evalRan(last.totals)), h("span", { class: "muted" }, ` ${fmtAgo(last.startedAt)}`)) }

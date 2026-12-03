@@ -271,6 +271,8 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
   const jobs = new Set<Promise<unknown>>();
   /** Eval runs started from the dashboard that have not finished (shown on the Evals page). */
   const runningEvals = new Map<string, RunningEval>();
+  /** The last dashboard eval run of a suite that failed before it could be saved (cleared when the suite runs again). */
+  const failedEvals = new Map<string, { suite: string; id: string; error: string; at: string }>();
   let closing = false;
   const shutdown = new AbortController();
   let forgePromise: Promise<Forge> | undefined;
@@ -404,13 +406,23 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             const id = newId("eval");
             const total = suite.cases.length * (suite.repeat ?? 1);
             runningEvals.set(id, { suite: suite.name, id, startedAt: nowIso(), total, done: 0, failed: 0 });
+            failedEvals.delete(suite.name);
             startJob(async () => {
-              // Like `forge eval run`: its own workspace handle, memory writes into a scratch copy.
-              const memory = await snapshotMemory(paths.memoryDir);
+              let memory: Awaited<ReturnType<typeof snapshotMemory>> | undefined;
               try {
+                // Like `forge eval run`: its own workspace handle, memory writes into a scratch copy.
+                memory = await snapshotMemory(paths.memoryDir);
                 const provider = opts.runs?.provider;
                 const cliAccess = opts.runs?.cliAccess;
-                const forge = await Forge.open({ root: paths.root, ...(provider ? { provider } : {}), ...(cliAccess ? { cliAccess } : {}), memoryDir: memory.dir });
+                // The dashboard's own budget guard: agent runs and every eval job count against the same limits.
+                const shared = await getForge();
+                const forge = await Forge.open({
+                  root: paths.root,
+                  ...(provider ? { provider } : {}),
+                  ...(cliAccess ? { cliAccess } : {}),
+                  memoryDir: memory.dir,
+                  ...(shared.budget ? { budgetGuard: shared.budget } : {}),
+                });
                 forge.bus.on("*", (e) => broadcast(e));
                 try {
                   const record = await runEvalSuite(forge, suite, {
@@ -429,10 +441,15 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
                 } finally {
                   await forge.close();
                 }
+              } catch (err) {
+                // Shown on the Evals page until a later run of the suite starts.
+                failedEvals.set(suite.name, { suite: suite.name, id, error: errorMessage(err), at: nowIso() });
+                throw err;
               } finally {
                 runningEvals.delete(id);
-                await memory.cleanup();
-                broadcast({ type: "log", level: "info", message: `eval ${suite.name} finished`, ts: new Date().toISOString() });
+                await memory?.cleanup();
+                // The page refreshes on "refresh": the chip goes, the saved run (or the failure) shows.
+                broadcast({ type: "refresh", reason: "evals" });
               }
             });
             started = true;
@@ -485,7 +502,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
       if (p === "/api/evals") {
         const suite = url.searchParams.get("suite") || undefined;
         if (suite !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(suite)) return sendJson(res, 400, { error: "invalid suite name" });
-        return sendJson(res, 200, { ...(await api.evals(suite)), running: [...runningEvals.values()], runsEnabled });
+        return sendJson(res, 200, { ...(await api.evals(suite)), running: [...runningEvals.values()], failed: [...failedEvals.values()], runsEnabled });
       }
       if (p.startsWith("/api/evals/")) {
         const parts = p.slice("/api/evals/".length).split("/");

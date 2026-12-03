@@ -281,6 +281,22 @@ describe("review fixes (Forge)", () => {
     expect(off.labels).not.toContain("skills-index");
   });
 
+  it("budgetGuard shares one set of limits between Forges of a workspace (spend after either opened counts)", async () => {
+    const spender = () => new ScriptedProvider(() => ({ content: "done", usage: { inputTokens: 1500, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } }));
+    const agent = { name: "a", instructions: "x" };
+    const budgets = { limits: [{ id: "all", scope: "global" as const, maxTokens: 3000 }] };
+    const a = await Forge.open({ root: dir, provider: spender(), userSkills: false, bundledSkills: false, budgets });
+    // Opened before any spend: its own guard would start from an empty ledger.
+    const b = await Forge.open({ root: dir, provider: spender(), userSkills: false, bundledSkills: false, ...(a.budget ? { budgetGuard: a.budget } : {}) });
+    expect((await a.run(agent, "one")).status).toBe("ok");
+    expect((await b.run(agent, "two")).status).toBe("ok");
+    // 3,000 tokens spent between them: both are at the limit.
+    expect((await a.run(agent, "three")).status).toBe("budget_exceeded");
+    expect((await b.run(agent, "four")).status).toBe("budget_exceeded");
+    await b.close();
+    await a.close();
+  });
+
   it("preloads the clearly matching skill: skills: \"preload\" or preloadSkills in the definition", async () => {
     const task = "Write the commit message for this change: the HTTP client now retries failed requests with backoff.";
     const run = async (opts: { skills?: "preload"; agent?: string; task?: string }) => {

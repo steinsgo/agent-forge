@@ -192,6 +192,8 @@ export interface EvalsResponse {
   errors: { file: string; message: string }[];
   /** Eval runs started from this dashboard that are still going (served by the HTTP server only). */
   running?: { suite: string; id: string; startedAt: string; total: number; done: number; failed: number }[];
+  /** Dashboard runs that failed before they could be saved (one per suite, until it runs again). */
+  failed?: { suite: string; id: string; error: string; at: string }[];
   /** Whether POST /api/evals/:suite/runs is enabled (`forge dashboard --allow-runs`). */
   runsEnabled?: boolean;
 }
