@@ -231,3 +231,27 @@ describe("MCP trust status", () => {
     }
   });
 });
+
+describe("cost by backend", () => {
+  it("groups spend by where it ran: model API or vendor agent CLI", async () => {
+    const { backendLabel } = await import("./server.js");
+    expect(backendLabel("claude-opus-5-5")).toBe("Anthropic API");
+    expect(backendLabel("claude-code:claude-haiku-5-5")).toBe("Claude Code");
+    expect(backendLabel("codex:default")).toBe("Codex CLI");
+    expect(backendLabel("gemini:gemini-3.1-pro-preview")).toBe("Gemini CLI");
+    expect(backendLabel("gpt-5.4")).toBe("OpenAI API");
+    expect(backendLabel("my-local-model")).toBe("other");
+
+    const ledger = new CostLedger(workspacePaths(dir).ledgerFile);
+    const entry = (model: string, costUsd: number) => ({ ts: new Date().toISOString(), agent: "x", model, usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd, latencyMs: 5, turn: 1, stopReason: "end_turn" as const });
+    ledger.record(entry("codex:gpt-5.3-codex", 0.5));
+    ledger.record(entry("claude-code:claude-haiku-5-5", 0.25));
+    await new Promise((r) => setTimeout(r, 50)); // record() appends asynchronously
+    dash = await startDashboard({ root: dir, port: 0 });
+    const o = await get<OverviewResponse>("/api/overview");
+    const keys = Object.fromEntries(o.byBackend.map((r) => [r.key, r.costUsd]));
+    expect(keys["Codex CLI"]).toBe(0.5);
+    expect(keys["Claude Code"]).toBe(0.25);
+    expect(keys["Anthropic API"]).toBeGreaterThan(0); // the scripted run recorded in beforeEach
+  });
+});

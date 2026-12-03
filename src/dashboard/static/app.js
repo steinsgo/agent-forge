@@ -955,6 +955,7 @@ function renderOverview(pg, d) {
     kpis,
     h("div", { class: "grid grid-main-side" }, costPerDayCard(pg, d?.byDay), budgetsCard(d?.budgets)),
     h("div", { class: "grid grid-2" }, breakdownCard("Cost by agent", d?.byAgent, "agent"), breakdownCard("Cost by model", d?.byModel, "model")),
+    backendCard(d?.byBackend),
     recentRunsCard(recent),
   ];
 }
@@ -1027,13 +1028,21 @@ function budgetsCard(budgets) {
   );
 }
 
+/** Spend per backend (model API vs vendor agent CLIs) — only when it says more than the model table. */
+function backendCard(rows) {
+  const list = Array.isArray(rows) ? rows.filter((r) => r && typeof r.key === "string") : [];
+  const cli = list.some((r) => /CLI$|^Claude Code$/.test(r.key));
+  if (list.length < 2 && !cli) return null;
+  return breakdownCard("Cost by backend", list, "backend");
+}
+
 function breakdownCard(title, rows, kind) {
   const list = [...(Array.isArray(rows) ? rows : [])].sort((a, b) => num(b.costUsd) - num(a.costUsd));
   if (!list.length) return card(title, null, emptyState("Nothing recorded yet", null));
   const max = Math.max(...list.map((r) => num(r.costUsd)));
   const total = list.reduce((a, r) => a + num(r.costUsd), 0);
   const cols = [
-    { label: kind === "model" ? "Model" : "Agent" },
+    { label: kind === "model" ? "Model" : kind === "backend" ? "Backend" : "Agent" },
     { label: "Calls", r: true, cls: "hide-sm" },
     { label: "Tokens in / out", r: true, cls: "hide-sm" },
     { label: "Cache hit", r: true },
@@ -1052,7 +1061,7 @@ function breakdownCard(title, rows, kind) {
       ibar(num(r.costUsd), max, fmtUsd(num(r.costUsd)), { title: `${fmtPct(share)} of spend` }),
     ];
   });
-  return card(title, `${list.length} ${kind === "model" ? "models" : "agents"} · ${fmtUsd(total)}`, h("div", { class: "table-wrap" }, dataTable(cols, body, { caption: title })));
+  return card(title, `${list.length} ${kind === "model" ? "models" : kind === "backend" ? "backends" : "agents"} · ${fmtUsd(total)}`, h("div", { class: "table-wrap" }, dataTable(cols, body, { caption: title })));
 }
 
 function recentRunsCard(runs) {

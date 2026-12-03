@@ -59,6 +59,8 @@ export interface OverviewResponse {
   byDay: UsageRow[];
   byModel: UsageRow[];
   byAgent: UsageRow[];
+  /** Spend by where it ran: "Anthropic API", "Claude Code", "Codex CLI", "Gemini CLI", "other". */
+  byBackend: UsageRow[];
   recentRuns: RunRow[];
   budgets: BudgetRow[];
 }

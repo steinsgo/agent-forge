@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 import { BudgetGuard, CostLedger, loadBudgetPolicy, summarizeLedger, type LedgerEntry, type LedgerRow } from "../budget/index.js";
 import { randomBytes } from "node:crypto";
 import { loadAgentDefinitions } from "../agents/definitions.js";
+import { parseBackendModel } from "../backends/provider.js";
+import type { BackendId } from "../backends/types.js";
+import { getPricing } from "../pricing/models.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
@@ -73,6 +76,17 @@ function toUsageRow(r: LedgerRow): UsageRow {
   };
 }
 
+const CLI_LABELS: Record<BackendId, string> = { "claude-code": "Claude Code", codex: "Codex CLI", gemini: "Gemini CLI" };
+const API_LABELS: Record<string, string> = { anthropic: "Anthropic API", openai: "OpenAI API", google: "Google API" };
+
+/** Where a ledger model id ran: a vendor agent CLI (`codex:…`) or a model API. */
+export function backendLabel(model: string): string {
+  const cli = parseBackendModel(model);
+  if (cli) return CLI_LABELS[cli.backend];
+  const vendor = getPricing(model)?.vendor ?? (getPricing(model) ? "anthropic" : undefined);
+  return vendor ? (API_LABELS[vendor] ?? `${vendor} API`) : "other";
+}
+
 /** Build the JSON API handlers for a workspace (exported for tests). */
 export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions = {}) {
   const ledger = new CostLedger(paths.ledgerFile);
@@ -106,6 +120,8 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
         byDay: summarizeLedger(entries, "day").rows.map(toUsageRow),
         byModel: summarizeLedger(entries, "model").rows.map(toUsageRow),
         byAgent: summarizeLedger(entries, "agent").rows.map(toUsageRow),
+        // Same spend, grouped by where it ran: an API provider or a vendor agent CLI.
+        byBackend: summarizeLedger(entries.map((e) => ({ ...e, model: backendLabel(e.model) })), "model").rows.map(toUsageRow),
         recentRuns: runs.filter((r) => !r.parentRunId).slice(0, 10) as RunRow[],
         budgets: status,
       };
