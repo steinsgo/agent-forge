@@ -3,7 +3,9 @@
 forge runs the agent loop itself — tools, skills, memory, delegation, MCP,
 context policy, budgets, traces, evals — and asks a *provider* for one model
 reply at a time. Pick one per command with `--provider`, or per agent with its
-`model:` id.
+`model:` id. Without `--provider`, the `FORGE_PROVIDER` environment variable sets
+the default (e.g. `export FORGE_PROVIDER=claude-code`); it is read from your
+environment only, never from the repository.
 
 | Provider | Select with | Credentials | Notes |
 |----------|-------------|-------------|-------|

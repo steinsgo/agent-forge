@@ -42,6 +42,7 @@ forge run "Summarize the architecture of this repository" --provider claude-code
 forge chat --provider gemini
 forge run "Fix the failing test" --provider codex --access workspace-write
 forge run "…" --model codex:gpt-5.2-codex     # one-off, any default provider
+export FORGE_PROVIDER=claude-code              # the default for every command (--provider still wins)
 ```
 
 **A ready-made team:**
