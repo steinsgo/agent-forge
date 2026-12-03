@@ -63,10 +63,11 @@
 | 105 `forge skills validate` 可读性 | 有一个技能目录加载失败时，`forge skills validate` 把它的绝对路径当作技能名、消息开头又重复一遍路径再截断到 70 个字符：表格约 200 列宽，真正的原因（“缺少 YAML frontmatter”）被截掉；`--json` 里也是截断的消息。现在显示工作区内的相对路径，消息不再重复路径，`--json` 每个问题一个对象、消息完整；`skills list` 和面板的问题列表也不再重复路径。补了整个工作区校验和 `skills usage`（没有 trace 时）的首批测试。 |
 | 106 空状态提示 | 没有评测套件 / 工作流时，`forge eval list`、`forge workflow list` 让用户去看 docs/EVALS.md、docs/WORKFLOWS.md——这两个文件并不在 npm 包里。现在直接给出可用的命令（`forge eval add <套件> --from-trace latest`、`forge init --template team`）。新增一个测试，固定全新工作区里每个只读命令的提示和退出码。 |
 | 107 `forge doctor` | 体检完全不看 `.forge/workflows`：一个加载不了的工作流文件（例如 `nodes: 5`）照样“全部通过”，而面板会把它列为问题——现在会检查。出错的 agent / 技能 / 工作流 / 评测文件只用工作区内的相对路径写一次（之前 agent 文件的绝对路径会出现两遍）。 |
+| 108 npm 包附带文档 | README（随包发布）链接的 docs/EVALS.md、BACKENDS.md 等，以及 `forge eval --help`、`forge models --help` 提到的文档，npm 包里一个都没有。现在包里附带 9 份用户文档（约 130 kB，构建日志和调研笔记不带），帮助文字给出本机上文档的实际路径；测试保证 README 提到的文档都在包里。docs/SKILLS.md 补全了校验规则代码表。 |
 
 ### 验证结果
 
-- **测试**：66 个测试文件、722 个测试全部通过；覆盖率（`npm run coverage`）语句 94.9%、分支 87.8%、函数 95.1%、行 97.3%（今晚开始时为 93.5% / 85.8% / 93.9% / 96.6%）。每个提交前都跑了类型检查和全部测试，但有**两次**因为命令写法（管道吞掉了退出码）没拦住失败而推送了红色提交：一次约 30 秒（测试失败），一次约 1 分钟（`cac84bf`，类型检查失败，CI 显示 failure），都随即修复。第二次之后改用一个只有在 `npm run check` 自身退出码为 0 时才提交的脚本。除 `cac84bf` 外，GitHub Actions 在已完成的提交上全部 success。
+- **测试**：66 个测试文件、723 个测试全部通过；覆盖率（`npm run coverage`）语句 94.9%、分支 87.8%、函数 95.1%、行 97.3%（今晚开始时为 93.5% / 85.8% / 93.9% / 96.6%）。每个提交前都跑了类型检查和全部测试，但有**两次**因为命令写法（管道吞掉了退出码）没拦住失败而推送了红色提交：一次约 30 秒（测试失败），一次约 1 分钟（`cac84bf`，类型检查失败，CI 显示 failure），都随即修复。第二次之后改用一个只有在 `npm run check` 自身退出码为 0 时才提交的脚本。除 `cac84bf` 外，GitHub Actions 在已完成的提交上全部 success。
 - **用真实 Claude Code 2.1.335 实测**（不需要 API key），总花费约 $0.58（含后来的两次安装包复验、密钥拒读和 FORGE_PROVIDER 实测）：
   - 工具桥：agent 调 `mcp__forge__remember` 写入 forge 记忆；`mcp__forge__load_skill` 加载 skill；`mcp__forge__delegate` 把任务委派给另一个 Claude Code agent（嵌套的第二个 CLI 进程读文件后回答正确）——都出现在同一个 trace 里。
   - 会话续接：第二轮确实带 `--resume` 运行，并从会话里答对了第一轮的数字。
