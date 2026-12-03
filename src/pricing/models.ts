@@ -159,10 +159,25 @@ export function getPricing(modelId: string, at: Date = new Date()): ModelPricing
   let best = registry.get(modelId);
   if (!best) {
     for (const p of registry.values()) {
-      if (modelId.includes(p.id) && (!best || p.id.length > best.id.length)) best = p;
+      if (isVariantOf(modelId, p.id) && (!best || p.id.length > best.id.length)) best = p;
     }
   }
   return best ? effective(best, at) : undefined;
+}
+
+/**
+ * Suffixes that name the same model (date, version, deployment), as opposed to
+ * a sibling with its own price: `gpt-5-pro`, `gpt-5-nano` or `gpt-5.2-codex`
+ * must not be billed as `gpt-5` / `gpt-5.2`.
+ */
+const VARIANT_SUFFIX = /^(?:-\d{8}|-\d{4}-\d{2}-\d{2}|@[\w.-]+|-v\d+(?::\d+)?|-fast|-latest|-preview(?:-\d[\w.]*)*)*$/;
+
+/** `us.anthropic.claude-opus-5-5-v1:0` or `codex:gpt-5.4@2026-11` is a variant of the registered id; `gpt-5-pro` is not one of `gpt-5`. */
+function isVariantOf(modelId: string, id: string): boolean {
+  const at = modelId.indexOf(id);
+  if (at < 0) return false;
+  const before = modelId.slice(0, at);
+  return (before === "" || /[.:/]$/.test(before)) && VARIANT_SUFFIX.test(modelId.slice(at + id.length));
 }
 
 /** Apply a published price change once its date has come. */

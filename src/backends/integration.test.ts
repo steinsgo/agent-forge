@@ -75,18 +75,17 @@ describe("cross-vendor dispatch through Forge", () => {
 
       const logs = events.filter((e) => e.type === "log").map((e) => (e.type === "log" ? e.message : ""));
       expect(logs).toContain("coder [codex] command_execution: ls -la");
-      // gpt-5.2-codex is priced as gpt-5.2 (longest registered id it contains), so no "$0" notice.
-      expect(logs.some((m) => m.includes("no price registered"))).toBe(false);
+      // gpt-5.2-codex is not on OpenAI's price list (a sibling of gpt-5.2, not a variant): $0 with a notice.
+      expect(logs.some((m) => m.includes('"codex:gpt-5.2-codex" has no price registered'))).toBe(true);
 
       // The CLI's tool calls are part of the run's trace.
       const traced = await readTrace(forge.paths, r.traceId);
       expect(traced.some((e) => e.type === "log" && e.message.includes("[codex] command_execution"))).toBe(true);
 
-      // Codex reports no cost: forge prices its tokens (input 200, cached 1000, output 50 at gpt-5.2 list prices).
+      // Tokens are recorded even though the model has no price.
       const entries = await forge.ledger?.read();
       expect(entries).toHaveLength(1);
-      expect(entries?.[0]).toMatchObject({ agent: "coder", model: "codex:gpt-5.2-codex", usage: { inputTokens: 200, cacheReadTokens: 1000, outputTokens: 50 } });
-      expect(entries?.[0]?.costUsd).toBeCloseTo((200 * 1.75 + 1000 * 0.175 + 50 * 14) / 1e6, 9);
+      expect(entries?.[0]).toMatchObject({ agent: "coder", model: "codex:gpt-5.2-codex", costUsd: 0, usage: { inputTokens: 200, cacheReadTokens: 1000, outputTokens: 50 } });
 
       // The reviewer asks for less than the ceiling and gets it; unqualified agents stay on the default provider.
       const review = JSON.parse((await forge.run("reviewer", "Check it")).output) as Echo;
@@ -95,7 +94,7 @@ describe("cross-vendor dispatch through Forge", () => {
       expect(review.stdin).not.toContain("available as MCP tools");
       // The fake Gemini reports "gemini-3-pro", which has no registered price: recorded as $0 with a notice.
       const notices = events.filter((e) => e.type === "log" && e.message.includes("no price registered"));
-      expect(notices.map((e) => (e.type === "log" ? e.message : ""))).toEqual([expect.stringContaining('"gemini:gemini-3-pro"')]);
+      expect(notices.map((e) => (e.type === "log" ? e.message : ""))).toEqual([expect.stringContaining('"codex:gpt-5.2-codex"'), expect.stringContaining('"gemini:gemini-3-pro"')]);
       expect((await forge.run("planner", "Plan it")).output).toBe("echo: Plan it");
     } finally {
       await forge.close();

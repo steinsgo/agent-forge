@@ -87,3 +87,19 @@ describe("OpenAI and Google prices (for Codex CLI / Gemini CLI agents)", () => {
     expect(later?.until).toBeUndefined();
   });
 });
+
+describe("model variants vs siblings", () => {
+  it("prices platform prefixes, dates and versions as the same model", () => {
+    for (const id of ["us.anthropic.claude-opus-5-5", "anthropic.claude-opus-5-5-v1:0", "claude-opus-5-5@20260101", "claude-opus-5-5-20260101", "claude-opus-5-5-fast", "claude-code:claude-opus-5-5", "openrouter/claude-opus-5-5"]) {
+      expect(getPricing(id)?.id, id).toBe("claude-opus-5-5");
+    }
+    expect(getPricing("gemini:gemini-3.1-pro-preview")?.id).toBe("gemini-3.1-pro");
+    expect(getPricing("gemini-3.1-pro-preview-05-06")?.id).toBe("gemini-3.1-pro");
+  });
+
+  it("does not bill a sibling tier at another model's price", () => {
+    for (const id of ["codex:gpt-5-pro", "gpt-5.2-pro", "gpt-5-nano", "codex:gpt-5.2-codex", "gpt-5.1-codex-mini", "gemini-3.1-pro-preview-tts", "xclaude-opus-5-5"]) {
+      expect(getPricing(id), id).toBeUndefined();
+    }
+  });
+});

@@ -185,12 +185,13 @@ changes. The consequences:
 forge's price table (`forge models`) includes OpenAI's and Google's list prices,
 read on their official pricing pages on 2026-12-03 (OpenAI Standard tier, Google
 paid tier, text input; long-context tiers and Google's announced 2027-01-01
-Flash price change included). The model id is matched by the longest registered
-id it contains, so `codex:gpt-5.2-codex` is priced as `gpt-5.2` — gpt-5.2-codex is
-no longer on OpenAI's page; third-party listings give it the same price, but
-treat it as inferred. Unlisted models (`gemini-3-pro`, `codex:default` — Codex does not say which
-model it used, so an agent with plain `model: codex` has no price) stay at $0
-with a one-time warning: USD budgets do not limit them; use token budgets
+Flash price change included). A model id matches a registered one with a
+platform prefix (`codex:`, `us.anthropic.`) or a variant suffix (date, `@version`,
+`-v1:0`, `-fast`, `-latest`, `-preview`), never a sibling tier: `gpt-5-pro`,
+`gpt-5-nano` and `gpt-5.2-codex` (no longer on OpenAI's page) are not billed as
+`gpt-5` / `gpt-5.2`. Unlisted models (those, `gemini-3-pro`, `codex:default` —
+Codex does not say which model it used, so an agent with plain `model: codex`
+has no price) stay at $0 with a one-time warning: USD budgets do not limit them; use token budgets
 (`forge budget set --max-tokens …`), name the model after the colon, or register
 a price with `registerPricing`. Subscription plans are billed differently from
 list prices. A CLI run
