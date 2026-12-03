@@ -1085,6 +1085,20 @@ function runCost(r) {
   );
 }
 
+/** An eval run's agent + judge cost, marked when an offline provider made all or part of it up. */
+function evalCost(t) {
+  const cost = num(t?.costUsd) + num(t?.judgeCostUsd);
+  const sim = num(t?.simulatedCostUsd);
+  if (!sim && !num(t?.simulatedCalls)) return fmtUsd(cost);
+  const all = isNum(t?.calls) ? num(t?.simulatedCalls) >= num(t?.calls) : sim >= cost - 1e-9;
+  return h(
+    "span",
+    { title: all ? "Simulated by an offline provider (--provider echo): nothing was spent" : `Includes ${fmtUsd(sim)} simulated by an offline provider: not spent` },
+    fmtUsd(cost),
+    h("span", { class: "muted" }, all ? " sim" : " ~sim"),
+  );
+}
+
 function backendCard(rows) {
   const list = Array.isArray(rows) ? rows.filter((r) => r && typeof r.key === "string") : [];
   const cli = list.some((r) => /CLI$|^Claude Code$|^offline \(simulated\)$/.test(r.key));
@@ -1794,7 +1808,7 @@ function renderTrace(pg, resp) {
     h(
       "div",
       { class: "stats" },
-      stat("Cost", fmtUsd(cost)),
+      stat("Cost", runCost({ costUsd: cost, simulatedCostUsd: T.runs.reduce((a, r) => a + num(r.simulatedCostUsd), 0), simulatedCalls: T.runs.reduce((a, r) => a + num(r.simulatedCalls), 0), turns: T.runs.reduce((a, r) => a + num(r.turns), 0) })),
       stat("Tokens in / out", `${fmtTok(promptTokens(total))} / ${fmtTok(total.outputTokens)}`, `${fmtInt(promptTokens(total))} in · ${fmtInt(total.outputTokens)} out`),
       stat("Cache hit", fmtPct(hitRate(total)), `${fmtInt(total.cacheReadTokens)} tokens read from cache`),
       stat("Model calls", fmtInt(modelCalls)),
@@ -1870,7 +1884,7 @@ function waterfallCard(pg, T) {
       fmtDur(run.durationMs),
       fmtInt(modelCallsOf(T, run.runId).length),
       fmtInt(toolCallsOf(T, run.runId).length),
-      fmtUsd(num(run.costUsd)),
+      runCost(run),
     ]),
     { caption: "Runs in this trace" },
   );
@@ -2241,7 +2255,7 @@ function runSection(pg, T, run, depth) {
     h(
       "div",
       { class: "stats stats-sm" },
-      stat("Cost", fmtUsd(num(run.costUsd))),
+      stat("Cost", runCost(run)),
       stat("Tokens in / out", `${fmtTok(promptTokens(u))} / ${fmtTok(u.outputTokens)}`),
       stat("Cache hit", fmtPct(hitRate(u))),
       stat("Turns", fmtInt(num(run.turns))),
@@ -3202,7 +3216,7 @@ function renderEvals(pg, d) {
                 last
                   ? { v: h("a", { class: "eval-last", href: evalHref(s.name, last.id), title: fmtFull(last.startedAt) }, evalPassChip(last.totals?.passed, evalRan(last.totals)), h("span", { class: "muted" }, ` ${fmtAgo(last.startedAt)}`)) }
                   : { v: h("span", { class: "muted" }, "never run") },
-                last ? fmtUsd(num(last.totals?.costUsd) + num(last.totals?.judgeCostUsd)) : "—",
+                last ? evalCost(last.totals) : "—",
                 { v: last ? fmtTok(num(last.totals?.tokens)) : "—", cls: "hide-sm" },
                 { v: count ? h("a", { href: `#/evals?suite=${encodeURIComponent(s.name)}` }, fmtInt(count)) : "0", cls: "hide-sm" },
                 ...(canRun || running.length ? [{ v: canRun || running.some((x) => x.suite === s.name) ? evalRunControl(pg, s, running.find((x) => x.suite === s.name)) : "", cls: "r" }] : []),
@@ -3232,7 +3246,7 @@ function renderEvals(pg, d) {
                 { v: [h("a", { class: "strong cell-title", href: evalHref(r.suite, r.id) }, r.label ? r.label : shortId(r.id)), h("span", { class: "cell-sub" }, pg.filter ? shortId(r.id) : `${r.suite} · ${shortId(r.id)}`)] },
                 { v: [evalPassChip(t.passed, evalRan(t)), num(t.skipped) ? h("span", { class: "muted" }, ` ${fmtInt(t.skipped)} skipped`) : null] },
                 { v: h("span", { class: "mono", title: Object.entries(st).map(([k, v]) => `${k}=${v}`).join(" ") }, `${model}${st.context ? ` · ${st.context}` : ""}${num(st.repeat) > 1 ? ` · ×${st.repeat}` : ""}`), cls: "hide-sm" },
-                { v: fmtUsd(num(t.costUsd) + num(t.judgeCostUsd)), title: num(t.judgeCostUsd) ? `${fmtUsd(num(t.costUsd))} agents + ${fmtUsd(num(t.judgeCostUsd))} judge` : undefined },
+                { v: evalCost(t), title: num(t.judgeCostUsd) ? `${fmtUsd(num(t.costUsd))} agents + ${fmtUsd(num(t.judgeCostUsd))} judge` : undefined },
                 { v: fmtTok(num(t.tokens)), cls: "hide-sm" },
                 { v: fmtDur(num(t.durationMs)), cls: "hide-sm" },
                 { v: h("span", { title: fmtFull(r.startedAt) }, fmtAgo(r.startedAt)) },
