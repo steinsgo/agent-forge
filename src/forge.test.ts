@@ -133,6 +133,38 @@ describe("Forges sharing one bus", () => {
     bus.emit({ type: "model.response", model: "claude-haiku-4-5", turn: 1, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0, stopReason: "end_turn", latencyMs: 1 });
     expect(await ledger.read()).toHaveLength(2);
   });
+
+  it("count against the budget what another Forge on the bus spent before they opened, and after they closed", async () => {
+    const { EventBus } = await import("./core/events.js");
+    const { BudgetGuard } = await import("./budget/index.js");
+    const bus = new EventBus();
+    const ledgerFile = join(dir, ".forge", "ledger.jsonl");
+    const policy = { limits: [{ id: "global", scope: "global" as const, window: "day" as const, maxTokens: 3000 }] };
+    await mkdir(join(dir, ".forge"), { recursive: true });
+    await writeFile(join(dir, ".forge", "budgets.json"), JSON.stringify(policy));
+    const common = { root: dir, bus, userSkills: false, bundledSkills: false } as const;
+    const used = (g: InstanceType<typeof BudgetGuard> | undefined) => g?.status().find((r) => r.limitId === "global")?.used ?? 0;
+    // A Forge without budgets spends past the cap on the bus.
+    const a = await Forge.open({ ...common, budgets: false, provider: new ScriptedProvider(["one", "two", "three", "four"], { simulateCache: false }) });
+    await a.run(a.agent(), "job 1");
+    await a.run(a.agent(), "job 2");
+    const spent = used(await new BudgetGuard(policy).followLedger(ledgerFile));
+    expect(spent).toBeGreaterThan(3000);
+    // A Forge opened on the same bus with its own budgets counts that spend, and refuses.
+    const b = await Forge.open({ ...common, provider: new ScriptedProvider(["no"]) });
+    expect(used(b.budget)).toBe(spent);
+    expect((await b.run(b.agent(), "job 3")).status).toBe("budget_exceeded");
+    await b.close();
+    // A shared guard (the dashboard's) borrowed by a Forge on the bus: once that Forge closes, what
+    // the other Forge goes on spending is counted from the ledger again.
+    const shared = await new BudgetGuard({ limits: [{ id: "global", scope: "global", window: "day", maxTokens: 1_000_000 }] }).followLedger(ledgerFile);
+    const c = await Forge.open({ ...common, budgetGuard: shared, provider: new ScriptedProvider(["no"]) });
+    await c.close();
+    await a.run(a.agent(), "job 4");
+    expect(used(shared)).toBe(used(await new BudgetGuard(policy).followLedger(ledgerFile)));
+    expect(used(shared)).toBeGreaterThan(spent);
+    await a.close();
+  });
 });
 
 describe("Forge + MCP", () => {

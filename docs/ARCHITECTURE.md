@@ -25,7 +25,10 @@ two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
      calls from events and follows `.forge/ledger.jsonl` for everyone else's:
      each ledger line names its writer (one random id per `CostLedger`), and a
      check first reads the bytes appended since the last one, skipping the
-     lines of ledgers it already counts live. The ledger stays open between
+     lines of ledgers it counts live — only those written while it counted
+     them: `watch(bus, ledger)` marks the ledger's file and size when a bus
+     starts and stops being counted, so what another Forge on the same bus
+     wrote before (or after) still counts. The ledger stays open between
      checks, so a rotated ledger (renamed or deleted and recreated) is read to
      its end before the new file is followed from its start, a rewrite in place
      is noticed by the file's first bytes, and reads are chunked (a huge ledger

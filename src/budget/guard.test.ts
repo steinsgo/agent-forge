@@ -460,9 +460,9 @@ describe("seventh review (guard ownership and follower API)", () => {
     const file = join(dir, "ledger.jsonl");
     await writeFile(file, tokens(10, { writer: "other" }));
     const guard = new BudgetGuard(policy);
-    // watch() before followLedger: that writer's lines are still skipped.
+    // watch() before followLedger: that writer's lines from then on are still skipped.
     const bus = new EventBus();
-    guard.watch(bus, "mine");
+    guard.watch(bus, { writer: "mine", file });
     await guard.followLedger(file);
     await guard.followLedger(file);
     expect(used(guard)).toBe(10);
@@ -600,5 +600,88 @@ describe("sharing one guard", () => {
     guard.setPolicy({ limits: [{ id: "all", scope: "global", maxTokens: 300 }, { id: "warn", scope: "global", maxTokens: 1000 }] });
     expect(() => guard.check({ traceId: "t", runId: "r2", agent: "a" }, 1, OPUS)).toThrow(BudgetExceededError);
     expect(nextEvents.map((e) => e.type)).toContain("budget.exceeded");
+  });
+});
+
+describe("ninth review (a watched bus's ledger lines are skipped only while it is counted)", () => {
+  const line = (o: Record<string, unknown>) => `${JSON.stringify({ ts: new Date().toISOString(), model: OPUS, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0, ...o })}\n`;
+  const tokens = (n: number, extra: Record<string, unknown> = {}) => line({ usage: { inputTokens: n, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, ...extra });
+  const policy: BudgetPolicy = { limits: [{ id: "all", scope: "global", window: "day", maxTokens: 1000 }] };
+  const used = (g: BudgetGuard) => g.status().find((r) => r.limitId === "all")?.used ?? 0;
+  const spend = (bus: EventBus, n: number) =>
+    bus.emit({ type: "model.response", model: OPUS, turn: 1, usage: { inputTokens: n, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0, stopReason: "end_turn", latencyMs: 1 });
+
+  it("counts that writer's lines from before the watch and after the last unwatch, across a rotation", async () => {
+    const file = join(dir, "ledger.jsonl");
+    // Written before this guard counted the bus (another Forge on it): the follower's to count.
+    await writeFile(file, tokens(100, { writer: "shared" }) + tokens(10, { writer: "other" }));
+    const guard = await new BudgetGuard(policy).followLedger(file);
+    expect(used(guard)).toBe(110);
+    await appendFile(file, tokens(5, { writer: "shared" })); // after the first read, still before the watch
+    const bus = new EventBus();
+    const off = guard.watch(bus, { writer: "shared", file });
+    const off2 = guard.watch(bus, { writer: "shared", file }); // a second Forge on the bus: the span stays as it is
+    expect(used(guard)).toBe(115);
+    // Counted live while watched: its line is not counted again, even in a new file after a rotation.
+    await appendFile(file, tokens(7, { writer: "shared" }));
+    spend(bus, 7);
+    expect(used(guard)).toBe(122);
+    await rename(file, join(dir, "ledger.1.jsonl"));
+    await writeFile(file, tokens(3, { writer: "shared" }));
+    spend(bus, 3);
+    expect(used(guard)).toBe(125);
+    off();
+    await appendFile(file, tokens(1, { writer: "shared" }));
+    spend(bus, 1); // one handle is still open: live
+    expect(used(guard)).toBe(126);
+    // The last handle goes (that Forge closed) while the writer goes on: its lines are the follower's again.
+    off2();
+    await appendFile(file, tokens(20, { writer: "shared" }));
+    expect(used(guard)).toBe(146);
+    // Watched again later: from then on live again.
+    guard.watch(bus, { writer: "shared", file });
+    await appendFile(file, tokens(2, { writer: "shared" }));
+    spend(bus, 2);
+    expect(used(guard)).toBe(148);
+  });
+
+  it("counts a writer's lines in the file it was reading when the watch began, if the path was rotated meanwhile", async () => {
+    const file = join(dir, "ledger.jsonl");
+    await writeFile(file, tokens(10, { writer: "other" }));
+    const guard = await new BudgetGuard(policy).followLedger(file);
+    expect(used(guard)).toBe(10);
+    // Written, then rotated away, before the guard looked again: the old file holds earlier lines.
+    await appendFile(file, tokens(30, { writer: "shared" }));
+    await rename(file, join(dir, "ledger.1.jsonl"));
+    await writeFile(file, tokens(40, { writer: "shared" }));
+    const bus = new EventBus();
+    guard.watch(bus, { writer: "shared", file });
+    await appendFile(file, tokens(5, { writer: "shared" }));
+    spend(bus, 5);
+    expect(used(guard)).toBe(85);
+  });
+
+  it("the attached bus stops being live when detached or replaced", async () => {
+    const file = join(dir, "ledger.jsonl");
+    await writeFile(file, "");
+    const guard = await new BudgetGuard(policy).followLedger(file);
+    const a = new EventBus();
+    guard.watch(a, { writer: "a", file }); // the first bus watched is the attached one
+    await appendFile(file, tokens(4, { writer: "a" }));
+    spend(a, 4);
+    expect(used(guard)).toBe(4);
+    guard.attach(new EventBus()); // replaced, but its watch handle keeps it counted
+    await appendFile(file, tokens(6, { writer: "a" }));
+    spend(a, 6);
+    expect(used(guard)).toBe(10);
+    const b = new EventBus();
+    const g2 = await new BudgetGuard(policy).followLedger(file);
+    expect(used(g2)).toBe(10);
+    g2.attach(b);
+    g2.watch(b, { writer: "b", file });
+    g2.detach(); // no longer counted at all: b's lines are the follower's
+    await appendFile(file, tokens(8, { writer: "b" }));
+    spend(b, 8);
+    expect(used(g2)).toBe(18);
   });
 });

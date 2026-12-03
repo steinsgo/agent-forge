@@ -66,6 +66,45 @@ const FOLLOW_MAX_LINE_BYTES = 1024 * 1024;
 const FOLLOW_HEAD_BYTES = 256;
 const readAsync = promisify(read);
 
+/** A ledger as a guard sees it: the file its writer appends to, and the id stamped on its lines (a `CostLedger` fits). */
+export interface LedgerRef {
+  readonly writer: string;
+  readonly file: string;
+}
+
+/** A point in a ledger's history: which file was at its path, and how long it was. */
+interface LedgerMark {
+  /** device:inode of the file at the path then (undefined: there was none). */
+  file: string | undefined;
+  /** Its size then: lines starting before this offset were written before the mark. */
+  size: number;
+  /** The follower has gone on to a newer file: everything it reads now comes after the mark. */
+  passed: boolean;
+}
+
+/** While a watched bus was counted live: its ledger writer's lines from `from` until `until` are not counted again. */
+interface LiveSpan {
+  from: LedgerMark;
+  until?: LedgerMark;
+}
+
+/** The ledger's current file and size (appends are synchronous: every line written so far is inside). */
+function markNow(file: string): LedgerMark {
+  try {
+    const st = statSync(file);
+    return { file: fileId(st), size: st.size, passed: false };
+  } catch {
+    return { file: undefined, size: 0, passed: false };
+  }
+}
+
+/** Whether a line starting at `pos` of the file `id` was written after the mark. */
+function after(m: LedgerMark, id: string | undefined, pos: number): boolean {
+  if (m.passed) return true;
+  // Another file than the mark's, not passed yet: an older one the follower is still reading.
+  return id !== undefined && id === m.file && pos >= m.size;
+}
+
 /** The followed ledger: an open file, how far it was read, and the partial line at the end. */
 interface LedgerFollow {
   file: string;
@@ -76,10 +115,30 @@ interface LedgerFollow {
   /** The file's first bytes as read. */
   head: Buffer;
   rest: Buffer;
+  /** Writers whose every line is counted live (followLedger's skipWriters). */
   skip: Set<string>;
+  /** Writers counted live for a while (watched buses): only their lines in those spans are skipped. */
+  spans: Map<string, LiveSpan[]>;
   discarding: boolean;
   /** The last line had no newline yet but was complete: counted already, its newline is skipped when it comes. */
   tailTaken?: boolean;
+}
+
+/** Whether the follower's line at `pos` was counted live already (by its writer's bus). */
+function countedLive(f: LedgerFollow, writer: string | undefined, pos: number): boolean {
+  if (writer === undefined) return false;
+  if (f.skip.has(writer)) return true;
+  const spans = f.spans.get(writer);
+  return spans !== undefined && spans.some((s) => after(s.from, f.id, pos) && !(s.until && after(s.until, f.id, pos)));
+}
+
+/** The follower opened the file at the path (first look, or after a rotation): marks of other files are behind it. */
+function switched(f: LedgerFollow): void {
+  for (const spans of f.spans.values()) {
+    for (const s of spans) {
+      for (const m of [s.from, s.until]) if (m && !m.passed && m.file !== f.id) m.passed = true;
+    }
+  }
 }
 
 /** Start over at the beginning of the (new or rewritten) file. */
@@ -132,8 +191,12 @@ export class BudgetGuard implements BudgetGate {
   private readonly watchers = new Map<EventBus, number>();
   /** The attached bus came from watch() (released with its handles), not from attach(). */
   private attachedByWatch = false;
-  /** Ledger writers whose lines are counted live (their buses are attached or watched): the follower skips them. */
+  /** Ledger writers whose every line is counted live (followLedger's skipWriters): the follower skips them. */
   private readonly skipWriters = new Set<string>();
+  /** Per ledger writer, when its bus was counted live: the follower skips its lines from those spans only. */
+  private readonly liveSpans = new Map<string, LiveSpan[]>();
+  /** The ledger written for each bus given to watch() with one (its span closes when the bus stops being counted). */
+  private readonly busLedgers = new Map<EventBus, LedgerRef>();
   /** Bumped by every followLedger/stopFollowing: a first read that finishes late does not undo a later call. */
   private followGeneration = 0;
   private readonly now: () => Date;
@@ -155,10 +218,12 @@ export class BudgetGuard implements BudgetGate {
   attach(bus: EventBus): this {
     // A bus that came from watch() and still has handles keeps being counted, as a watched bus.
     const previous = this.bus;
-    if (previous && previous !== bus && this.attachedByWatch && this.watchers.has(previous)) {
-      this.watching.set(previous, previous.on("model.response", (event) => this.record(event)));
-    }
-    this.detach();
+    const kept = previous !== undefined && previous !== bus && this.attachedByWatch && this.watchers.has(previous);
+    if (kept) this.watching.set(previous, previous.on("model.response", (event) => this.record(event)));
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+    this.bus = undefined;
+    if (previous && previous !== bus && !kept) this.endLive(previous);
     // A watched bus that becomes the attached one is still counted once.
     this.watching.get(bus)?.();
     this.watching.delete(bus);
@@ -176,10 +241,13 @@ export class BudgetGuard implements BudgetGate {
    * them over. A bus watched more than once (two Forges sharing one bus) is
    * counted once, until every handle is released. Returns the unsubscribe
    * function.
+   *
+   * `ledger` is the ledger that bus's calls are written to: while the bus is
+   * counted here, the ledger follower skips that writer's lines (they are
+   * counted live), but it still counts the ones written before — e.g. by
+   * another Forge on the same bus — and after.
    */
-  watch(bus: EventBus, ledgerWriter?: string): () => void {
-    // That bus's ledger lines are counted here live: the ledger follower (now or later) must skip them.
-    if (ledgerWriter) this.skipWriters.add(ledgerWriter);
+  watch(bus: EventBus, ledger?: LedgerRef): () => void {
     this.watchers.set(bus, (this.watchers.get(bus) ?? 0) + 1);
     // A bus counted already (the attached one, or watched before) is not counted twice.
     if (bus !== this.bus && !this.watching.has(bus)) {
@@ -188,6 +256,13 @@ export class BudgetGuard implements BudgetGate {
         this.attach(bus);
         this.attachedByWatch = true;
       }
+    }
+    if (ledger && !this.busLedgers.has(bus)) {
+      // Counted live from here on (appends are synchronous: every earlier line lies before this mark).
+      this.busLedgers.set(bus, ledger);
+      const spans = this.liveSpans.get(ledger.writer) ?? [];
+      spans.push({ from: markNow(ledger.file) });
+      this.liveSpans.set(ledger.writer, spans);
     }
     let done = false;
     return () => {
@@ -206,6 +281,7 @@ export class BudgetGuard implements BudgetGate {
     if (off) {
       off();
       this.watching.delete(bus);
+      this.endLive(bus);
       return;
     }
     // A bus given to attach() stays until detach().
@@ -216,6 +292,15 @@ export class BudgetGuard implements BudgetGate {
       this.attach(next.value);
       this.attachedByWatch = true;
     }
+  }
+
+  /** That bus is no longer counted: what its ledger writer appends from now on is the follower's to count. */
+  private endLive(bus: EventBus): void {
+    const ledger = this.busLedgers.get(bus);
+    if (!ledger) return;
+    this.busLedgers.delete(bus);
+    const open = this.liveSpans.get(ledger.writer)?.find((s) => s.until === undefined);
+    if (open) open.until = markNow(ledger.file);
   }
 
   /** Whether any watch() handle is still open (a Forge holds this guard). */
@@ -245,9 +330,11 @@ export class BudgetGuard implements BudgetGate {
    * other processes (a dashboard, a chat and a cron job on one workspace) — in
    * the agent and global day/month/all windows. Reads the file once now (like
    * `seed`, use one or the other), then before every `check()` only the bytes
-   * appended since. Lines written by `skipWriters` (the ledgers of the buses
-   * this guard is attached to or watches) are skipped: their calls are counted
-   * live. Run and trace limits stay per process.
+   * appended since. Every line written by `skipWriters` is skipped (a ledger
+   * made together with this guard, on the bus it is attached to: all its calls
+   * are counted live); a bus that may have been written for before is given
+   * with its ledger to `watch(bus, ledger)` instead, which skips only the lines
+   * written while it is counted. Run and trace limits stay per process.
    */
   async followLedger(file: string, skipWriters: readonly string[] = []): Promise<this> {
     for (const w of skipWriters) this.skipWriters.add(w);
@@ -266,10 +353,11 @@ export class BudgetGuard implements BudgetGate {
         p.amount.tokens += amount.tokens;
       } else pending.set(id, { agent, key, amount: { ...amount } });
     };
-    const f: LedgerFollow = { file, fd: undefined, id: undefined, offset: 0, head: Buffer.alloc(0), rest: Buffer.alloc(0), skip: this.skipWriters, discarding: false };
+    const f: LedgerFollow = { file, fd: undefined, id: undefined, offset: 0, head: Buffer.alloc(0), rest: Buffer.alloc(0), skip: this.skipWriters, spans: this.liveSpans, discarding: false };
     try {
       f.fd = openSync(file, "r");
       f.id = fileId(fstatSync(f.fd));
+      switched(f);
       // The ledger as it is now, in chunks and without blocking: a huge ledger is counted, never loaded whole.
       for (;;) {
         const chunk = Buffer.alloc(FOLLOW_CHUNK_BYTES);
@@ -325,6 +413,7 @@ export class BudgetGuard implements BudgetGate {
         f.fd = openSync(f.file, "r");
         f.id = fileId(fstatSync(f.fd));
         restart(f);
+        switched(f);
       }
       // Look at the path first: once a rotation shows there, writers (who append by path) no longer
       // write to the old file, so reading it to its end below misses nothing.
@@ -343,6 +432,7 @@ export class BudgetGuard implements BudgetGate {
         f.fd = fd;
         f.id = fileId(fstatSync(fd));
         restart(f);
+        switched(f);
         this.drain(f, FOLLOW_MAX_BYTES);
       }
     } catch {
@@ -401,12 +491,18 @@ export class BudgetGuard implements BudgetGate {
     if (end < 0) return;
     const now = this.now();
     const current = WINDOWS.map((window) => [window, budgetWindowKey(window, now)] as const);
-    for (const line of buf.subarray(0, end).toString("utf8").split("\n")) this.countEntry(f, ledgerLine(line), current, add);
+    // `buf` ends where the file was read to; each line is counted with where it starts in the file.
+    const base = f.offset - buf.length;
+    for (let start = 0; start <= end; ) {
+      const nl = buf.indexOf(0x0a, start);
+      this.countEntry(f, ledgerLine(buf.subarray(start, nl).toString("utf8")), base + start, current, add);
+      start = nl + 1;
+    }
   }
 
-  /** One parsed ledger line: its spend in the windows it falls in (lines of skipped writers are counted live). */
-  private countEntry(f: LedgerFollow, entry: LedgerEntry | undefined, current: readonly (readonly [BudgetWindow, string])[], add: SpendSink): void {
-    if (!entry || (entry.writer !== undefined && f.skip.has(entry.writer))) return;
+  /** One parsed ledger line starting at `pos`: its spend in the windows it falls in, unless it was counted live. */
+  private countEntry(f: LedgerFollow, entry: LedgerEntry | undefined, pos: number, current: readonly (readonly [BudgetWindow, string])[], add: SpendSink): void {
+    if (!entry || countedLive(f, entry.writer, pos)) return;
     const at = new Date(Date.parse(entry.ts));
     const amount = amountOf(entry);
     for (const [window, key] of current) {
@@ -423,16 +519,18 @@ export class BudgetGuard implements BudgetGate {
     const entry = ledgerLine(f.rest.toString("utf8"));
     if (!entry) return;
     const now = this.now();
-    this.countEntry(f, entry, WINDOWS.map((window) => [window, budgetWindowKey(window, now)] as const), add);
+    this.countEntry(f, entry, f.offset - f.rest.length, WINDOWS.map((window) => [window, budgetWindowKey(window, now)] as const), add);
     f.rest = Buffer.alloc(0);
     f.tailTaken = true;
   }
 
   /** Stop tracking spend and stop emitting events. Accumulated spend is kept. */
   detach(): void {
+    const bus = this.bus;
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     this.bus = undefined;
+    if (bus) this.endLive(bus);
   }
 
   /** Add one call's spend to its run, trace, agent and global buckets (at `now()`). */
