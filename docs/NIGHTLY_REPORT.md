@@ -57,11 +57,12 @@
 | 99 导出与面板性能 | `forge export`（OpenTelemetry）以前把每次模型调用都标成 anthropic，经 Codex、Gemini CLI 或 OpenAI 兼容 API 的调用在观测工具里会被算到错误的厂商名下——改为按模型判断（无法判断时不写，而不是写错）。面板缓存已解析的账本，只读新追加的部分：10 万次调用（29 MB）的账本上，首页从 809 ms 降到 408 ms，预算页从 521 ms 降到 138 ms（实测）。另补了 stdio MCP 客户端、工作流文件校验信息与 `retries:` 的测试。 |
 | 100 `forge context` 的技能分组 | `forge context <trace>` 把有意预加载的技能正文（`preloadSkills`）算进了“技能索引”，用户会误以为索引本身很贵；现在单独列为“技能（预加载）”，也不会被当成浪费。补了这份报告各条省 token 建议的触发条件测试。 |
 | 101 第十二轮审查修复 | 审查第 97 项的修复，发现 2 个实质问题并修复：（1）我在 97 里引入的回归——创建预算守卫的那个 Forge 关闭时，会把同时借用这个守卫的另一个 Forge 的计费一起关掉（同一条事件总线时，后者的花费完全不再计入、上限失效）；现在所有 Forge 都以同样方式持有守卫，最后一个关闭的才释放账本文件。（2）对技能目录符号链接的拦截可以绕过：把 `.forge/skills` 本身做成 `-> ../..`，工作区和它旁边的其他项目都会被当成技能（审查者借此把一个 service-account 私钥送到了模型）；现在项目技能必须真实位于工作区之内。另修了守卫库接口的 4 个边界情况、`--since 1M` 被当成 1 分钟的问题，并在故障排查里写明“账本请移走，不要原地编辑”（长期运行的面板/聊天会把改过的账本再算一遍，这是设计上的限制，今晚之前就存在）。 |
+| 102 安装包全流程再复验 | 用今晚最终代码重新 `npm pack` 并全局安装到全新前缀：`init --template team` → `doctor`（设了 `FORGE_PROVIDER=claude-code`，不再要求 API key，显示 Claude Code 已登录）→ `run`、`skills new` + `validate`、`ledger --since 7d` → 只靠 `FORGE_PROVIDER` 经 Claude Code 实跑 `eval run team-smoke`：3/3 通过，$0.0048 + 评审 $0.0008 → `forge dashboard` 页面与 API 均正常。 |
 
 ### 验证结果
 
 - **测试**：66 个测试文件、700 个测试全部通过；覆盖率（`npm run coverage`）语句 94.9%、分支 87.8%、函数 95.1%、行 97.3%（今晚开始时为 93.5% / 85.8% / 93.9% / 96.6%）。每个提交前都跑了类型检查和全部测试，但有**两次**因为命令写法（管道吞掉了退出码）没拦住失败而推送了红色提交：一次约 30 秒（测试失败），一次约 1 分钟（`cac84bf`，类型检查失败，CI 显示 failure），都随即修复。第二次之后改用一个只有在 `npm run check` 自身退出码为 0 时才提交的脚本。除 `cac84bf` 外，GitHub Actions 在已完成的提交上全部 success。
-- **用真实 Claude Code 2.1.335 实测**（不需要 API key），总花费约 $0.57（含后来的安装包复验、密钥拒读和 FORGE_PROVIDER 实测）：
+- **用真实 Claude Code 2.1.335 实测**（不需要 API key），总花费约 $0.58（含后来的两次安装包复验、密钥拒读和 FORGE_PROVIDER 实测）：
   - 工具桥：agent 调 `mcp__forge__remember` 写入 forge 记忆；`mcp__forge__load_skill` 加载 skill；`mcp__forge__delegate` 把任务委派给另一个 Claude Code agent（嵌套的第二个 CLI 进程读文件后回答正确）——都出现在同一个 trace 里。
   - 会话续接：第二轮确实带 `--resume` 运行，并从会话里答对了第一轮的数字。
   - 团队模板 `report` 工作流（研究 → 评审 → 撰写）全程走 Claude Code，3/3 节点成功，$0.015。

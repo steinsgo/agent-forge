@@ -387,6 +387,12 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       edges (follow twice, watch before follow, stop during the first read, attach while
       watched); `--since 1M` no longer means a minute; "move the ledger, don't edit it" documented
 
+- [x] 102. Packed-tarball walkthrough on tonight's final code: `npm pack` → global install in a
+      fresh prefix → `init --template team` → `doctor` (with `FORGE_PROVIDER=claude-code`: no key
+      asked for, Claude Code logged in) → `run`, `skills new` + `validate`, `ledger --since 7d` →
+      live `eval run team-smoke` through Claude Code chosen only by `FORGE_PROVIDER`: 3/3,
+      $0.0048 + judge $0.0008 → `forge dashboard` serves its pages and APIs
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

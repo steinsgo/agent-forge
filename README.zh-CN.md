@@ -142,7 +142,7 @@ forge workflow run second-opinion "把 --quiet 改名为 --silent" --access work
 v0.1，用两个晚上完成。上面列出的功能均已实现，并有离线测试覆盖（约 700 个测试）；
 能用真实对象验证的都验证过：anthropics/skills 的 20 个公开 skill、官方 MCP 服务器
 `server-filesystem` 与 `server-everything`、一个公开的远程 MCP 服务器（DeepWiki）、Chromium 里的每个面板页面、
-`npm pack` 后全局安装的 CLI，以及经 Claude Code 的真实运行（评测、工作流、工具桥、上面的实测数据，合计约 $0.57）。
+`npm pack` 后全局安装的 CLI，以及经 Claude Code 的真实运行（评测、工作流、工具桥、上面的实测数据，合计约 $0.58）。
 **尚未在真实 Claude API 上验证**——构建环境没有 API key。包括请求映射、流式、工具循环、缓存字段、
 `count_tokens`、默认开启的服务端拒答回退（可用 `refusalFallback: false` 关闭）、服务端 context editing
 （`--context server`）和 1h 缓存 TTL。有 key 时运行 `npx tsx examples/live-smoke.ts` 验证。
