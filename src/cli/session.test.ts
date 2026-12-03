@@ -117,6 +117,26 @@ describe("chat", () => {
     expect(await main(["chat", "--provider", "echo"], io)).toBe(0);
     expect(written.join("")).toContain("echo: ping");
   });
+
+  it("reports a refused turn and keeps the session going", async () => {
+    await main(["init"], { out: () => {}, err: () => {}, cwd: dir, env: {}, color: false });
+    const { writeFile } = await import("node:fs/promises");
+    // Room for one echo call (~2.2k tokens), not two.
+    await writeFile(join(dir, ".forge", "budgets.json"), JSON.stringify({ limits: [{ id: "tiny", scope: "global", maxTokens: 3000 }] }));
+    const input = new PassThrough();
+    input.end("first\nsecond\n/cost\n");
+    const written: string[] = [];
+    const errors: string[] = [];
+    const out: string[] = [];
+    const io: ChatIo = { out: (s) => out.push(s), err: (s) => errors.push(s), cwd: dir, env: {}, color: false, input, write: (s) => written.push(s) };
+    expect(await main(["chat", "--provider", "echo"], io)).toBe(0);
+    expect(written.join("")).toContain("echo: first");
+    expect(written.join("")).not.toContain("echo: second");
+    expect(errors.join("\n")).toMatch(/\[budget_exceeded\] Budget exceeded for global:all: \d+ tokens > limit 3000 tokens/);
+    // Both turns are counted; the session ended normally after /cost.
+    expect(out.some((l) => /^2 turns · \$/.test(l))).toBe(true);
+    expect(errors.join("\n")).toMatch(/2 turns · \$[\d.]+ · trace trace_/);
+  });
 });
 
 describe("review fixes (approval prompts)", () => {
