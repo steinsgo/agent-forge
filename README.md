@@ -153,9 +153,11 @@ Each CLI run counts as one model call, so pipelines, parallel fan-out,
 CLI reports it) go to the ledger. CLI agents are **read-only by default**;
 `--access workspace-write` lets them edit files, `--access full` removes the
 vendor's safeguards entirely. Each CLI receives only its own vendor's
-credentials from your environment. Limits: a CLI agent uses its own tools, not
-forge's (skills are handed over as `SKILL.md` paths), and Codex/Gemini do not
-report cost. Verified live with Claude Code; **Codex and Gemini are untested
+credentials from your environment. Claude Code and Codex agents also get the
+agent's forge tools — skills, `remember`/`recall`, `delegate`, workspace MCP
+tools — through a per-run local MCP server (the **tool bridge**; verified live
+with Claude Code), with each call traced like any other tool call. Limits:
+Gemini CLI agents do not get the bridge yet, and Codex/Gemini do not report cost. Verified live with Claude Code; **Codex and Gemini are untested
 against a logged-in CLI** — details and the access-mode mapping in
 [docs/BACKENDS.md](docs/BACKENDS.md).
 

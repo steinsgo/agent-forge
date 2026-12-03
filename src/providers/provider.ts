@@ -3,6 +3,13 @@ import type { ModelRequest, ModelResponse } from "../core/types.js";
 export interface CompleteOptions {
   /** Called with text deltas as they stream (providers that cannot stream call it once). */
   onText?: (delta: string) => void;
+  /**
+   * Runs one of the request's tools through the caller's normal tool path
+   * (hooks, approvals, trace events). Providers that are whole agents (CLI
+   * backends) use it to offer forge's tools to the agent inside one call;
+   * API providers ignore it and return tool_use blocks as usual.
+   */
+  callTool?: (name: string, input: Record<string, unknown>) => Promise<{ content: string; isError: boolean }>;
 }
 
 /**

@@ -135,6 +135,13 @@ Statuses: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted`.
   from the forge process's environment (`FORGE_*_BIN`, `FORGE_*_ARGS`), never
   from workspace files. forge's tool guards do not reach inside the CLI: there
   the vendor's sandbox and the user's own CLI settings decide.
+- **Tool bridge** (`mcp/server.ts`, used by `backends/`): forge's tools reach a
+  CLI agent through a per-run MCP server on 127.0.0.1 with a random bearer token,
+  a Host check (no DNS rebinding) and no browser origins. The token is handed
+  over in a 0600 file (Claude Code) or an environment variable (Codex), never on
+  the command line, and the server stops when the run ends. Calls go through
+  the runtime's normal tool path (hooks, approval gate, trace events); the
+  side-effecting `write_file`/`run_command` are never bridged.
 - **Not a sandbox.** Environment scrubbing keeps keys out of child processes'
   environment variables, nothing more: a child runs as your user, can read
   what you can read and, on Linux, the forge process's initial environment via

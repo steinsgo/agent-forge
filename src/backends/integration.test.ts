@@ -61,7 +61,11 @@ describe("cross-vendor dispatch through Forge", () => {
       expect(echo.args[echo.args.indexOf("-m") + 1]).toBe("gpt-5.2-codex");
       expect(echo.args).toContain('model_reasoning_effort="high"');
       expect(echo.stdin).toContain("You write code.");
-      expect(echo.stdin).toContain("NOT available in this session: load_skill");
+      // forge's skill tools reach the Codex agent through the tool bridge (MCP over HTTP).
+      expect(echo.stdin).toMatch(/available as MCP tools from the server named "forge".*: load_skill, read_skill_resource, search_skills/);
+      expect(echo.args.some((a) => /^mcp_servers\.forge\.url="http:\/\/127\.0\.0\.1:\d+\/mcp"$/.test(a))).toBe(true);
+      expect(echo.args).toContain('mcp_servers.forge.bearer_token_env_var="FORGE_MCP_BRIDGE_TOKEN"');
+      expect(echo.env).toContain("FORGE_MCP_BRIDGE_TOKEN");
       expect(echo.stdin).toMatch(/# Skill files[\s\S]*- commit-message: .*SKILL\.md/);
       expect(echo.stdin.endsWith("Add a health check")).toBe(true);
       // A Codex agent gets OpenAI credentials, never Anthropic's.
@@ -84,6 +88,8 @@ describe("cross-vendor dispatch through Forge", () => {
       // The reviewer asks for less than the ceiling and gets it; unqualified agents stay on the default provider.
       const review = JSON.parse((await forge.run("reviewer", "Check it")).output) as Echo;
       expect(review.args[review.args.indexOf("--approval-mode") + 1]).toBe("default");
+      // Gemini CLI has no per-run MCP registration: its prompt still says the tools are unavailable.
+      expect(review.stdin).not.toContain("available as MCP tools");
       expect((await forge.run("planner", "Plan it")).output).toBe("echo: Plan it");
     } finally {
       await forge.close();
@@ -194,5 +200,76 @@ describe("cross-vendor dispatch through the CLI", () => {
     const checks2 = JSON.parse(missing.stdout.join("\n")) as { name: string; status: string; detail: string }[];
     expect(checks2.find((c) => c.name === "gemini")).toMatchObject({ status: "fail" });
     expect(checks2.find((c) => c.name === "gemini")?.detail).toContain("used by reviewer");
+  });
+});
+
+describe("tool bridge (forge tools inside a CLI agent)", () => {
+  interface BridgeEcho extends Echo {
+    mcp?: { server: string; mode: string; allowed: string; tools: string[]; result: { content: { text: string }[]; isError: boolean } };
+  }
+
+  it("serves the agent's forge tools to the CLI over MCP and records the calls in the run", async () => {
+    await writeFile(join(dir, ".forge", "agents", "archivist.md"), "---\nname: archivist\nmodel: claude-code\nmemory: true\nskills: true\ntools: [read_file]\n---\nKeep notes.\n");
+    const forge = await Forge.open({ root: dir, provider: "echo", userSkills: false, cliEnv });
+    try {
+      const r = await forge.run("archivist", 'FAKE:mcp-call remember {"text":"Deploys happen on Fridays","kind":"fact"}');
+      expect(r.status).toBe("ok");
+      const echo = JSON.parse(r.output) as BridgeEcho;
+      expect(echo.mcp?.server).toBe("forge");
+      expect(echo.mcp?.mode).toBe("600");
+      expect(echo.mcp?.allowed).toBe("mcp__forge");
+      expect(echo.mcp?.tools).toEqual(expect.arrayContaining(["remember", "recall", "forget", "load_skill", "search_skills"]));
+      expect(echo.mcp?.tools).not.toContain("read_file"); // the CLI has its own
+      expect(echo.mcp?.result.isError).toBe(false);
+      // The per-run config holds the bridge token: it is private while the run lasts and removed after.
+      const { existsSync } = await import("node:fs");
+      const configFile = echo.args[echo.args.indexOf("--mcp-config") + 1] as string;
+      expect(configFile).toMatch(/forge-bridge-.*mcp\.json$/);
+      expect(existsSync(configFile)).toBe(false);
+      const instructions = echo.args[echo.args.indexOf("--append-system-prompt") + 1] ?? "";
+      expect(instructions).toContain('available as MCP tools from the server named "forge"');
+      expect(instructions).toContain("NOT available in this session: read_file");
+
+      // The call really ran in forge: memory written, and it is part of the run's trace.
+      expect((await forge.memory.list()).map((m) => m.text)).toContain("Deploys happen on Fridays");
+      const traced = await readTrace(forge.paths, r.traceId);
+      expect(traced.some((e) => e.type === "tool.call" && e.tool === "remember")).toBe(true);
+      expect(traced.some((e) => e.type === "tool.result" && e.tool === "remember" && !e.isError)).toBe(true);
+
+      // A second run reads it back through the bridge.
+      const again = JSON.parse((await forge.run("archivist", 'FAKE:mcp-call recall {"query":"when are deploys"}')).output) as BridgeEcho;
+      expect(again.mcp?.result.content[0]?.text).toContain("Deploys happen on Fridays");
+    } finally {
+      await forge.close();
+    }
+  });
+
+  it("lets a CLI agent delegate to another forge agent through the bridge, in the same trace", async () => {
+    await writeFile(join(dir, ".forge", "agents", "lead.md"), "---\nname: lead\nmodel: claude-code\ndelegates: [planner]\n---\nYou lead.\n");
+    const forge = await Forge.open({ root: dir, provider: "echo", userSkills: false, cliEnv });
+    try {
+      const r = await forge.run("lead", 'FAKE:mcp-call delegate {"agent":"planner","task":"Plan the release"}');
+      const echo = JSON.parse(r.output) as BridgeEcho;
+      expect(echo.mcp?.tools).toContain("delegate");
+      expect(echo.mcp?.result.isError).toBe(false);
+      expect(echo.mcp?.result.content[0]?.text).toContain("echo: Plan the release"); // the planner ran on the default (echo) provider
+      const traced = await readTrace(forge.paths, r.traceId);
+      expect(traced.some((e) => e.type === "agent.delegate" && e.to === "planner")).toBe(true);
+      expect(traced.some((e) => e.type === "run.start" && e.agent === "planner")).toBe(true);
+    } finally {
+      await forge.close();
+    }
+  });
+
+  it("can be switched off", async () => {
+    await writeFile(join(dir, ".forge", "agents", "archivist.md"), "---\nname: archivist\nmodel: claude-code\nmemory: true\n---\nKeep notes.\n");
+    const forge = await Forge.open({ root: dir, provider: "echo", userSkills: false, cliEnv, cliToolBridge: false, record: false });
+    try {
+      const echo = JSON.parse((await forge.run("archivist", "Hello")).output) as BridgeEcho;
+      expect(echo.args).not.toContain("--mcp-config");
+      expect(echo.args[echo.args.indexOf("--append-system-prompt") + 1]).toContain("NOT available in this session: remember");
+    } finally {
+      await forge.close();
+    }
   });
 });

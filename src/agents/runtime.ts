@@ -146,6 +146,16 @@ export class AgentRuntime {
       const system = await this.collectSystem(agent, run);
       const tools = this.collectTools(agent, run, events);
       const toolSpecs: ToolSpec[] = [...tools.values()].map((t) => t.spec);
+      // For providers that are whole agents (CLI backends): one tool call made
+      // inside the provider's run goes through the same path as a tool_use —
+      // hooks, approvals and tool.call/tool.result events in this run's trace.
+      // Control results (handoff, stop) cannot apply mid-call and are ignored.
+      const bridgeCall = async (name: string, input: Record<string, unknown>) => {
+        const use: ToolUseBlock = { type: "tool_use", id: newId("toolu_bridge"), name, input };
+        const { blocks } = await this.executeTools([use], tools, run, events, false, false);
+        const block = blocks[0];
+        return { content: block?.content ?? "(no output)", isError: block?.isError ?? false };
+      };
       const policy = agent.context ?? this.context;
       const caching = agent.promptCaching ?? true;
       const maxTurns = agent.maxTurns !== undefined && Number.isInteger(agent.maxTurns) && agent.maxTurns > 0 ? agent.maxTurns : DEFAULT_MAX_TURNS;
@@ -183,7 +193,10 @@ export class AgentRuntime {
         this.budget?.check({ traceId, runId, agent: agent.name }, estimate.total, model);
         await this.hooks.beforeModel?.({ system: req.system, messages, tools: toolSpecs, turn: turns }, run);
 
-        const res = await this.provider.complete(req, opts.onText ? { onText: opts.onText } : undefined);
+        const res = await this.provider.complete(req, {
+          ...(opts.onText ? { onText: opts.onText } : {}),
+          ...(tools.size > 0 ? { callTool: bridgeCall } : {}),
+        });
         const callCost = res.costUsd ?? costOf(res.model || model, res.usage);
         usage = addUsage(usage, res.usage);
         costUsd += callCost;

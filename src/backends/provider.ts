@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { cliAgentEnv } from "../core/env.js";
 import { ForgeError, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
@@ -8,6 +11,7 @@ import { claudeCodeBackend } from "./claude-code.js";
 import { codexBackend } from "./codex.js";
 import { geminiBackend } from "./gemini.js";
 import { runProcess } from "./process.js";
+import { startMcpToolServer, type McpToolServer } from "../mcp/server.js";
 import { renderCliPrompt, type SkillFile } from "./prompt.js";
 import { BACKEND_IDS, isAccessMode, minAccess, type AccessMode, type BackendId, type CliActivity, type CliBackend } from "./types.js";
 
@@ -22,6 +26,16 @@ export const DEFAULT_CLI_TIMEOUT_MS = 30 * 60_000;
 
 /** User-chosen extra variable names forwarded to agent CLIs (comma separated). */
 export const ENV_PASSTHROUGH_VAR = "FORGE_CLI_ENV_PASSTHROUGH";
+
+/** MCP server name forge's tools appear under inside a CLI (`mcp__forge__load_skill` in Claude Code). */
+export const TOOL_BRIDGE_NAME = "forge";
+
+/**
+ * Built-in forge tools a CLI already has its own (better integrated) version
+ * of: they are not offered over the bridge. Writes and commands in particular
+ * stay under the CLI's access mode instead of a second permission system.
+ */
+export const CLI_NATIVE_TOOLS: ReadonlySet<string> = new Set(["read_file", "list_files", "search_text", "write_file", "run_command"]);
 
 /** What a model id handed to a CLI may look like; in particular it cannot start with "-". */
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$/;
@@ -73,6 +87,12 @@ export interface CliAgentProviderOptions {
   onActivity?: (a: CliAgentActivity) => void;
   /** One-off warnings worth showing the user (e.g. a model without a price). */
   onNotice?: (message: string) => void;
+  /**
+   * Offer the agent's forge tools (skills, memory, delegate, workspace MCP
+   * tools…) to the CLI through a per-run local MCP server (default true, for
+   * backends that support it). See docs/BACKENDS.md.
+   */
+  toolBridge?: boolean;
 }
 
 /**
@@ -111,13 +131,47 @@ export class CliAgentProvider implements ModelProvider {
 
   async complete(req: ModelRequest, opts?: CompleteOptions): Promise<ModelResponse> {
     const { backend } = this;
-    const env = this.opts.env ?? process.env;
     const model = this.resolveModel(req.model);
     const ceiling = this.opts.access ?? "read-only";
     const requested = req.metadata?.["access"];
     const access = isAccessMode(requested) ? minAccess(ceiling, requested) : ceiling;
 
-    const prompt = renderCliPrompt(req, { label: backend.label, ...(this.opts.skills ? { skills: this.opts.skills() } : {}) });
+    const bridged = (req.tools ?? []).filter((t) => !CLI_NATIVE_TOOLS.has(t.name));
+    const callTool = opts?.callTool;
+    const useBridge = this.opts.toolBridge !== false && backend.supportsToolBridge && bridged.length > 0 && callTool !== undefined;
+    let bridge: McpToolServer | undefined;
+    let configDir: string | undefined;
+    try {
+      if (useBridge) {
+        bridge = await startMcpToolServer({
+          tools: bridged,
+          call: callTool,
+          name: "agent-forge",
+          instructions: "Tools of the agent-forge workspace that started this run: skills, memory, delegation to other agents and workspace MCP servers.",
+        });
+        configDir = await mkdtemp(join(tmpdir(), "forge-bridge-"));
+      }
+      return await this.run(req, opts, model, access, bridge && configDir ? { bridge, configDir, tools: bridged.map((t) => t.name) } : undefined);
+    } finally {
+      await bridge?.close();
+      if (configDir) await rm(configDir, { recursive: true, force: true });
+    }
+  }
+
+  private async run(
+    req: ModelRequest,
+    opts: CompleteOptions | undefined,
+    model: string | undefined,
+    access: AccessMode,
+    bridge: { bridge: McpToolServer; configDir: string; tools: string[] } | undefined,
+  ): Promise<ModelResponse> {
+    const { backend } = this;
+    const env = this.opts.env ?? process.env;
+    const prompt = renderCliPrompt(req, {
+      label: backend.label,
+      ...(this.opts.skills ? { skills: this.opts.skills() } : {}),
+      ...(bridge ? { bridged: { server: TOOL_BRIDGE_NAME, tools: bridge.tools } } : {}),
+    });
     const invocation = backend.invocation({
       system: prompt.system,
       prompt: prompt.prompt,
@@ -125,7 +179,9 @@ export class CliAgentProvider implements ModelProvider {
       cwd: this.opts.cwd,
       ...(model ? { model } : {}),
       ...(req.effort ? { effort: req.effort } : {}),
+      ...(bridge ? { mcp: { name: TOOL_BRIDGE_NAME, url: bridge.bridge.url, token: bridge.bridge.token, configDir: bridge.configDir } } : {}),
     });
+    for (const f of invocation.files ?? []) await writeFile(f.path, f.content, { mode: 0o600 });
     const extraArgs = (env[backend.argsEnv] ?? "").split(/\s+/).filter(Boolean);
     const command = this.opts.command ?? env[backend.commandEnv] ?? backend.command;
     const passthrough = (env[ENV_PASSTHROUGH_VAR] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -146,7 +202,7 @@ export class CliAgentProvider implements ModelProvider {
       command,
       args: [...(this.opts.commandArgs ?? []), ...invocation.args, ...extraArgs],
       cwd: this.opts.cwd,
-      env: cliAgentEnv(env, backend.envPrefixes, passthrough),
+      env: { ...cliAgentEnv(env, backend.envPrefixes, passthrough), ...invocation.env },
       stdin: invocation.stdin,
       timeoutMs: this.opts.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS,
       ...(req.signal ? { signal: req.signal } : {}),

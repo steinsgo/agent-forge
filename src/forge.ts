@@ -52,6 +52,12 @@ export interface ForgeOptions {
   cliTimeoutMs?: number;
   /** Environment vendor CLIs are started from (default process.env; filtered per vendor). */
   cliEnv?: NodeJS.ProcessEnv;
+  /**
+   * Offer agents' forge tools (skills, memory, delegate, workspace MCP tools)
+   * to vendor CLIs over a per-run local MCP server (default true; Claude Code
+   * and Codex). See docs/BACKENDS.md.
+   */
+  cliToolBridge?: boolean;
   /** Context policy preset or custom policy (default "balanced"). */
   context?: ContextPreset | ContextPolicy;
   /** Budget policy; default loads .forge/budgets.json. `false` disables budgets. */
@@ -156,6 +162,7 @@ export class Forge {
         access: opts.cliAccess ?? "read-only",
         ...(opts.cliEnv ? { env: opts.cliEnv } : {}),
         ...(opts.cliTimeoutMs !== undefined ? { timeoutMs: opts.cliTimeoutMs } : {}),
+        ...(opts.cliToolBridge !== undefined ? { toolBridge: opts.cliToolBridge } : {}),
         skills: () => skills.list().map((s) => ({ name: s.name, file: s.file })),
         // Stamped with the run's ids so the activity lands in that run's trace.
         onActivity: (a) =>

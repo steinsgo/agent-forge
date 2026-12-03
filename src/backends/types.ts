@@ -38,12 +38,32 @@ export interface CliRunInput {
   effort?: Effort;
   access: AccessMode;
   cwd: string;
+  /** forge's tool bridge for this run, when the backend supports one (see CliToolBridge). */
+  mcp?: CliToolBridge;
+}
+
+/**
+ * A local MCP server (Streamable HTTP on 127.0.0.1, bearer token) that serves
+ * the agent's forge tools — skills, memory, delegate, workspace MCP tools —
+ * for the length of one CLI run. The adapter registers it with its CLI.
+ */
+export interface CliToolBridge {
+  /** MCP server name the CLI shows tools under, e.g. "forge" → `mcp__forge__load_skill` in Claude Code. */
+  name: string;
+  url: string;
+  token: string;
+  /** Private per-run directory (0700) for config files the CLI needs; removed after the run. */
+  configDir: string;
 }
 
 export interface CliInvocation {
   args: string[];
   /** Written to the child's stdin, then stdin is closed. */
   stdin: string;
+  /** Extra environment for the child (e.g. a bridge token read via an env var). */
+  env?: Record<string, string>;
+  /** Files to write (mode 0600) before starting, e.g. an MCP config inside `mcp.configDir`. */
+  files?: { path: string; content: string }[];
 }
 
 export interface CliActivity {
@@ -106,6 +126,8 @@ export interface CliBackend {
   readonly loginHint: string;
   /** True when an unprefixed model id plausibly belongs to this vendor. */
   acceptsModel(model: string): boolean;
+  /** Whether `invocation()` can register a CliToolBridge with this CLI. */
+  readonly supportsToolBridge: boolean;
   invocation(input: CliRunInput): CliInvocation;
   createParser(): CliStreamParser;
 }

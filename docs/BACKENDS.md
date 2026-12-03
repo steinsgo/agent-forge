@@ -103,16 +103,36 @@ tools and returns a final answer; forge sees a single response. That is why
 pipelines, parallel fan-out, `delegate`, handoffs and YAML workflows need no
 changes. The consequences:
 
-- **forge tools are not callable** from inside a CLI (`read_file`,
-  `load_skill`, `remember`, `delegate`, MCP tools from `.forge/mcp.json`…). The
-  prompt says so and tells the agent to use its built-in tools. A CLI agent can
-  be a *worker* of an API-backed supervisor, but cannot itself delegate.
-- **Skills still work, by file**: the skill index stays in the instructions and
-  forge adds the path of each listed `SKILL.md`, which the agent reads with its
-  own file tool — progressive disclosure on every vendor.
-- **Memory**: recalled memories are injected into the instructions as usual;
-  the `remember`/`recall` tools are not available. `memory: auto` extraction
-  would cost a full CLI run per extraction — prefer an API model for it.
+- **forge tools through the tool bridge** (Claude Code, Codex): for each run
+  forge starts a local MCP server — Streamable HTTP on 127.0.0.1, a random
+  bearer token, Host checked, browser requests refused — that serves the
+  agent's forge tools: `load_skill`/`read_skill_resource`/`search_skills`,
+  `remember`/`recall`/`forget`, `delegate` (so a CLI agent can hand work to
+  other forge agents, API- or CLI-backed), `repo_map`, tools of trusted
+  workspace MCP servers and your own custom tools. Each call runs through
+  forge's normal tool path: hooks, approvals and `tool.call`/`tool.result`
+  events in the run's trace, so memory, delegation and budgets behave as for an
+  API agent. The server is registered for that run only and stopped after it:
+  - Claude Code: `--mcp-config <file> --allowedTools mcp__forge` — tools appear
+    as `mcp__forge__<name>`; the file holding the token is mode 0600 in a
+    private temp folder, removed after the run.
+  - Codex CLI: `-c mcp_servers.forge.url=…` and
+    `-c mcp_servers.forge.bearer_token_env_var="FORGE_MCP_BRIDGE_TOKEN"` (the
+    token is passed in the environment, not on the command line).
+  - Gemini CLI: not registered yet (it reads MCP servers only from settings
+    files); the prompt says forge's tools are unavailable there.
+
+  forge's own file tools (`read_file`, `list_files`, `search_text`) and the
+  side-effecting `write_file`/`run_command` are not bridged: the CLI has its
+  own, and edits stay under the CLI's access mode. `handoff`/stop results of a
+  bridged call cannot take effect mid-run and are ignored. Turn the bridge off
+  with `cliToolBridge: false` (library).
+- **Skills also work by file**: the skill index stays in the instructions and
+  forge adds the path of each listed `SKILL.md`, which the agent can read with
+  its own file tool — progressive disclosure on every vendor, bridge or not.
+- **Memory**: recalled memories are injected into the instructions as usual,
+  and with the bridge the agent can `remember`/`recall` itself. `memory: auto`
+  extraction would cost a full CLI run per extraction — prefer an API model.
 - **Context management** inside the run is the CLI's own business; forge's
   compaction applies to the conversation forge holds (e.g. `forge chat`, where
   earlier turns are replayed to the CLI as a transcript).
@@ -167,7 +187,15 @@ in the repository, so a cloned project cannot redirect the commands:
 - **Claude Code** (2.1.335): exercised live through `forge run` and a two-agent
   `forge workflow run` — streaming text, tool activity, usage, reported cost,
   `read-only` and `workspace-write` behaviour as described above. The parser
-  tests replay a recorded run.
+  tests replay a recorded run. **Tool bridge**: live run of a `read-only`
+  agent (`claude-code:haiku`) told to store a fact — it called
+  `mcp__forge__remember`, got forge's validation error for a wrong argument
+  name, retried correctly; the memory was written to `.forge/memory` and both
+  calls appear in the run's trace. The offline tests drive the same path with a
+  fake CLI that acts as an MCP client.
+- **Tool bridge with Codex CLI**: the registration follows Codex's documented
+  config overrides and is covered by the offline tests' argument checks only —
+  **not run against a real Codex CLI**.
 - **Codex CLI** (0.173.0) and **Gemini CLI** (0.72.0): flags checked against
   `--help`; the failure path was run for real (not logged in → a clear error
   with the vendor's reason). **Successful runs have not been exercised** — the

@@ -155,9 +155,12 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       (read-only default; definitions can only lower it), per-vendor credential
       filtering, `forge doctor` checks, `init --template cross-vendor`, docs/BACKENDS.md.
       Claude Code verified live; Codex/Gemini success paths are not (see Blocked)
-- [ ] 56. MCP bridge for CLI agents: serve forge's tools (skills, memory, delegate,
+- [x] 56. MCP bridge for CLI agents: serve forge's tools (skills, memory, delegate,
       workspace MCP servers) over a local MCP server and register it with each CLI
-      run, so CLI agents can load skills and remember things through forge
+      run, so CLI agents can load skills and remember things through forge —
+      per-run Streamable-HTTP server on 127.0.0.1 (token, Host check), calls traced
+      through the runtime's tool path; Claude Code verified live (remember via
+      `mcp__forge__remember`), Codex registration untested, Gemini not registered
 - [ ] 57. Record usage and cost of failed CLI runs (today a failed run records none)
 - [ ] 58. Price table entries for common OpenAI and Google models, so Codex/Gemini
       runs count against USD budgets (they are recorded as $0 today)

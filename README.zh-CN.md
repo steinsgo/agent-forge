@@ -107,7 +107,8 @@ forge workflow run second-opinion "把 --quiet 改名为 --silent" --access work
 - 一次 CLI 运行算作一次模型调用，所以流水线、并行、`delegate`、YAML 工作流都不用改；token（以及 CLI 报告的费用）照常进账本。
 - CLI agent **默认只读**；`--access workspace-write` 允许改文件，`--access full` 会关掉厂商的全部安全限制（只建议在一次性容器里用）。agent 定义里的 `access` 只能调低权限。
 - 每个 CLI 只会拿到自己厂商的凭据环境变量（Codex 看不到 `ANTHROPIC_API_KEY`）。命令路径只能用 `FORGE_CODEX_BIN` 等环境变量覆盖，仓库里的文件改不了。
-- 限制：CLI agent 用的是它自带的工具，调用不了 forge 的工具（skill 以 `SKILL.md` 路径的形式交给它自己读）；Codex 和 Gemini 不报告费用，记为 $0，请用 token 预算。
+- Claude Code 和 Codex 的 agent 还能通过每次运行临时启动的本地 MCP 服务器（**工具桥**）调用该 agent 的 forge 工具：skill、`remember`/`recall`、`delegate`、工作区 MCP 工具；每次调用都像普通工具调用一样记进 trace（已用 Claude Code 实测）。
+- 限制：Gemini CLI 暂时没有工具桥（skill 以 `SKILL.md` 路径的形式交给它自己读）；Codex 和 Gemini 不报告费用，记为 $0，请用 token 预算。
 - 验证情况：Claude Code 已真实跑通；**Codex CLI 和 Gemini CLI 还没有在已登录的 CLI 上跑过成功路径**（构建环境没有 OpenAI/Google 登录），只核对了 `--help`、真实的未登录失败输出和公开的事件格式。
 
 权限映射、环境变量、成本口径等细节见 [docs/BACKENDS.md](docs/BACKENDS.md)。

@@ -18,7 +18,29 @@ if (stdin.includes("FAKE:fail")) {
   process.exit(3);
 }
 
-const echo = JSON.stringify({ args, stdin, env: Object.keys(process.env).sort(), cwd: process.cwd() });
+// `FAKE:mcp-call <tool> <json>` with --mcp-config (Claude Code dialect): act as
+// the CLI's MCP client — initialize, list the bridge's tools, call one — and
+// report what came back in the echo.
+let mcp;
+const call = /FAKE:mcp-call (\S+) (\{[^\n]*\})/.exec(stdin);
+if (call && args.includes("--mcp-config")) {
+  const { readFileSync, statSync } = await import("node:fs");
+  const configFile = args[args.indexOf("--mcp-config") + 1];
+  const config = JSON.parse(readFileSync(configFile, "utf8"));
+  const [server, spec] = Object.entries(config.mcpServers)[0];
+  const post = async (body) => {
+    const res = await fetch(spec.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...spec.headers }, body: JSON.stringify(body) });
+    return res.status === 202 ? undefined : res.json();
+  };
+  await post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-cli", version: "1.2.3" } } });
+  await post({ jsonrpc: "2.0", method: "notifications/initialized" });
+  const list = await post({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+  const result = await post({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: call[1], arguments: JSON.parse(call[2]) } });
+  const mode = (statSync(configFile).mode & 0o777).toString(8);
+  mcp = { server, mode, allowed: args[args.indexOf("--allowedTools") + 1], tools: list.result.tools.map((t) => t.name), result: result.result };
+}
+
+const echo = JSON.stringify({ args, stdin, env: Object.keys(process.env).sort(), cwd: process.cwd(), ...(mcp ? { mcp } : {}) });
 const emit = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
 
 if (args.includes("exec")) {

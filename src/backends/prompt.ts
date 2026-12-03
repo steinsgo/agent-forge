@@ -14,6 +14,8 @@ export interface CliPromptOptions {
   label: string;
   /** Skills known to the workspace; those named in the instructions get their file path listed. */
   skills?: readonly SkillFile[];
+  /** forge tools served to the CLI over MCP for this run (the rest stay unavailable). */
+  bridged?: { server: string; tools: readonly string[] };
 }
 
 export interface CliPrompt {
@@ -25,26 +27,35 @@ export interface CliPrompt {
  * Turn a model request into what a headless agent CLI takes: one block of
  * instructions and one prompt.
  *
- * A CLI agent brings its own tools and cannot call forge's (load_skill,
- * read_file, delegate, …), so the instructions end with a note that says so
- * and, for skills, where the files are — the agent reads SKILL.md itself,
- * which keeps progressive disclosure working on every vendor.
+ * A CLI agent brings its own tools. forge's own tools (load_skill, remember,
+ * delegate, workspace MCP tools…) reach it only through the tool bridge, when
+ * the backend supports one; the note at the end says which are available and
+ * which are not, and for skills where the files are — the agent can read
+ * SKILL.md itself, which keeps progressive disclosure working on every vendor.
  */
 export function renderCliPrompt(req: Pick<ModelRequest, "system" | "messages" | "tools">, opts: CliPromptOptions): CliPrompt {
   const base = req.system
     .map((b) => b.text.trim())
     .filter(Boolean)
     .join("\n\n");
-  const notes = [adapterNote(req, opts.label), skillsNote(base, opts.skills ?? [])].filter(Boolean);
+  const notes = [adapterNote(req, opts.label, opts.bridged), skillsNote(base, opts.skills ?? [])].filter(Boolean);
   return { system: [base, ...notes].filter(Boolean).join("\n\n"), prompt: renderMessages(req.messages) };
 }
 
-function adapterNote(req: Pick<ModelRequest, "tools">, label: string): string {
-  const names = (req.tools ?? []).map((t) => t.name);
+function adapterNote(req: Pick<ModelRequest, "tools">, label: string, bridged?: CliPromptOptions["bridged"]): string {
+  const served = new Set(bridged?.tools ?? []);
+  const available = (req.tools ?? []).map((t) => t.name).filter((n) => served.has(n));
+  const missing = (req.tools ?? []).map((t) => t.name).filter((n) => !served.has(n));
   const lines = [`# Runtime`, `You are running inside ${label} and act through its built-in tools.`];
-  if (names.length > 0) {
+  if (bridged && available.length > 0) {
     lines.push(
-      `These orchestrator tools are mentioned above but are NOT available in this session: ${names.join(", ")}. ` +
+      `These orchestrator tools are available as MCP tools from the server named "${bridged.server}" ` +
+        `(in Claude Code: mcp__${bridged.server}__<name>): ${available.join(", ")}. Use them when the instructions above refer to them.`,
+    );
+  }
+  if (missing.length > 0) {
+    lines.push(
+      `These orchestrator tools are mentioned above but are NOT available in this session: ${missing.join(", ")}. ` +
         `Use your built-in tools for reading, searching and editing files instead.`,
     );
   }

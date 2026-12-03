@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { emptyUsage, type Usage } from "../core/types.js";
 import { arr, isRecord, num, parseJsonLine, preview, rec, stderrSummary, str, type Json } from "./json.js";
 import type { CliBackend, CliInvocation, CliParserSink, CliRunInput, CliRunOutput, CliStreamParser } from "./types.js";
@@ -24,6 +25,7 @@ export const claudeCodeBackend: CliBackend = {
   acceptsModel(model) {
     return /^claude-/.test(model) || ["fable", "opus", "sonnet", "haiku"].includes(model);
   },
+  supportsToolBridge: true,
 
   invocation(input: CliRunInput): CliInvocation {
     // stream-json needs --verbose in print mode. Sessions are not persisted:
@@ -52,7 +54,18 @@ export const claudeCodeBackend: CliBackend = {
     } else {
       args.push("--dangerously-skip-permissions");
     }
-    return { args, stdin };
+
+    const files: { path: string; content: string }[] = [];
+    if (input.mcp) {
+      // forge's tools as an HTTP MCP server. The token lives in a 0600 file,
+      // not on the command line. `mcp__<name>` pre-approves that server's
+      // tools: in dontAsk mode anything not allowed would be refused.
+      const file = join(input.mcp.configDir, "mcp.json");
+      const server = { type: "http", url: input.mcp.url, headers: { Authorization: `Bearer ${input.mcp.token}` } };
+      files.push({ path: file, content: JSON.stringify({ mcpServers: { [input.mcp.name]: server } }) });
+      args.push("--mcp-config", file, "--allowedTools", `mcp__${input.mcp.name}`);
+    }
+    return { args, stdin, ...(files.length ? { files } : {}) };
   },
 
   createParser(): CliStreamParser {

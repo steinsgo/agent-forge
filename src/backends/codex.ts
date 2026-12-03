@@ -33,6 +33,10 @@ export const codexBackend: CliBackend = {
     return /^(gpt-|o\d|codex)/.test(model);
   },
 
+  // Registered through config overrides (streamable HTTP + bearer token from
+  // an env var). Not yet exercised against a logged-in Codex CLI.
+  supportsToolBridge: true,
+
   invocation(input: CliRunInput): CliInvocation {
     // `-a never` is a top-level flag (it is rejected after `exec`): there is
     // nobody to answer an approval prompt, so anything the sandbox does not
@@ -41,10 +45,18 @@ export const codexBackend: CliBackend = {
     const args = ["-a", "never", "exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", SANDBOX[input.access], "-C", input.cwd];
     if (input.model) args.push("-m", input.model);
     if (input.effort) args.push("-c", `model_reasoning_effort="${REASONING[input.effort]}"`);
+    let env: Record<string, string> | undefined;
+    if (input.mcp) {
+      // forge's tools as an HTTP MCP server; the token is read from an env var
+      // so it never appears on the command line.
+      const key = `mcp_servers.${input.mcp.name}`;
+      args.push("-c", `${key}.url=${JSON.stringify(input.mcp.url)}`, "-c", `${key}.bearer_token_env_var="FORGE_MCP_BRIDGE_TOKEN"`);
+      env = { FORGE_MCP_BRIDGE_TOKEN: input.mcp.token };
+    }
     args.push("-"); // prompt from stdin: no argv size limit, no quoting problems
     // codex exec has no system-prompt flag; instructions lead the prompt instead.
     const stdin = input.system ? `<instructions>\n${input.system}\n</instructions>\n\n${input.prompt}` : input.prompt;
-    return { args, stdin };
+    return { args, stdin, ...(env ? { env } : {}) };
   },
 
   createParser(): CliStreamParser {
