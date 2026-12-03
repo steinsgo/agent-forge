@@ -16,6 +16,8 @@ export interface CliPromptOptions {
   skills?: readonly SkillFile[];
   /** forge tools served to the CLI over MCP for this run (the rest stay unavailable). */
   bridged?: { server: string; tools: readonly string[] };
+  /** false: the CLI runs without its own tools; the agent acts only through the bridged ones. */
+  nativeTools?: false;
 }
 
 export interface CliPrompt {
@@ -41,17 +43,26 @@ export function renderCliPrompt(req: Pick<ModelRequest, "system" | "messages" | 
   // With load_skill bridged the agent loads skills through forge (tracked,
   // progressive); listing the files as well made it read each skill twice.
   const skillTool = opts.bridged?.tools.includes("load_skill") ?? false;
-  const notes = [adapterNote(req, opts.label, opts.bridged), skillTool ? "" : skillsNote(base, opts.skills ?? [])].filter(Boolean);
+  // Without native tools the agent cannot read SKILL.md files itself either.
+  const skillFiles = skillTool || opts.nativeTools === false ? "" : skillsNote(base, opts.skills ?? []);
+  const notes = [adapterNote(req, opts.label, opts.bridged, opts.nativeTools !== false), skillFiles].filter(Boolean);
   return { system: [base, ...notes].filter(Boolean).join("\n\n"), prompt: renderMessages(req.messages) };
 }
 
-function adapterNote(req: Pick<ModelRequest, "tools">, label: string, bridged?: CliPromptOptions["bridged"]): string {
+function adapterNote(req: Pick<ModelRequest, "tools">, label: string, bridged: CliPromptOptions["bridged"], native: boolean): string {
   const served = new Set(bridged?.tools ?? []);
   // Signatures, not just names: CLIs may load MCP schemas lazily, and agents
   // that guessed argument names (`skill_name`, `fact`) wasted a failed call.
   const available = (req.tools ?? []).filter((t) => served.has(t.name)).map(signature);
   const missing = (req.tools ?? []).map((t) => t.name).filter((n) => !served.has(n));
-  const lines = [`# Runtime`, `You are running inside ${label} and act through its built-in tools.`];
+  const lines = [
+    `# Runtime`,
+    native
+      ? `You are running inside ${label} and act through its built-in tools.`
+      : bridged && available.length > 0
+        ? `You are running inside ${label} without its built-in tools: act only through the orchestrator tools listed here.`
+        : `You are running inside ${label} without any tools: answer from what you are given.`,
+  ];
   if (bridged && available.length > 0) {
     lines.push(
       `These orchestrator tools are available as MCP tools from the server named "${bridged.server}" ` +
@@ -60,8 +71,8 @@ function adapterNote(req: Pick<ModelRequest, "tools">, label: string, bridged?: 
   }
   if (missing.length > 0) {
     lines.push(
-      `These orchestrator tools are mentioned above but are NOT available in this session: ${missing.join(", ")}. ` +
-        `Use your built-in tools for reading, searching and editing files instead.`,
+      `These orchestrator tools are mentioned above but are NOT available in this session: ${missing.join(", ")}.` +
+        (native ? ` Use your built-in tools for reading, searching and editing files instead.` : ""),
     );
   }
   lines.push("Your final message is handed to the next step as the result of this task, so end with the complete answer, not a progress note.");

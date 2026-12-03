@@ -49,6 +49,14 @@ export function isBridgedActivity(backend: BackendId, a: CliActivity): boolean {
  */
 export const CLI_NATIVE_TOOLS: ReadonlySet<string> = new Set(["read_file", "list_files", "search_text", "write_file", "run_command"]);
 
+/**
+ * forge's read-only file tools: bridged after all when the CLI runs without its
+ * own tools (`nativeTools: false`), so the agent can still read the workspace —
+ * size-capped and confined to it. Writes and commands stay unavailable: no
+ * forge permission path around the CLI's access mode.
+ */
+const READ_ONLY_FILE_TOOLS: ReadonlySet<string> = new Set(["read_file", "list_files", "search_text"]);
+
 /** What a model id handed to a CLI may look like; in particular it cannot start with "-". */
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$/;
 
@@ -180,7 +188,8 @@ export class CliAgentProvider implements ModelProvider {
     if (prior && resume) prior.busy = true;
     const session = key ? { key, ...(resume ? { resume } : {}) } : undefined;
 
-    const bridged = (req.tools ?? []).filter((t) => !CLI_NATIVE_TOOLS.has(t.name));
+    const noNative = req.metadata?.["nativeTools"] === "none" && backend.supportsNoNativeTools === true;
+    const bridged = (req.tools ?? []).filter((t) => !CLI_NATIVE_TOOLS.has(t.name) || (noNative && READ_ONLY_FILE_TOOLS.has(t.name)));
     const callTool = opts?.callTool;
     const useBridge = this.opts.toolBridge !== false && backend.supportsToolBridge && bridged.length > 0 && callTool !== undefined;
     let bridge: McpToolServer | undefined;
@@ -199,7 +208,7 @@ export class CliAgentProvider implements ModelProvider {
         });
         configDir = await mkdtemp(join(tmpdir(), "forge-bridge-"));
       }
-      return await this.run(req, opts, model, access, bridge && configDir ? { bridge, configDir, tools: bridged.map((t) => t.name) } : undefined, session);
+      return await this.run(req, opts, model, access, bridge && configDir ? { bridge, configDir, tools: bridged.map((t) => t.name) } : undefined, session, noNative);
     } catch (err) {
       // A failed turn leaves the session in an unknown state: the next turn replays.
       if (key) this.sessions.delete(key);
@@ -218,6 +227,7 @@ export class CliAgentProvider implements ModelProvider {
     access: AccessMode,
     bridge: { bridge: McpToolServer; configDir: string; tools: string[] } | undefined,
     session?: { key: string; resume?: string },
+    noNative = false,
   ): Promise<ModelResponse> {
     const { backend } = this;
     const env = this.opts.env ?? process.env;
@@ -227,6 +237,7 @@ export class CliAgentProvider implements ModelProvider {
       label: backend.label,
       ...(this.opts.skills ? { skills: this.opts.skills() } : {}),
       ...(bridge ? { bridged: { server: TOOL_BRIDGE_NAME, tools: bridge.tools } } : {}),
+      ...(noNative ? { nativeTools: false as const } : {}),
     });
     const invocation = backend.invocation({
       system: prompt.system,
@@ -235,7 +246,7 @@ export class CliAgentProvider implements ModelProvider {
       cwd: this.opts.cwd,
       ...(model ? { model } : {}),
       ...(req.effort ? { effort: req.effort } : {}),
-      ...(req.metadata?.["nativeTools"] === "none" ? { noNativeTools: true } : {}),
+      ...(noNative ? { noNativeTools: true } : {}),
       ...(bridge ? { mcp: { name: TOOL_BRIDGE_NAME, url: bridge.bridge.url, token: bridge.bridge.token, configDir: bridge.configDir } } : {}),
       ...(session ? { persistSession: true } : {}),
       ...(session?.resume ? { resumeSession: session.resume } : {}),

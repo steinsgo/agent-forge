@@ -67,6 +67,18 @@ describe("renderCliPrompt", () => {
     expect(p.system).toContain("NOT available in this session: load_skill, read_file");
   });
 
+  it("without native tools the note says so, and never points at built-in tools or SKILL.md files", () => {
+    const tools = [{ name: "read_file", description: "", inputSchema: { type: "object" as const, properties: { path: {} }, required: ["path"] } }];
+    const judge = renderCliPrompt({ system: [{ text: "Grade it. commit-message" }], messages: [] }, { label: "Claude Code", nativeTools: false, skills: [{ name: "commit-message", file: "/s/SKILL.md" }] });
+    expect(judge.system).toContain("inside Claude Code without any tools: answer from what you are given.");
+    expect(judge.system).not.toContain("# Skill files");
+    const confined = renderCliPrompt({ system: [{ text: "Read." }], messages: [], tools: [...tools, { name: "write_file", description: "", inputSchema: { type: "object" } }] }, { label: "Claude Code", nativeTools: false, bridged: { server: "forge", tools: ["read_file"] } });
+    expect(confined.system).toContain("without its built-in tools: act only through the orchestrator tools listed here.");
+    expect(confined.system).toContain("read_file(path)");
+    expect(confined.system).toContain("NOT available in this session: write_file.");
+    expect(confined.system).not.toContain("built-in tools for reading");
+  });
+
   it("lists SKILL.md paths only for skills the instructions mention", () => {
     const p = renderCliPrompt(
       { system: [{ text: "Skills: commit-message — write commits" }], messages: [] },

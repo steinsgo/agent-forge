@@ -91,6 +91,13 @@ describe("review fixes (definition scalars)", () => {
     expect(() => def("memory: sometimes")).toThrow(/"memory" must be true, false or auto/);
   });
 
+  it("reads nativeTools: false (a CLI agent without its own tools)", () => {
+    expect(def("nativeTools: false").nativeTools).toBe(false);
+    expect(def("nativeTools: true").nativeTools).toBeUndefined();
+    expect(def("").nativeTools).toBeUndefined();
+    expect(() => def("nativeTools: none")).toThrow(/"nativeTools" must be true or false/);
+  });
+
   it("reads preloadSkills: auto or skill names, which need skills", () => {
     expect(def("skills: true\npreloadSkills: auto").preloadSkills).toBe("auto");
     expect(def("skills: true\npreloadSkills: commit-message, docs").preloadSkills).toEqual(["commit-message", "docs"]);

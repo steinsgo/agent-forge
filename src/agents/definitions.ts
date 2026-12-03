@@ -16,6 +16,7 @@ import type { Effort } from "../core/types.js";
  * tools: [read_file, list_files, search_text]
  * skills: true            # or a list of skill names
  * preloadSkills: auto     # put the clearly best-matching skill in the prompt up front
+ * nativeTools: false      # a CLI agent (Claude Code) works through forge's tools only
  * memory: true
  * delegates: [summarizer] # agents it may delegate to
  * maxTurns: 15
@@ -30,6 +31,8 @@ export interface AgentDefinition {
   effort?: Effort;
   /** Access for agents run by a vendor CLI; only ever lowers what the user granted. */
   access?: AccessMode;
+  /** false: a vendor CLI offers none of its own tools (Claude Code `--tools ""`); forge tools still come through the bridge. */
+  nativeTools?: false;
   maxTurns?: number;
   maxTokens?: number;
   cacheTtl?: "5m" | "1h";
@@ -129,6 +132,10 @@ export function parseAgentDefinition(text: string, file?: string): AgentDefiniti
       throw new ValidationError(`agent definition${where}: "effort" must be one of ${EFFORTS.join(", ")}`);
     }
     def.effort = f["effort"] as Effort;
+  }
+  if (f["nativeTools"] !== undefined) {
+    if (typeof f["nativeTools"] !== "boolean") throw new ValidationError(`agent definition${where}: "nativeTools" must be true or false`);
+    if (f["nativeTools"] === false) def.nativeTools = false;
   }
   if (f["access"] !== undefined) {
     if (!isAccessMode(f["access"])) throw new ValidationError(`agent definition${where}: "access" must be one of ${ACCESS_MODES.join(", ")}`);

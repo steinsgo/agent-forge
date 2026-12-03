@@ -26,6 +26,7 @@ export const claudeCodeBackend: CliBackend = {
     return /^claude-/.test(model) || ["fable", "opus", "sonnet", "haiku"].includes(model);
   },
   supportsToolBridge: true,
+  supportsNoNativeTools: true,
   supportsResume: true,
 
   invocation(input: CliRunInput): CliInvocation {

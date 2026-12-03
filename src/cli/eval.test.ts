@@ -250,6 +250,22 @@ describe("forge eval", () => {
     expect(text(agentEvents)).not.toContain('"--tools"');
   });
 
+  it("an agent definition with nativeTools: false runs its CLI without the CLI's own tools", async () => {
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    await writeFile(join(dir, ".forge", "agents", "confined.md"), "---\nname: confined\ntools: [read_file, search_text, write_file]\nnativeTools: false\n---\nAnswer from the files.\n");
+    const io = testIo({ PATH: process.env["PATH"], FORGE_CLAUDE_CODE_BIN: FAKE });
+    expect(await main(["run", "--agent", "confined", "--provider", "claude-code", "--json", "hi"], io)).toBe(0);
+    const out = (JSON.parse(io.stdout.join("\n")) as { output: string }).output;
+    // The fake CLI echoes its argv: no built-in tools; forge's read-only file tools are bridged over MCP
+    // instead (writes are not: they would bypass the CLI's access mode).
+    expect(out).toContain('"--tools",""');
+    expect(out).toContain('"--mcp-config"');
+    expect(out).toContain("without its built-in tools: act only through the orchestrator tools listed here");
+    expect(out).toMatch(/\(in Claude Code: mcp__forge__<name>\): read_file\(path, [^)]*\), search_text\(/);
+    expect(out).toContain("NOT available in this session: write_file.");
+    expect(out).not.toContain("Use your built-in tools");
+  });
+
   it("Ctrl-C aborts the running case, skips the rest and still saves the run (exit 130)", async () => {
     await writeFile(join(dir, ".forge", "evals", "hang.yaml"), "name: hang\ncases:\n  - {id: stuck, task: 'FAKE:hang'}\n  - {id: later, task: never runs}\n");
     const io = testIo({ PATH: process.env["PATH"], FORGE_CLAUDE_CODE_BIN: FAKE });

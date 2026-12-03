@@ -100,6 +100,13 @@ Things to know:
   created and a `curl | head` pipeline was held for approval, i.e. not run.
 - `full` removes every vendor safeguard. Use it only in a throwaway
   environment (container, CI runner).
+- `nativeTools: false` in an agent definition goes further for Claude Code:
+  `--tools ""`, none of its own tools (no Bash, no Read). The agent then acts
+  only through forge's bridged tools — `read_file`, `list_files`,
+  `search_text` (read-only, size-capped, confined to the workspace) and
+  whatever else it lists (`repo_map`, skills, memory, MCP tools); `write_file`
+  and `run_command` stay unavailable. Like `access:`, it can only take
+  abilities away. Codex and Gemini CLI have no such switch and keep their tools.
 - Gemini CLI may refuse to run in a folder it does not trust. forge does not
   pass `--skip-trust` for you; trust the folder in Gemini CLI, or opt in with
   `FORGE_GEMINI_ARGS=--skip-trust`.
@@ -132,7 +139,8 @@ changes. The consequences:
 
   forge's own file tools (`read_file`, `list_files`, `search_text`) and the
   side-effecting `write_file`/`run_command` are not bridged: the CLI has its
-  own, and edits stay under the CLI's access mode. `handoff`/stop results of a
+  own, and edits stay under the CLI's access mode. (With `nativeTools: false`
+  the three read-only ones are bridged after all, see above.) `handoff`/stop results of a
   bridged call cannot take effect mid-run and are ignored. Turn the bridge off
   with `cliToolBridge: false` (library).
 - **Skills also work by file**: the skill index stays in the instructions and

@@ -134,6 +134,8 @@ export interface CliBackend {
   acceptsModel(model: string): boolean;
   /** Whether `invocation()` can register a CliToolBridge with this CLI. */
   readonly supportsToolBridge: boolean;
+  /** The CLI can run with none of its own tools (`noNativeTools`; Claude Code `--tools ""`). */
+  readonly supportsNoNativeTools?: boolean;
   /** Whether `invocation()` honours `persistSession` / `resumeSession`. */
   readonly supportsResume: boolean;
   invocation(input: CliRunInput): CliInvocation;

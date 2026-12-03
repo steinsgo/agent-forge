@@ -393,6 +393,7 @@ export class Forge {
     if (def.model) spec.model = def.model;
     if (def.effort) spec.effort = def.effort;
     if (def.access) spec.access = def.access;
+    if (def.nativeTools === false) spec.nativeTools = false;
     if (def.maxTurns) spec.maxTurns = def.maxTurns;
     if (def.maxTokens) spec.maxTokens = def.maxTokens;
     if (def.cacheTtl) spec.cacheTtl = def.cacheTtl;
