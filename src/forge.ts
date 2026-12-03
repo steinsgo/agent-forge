@@ -38,8 +38,8 @@ export interface ForgeOptions {
   root?: string;
   /**
    * The OpenAI-compatible API for `provider: "openai"` and `openai:<model>` ids
-   * (OpenAI, Ollama, vLLM, LM Studio, OpenRouter …). Default: OPENAI_BASE_URL
-   * and OPENAI_API_KEY from `cliEnv` (or the process environment).
+   * (OpenAI, Ollama, vLLM, LM Studio, OpenRouter …). Default: from `cliEnv`
+   * (or the process environment), see openAIOptionsFromEnv.
    */
   openai?: OpenAICompatibleOptions;
   /**

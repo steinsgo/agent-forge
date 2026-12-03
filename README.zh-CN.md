@@ -43,7 +43,7 @@ forge doctor                            # 检查 Node、凭据、配置
 export ANTHROPIC_API_KEY=...            # 没有 key 时可加 --provider echo 离线试用
 forge run "总结这个仓库的架构"
 forge run "…" --provider claude-code    # 或 codex / gemini：用本机已安装的 agent CLI，不需要 API key
-forge run "…" --provider openai --model qwen3:8b   # 任何 OpenAI 兼容 API（OPENAI_BASE_URL，例如 Ollama）
+forge run "…" --provider openai --model qwen3:8b   # 任何 OpenAI 兼容 API（FORGE_OPENAI_BASE_URL，例如 Ollama）
 forge chat                              # 多轮对话
 forge workflow run report "认证是怎么实现的？"
 forge eval run team-smoke               # 模板自带的评测套件：通过率、成本、token

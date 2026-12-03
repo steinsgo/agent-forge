@@ -10,7 +10,7 @@ export const PROVIDER_USAGE = `--provider ${PROVIDERS.join("|")}`;
 export const ACCESS_USAGE = `--access ${ACCESS_MODES.join("|")}`;
 
 export const PROVIDER_HELP =
-  "--provider openai uses an OpenAI-compatible API (OPENAI_API_KEY; OPENAI_BASE_URL for Ollama, vLLM, LM Studio, OpenRouter …; models: --model, or openai:<model> in agent definitions).\n" +
+  "--provider openai uses an OpenAI-compatible API (FORGE_OPENAI_API_KEY or OPENAI_API_KEY; FORGE_OPENAI_BASE_URL for Ollama, vLLM, LM Studio, OpenRouter …; models: --model, or openai:<model> in agent definitions).\n" +
   "--provider claude-code, codex or gemini runs agents through that vendor's CLI with its own login (no API key needed); " +
   "an agent whose model is claude-code[:model], codex[:model] or gemini[:model] is routed to that CLI whatever the default provider.\n" +
   "--access is the most a vendor CLI agent may do: read-only (default), workspace-write, or full (no sandbox and no approval prompts — only in a throwaway environment).";

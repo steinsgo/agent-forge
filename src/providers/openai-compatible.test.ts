@@ -93,9 +93,14 @@ describe("Chat Completions mapping", () => {
   });
 
   it("rejects unusable base URLs and a missing OpenAI key before any request", async () => {
-    expect(() => new OpenAICompatibleProvider({ baseUrl: "ftp://x" })).toThrow(/must be http/);
+    expect(() => new OpenAICompatibleProvider({ baseUrl: "ftp://x" })).toThrow(/must start with http:\/\/ or https:\/\//);
+    expect(() => new OpenAICompatibleProvider({ baseUrl: "localhost:11434/v1" })).toThrow(/must start with http:\/\/ or https:\/\/ \(got localhost:\)/);
     expect(() => new OpenAICompatibleProvider({ baseUrl: "not a url" })).toThrow(/invalid OpenAI-compatible base URL/);
-    expect(() => new OpenAICompatibleProvider({ baseUrl: "https://user:pw@example.com/v1" })).toThrow(/OPENAI_API_KEY, not in the base URL/);
+    expect(() => new OpenAICompatibleProvider({ baseUrl: "https://user:hunter2@example.com/v1" })).toThrow(/contains credentials/);
+    expect(() => new OpenAICompatibleProvider({ baseUrl: "https://user:hunter2@example.com/v1" })).not.toThrow(/hunter2/);
+    // A key with a line break inside would end up quoted in fetch's error (and so in traces).
+    expect(() => new OpenAICompatibleProvider({ apiKey: "sk-abc\ndef" })).toThrow(/contains spaces or line breaks/);
+    expect(() => new OpenAICompatibleProvider({ apiKey: "sk-abc\ndef" })).not.toThrow(/sk-abc/);
     let called = false;
     const p = new OpenAICompatibleProvider({ fetch: (async () => ((called = true), new Response("{}"))) as typeof fetch });
     await expect(p.complete(req())).rejects.toThrow(ValidationError);
@@ -251,7 +256,142 @@ describe("OpenAICompatibleProvider against a local server", () => {
     expect(await doctor({ OPENAI_BASE_URL: "http://localhost:11434/v1" })).toEqual({ name: "openai", status: "ok", detail: "http://localhost:11434/v1 (no key; not contacted)" });
     await main(["init", "--root", dir], { out: () => {}, err: () => {}, cwd: dir, env: {}, color: false });
     await writeFile(join(dir, ".forge", "agents", "local.md"), "---\nname: local\nmodel: openai:gpt-5.4-mini\n---\nYou help.\n");
-    expect(await doctor({})).toMatchObject({ status: "fail", detail: expect.stringContaining("set OPENAI_API_KEY, or OPENAI_BASE_URL for a local server; not contacted); used by local") });
+    expect(await doctor({})).toMatchObject({ status: "fail", detail: expect.stringContaining("set OPENAI_API_KEY, or FORGE_OPENAI_BASE_URL for a local server; not contacted); used by local") });
+    // What a run would refuse, doctor does not call ok — and never prints credentials.
+    expect(await doctor({ OPENAI_BASE_URL: "localhost:11434/v1" })).toMatchObject({ status: "fail", detail: expect.stringContaining("must start with http") });
+    expect(await doctor({ OPENAI_BASE_URL: "ftp://example.com/v1" })).toMatchObject({ status: "fail" });
+    const creds = await doctor({ OPENAI_BASE_URL: "https://alice:hunter2@example.com/v1" });
+    expect(creds).toMatchObject({ status: "fail" });
+    expect(JSON.stringify(creds)).not.toContain("hunter2");
     expect(await doctor({ OPENAI_API_KEY: "sk-x" })).toMatchObject({ status: "ok", detail: "https://api.openai.com/v1 (key set; not contacted); used by local" });
+  });
+});
+
+describe("OpenAICompatibleProvider edge cases (review)", () => {
+  const sse = (lines: string[]) => lines.join("\n") + "\n";
+  const chunk = (o: unknown) => `data: ${JSON.stringify(o)}\n`;
+
+  it("keeps the key out of errors, says why a connection failed, and does not retry local errors", async () => {
+    const fake = await fakeServer((_b, _n, res) => json(res, 401, { error: { message: "Invalid API key: sk-live-abcdef123456" } }));
+    servers.push(fake.server);
+    const err = (await new OpenAICompatibleProvider({ baseUrl: fake.url, apiKey: "sk-live-abcdef123456" }).complete(req()).catch((e: unknown) => e)) as Error;
+    expect(err.message).toBe("openai: HTTP 401: Invalid API key: [redacted]");
+    // A port nothing listens on any more.
+    const gone = await fakeServer(() => undefined);
+    const port = new URL(gone.url).port;
+    await new Promise((r) => gone.server.close(r));
+    const refused = (await new OpenAICompatibleProvider({ baseUrl: `http://127.0.0.1:${port}/v1`, maxRetries: 0 }).complete(req()).catch((e: unknown) => e)) as Error;
+    expect(refused.message).toBe(`openai: request to http://127.0.0.1:${port}/v1 failed: fetch failed (ECONNREFUSED)`);
+    let calls = 0;
+    const local = new OpenAICompatibleProvider({
+      baseUrl: "http://127.0.0.1:9/v1",
+      maxRetries: 3,
+      fetch: (async () => {
+        calls++;
+        throw new TypeError("Headers.append: invalid header value");
+      }) as typeof fetch,
+    });
+    await expect(local.complete(req())).rejects.toThrow(/invalid header value/);
+    expect(calls).toBe(1);
+  });
+
+  it("reads streams strictly: JSON answers, error events, multi-line events, cut-off streams", async () => {
+    const fake = await fakeServer((body, _n, res) => {
+      const m = body["model"];
+      if (m === "json") return json(res, 200, completion({ content: "whole answer" }, "stop", { prompt_tokens: 3, completion_tokens: 2 }));
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      if (m === "llamacpp-error") return res.end(sse([chunk({ choices: [{ index: 0, delta: { content: "Hel" } }] }), 'error: {"code":500,"message":"context overflow","type":"server_error"}', ""]));
+      if (m === "event-error") return res.end(sse(["event: error", 'data: {"message":"overloaded"}', ""]));
+      if (m === "multiline") return res.end(sse(['data: {"choices":[{"index":0,', 'data: "delta":{"content":"joined"},"finish_reason":"stop"}]}', "", "data: [DONE]", ""]));
+      if (m === "cut") return res.end(sse([chunk({ choices: [{ index: 0, delta: { content: "The answer is" } }] })]));
+      return res.end(sse([chunk({ choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] }), "data: [DONE]", ""]));
+    });
+    servers.push(fake.server);
+    const p = new OpenAICompatibleProvider({ baseUrl: fake.url });
+    const deltas: string[] = [];
+    const whole = await p.complete(req({ model: "json" }), { onText: (d) => deltas.push(d) });
+    expect(whole.content).toEqual([{ type: "text", text: "whole answer" }]);
+    expect(deltas).toEqual(["whole answer"]);
+    await expect(p.complete(req({ model: "llamacpp-error" }), { onText: () => {} })).rejects.toThrow("openai: stream error: context overflow");
+    await expect(p.complete(req({ model: "event-error" }), { onText: () => {} })).rejects.toThrow("openai: stream error: overloaded");
+    expect((await p.complete(req({ model: "multiline" }), { onText: () => {} })).content).toEqual([{ type: "text", text: "joined" }]);
+    await expect(p.complete(req({ model: "cut" }), { onText: () => {} })).rejects.toThrow("the stream ended before the reply was complete");
+  });
+
+  it("treats a reply cut off by the output limit as max_tokens, tool calls or not", async () => {
+    const fake = await fakeServer((_b, _n, res) =>
+      json(res, 200, completion({ content: null, tool_calls: [{ id: "a", type: "function", function: { name: "list_files", arguments: "{}" } }, { id: "b", type: "function", function: { name: "read_file", arguments: '{"pa' } }] }, "length")),
+    );
+    servers.push(fake.server);
+    const r = await new OpenAICompatibleProvider({ baseUrl: fake.url }).complete(req());
+    expect(r.stopReason).toBe("max_tokens");
+  });
+
+  it("recognizes OpenAI's other hosts, sends reasoning_effort only to reasoning models, and caps the output limit", () => {
+    const body = (baseUrl: string, model: string, extra: object = {}) => new OpenAICompatibleProvider({ baseUrl, apiKey: "k", ...extra }).requestBody(req({ model, effort: "medium" }), false);
+    expect(body("https://eu.api.openai.com/v1", "gpt-5.4-mini")).toMatchObject({ max_completion_tokens: 1000, reasoning_effort: "medium" });
+    expect(body("https://my-res.openai.azure.com/openai/v1", "gpt-5.4")).toMatchObject({ max_completion_tokens: 1000, reasoning_effort: "medium" });
+    expect(body("https://api.openai.com/v1", "o4-mini")).toHaveProperty("reasoning_effort", "medium");
+    for (const m of ["gpt-4.1", "gpt-4o", "gpt-5-chat-latest", "chatgpt-4o-latest"]) expect(body("https://api.openai.com/v1", m), m).not.toHaveProperty("reasoning_effort");
+    expect(body("http://vllm:8000/v1", "qwen", { maxOutputTokens: 512 })).toMatchObject({ max_tokens: 512 });
+    expect(body("http://vllm:8000/v1", "qwen", { maxOutputTokens: 4096 })).toMatchObject({ max_tokens: 1000 });
+    expect(body("https://gateway.example/v1", "gpt-5.4", { maxTokensParam: "max_completion_tokens" })).toMatchObject({ max_completion_tokens: 1000 });
+    expect(openAIOptionsFromEnv({ OPENAI_BASE_URL: "http://std/v1", FORGE_OPENAI_BASE_URL: "http://forge/v1", OPENAI_API_KEY: "a", FORGE_OPENAI_API_KEY: "b", FORGE_OPENAI_MAX_TOKENS_PARAM: "max_completion_tokens", FORGE_OPENAI_MAX_OUTPUT_TOKENS: "2048" })).toEqual({
+      baseUrl: "http://forge/v1",
+      apiKey: "b",
+      maxTokensParam: "max_completion_tokens",
+      maxOutputTokens: 2048,
+    });
+    expect(openAIOptionsFromEnv({ FORGE_OPENAI_MAX_TOKENS_PARAM: "max", FORGE_OPENAI_MAX_OUTPUT_TOKENS: "-1" })).toEqual({});
+  });
+
+  it("assembles streamed tool calls without an index, and calls that reuse index 0", async () => {
+    const fake = await fakeServer((body, _n, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const lines =
+        body["model"] === "noindex"
+          ? [chunk({ choices: [{ index: 0, delta: { tool_calls: [{ id: "c1", type: "function", function: { name: "read_file", arguments: "" } }] } }] }), chunk({ choices: [{ index: 0, delta: { tool_calls: [{ function: { arguments: '{"path":"notes.txt"}' } }] } }] })]
+          : [
+              chunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "read_file", arguments: '{"path":"a"}' } }] } }] }),
+              chunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "c2", type: "function", function: { name: "read_file", arguments: '{"path":"b"}' } }] } }] }),
+            ];
+      res.end(sse([...lines, chunk({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }), "data: [DONE]", ""]));
+    });
+    servers.push(fake.server);
+    const p = new OpenAICompatibleProvider({ baseUrl: fake.url });
+    expect((await p.complete(req({ model: "noindex" }), { onText: () => {} })).content).toEqual([{ type: "tool_use", id: "c1", name: "read_file", input: { path: "notes.txt" } }]);
+    expect((await p.complete(req({ model: "reused" }), { onText: () => {} })).content).toEqual([
+      { type: "tool_use", id: "c1", name: "read_file", input: { path: "a" } },
+      { type: "tool_use", id: "c2", name: "read_file", input: { path: "b" } },
+    ]);
+  });
+
+  it("retries 5xx such as 524, reports error bodies on 200, times out while reading, and stops backing off on abort", async () => {
+    const fake = await fakeServer((body, n, res) => {
+      if (body["model"] === "flaky" && n === 1) return json(res, 524, { error: "timeout" }, { "retry-after": "0" });
+      if (body["model"] === "err200") return json(res, 200, { error: { message: "model overloaded" } });
+      if (body["model"] === "stall") {
+        res.writeHead(200, { "content-type": "application/json" });
+        return res.write("{"); // headers sent, body never finishes
+      }
+      if (body["model"] === "slow-retry") return json(res, 503, { error: "busy" }, { "retry-after": "20" });
+      return json(res, 200, completion({ content: "ok" }, "stop"));
+    });
+    servers.push(fake.server);
+    const p = new OpenAICompatibleProvider({ baseUrl: fake.url });
+    expect((await p.complete(req({ model: "flaky" }))).content).toEqual([{ type: "text", text: "ok" }]);
+    await expect(p.complete(req({ model: "err200" }))).rejects.toThrow("openai: error: model overloaded");
+    await expect(new OpenAICompatibleProvider({ baseUrl: fake.url, timeoutMs: 200, maxRetries: 0 }).complete(req({ model: "stall" }))).rejects.toThrow(/openai: no complete reply from http:\/\/127\.0\.0\.1:\d+\/v1 within 0s/);
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(new Error("stop now")), 100);
+    const t0 = Date.now();
+    await expect(p.complete(req({ model: "slow-retry", signal: ctrl.signal }))).rejects.toThrow("stop now");
+    expect(Date.now() - t0).toBeLessThan(2_000);
+  });
+
+  it("joins assistant text blocks and trims the model id after the prefix", () => {
+    const msgs = toChatMessages({ system: [], messages: [{ role: "assistant", content: [{ type: "text", text: "First I list the files." }, { type: "text", text: "Then I read them." }] }] });
+    expect(msgs).toEqual([{ role: "assistant", content: "First I list the files.\nThen I read them." }]);
+    expect(stripOpenAIPrefix("openai: gpt-5.4 ")).toBe("gpt-5.4");
   });
 });

@@ -7,7 +7,7 @@ import { errorMessage } from "../core/errors.js";
 import { lstat, readFile } from "node:fs/promises";
 import { fileMcpTrustStore, mcpConfigDigest, parseMcpConfigText } from "../mcp/index.js";
 import { hasAnthropicCredentials } from "../providers/anthropic.js";
-import { OPENAI_PREFIX, openAIOptionsFromEnv } from "../providers/openai-compatible.js";
+import { isOpenAIHost, OPENAI_PREFIX, OpenAICompatibleProvider, openAIOptionsFromEnv } from "../providers/openai-compatible.js";
 import { loadPricingFile } from "../pricing/file.js";
 import { openWorkspaceSkills, validateSkill } from "../skills/index.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
@@ -74,17 +74,18 @@ export const doctorCommand: Command = {
     const openai = openAIOptionsFromEnv(io.env);
     const openaiUsers = defs.agents.filter((a) => a.model?.startsWith(OPENAI_PREFIX)).map((a) => a.name);
     if (openai.baseUrl || openai.apiKey || openaiUsers.length) {
-      const base = openai.baseUrl ?? "https://api.openai.com/v1";
-      let host = "";
+      const usedBy = openaiUsers.length ? `; used by ${openaiUsers.join(", ")}` : "";
       try {
-        host = new URL(base).hostname;
-      } catch {
-        add("openai", "fail", `OPENAI_BASE_URL is not a URL: ${base}`);
-      }
-      if (host) {
-        const missingKey = host === "api.openai.com" && !openai.apiKey;
-        const usedBy = openaiUsers.length ? `; used by ${openaiUsers.join(", ")}` : "";
-        add("openai", missingKey ? (openaiUsers.length ? "fail" : "warn") : "ok", `${base} (${openai.apiKey ? "key set" : "no key"}${missingKey ? " — set OPENAI_API_KEY, or OPENAI_BASE_URL for a local server" : ""}; not contacted)${usedBy}`);
+        // The provider's own checks, so doctor never calls "ok" what a run would refuse.
+        const provider = new OpenAICompatibleProvider(openai);
+        const missingKey = isOpenAIHost(provider.baseUrl) && !openai.apiKey;
+        add(
+          "openai",
+          missingKey ? (openaiUsers.length ? "fail" : "warn") : "ok",
+          `${provider.baseUrl} (${openai.apiKey ? "key set" : "no key"}${missingKey ? " — set OPENAI_API_KEY, or FORGE_OPENAI_BASE_URL for a local server" : ""}; not contacted)${usedBy}`,
+        );
+      } catch (err) {
+        add("openai", "fail", `${errorMessage(err)}${usedBy}`);
       }
     }
 

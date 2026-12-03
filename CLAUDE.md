@@ -35,7 +35,7 @@ src/
   providers/     ModelProvider; AnthropicProvider (SDK; streaming, refusal
                  fallback beta, server-side context editing beta, 1h cache TTL);
                  OpenAICompatibleProvider (Chat Completions over fetch: OpenAI,
-                 Ollama, vLLM…; `openai:<model>` ids, OPENAI_BASE_URL/API_KEY);
+                 Ollama, vLLM…; `openai:<model>` ids, FORGE_OPENAI_* / OPENAI_* env);
                  ScriptedProvider/EchoProvider + PromptCacheSimulator (offline)
   tokens/        CJK-aware estimator with per-segment breakdown; TokenCounter
   pricing/       per-model USD/MTok table (input/output/cache read/5m+1h writes);

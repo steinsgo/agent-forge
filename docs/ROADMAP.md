@@ -250,6 +250,13 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       suite, "running x/y" while it goes, saved with `startedFrom=dashboard`; the job uses a
       memory snapshot and the control plane's token/origin/concurrency guards
 
+- [x] 78. Fix the OpenAI-compatible provider review (11 findings): API key validated and
+      redacted from errors (it could reach traces); strict streams (cut-off streams, error
+      events, multi-line events, JSON answers); `length` + tool calls → max_tokens; OpenAI
+      regional/Azure hosts; `reasoning_effort` only for reasoning models; output-limit cap for
+      vLLM; `FORGE_OPENAI_*` env so Codex keeps its own endpoint; tool-call fragments without
+      or reusing an index; backoff/abort; doctor uses the provider's checks; clearer errors
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers
@@ -260,7 +267,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - Live verification of the OpenAI-compatible provider: no OpenAI key in the build
   environment, and installing a local model server (llama.cpp / Ollama) was not
   permitted there. Offline tests use a local stand-in server. To verify:
-  `OPENAI_BASE_URL=http://localhost:11434/v1 forge run "list the files" --provider openai --model qwen3:8b`
+  `FORGE_OPENAI_BASE_URL=http://localhost:11434/v1 forge run "list the files" --provider openai --model qwen3:8b`
   with Ollama running, then the same with `OPENAI_API_KEY` against api.openai.com.
 
 - Live verification of the Codex CLI and Gemini CLI backends: the build environment
