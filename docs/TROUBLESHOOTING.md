@@ -1,0 +1,111 @@
+# Troubleshooting
+
+What a message means and what to do about it. `forge doctor` checks most of
+this at once (credentials, agent CLIs, `.forge/` config files, MCP trust), and
+the dashboard lists configuration files that did not load at the top of its
+first page.
+
+## Getting a model to answer
+
+**`No model provider configured: set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), run through an installed agent CLI (--provider claude-code, codex or gemini), or use the offline echo provider (--provider echo).`**
+forge found no Anthropic credentials. Either export `ANTHROPIC_API_KEY`, or
+run through an agent CLI you are logged in to — `forge run "…" --provider
+claude-code` uses Claude Code's own login, no key needed — or use a local or
+other OpenAI-compatible API (`--provider openai`, see [PROVIDERS.md](PROVIDERS.md)).
+`--provider echo` answers offline with the prompt itself (for trying the CLI).
+
+**`Claude Code is not installed or not on PATH (looked for "claude"): install Claude Code (npm i -g @anthropic-ai/claude-code) and log in with claude, or set ANTHROPIC_API_KEY. Set FORGE_CLAUDE_CODE_BIN to use another path.`**
+The same message exists for Codex CLI (`FORGE_CODEX_BIN`) and Gemini CLI
+(`FORGE_GEMINI_BIN`). Install it, or point the variable at the binary.
+
+**`Claude Code failed: … — log in by running claude once, or set ANTHROPIC_API_KEY`**
+The CLI started but refused to work, usually because it is not logged in. Run
+the CLI once by itself and log in. Gemini CLI may also refuse a folder it does
+not trust: trust it in Gemini CLI, or opt in with `FORGE_GEMINI_ARGS=--skip-trust`.
+
+**`request to http://localhost:11434/v1 failed: …`, `HTTP 401: …`, `no complete reply from … within …s`**
+The OpenAI-compatible server is down, refused the key, or is too slow.
+Check `FORGE_OPENAI_BASE_URL` (it wins over `OPENAI_BASE_URL`) and
+`FORGE_OPENAI_API_KEY`; `forge doctor` validates both without calling the
+server. (A slow local model: the request timeout is the `timeoutMs` option of
+`OpenAICompatibleProvider` in code; there is no environment variable for it.)
+
+## Costs and budgets
+
+**`warning: no price for model "…" (not in forge's table or .forge/pricing.json): its calls are recorded as $0 …`**
+forge does not know what that model costs, so its calls count as $0: USD
+budgets cannot stop it, an eval's `maxCostUsd` check fails as "cost unknown"
+and cost gates fail. Add the model to `.forge/pricing.json` (`0` for a free
+local model) — see [PROVIDERS.md](PROVIDERS.md#prices-for-other-models) — or
+use token budgets (`forge budget set --max-tokens …`).
+
+**`warning: …/.forge/pricing.json: models[0] (…): unknown field(s) inputPerMtok`**
+A typo in the price file; that entry is skipped (a misspelled field must not
+silently price a model at $0). Fields are case-sensitive: `inputPerMTok`.
+
+**Status `budget_exceeded`: `Budget exceeded for global:2026-12-04: 0.5012 usd > limit 0.5 usd`**
+A limit in `.forge/budgets.json` was reached; the call was refused before it
+was made. `forge budget show` lists limits and usage. Agent and global limits
+(per day, month or all time) count every `forge` process on the workspace —
+a chat, a dashboard and a cron job share them; run and trace limits are per
+process. Limits are checked before each call, so calls already running in
+parallel can overshoot by one call each.
+
+**The dashboard's first page says `budgets.json did not load` / lists a configuration problem**
+The file is invalid, so **no limits apply** until it is fixed. The message
+names the field (`limits[0].maxUsd must be a positive number`).
+
+## Tools and permissions
+
+**`The user denied write_file. Do not retry it; explain what you wanted to change instead.`** (in the agent's tool result)
+Side-effecting tools need `--allow-write` / `--allow-exec` *and* an approval
+for each call: answer the prompt, or pass `--yes`. Workflows, evals and the
+dashboard never approve on their own; without `--yes` these calls are denied.
+
+**`MCP servers from .mcp.json were not started: the config is not trusted yet (review it, then run forge mcp trust, or pass --yes)`**
+MCP configs can start programs, so a config is trusted once per exact
+content. Read it, then `forge mcp trust`; editing the file asks again.
+
+**A Claude Code agent says it could not read a file ("Read was denied", "don't ask mode")**
+CLI agents run under their vendor's permission system — by default
+read-only, where nobody is there to answer a prompt, so anything that would
+prompt is refused (your own Claude Code settings and managed policies apply).
+For read-only work, `nativeTools: false` in the agent definition makes the
+agent read through forge's workspace-confined `read_file`/`search_text`
+instead (and costs about half, see [BACKENDS.md](BACKENDS.md)); for edits, raise
+the ceiling with `--access workspace-write`.
+
+## Skills
+
+**An agent never uses a skill it should** — `forge skills usage` shows loads
+per skill. Agents often skip `load_skill` for tasks they think they can do
+anyway (measured: 0 loads in 4 runs). `preloadSkills: auto` in the agent
+definition puts the clearly matching skill in the prompt up front; `forge
+eval run <suite> --skills on,preload` shows whether that changes your
+results. See [SKILLS.md](SKILLS.md#making-sure-a-skill-gets-used).
+
+## Evals
+
+**`the cost/token gates need a baseline: no earlier run of "…" has the same settings (agent, model, context, provider, skills); pass --baseline <run id or file>`**
+Gates only compare with a run configured the same way. Run once without the
+gate flags to create a baseline, or commit a saved run file and pass
+`--baseline evals-baseline/<suite>.json` (see [EVALS.md](EVALS.md#in-ci)).
+
+**`gate: no earlier run with the same settings to compare with: FAIL`**
+The run itself used another model than earlier runs (e.g. the agent
+definition's `model:` changed). Compare explicitly with `forge eval compare`,
+or start a new baseline.
+
+**`… could not add the case without changing the rest of the file; add it by hand:`**
+`forge eval add` only appends to a block `cases:` list and refuses when the
+result would change earlier cases; the message prints the case as YAML to
+paste.
+
+## Dashboard
+
+**`port 4317 on 127.0.0.1 is in use (another dashboard?): choose one with --port, or --port 0 for any free port`**
+Another process (often a dashboard you already started) has the port.
+
+**Run buttons are missing / `runs are disabled; start the dashboard with --allow-runs`**
+The dashboard is read-only unless started with `--allow-runs` (then each
+start needs the page's own token, and only same-origin requests are accepted).

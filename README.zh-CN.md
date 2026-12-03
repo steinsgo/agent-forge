@@ -149,4 +149,4 @@ v0.1，一夜之间完成。上面列出的功能均已实现，并有离线测�
 
 更多文档：`docs/BACKENDS.md`（跨厂商调度）、`docs/ARCHITECTURE.md`（架构）、`docs/SKILLS.md`（技能编写）、
 `docs/WORKFLOWS.md`（多 agent 编排）、`docs/EVALS.md`（评测）、`docs/PROVIDERS.md`（模型提供方，含 OpenAI 兼容 API）、`docs/BENCHMARKS.md`（基准数据）、
-`docs/RESEARCH.md`（各家 agent 的长处与本项目的对应实现）。
+`docs/RESEARCH.md`（各家 agent 的长处与本项目的对应实现）、`docs/TROUBLESHOOTING.md`（常见报错的含义与处理办法）。

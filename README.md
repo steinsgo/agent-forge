@@ -218,6 +218,7 @@ await forge.close();
 Lower-level building blocks (`AgentRuntime`, `skillsPlugin`, `memoryPlugin`,
 `ContextManager`, `BudgetGuard`, `delegateTool`, `Workflow`, …) are documented in
 `docs/ARCHITECTURE.md`, `docs/SKILLS.md`, `docs/WORKFLOWS.md`, `docs/EVALS.md` and `docs/PROVIDERS.md`.
+When something does not work: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) (what each message means and what to do).
 
 ## Status and honesty notes
 

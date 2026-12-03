@@ -312,6 +312,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       follow-up messages; an unpriced variant named the cheapest; pre-change chats lost their
       turns in `eval add`; dashboard runs omitted access, runs omitted the model actually used
 
+- [x] 90. docs/TROUBLESHOOTING.md: what each common message means and what to do (no key,
+      CLI not installed/logged in, unpriced models, pricing/budgets errors, denied tools,
+      untrusted MCP configs, Claude Code refusing reads, skills never loaded, eval gates,
+      busy dashboard port) — quotes checked against the code
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers
