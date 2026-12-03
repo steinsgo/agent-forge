@@ -6,7 +6,7 @@
 
 ### 一句话总结
 
-在另一个会话加入的“跨厂商调度”（让 agent 通过 Claude Code / Codex CLI / Gemini CLI 运行）之上，补齐了它留下的 4 个条目（56–59），又按价值追加了 60–71。最重要的三件事：CLI agent 能通过**工具桥**调用 forge 自己的工具（skill、记忆、委派）；新增**评测（`forge eval`）**——用 YAML 写任务和检查项，保存每次的通过率、成本和 token，一条命令横向对比多个模型；新增 **OpenAI 兼容 provider**（OpenAI、Ollama、vLLM、OpenRouter……）。两轮独立审查共发现 17 个问题，全部修复——最严重的一个是：克隆来的仓库里的 `.claude/settings.json` hook 在“只读” agent 下也会执行命令，已实测复现并修复。
+在另一个会话加入的“跨厂商调度”（让 agent 通过 Claude Code / Codex CLI / Gemini CLI 运行）之上，补齐了它留下的 4 个条目（56–59），又按对真实使用者的价值追加了 60–112。最重要的几件事：CLI agent 能通过**工具桥**调用 forge 自己的工具（skill、记忆、委派）；新增**评测（`forge eval`）**——用 YAML 写任务和检查项，保存每次的通过率、成本和 token，横向对比模型 / 上下文预设 / 技能开关，并可在 CI 里做费用门禁；新增 **OpenAI 兼容 provider**（OpenAI、Ollama、vLLM、OpenRouter……）；**预算跨进程生效**——守卫跟随账本文件，面板、聊天、定时任务共用一套上限，轮转、截断、并发写入都能正确处理，每次调用带 id，不重算也不漏算；forge 的读文件工具和技能资源**拒绝读取密钥类文件**，技能目录不能借符号链接逃出工作区；离线 provider 的**模拟花费单独标注**，不再冒充真实花费；`run_command` 超时会停掉整个进程树。全晚做了多轮独立审查（见“验证结果”），发现的问题全部修复，每个修复都有在旧代码上会失败的测试；其中最严重的几个：仓库自带的 Claude Code hook 在“只读” agent 下会执行命令、`.forge/skills` 符号链接能把私钥交给模型、两个 Forge 共用总线时预算上限可被绕过。
 
 ### 做了什么
 
@@ -101,13 +101,17 @@
 - **Codex CLI、Gemini CLI 仍未实测**（本环境没有安装、也没有登录）：Codex 的工具桥注册方式按官方配置文档实现、只有离线测试；Gemini 没有工具桥；Codex 的会话续接没有实现；评审在这两个 CLI 上无法关掉它们自带的只读工具。
 - **真实 Anthropic API 仍未验证**（没有 `ANTHROPIC_API_KEY`），同第一晚；`--context` 预设的省 token 效果因此还不能用 `forge eval` 在真实 API 上实测（CLI agent 自己管理上下文，预设对它不起作用）。
 - Claude Code 每次调用都有约 37k–65k token 的固定开销（主要是它自己的系统提示，按缓存读计价）：很小的任务用 API agent 会便宜得多；sonnet 经 Claude Code 的费用主要是 1 小时缓存写入。
+- **预算的已知边界**（都写进了文档）：原地编辑过的账本会被长时间运行的进程再算一遍（请移走账本，不要原地改）；并行的多个进程各自最多超出一次调用；非 forge 的写入者直接接在“没有换行的完整最后一行”后面写时，实时读取和 `forge ledger` 的结果会不一致。
+- **密钥文件拒读是常见文件名的名单，不是保证**：把密钥放在环境变量里；文档如实说明。
+- **Windows 上没有进程树清理**：`run_command` 和 CLI 后端在超时/中止时用 `ps` 找子进程，Windows 上只能停掉直接启动的那个进程（只读代码确认，未在 Windows 上运行）。
 
 ### 建议下一步
 
 1. 有 key 时用 `forge eval run <suite> --context off,balanced,aggressive` 在真实 API 上测上下文预设的实际节省，并跑 `npx tsx examples/live-smoke.ts`。
 2. 用 Ollama 跑一次 `OPENAI_BASE_URL=http://localhost:11434/v1 forge run "list the files" --provider openai --model qwen3:8b`，核对 docs/PROVIDERS.md。
 3. 有 OpenAI / Google 登录的人跑 `forge run "say hi" --provider codex` / `--provider gemini`，按 docs/BACKENDS.md 核对。
-4. 选定许可证、发布 npm 包。
+4. 选定许可证、发布 npm 包（包里现在已附带用户文档）。
+5. Windows 上的进程树清理（`taskkill /T`），以及在 Windows 上跑一遍测试。
 
 ## 第一晚 · 2026-12-03 03:00–08:40 JST
 
