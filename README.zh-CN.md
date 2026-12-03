@@ -138,12 +138,16 @@ forge workflow run second-opinion "把 --quiet 改名为 --silent" --access work
 
 ## 现状与如实说明
 
-v0.1，一夜之间完成。上面列出的功能均已实现，并有离线测试覆盖（约 510 个测试）；
+v0.1，用两个晚上完成。上面列出的功能均已实现，并有离线测试覆盖（约 650 个测试）；
 能用真实对象验证的都验证过：anthropics/skills 的 20 个公开 skill、官方 MCP 服务器
-`server-filesystem` 与 `server-everything`、Chromium 里的每个面板页面、`npm pack` 后全局安装的 CLI。
+`server-filesystem` 与 `server-everything`、一个公开的远程 MCP 服务器（DeepWiki）、Chromium 里的每个面板页面、
+`npm pack` 后全局安装的 CLI，以及经 Claude Code 的真实运行（评测、工作流、工具桥、上面的实测数据，合计约 $0.55）。
 **尚未在真实 Claude API 上验证**——构建环境没有 API key。包括请求映射、流式、工具循环、缓存字段、
 `count_tokens`、默认开启的服务端拒答回退（可用 `refusalFallback: false` 关闭）、服务端 context editing
 （`--context server`）和 1h 缓存 TTL。有 key 时运行 `npx tsx examples/live-smoke.ts` 验证。
+跨厂商调度中 Claude Code 已实测；Codex CLI 与 Gemini CLI 只核对了 `--help`、真实的未登录报错和公开的事件格式，
+尚未跑通成功的运行（构建环境没有 OpenAI/Google 登录）。**OpenAI 兼容 provider**（`--provider openai`）只用本地模拟服务器测过：
+没有 OpenAI key，构建环境里也不能运行本地模型服务器。
 本地计算的 token 数是启发式估算。后续计划见 `docs/ROADMAP.md`，本次夜间工作总结见
 `docs/NIGHTLY_REPORT.md`。
 

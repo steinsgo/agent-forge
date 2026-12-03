@@ -222,11 +222,13 @@ When something does not work: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
 
 ## Status and honesty notes
 
-v0.1, built in one night. Everything listed is implemented and covered by
-offline tests (≈510 tests), and checked against real
+v0.1, built over two nights. Everything listed is implemented and covered by
+offline tests (≈650 tests), and checked against real
 things where possible: the 20 public anthropics/skills skills, the official MCP
-`server-filesystem` and `server-everything` servers, every dashboard page in
-Chromium, and an `npm pack` → global install of the CLI.
+`server-filesystem` and `server-everything` servers and a public remote MCP
+server (DeepWiki), every dashboard page in Chromium, an `npm pack` → global
+install of the CLI, and live runs through Claude Code (evals, workflows, the
+tool bridge, the measurements above — about $0.55 in all).
 
 **Not verified against the live Claude API** — the build environment had no API
 key. That covers request mapping, streaming, tool use, cache fields,
@@ -237,6 +239,9 @@ the 1h cache TTL. Run `npx tsx examples/live-smoke.ts` with a key to check them.
 the Codex CLI and Gemini CLI adapters are checked against `--help`, real
 not-logged-in failures and the published event schemas, but no successful run
 has been exercised yet (no OpenAI/Google login in the build environment).
+The **OpenAI-compatible provider** (`--provider openai`) is tested against local
+stand-in servers only: no OpenAI key, and no local model server could be run in
+the build environment.
 Token numbers computed locally are heuristic estimates. See `docs/ROADMAP.md`
 for what is next and `docs/NIGHTLY_REPORT.md` for the build log.
 
