@@ -192,6 +192,12 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       under read-only, access of internal calls, process-group timeouts, Claude Code spend
       before the result event, sibling-model pricing, in-flight bridge calls, resume forks
 
+- [x] 66. Evals: `forge eval list|run|history|show|compare` over YAML suites in
+      `.forge/evals/` — checks (contains, regex, equals, tools called incl. a CLI's own
+      tools, cost/token/turn/time caps, status, LLM judge in its own trace), `--repeat`,
+      `--max-cost`, `--model`/`--context` overrides, memory writes go to a scratch copy,
+      results in `.forge/eval-runs/`, case-by-case comparison; docs/EVALS.md, team template suite
+
 ## Later / ideas
 
 - OpenAI-compatible provider adapter

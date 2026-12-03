@@ -12,6 +12,7 @@
 | **预算与成本台账** | 每次模型调用按标价计费并落盘；run / trace / agent / global 多级限额，支持按日/按月窗口、预警与硬性熔断。 |
 | **可观测性** | 类型化事件流；trace 与运行索引落盘；`forge trace`、`forge context`；本地面板展示成本拆分、运行瀑布图、上下文构成图。 |
 | **跨厂商调度** | 任意 agent 都可以交给 Claude Code、Codex CLI 或 Gemini CLI 执行（`model: codex`、`--provider claude-code`），用它们各自的登录态，不需要 API key。同一个工作流可以混用多家；skill、预算、账本、trace 照常工作。见 [docs/BACKENDS.md](docs/BACKENDS.md)。 |
+| **评测（Evals）** | 用 YAML 写测试任务和检查项（包含/正则/调用了哪些工具/成本、token、轮数上限/LLM 评审）；`forge eval run` 保存每个用例的通过率、成本和 token，`forge eval compare` 逐用例对比换模型、改 skill 或换上下文预设前后的变化。见 [docs/EVALS.md](docs/EVALS.md)。 |
 | **离线优先** | `ScriptedProvider` + prompt cache 模拟器：测试、演示、基准测试都不需要 API key。 |
 | **MCP** | 读取 `.forge/mcp.json`（或项目 `.mcp.json`）里的 stdio MCP 服务器，agent 定义里写 `mcp: [服务器名]` 即可使用其工具。服务器只在用到它的 agent 运行时才启动；子进程环境会去掉 `*KEY*`/`*TOKEN*` 等凭据变量，需要的密钥请在配置的 `env` 里显式写 `"${GITHUB_TOKEN}"`。`.mcp.json` 等同于代码：配置首次使用前需要信任（`forge run`/`chat` 会列出命令并询问，或审阅后运行 `forge mcp trust`），信任记录保存在仓库之外，按文件内容生效，改动后会重新询问。 |
 
@@ -44,6 +45,7 @@ forge run "总结这个仓库的架构"
 forge run "…" --provider claude-code    # 或 codex / gemini：用本机已安装的 agent CLI，不需要 API key
 forge chat                              # 多轮对话
 forge workflow run report "认证是怎么实现的？"
+forge eval run team-smoke               # 模板自带的评测套件：通过率、成本、token
 forge runs && forge trace latest        # 发生了什么、花了多少钱
 forge context latest                    # token 都花在哪里，以及怎么省
 forge dashboard                         # http://127.0.0.1:4317
@@ -56,6 +58,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge run "<任务>"` | 运行 agent（`--agent`、`--model`、`--context off\|light\|balanced\|aggressive\|server`、`--budget-usd`、`--timeout`、`--cache-ttl 1h`、`--allow-write [--yes]`、`--json`；`--provider anthropic\|echo\|claude-code\|codex\|gemini`、`--access read-only\|workspace-write\|full` 用于 agent CLI） |
 | `forge chat` | 交互式会话（`/new`、`/cost`、`/exit`），整段对话在一条 trace 里 |
 | `forge workflow list\|show\|run` | YAML 工作流；失败后 `--resume` 复用已成功的节点 |
+| `forge eval list\|run\|history\|show\|compare` | `.forge/evals/*.yaml` 评测套件：每个用例的通过率、成本、token，以及两次运行的对比（`--model`、`--context`、`--repeat`、`--max-cost`、`--label`） |
 | `forge skills list\|show\|validate\|new\|add\|remove\|enable\|disable` | 技能管理与 token 成本 |
 | `forge memory list\|search\|add\|forget\|compact` | 查看和编辑记忆 |
 | `forge ledger --by agent\|model\|day` | 成本、token、缓存命中率与缓存节省 |
@@ -135,5 +138,5 @@ v0.1，一夜之间完成。上面列出的功能均已实现，并有离线测�
 `docs/NIGHTLY_REPORT.md`。
 
 更多文档：`docs/BACKENDS.md`（跨厂商调度）、`docs/ARCHITECTURE.md`（架构）、`docs/SKILLS.md`（技能编写）、
-`docs/WORKFLOWS.md`（多 agent 编排）、`docs/BENCHMARKS.md`（基准数据）、
+`docs/WORKFLOWS.md`（多 agent 编排）、`docs/EVALS.md`（评测）、`docs/BENCHMARKS.md`（基准数据）、
 `docs/RESEARCH.md`（各家 agent 的长处与本项目的对应实现）。

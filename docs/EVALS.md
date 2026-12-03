@@ -1,0 +1,164 @@
+# Evals
+
+`forge eval` runs a fixed set of tasks against your agents and checks what came
+back: did the answer contain what it should, did the agent use the tools it
+should, how much did it cost, how many tokens, how long. Each run is saved, so
+you can change something — the model, a skill, an agent's instructions, the
+context preset — run again and see case by case what got better, what broke
+and what it costs now.
+
+```bash
+forge eval list                                    # suites in .forge/evals/, with their last result
+forge eval run support                             # every case; exit 1 unless all pass
+forge eval run support --model claude-haiku-4-5 --label haiku
+forge eval compare support                         # the latest two runs, case by case
+forge eval history support                         # saved runs, newest first
+forge eval show support [run-id]                   # one run with every failed check
+```
+
+`forge init --template team` adds an example suite (`.forge/evals/team-smoke.yaml`).
+
+## Suite files
+
+One YAML file per suite in `.forge/evals/` (commit them; results go to
+`.forge/eval-runs/`, which the generated `.gitignore` excludes):
+
+```yaml
+name: support                 # letters, digits, _ and -
+description: FAQ answers stay correct and short
+agent: assistant              # default agent for the cases (default: assistant)
+model: claude-haiku-4-5       # optional: replaces the top-level agent's model
+judgeModel: claude-sonnet-4-5 # optional: model for `judge` checks (default: workspace default)
+repeat: 1                     # run every case N times (models are not deterministic)
+concurrency: 1                # cases run at once
+timeoutSeconds: 120           # per case (optional)
+cases:
+  - id: refund-window
+    task: How many days do customers have to ask for a refund? Check docs/faq.md.
+    expect:
+      - contains: "30 days"
+      - notContains: ["60 days", "90 days"]
+      - toolCalled: read_file
+      - maxCostUsd: 0.02
+      - judge: States the 30-day window and nothing that contradicts it.
+  - id: tone
+    agent: writer             # per-case agent
+    task: Reply to an angry customer whose refund is late.
+    timeoutSeconds: 60
+    expect:
+      - judge: Apologizes, gives a concrete next step, no blame on the customer.
+      - maxTokens: 20000
+```
+
+Unknown fields are errors (a typo like `modle:` must not silently do nothing).
+
+## Checks
+
+Each `expect` item is a mapping with exactly one of these keys. Lists mean
+"all of them" (`contains`, `toolCalled`) or "none of them" (`notContains`,
+`toolNotCalled`).
+
+| Check | Passes when |
+|-------|-------------|
+| `contains: text` or `[a, b]` | the answer contains every string (`ignoreCase: true` to ignore case) |
+| `notContains: text` or `[a, b]` | the answer contains none of them (`ignoreCase: true` allowed) |
+| `equals: text` | the trimmed answer equals the text (`ignoreCase: true` allowed) |
+| `regex: pattern` | the JavaScript regular expression matches (`flags: i`, `m`, `s`, `u`) |
+| `toolCalled: name` or `[a, b]` | each tool was called at least once anywhere in the case's trace (sub-agents included) |
+| `toolNotCalled: name` or `[a, b]` | none of them was called |
+| `maxCostUsd: 0.02` | the case's spend (sub-agents included, judge excluded) is at most this |
+| `maxTokens: 20000` | input + output + cache read + cache write tokens of the whole trace |
+| `maxTurns: 5` | model calls of the top-level agent |
+| `maxSeconds: 30` | wall-clock time of the case |
+| `status: ok` | how the run ended: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted` |
+| `judge: rubric` | a model grades the answer against the rubric (PASS/FAIL plus a reason) |
+
+Every case also gets an implicit `status: ok` check unless it lists a `status`
+check of its own (e.g. `status: max_turns` to test that a turn limit holds).
+
+**Tool names.** Forge tools by their names (`read_file`, `search_text`,
+`load_skill`, `delegate`, `remember`, MCP tools …), including the ones a CLI
+agent calls through the tool bridge. For agents run by a vendor CLI
+(`--provider claude-code`, `model: codex`), the CLI's own tools count too, by
+the name the CLI reports: Claude Code `Read`, `Grep`, `Glob`, `Bash`, `Edit`;
+Codex `command_execution`, `file_change`; Gemini CLI `read_file`, … — a CLI
+agent reads files with its own tools, so `toolCalled: read_file` only holds for
+API-backed agents (and Gemini CLI, whose tool has that name).
+
+**Judge checks** run only when every other check of the case passed (a case
+that already failed is not worth paying a judge for). The judge is a separate
+agent (`eval-judge`, no tools, read-only, low effort) in its own trace; its
+cost is reported apart from the agent's (`+ judge $…`). The graded answer is
+wrapped in tags the answer cannot close, and the judge is told to treat it as
+data. A reply without a PASS/FAIL verdict fails the check with the reply quoted.
+
+## Running
+
+```
+forge eval run <suite> [--case id]... [--agent name] [--model id] [--judge-model id]
+                       [--context off|light|balanced|aggressive|server]
+                       [--provider anthropic|echo|claude-code|codex|gemini] [--access mode]
+                       [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec]
+                       [--label text] [--yes] [--json]
+```
+
+- `--case` (repeatable) runs only those cases.
+- `--agent` replaces the suite's default agent; cases that name their own agent keep it.
+- `--model` replaces the model of each case's top-level agent (delegated
+  sub-agents keep theirs). With a CLI: `--model claude-code:haiku`.
+- `--context` picks the context preset, so you can measure what a preset saves
+  on your own tasks (`--label aggressive`, then `forge eval compare`).
+- `--max-cost 0.50` stops *starting* cases once agent + judge spend reaches
+  the cap; cases already running finish (with `--concurrency N`, up to N − 1
+  may still be in flight). Skipped cases are listed and the run exits 1.
+  Workspace budgets (`.forge/budgets.json`) apply to every case as usual.
+- Side-effecting tools (`write_file`, `run_command`) are denied unless `--yes`,
+  as in workflows; untrusted MCP configs start only with `--yes`.
+- `--json` prints the whole result (and the comparison with the previous run).
+
+Each case is an ordinary run: it is in `forge runs`, has a trace
+(`forge trace <id>`, the trace id is in the result) and its spend is in the
+ledger.
+
+**Memory.** Agents with `memory: true` or `auto` recall what the workspace has
+remembered, but their writes during an eval go to a scratch copy of
+`.forge/memory` that is deleted afterwards: evals never add memories to your
+project. Cases of one run share that copy (a case may see what an earlier case
+of the same run remembered). In the library: `snapshotMemory()` and
+`Forge.open({ memoryDir })`.
+
+**Exit codes.** `run` exits 0 only when every case passed and none was
+skipped, so it can gate CI. `compare` exits 1 when a case regressed.
+
+## Comparing runs
+
+```
+$ forge eval compare support
+support: eval_0mx7… (sonnet) → eval_0mx8… (haiku)
+case           before  after  change     cost              tokens
+refund-window  pass    pass   pass       $0.021 → $0.004   12k → 11k −8%
+tone           pass    FAIL   regressed  $0.018 → $0.003   9.1k → 8.7k −4%
+pass 100% → 50% (0 improved, 1 regressed) · cost $0.039 → $0.007 −82% · tokens 21k → 20k −6%
+```
+
+With `repeat`, a case's result is its pass rate (`2/3`), and costs and tokens
+are averages per attempt, so runs with different repeat counts still compare.
+The totals line covers only the cases both runs ran. `forge eval run` prints
+the same line against the suite's previous run when it finishes.
+
+## Results on disk
+
+`.forge/eval-runs/<suite>/<eval id>.json` holds the settings (agent, model,
+provider, context preset, repeat, …), every case attempt (status, checks with
+details, the first 4,000 characters of the answer, usage, cost, turns, tools,
+trace id, judge cost) and the totals. `listEvalRuns`, `readEvalRun`,
+`compareEvalRuns` and `runEvalSuite` are exported from the library.
+
+## Limits
+
+- Cases share the workspace: an agent allowed to write files (`--yes`) changes
+  the files later cases see. Keep such suites small or run them in a copy.
+- `maxTurns` counts the top-level agent's model calls; for a CLI agent that is
+  one call per run (the CLI's internal turns are not visible as forge turns).
+- Costs are list-price estimates as everywhere in forge (for CLI agents, what
+  the CLI reports, or forge's price table).

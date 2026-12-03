@@ -16,3 +16,4 @@ export * from "./forge.js";
 export * from "./bench/index.js";
 export * from "./mcp/index.js";
 export * from "./backends/index.js";
+export * from "./evals/index.js";

@@ -56,12 +56,13 @@ const DEFAULT_BUDGETS = {
   ],
 };
 
-const FORGE_GITIGNORE = `# runtime data (keep agents/, skills/, workflows/, budgets.json, mcp.json under version control)
+const FORGE_GITIGNORE = `# runtime data (keep agents/, skills/, workflows/, evals/, budgets.json, mcp.json under version control)
 ledger.jsonl
 runs.jsonl
 traces/
 memory/
 checkpoints/
+eval-runs/
 *.state.json
 `;
 
@@ -97,7 +98,7 @@ export const initCommand: Command = {
         io.err(`unknown template "${template}" (available: ${(await readdir(templatesDir())).join(", ")})`);
         return 1;
       }
-      for (const sub of ["agents", "workflows", "skills"]) {
+      for (const sub of ["agents", "workflows", "skills", "evals"]) {
         const from = join(dir, sub);
         if (!existsSync(from)) continue;
         await mkdir(join(paths.forgeDir, sub), { recursive: true });
@@ -109,7 +110,10 @@ export const initCommand: Command = {
     io.out(`Initialized agent-forge workspace at ${paths.forgeDir}`);
     for (const f of created) io.out(`  created ${f.slice(paths.root.length + 1)}`);
     io.out(`\nNext: forge run "summarize this project"   (needs ANTHROPIC_API_KEY, or add --provider echo)`);
-    if (template === "team") io.out(`      forge workflow run report "How is this project structured?"`);
+    if (template === "team") {
+      io.out(`      forge workflow run report "How is this project structured?"`);
+      io.out(`      forge eval run team-smoke   (checks the agents; edit .forge/evals/team-smoke.yaml for your project)`);
+    }
     if (template === "cross-vendor") {
       io.out(`      forge doctor   (shows which agent CLIs are installed)`);
       io.out(`      forge workflow run second-opinion "<change to make>" --access workspace-write   (add --provider claude-code if you have no API key)`);

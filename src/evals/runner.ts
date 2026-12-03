@@ -1,0 +1,309 @@
+import { cp, mkdtemp, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AgentSpec } from "../agents/agent.js";
+import { errorMessage, ValidationError } from "../core/errors.js";
+import { newId, nowIso } from "../core/ids.js";
+import { addUsage, emptyUsage, type Usage } from "../core/types.js";
+import type { Forge } from "../forge.js";
+import { TraceMeter } from "../orchestration/meter.js";
+import { describeCheck, evaluateCheck, JUDGE_INSTRUCTIONS, judgePrompt, parseJudgeReply, totalTokens, type EvalCheckResult, type EvalObservation } from "./checks.js";
+import type { EvalCase, EvalCheck, EvalRunStatus, EvalSuite } from "./suite.js";
+
+/** Name of the agent that grades `judge` checks (shows up in traces and the ledger). */
+export const JUDGE_AGENT = "eval-judge";
+/** Bridged forge tools as Claude Code reports them (`mcp__forge__remember`): already counted as forge tool calls. */
+const BRIDGED_ACTIVITY = /^mcp__forge__/;
+const OUTPUT_CHARS = 4_000;
+
+export interface EvalCaseResult {
+  id: string;
+  /** 1-based; >1 only with repeat. */
+  attempt: number;
+  agent: string;
+  model?: string;
+  status: EvalRunStatus | "skipped";
+  pass: boolean;
+  checks: EvalCheckResult[];
+  /** The agent's answer (first 4,000 characters; the trace has all of it). */
+  output: string;
+  error?: string;
+  /** The agent's spend, sub-agents included (judge excluded). */
+  costUsd: number;
+  usage: Usage;
+  turns: number;
+  modelCalls: number;
+  durationMs: number;
+  tools: Record<string, number>;
+  traceId?: string;
+  judge?: { costUsd: number; usage: Usage; traceIds: string[] };
+}
+
+export interface EvalTotals {
+  /** Case runs (cases × repeat). */
+  attempts: number;
+  passed: number;
+  failed: number;
+  /** Not run (cost cap reached or aborted). */
+  skipped: number;
+  /** passed / (attempts − skipped). */
+  passRate: number;
+  /** Agent spend (judge excluded). */
+  costUsd: number;
+  judgeCostUsd: number;
+  usage: Usage;
+  tokens: number;
+  durationMs: number;
+}
+
+export interface EvalRunRecord {
+  version: 1;
+  id: string;
+  suite: string;
+  label?: string;
+  startedAt: string;
+  finishedAt: string;
+  /** What the run was configured with (agent, model, provider, context preset, …). */
+  settings: Record<string, string | number>;
+  cases: EvalCaseResult[];
+  totals: EvalTotals;
+  /** Why some cases were skipped, when they were. */
+  stopped?: string;
+}
+
+export interface EvalRunOptions {
+  /** Only these case ids (default: all). */
+  cases?: string[];
+  /** Agent for cases that name none, instead of the suite's. */
+  agent?: string;
+  /** Model for the top-level agent of every case, instead of the suite's or the agent's own. */
+  model?: string;
+  judgeModel?: string;
+  repeat?: number;
+  concurrency?: number;
+  /** Stop starting cases once agent + judge spend reaches this many USD (cases already running finish). */
+  maxCostUsd?: number;
+  timeoutSeconds?: number;
+  label?: string;
+  /** Extra settings recorded with the run, e.g. provider and context preset. */
+  settings?: Record<string, string | number>;
+  signal?: AbortSignal;
+  /** Called as each case run finishes (completion order). */
+  onCaseEnd?: (result: EvalCaseResult) => void;
+}
+
+interface Job {
+  c: EvalCase;
+  index: number;
+  attempt: number;
+}
+
+/**
+ * Run an eval suite against a workspace: every case's task goes to its agent,
+ * then the checks look at what came back. Runs are recorded like any other
+ * (traces, ledger, budgets apply); nothing is saved here — see saveEvalRun.
+ *
+ * Agents with memory write to `forge.memory`: open the Forge on a scratch copy
+ * (`snapshotMemory`) to keep evals out of the workspace's memory, as
+ * `forge eval run` does.
+ */
+export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRunOptions = {}): Promise<EvalRunRecord> {
+  const wanted = opts.cases && opts.cases.length > 0 ? opts.cases : undefined;
+  if (wanted) {
+    const unknown = wanted.filter((id) => !suite.cases.some((c) => c.id === id));
+    if (unknown.length > 0) throw new ValidationError(`suite "${suite.name}" has no case ${unknown.join(", ")} (cases: ${suite.cases.map((c) => c.id).join(", ")})`);
+  }
+  const cases = wanted ? suite.cases.filter((c) => wanted.includes(c.id)) : suite.cases;
+  const repeat = opts.repeat ?? suite.repeat ?? 1;
+  const concurrency = opts.concurrency ?? suite.concurrency ?? 1;
+  if (!Number.isInteger(repeat) || repeat < 1) throw new ValidationError("repeat must be a positive integer");
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new ValidationError("concurrency must be a positive integer");
+  const model = opts.model ?? suite.model;
+  const judgeModel = opts.judgeModel ?? suite.judgeModel;
+  const defaultAgent = opts.agent ?? suite.agent ?? "assistant";
+  const timeoutSeconds = opts.timeoutSeconds ?? suite.timeoutSeconds;
+
+  // Resolve every agent before spending anything: a typo fails the whole run up front.
+  const specs = new Map<string, AgentSpec>();
+  for (const c of cases) {
+    const name = c.agent ?? defaultAgent;
+    if (specs.has(name)) continue;
+    const spec = forge.agent(name);
+    specs.set(name, model ? { ...spec, model } : spec);
+  }
+  const judge: AgentSpec = {
+    name: JUDGE_AGENT,
+    instructions: JUDGE_INSTRUCTIONS,
+    tools: [],
+    plugins: [],
+    access: "read-only",
+    maxTurns: 1,
+    effort: "low",
+    ...(judgeModel ? { model: judgeModel } : {}),
+  };
+
+  // Tools per trace: forge tool calls plus what CLI agents report using.
+  const tools = new Map<string, Record<string, number>>();
+  const count = (traceId: string | undefined, name: string) => {
+    const t = traceId ? tools.get(traceId) : undefined;
+    if (t) t[name] = (t[name] ?? 0) + 1;
+  };
+  const offTool = forge.bus.on("tool.call", (e) => count(e.traceId, e.tool));
+  const offActivity = forge.bus.on("log", (e) => {
+    if (e.activity && !BRIDGED_ACTIVITY.test(e.activity.tool)) count(e.traceId, e.activity.tool);
+  });
+
+  const startedAt = nowIso();
+  const started = Date.now();
+  let spent = 0;
+  let stopped: string | undefined;
+  const jobs: Job[] = cases.flatMap((c, index) => Array.from({ length: repeat }, (_, i) => ({ c, index, attempt: i + 1 })));
+  const results: { job: Job; result: EvalCaseResult }[] = [];
+
+  const runJob = async (job: Job): Promise<EvalCaseResult> => {
+    const { c, attempt } = job;
+    const agentName = c.agent ?? defaultAgent;
+    const spec = specs.get(agentName) as AgentSpec;
+    const base = { id: c.id, attempt, agent: agentName, ...(spec.model ? { model: spec.model } : {}) };
+    if (opts.signal?.aborted) stopped ??= "aborted";
+    if (!stopped && opts.maxCostUsd !== undefined && spent >= opts.maxCostUsd) stopped = `cost cap of $${opts.maxCostUsd} reached`;
+    if (stopped) {
+      return { ...base, status: "skipped", pass: false, checks: [], output: "", error: `skipped: ${stopped}`, costUsd: 0, usage: emptyUsage(), turns: 0, modelCalls: 0, durationMs: 0, tools: {} };
+    }
+
+    const traceId = newId("trace");
+    tools.set(traceId, {});
+    const meter = new TraceMeter(forge.bus, traceId);
+    const t0 = Date.now();
+    let status: EvalRunStatus = "error";
+    let output = "";
+    let error: string | undefined;
+    let turns = 0;
+    try {
+      const timeout = c.timeoutSeconds ?? timeoutSeconds;
+      const r = await forge.run(spec, c.task, { traceId, ...(timeout ? { timeoutMs: timeout * 1000 } : {}), ...(opts.signal ? { signal: opts.signal } : {}) });
+      status = r.status;
+      output = r.output;
+      turns = r.turns;
+      if (r.error) error = r.error;
+    } catch (err) {
+      error = errorMessage(err);
+    }
+    const durationMs = Date.now() - t0;
+    const totals = meter.stop();
+    const used = tools.get(traceId) ?? {};
+    tools.delete(traceId);
+    spent += totals.costUsd;
+
+    const observation: EvalObservation = { output, status, costUsd: totals.costUsd, usage: totals.usage, turns, durationMs, tools: used };
+    const checks: EvalCheckResult[] = [];
+    if (!c.expect.some((e) => e.kind === "status")) checks.push(evaluateCheck({ kind: "status", value: "ok" }, observation));
+    for (const e of c.expect) if (e.kind !== "judge") checks.push(evaluateCheck(e, observation));
+
+    const judged: { costUsd: number; usage: Usage; traceIds: string[] } = { costUsd: 0, usage: emptyUsage(), traceIds: [] };
+    for (const e of c.expect.filter((x): x is Extract<EvalCheck, { kind: "judge" }> => x.kind === "judge")) {
+      if (checks.some((x) => !x.pass)) {
+        checks.push({ kind: "judge", pass: false, skipped: true, detail: `${describeCheck(e)}: not judged (an earlier check failed)` });
+        continue;
+      }
+      const judgeTrace = newId("trace");
+      const jm = new TraceMeter(forge.bus, judgeTrace);
+      let verdict: { pass: boolean; reason: string } | undefined;
+      let failure: string | undefined;
+      try {
+        const r = await forge.run(judge, judgePrompt(e.rubric, c.task, output), { traceId: judgeTrace, ...(opts.signal ? { signal: opts.signal } : {}) });
+        if (r.status === "ok") verdict = parseJudgeReply(r.output);
+        if (r.status !== "ok") failure = `judge run ended ${r.status}${r.error ? `: ${r.error}` : ""}`;
+        else if (!verdict) failure = `judge reply not understood: ${JSON.stringify(r.output.slice(0, 120))}`;
+      } catch (err) {
+        failure = `judge failed: ${errorMessage(err)}`;
+      }
+      const jt = jm.stop();
+      spent += jt.costUsd;
+      judged.costUsd += jt.costUsd;
+      judged.usage = addUsage(judged.usage, jt.usage);
+      judged.traceIds.push(judgeTrace);
+      checks.push(verdict ? { kind: "judge", pass: verdict.pass, detail: `${describeCheck(e)}: ${verdict.pass ? "PASS" : "FAIL"} — ${verdict.reason}` } : { kind: "judge", pass: false, detail: `${describeCheck(e)}: ${failure}` });
+    }
+
+    return {
+      ...base,
+      status,
+      pass: checks.every((x) => x.pass),
+      checks,
+      output: output.length > OUTPUT_CHARS ? `${output.slice(0, OUTPUT_CHARS)}…` : output,
+      ...(error ? { error } : {}),
+      costUsd: totals.costUsd,
+      usage: totals.usage,
+      turns,
+      modelCalls: totals.calls,
+      durationMs,
+      tools: used,
+      traceId,
+      ...(judged.traceIds.length > 0 ? { judge: judged } : {}),
+    };
+  };
+
+  try {
+    let next = 0;
+    const worker = async () => {
+      while (next < jobs.length) {
+        const job = jobs[next++] as Job;
+        const result = await runJob(job);
+        results.push({ job, result });
+        opts.onCaseEnd?.(result);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, worker));
+  } finally {
+    offTool();
+    offActivity();
+  }
+
+  results.sort((a, b) => a.job.index - b.job.index || a.job.attempt - b.job.attempt);
+  const caseResults = results.map((r) => r.result);
+  const settings: Record<string, string | number> = { agent: defaultAgent, repeat, concurrency, ...(model ? { model } : {}), ...(judgeModel ? { judgeModel } : {}), ...(opts.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : {}), ...opts.settings };
+  const record: EvalRunRecord = {
+    version: 1,
+    id: newId("eval"),
+    suite: suite.name,
+    ...(opts.label ? { label: opts.label } : {}),
+    startedAt,
+    finishedAt: nowIso(),
+    settings,
+    cases: caseResults,
+    totals: evalTotals(caseResults, Date.now() - started),
+    ...(stopped ? { stopped } : {}),
+  };
+  return record;
+}
+
+export function evalTotals(cases: readonly EvalCaseResult[], durationMs: number): EvalTotals {
+  const ran = cases.filter((c) => c.status !== "skipped");
+  const passed = ran.filter((c) => c.pass).length;
+  const usage = ran.reduce((u, c) => addUsage(u, c.usage), emptyUsage());
+  return {
+    attempts: cases.length,
+    passed,
+    failed: ran.length - passed,
+    skipped: cases.length - ran.length,
+    passRate: ran.length > 0 ? passed / ran.length : 0,
+    costUsd: ran.reduce((n, c) => n + c.costUsd, 0),
+    judgeCostUsd: ran.reduce((n, c) => n + (c.judge?.costUsd ?? 0), 0),
+    usage,
+    tokens: totalTokens(usage),
+    durationMs,
+  };
+}
+
+/**
+ * Copy the workspace's memory into a scratch directory, so an eval sees what
+ * the agents normally recall but its writes go nowhere. `cleanup()` removes it.
+ */
+export async function snapshotMemory(memoryDir: string): Promise<{ dir: string; cleanup: () => Promise<void> }> {
+  const dir = await mkdtemp(join(tmpdir(), "forge-eval-memory-"));
+  // Dereferenced: a write must never reach the original through a symlink.
+  if (existsSync(memoryDir)) await cp(memoryDir, dir, { recursive: true, dereference: true });
+  return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
+}

@@ -15,6 +15,7 @@ TypeScript package with a library, a `forge` CLI and a local dashboard.
 | **Budgets & cost ledger** | Every model call priced at list price and recorded; run / trace / agent / global limits with day/month windows, warnings and hard stops. |
 | **Observability** | Typed event stream; traces and run index on disk; `forge trace`; dashboard with cost breakdowns, run waterfalls and context-composition charts. |
 | **Cross-vendor dispatch** | Run any agent through Claude Code, Codex CLI or Gemini CLI (`model: codex`, `--provider claude-code`) with their own logins — no API key. One workflow can mix vendors; skills, budgets, ledger and traces stay the same. See [docs/BACKENDS.md](docs/BACKENDS.md). |
+| **Evals** | YAML suites of tasks with checks (contains, regex, tools called, cost/token/turn limits, LLM judge); `forge eval run` saves pass rate, cost and tokens per case, `forge eval compare` shows what a model, skill or context change did. See [docs/EVALS.md](docs/EVALS.md). |
 | **Offline-first** | `ScriptedProvider` + prompt-cache simulator: tests, demos and benchmarks need no API key. |
 
 ## Measured token savings
@@ -57,6 +58,7 @@ forge run "…" --provider claude-code    # or codex / gemini: use an installed 
                                         # (verified: the whole team workflow runs this way)
 forge chat                              # multi-turn session
 forge workflow run report "How is authentication implemented?"
+forge eval run team-smoke               # the template's eval suite: pass rate, cost, tokens
 forge runs && forge trace latest        # what happened, what it cost
 forge dashboard                         # http://127.0.0.1:4317
 ```
@@ -69,6 +71,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge run "<task>"` | run an agent (`--agent`, `--model`, `--context off\|light\|balanced\|aggressive\|server`, `--budget-usd`, `--timeout`, `--cache-ttl 1h`, `--allow-write`, `--allow-exec`, `--yes`, `--json`; `--provider anthropic\|echo\|claude-code\|codex\|gemini`, `--access read-only\|workspace-write\|full` for agent CLIs) |
 | `forge chat` | interactive session in one trace (`/new`, `/cost`, `/exit`) |
 | `forge workflow list\|show\|run` | declarative YAML workflows (`--resume` after a failure) |
+| `forge eval list\|run\|history\|show\|compare` | eval suites in `.forge/evals/*.yaml`: pass rate, cost and tokens per case, run-to-run comparison (`--model`, `--context`, `--repeat`, `--max-cost`, `--label`) |
 | `forge agents` | agent definitions in `.forge/agents/*.md` |
 | `forge runs` / `forge trace <id\|latest>` | runs and their event timelines |
 | `forge skills list\|show\|validate\|new\|enable\|disable` | manage skills and see their token cost |
@@ -197,7 +200,7 @@ await forge.close();
 
 Lower-level building blocks (`AgentRuntime`, `skillsPlugin`, `memoryPlugin`,
 `ContextManager`, `BudgetGuard`, `delegateTool`, `Workflow`, …) are documented in
-`docs/ARCHITECTURE.md`, `docs/SKILLS.md` and `docs/WORKFLOWS.md`.
+`docs/ARCHITECTURE.md`, `docs/SKILLS.md`, `docs/WORKFLOWS.md` and `docs/EVALS.md`.
 
 ## Status and honesty notes
 

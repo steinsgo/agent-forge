@@ -56,6 +56,8 @@ src/
                  (invocation + stream parser), CliAgentProvider (one headless run =
                  one model call), RouterProvider (route by `codex:model` ids),
                  access modes (user-granted ceiling), detectBackends
+  evals/         eval suites (.forge/evals/*.yaml): checks incl. LLM judge, runner
+                 (memory snapshot, cost cap, repeat), saved runs + comparison
   tools/         workspace-confined file tools (symlink-safe)
   dashboard/     server (JSON API, SSE, control plane with CSRF token + Host
                  allowlist) and zero-build UI in static/ (vanilla JS)
@@ -65,11 +67,11 @@ src/
                  skills, memory, MCP, context policy, runtime, agent definitions)
 bench/run.ts     writes docs/BENCHMARKS.md
 examples/        research-team (offline multi-agent), live-smoke
-templates/team/  `forge init --template team` (agents + report workflow)
+templates/team/  `forge init --template team` (agents + report workflow + eval suite)
 templates/cross-vendor/  `forge init --template cross-vendor` (second-opinion workflow)
 skills/          bundled example skills
 scripts/         demo workspace + dashboard e2e, asset copy for build
-docs/            ROADMAP, ARCHITECTURE, SKILLS, WORKFLOWS, BACKENDS, BENCHMARKS, RESEARCH,
+docs/            ROADMAP, ARCHITECTURE, SKILLS, WORKFLOWS, EVALS, BACKENDS, BENCHMARKS, RESEARCH,
                  NIGHTLY_REPORT
 ```
 
@@ -82,8 +84,8 @@ docs/            ROADMAP, ARCHITECTURE, SKILLS, WORKFLOWS, BACKENDS, BENCHMARKS,
 - Tests are colocated `*.test.ts` (vitest), never touch the network or real keys;
   use `ScriptedProvider` and temp dirs. Fixtures live in `__fixtures__/`
   (excluded from the build).
-- Runtime state lives in `.forge/` (agents/, skills/, workflows/, budgets.json,
-  mcp.json are config; ledger/runs/traces/memory/checkpoints are runtime data).
+- Runtime state lives in `.forge/` (agents/, skills/, workflows/, evals/, budgets.json,
+  mcp.json are config; ledger/runs/traces/memory/checkpoints/eval-runs are runtime data).
 - Token numbers are estimates unless they come from the provider's usage or
   `AnthropicTokenCounter`; label estimates. Never use tiktoken for Claude counts.
 - Default model id `claude-opus-5-5`; model ids/prices live only in

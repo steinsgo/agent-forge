@@ -79,7 +79,13 @@ export type ForgeEventBody =
       status: "start" | "ok" | "error" | "skipped";
       detail?: string;
     }
-  | { type: "log"; level: "debug" | "info" | "warn" | "error"; message: string };
+  | {
+      type: "log";
+      level: "debug" | "info" | "warn" | "error";
+      message: string;
+      /** Set when a vendor CLI agent reports using one of its own tools (Claude Code `Read`, Codex `command_execution`, …). */
+      activity?: { backend: string; tool: string };
+    };
 
 export type ForgeEvent = ForgeEventBody & EventContext & { ts: string };
 export type ForgeEventType = ForgeEvent["type"];

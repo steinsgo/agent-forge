@@ -8,6 +8,7 @@ import { chatCommand } from "./chat-command.js";
 import { contextCommand } from "./context-command.js";
 import { dashboardCommand } from "./dashboard-command.js";
 import { doctorCommand } from "./doctor-command.js";
+import { evalCommand } from "./eval-command.js";
 import { exportCommand } from "./export-command.js";
 import { mcpCommand } from "./mcp-command.js";
 import { memoryCommand } from "./memory-commands.js";
@@ -16,7 +17,7 @@ import { runCommand } from "./run-command.js";
 import { workflowCommand } from "./workflow-command.js";
 import { skillsCommand } from "./skill-commands.js";
 
-registerCommands({ run: runCommand, chat: chatCommand, skills: skillsCommand, memory: memoryCommand, ledger: ledgerCommand, budget: budgetCommand, dashboard: dashboardCommand, bench: benchCommand, doctor: doctorCommand, workflow: workflowCommand, context: contextCommand, mcp: mcpCommand, export: exportCommand, prune: pruneCommand });
+registerCommands({ run: runCommand, chat: chatCommand, skills: skillsCommand, memory: memoryCommand, ledger: ledgerCommand, budget: budgetCommand, dashboard: dashboardCommand, bench: benchCommand, doctor: doctorCommand, workflow: workflowCommand, eval: evalCommand, context: contextCommand, mcp: mcpCommand, export: exportCommand, prune: pruneCommand });
 
 export const VERSION = "0.1.0";
 

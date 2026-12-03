@@ -68,6 +68,8 @@ export interface ForgeOptions {
   context?: ContextPreset | ContextPolicy;
   /** Budget policy; default loads .forge/budgets.json. `false` disables budgets. */
   budgets?: BudgetPolicy | false;
+  /** Where agents read and write memories (default `.forge/memory`); evals point it at a scratch copy. */
+  memoryDir?: string;
   /** Include the skills bundled with agent-forge (default true). */
   bundledSkills?: boolean;
   /** Include ~/.forge/skills (default true). */
@@ -158,7 +160,7 @@ export class Forge {
       ...(opts.userSkills === false ? { user: false } : {}),
     });
 
-    const memory = new FileMemoryStore(paths.memoryDir);
+    const memory = new FileMemoryStore(opts.memoryDir ?? paths.memoryDir);
 
     const context = typeof opts.context === "object" ? opts.context : presetContextPolicy(opts.context ?? "balanced");
     const makeCli = (id: BackendId): CliAgentProvider =>
@@ -177,6 +179,7 @@ export class Forge {
             type: "log",
             level: "info",
             message: `${a.agent ? `${a.agent} ` : ""}[${a.backend}] ${a.tool}${a.detail ? `: ${a.detail}` : ""}`,
+            activity: { backend: a.backend, tool: a.tool },
             ...(a.traceId ? { traceId: a.traceId } : {}),
             ...(a.runId ? { runId: a.runId } : {}),
             ...(a.agent ? { agent: a.agent } : {}),

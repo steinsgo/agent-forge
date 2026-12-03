@@ -1,0 +1,171 @@
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { totalTokens } from "./checks.js";
+import type { EvalCaseResult, EvalRunRecord, EvalTotals } from "./runner.js";
+
+/** `.forge/eval-runs/<suite>/<eval id>.json`: one file per eval run (runtime data). */
+export function evalRunsDir(forgeDir: string): string {
+  return join(forgeDir, "eval-runs");
+}
+
+const NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const RUN_ID_RE = /^eval_[a-z0-9]{1,40}$/;
+
+export async function saveEvalRun(forgeDir: string, record: EvalRunRecord): Promise<string> {
+  if (!NAME_RE.test(record.suite) || !RUN_ID_RE.test(record.id)) throw new Error(`invalid eval run ${record.suite}/${record.id}`);
+  const dir = join(evalRunsDir(forgeDir), record.suite);
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, `${record.id}.json`);
+  const tmp = `${file}.${process.pid}.tmp`;
+  await writeFile(tmp, JSON.stringify(record, null, 2) + "\n", "utf8");
+  await rename(tmp, file);
+  return file;
+}
+
+export interface EvalRunSummary {
+  id: string;
+  suite: string;
+  label?: string;
+  startedAt: string;
+  settings: Record<string, string | number>;
+  totals: EvalTotals;
+  stopped?: string;
+}
+
+function isRecord(v: unknown): v is EvalRunRecord {
+  if (!v || typeof v !== "object") return false;
+  const r = v as Partial<EvalRunRecord>;
+  return r.version === 1 && typeof r.id === "string" && typeof r.suite === "string" && Array.isArray(r.cases) && typeof r.totals === "object" && r.totals !== null;
+}
+
+/** Saved runs, newest first; `suite` narrows to one suite. Unreadable files are skipped. */
+export async function listEvalRuns(forgeDir: string, suite?: string): Promise<EvalRunSummary[]> {
+  const root = evalRunsDir(forgeDir);
+  let suites: string[];
+  try {
+    suites = suite !== undefined ? [suite] : (await readdir(root, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name);
+  } catch {
+    return [];
+  }
+  const out: EvalRunSummary[] = [];
+  for (const s of suites.filter((x) => NAME_RE.test(x))) {
+    let files: string[];
+    try {
+      files = (await readdir(join(root, s))).filter((f) => f.endsWith(".json"));
+    } catch {
+      continue;
+    }
+    for (const f of files) {
+      const r = await readJson(join(root, s, f));
+      if (!r) continue;
+      out.push({ id: r.id, suite: r.suite, ...(r.label ? { label: r.label } : {}), startedAt: r.startedAt, settings: r.settings ?? {}, totals: r.totals, ...(r.stopped ? { stopped: r.stopped } : {}) });
+    }
+  }
+  return out.sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : b.id.localeCompare(a.id)));
+}
+
+async function readJson(file: string): Promise<EvalRunRecord | undefined> {
+  try {
+    const v: unknown = JSON.parse(await readFile(file, "utf8"));
+    return isRecord(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** One saved run, or undefined (also for ids that are not eval run ids). */
+export async function readEvalRun(forgeDir: string, suite: string, id: string): Promise<EvalRunRecord | undefined> {
+  if (!NAME_RE.test(suite) || !RUN_ID_RE.test(id)) return undefined;
+  return readJson(join(evalRunsDir(forgeDir), suite, `${id}.json`));
+}
+
+/** One case across its attempts in a run. */
+export interface EvalCaseSummary {
+  id: string;
+  attempts: number;
+  passed: number;
+  passRate: number;
+  /** Per attempt that ran. */
+  avgCostUsd: number;
+  avgTokens: number;
+  avgDurationMs: number;
+}
+
+export function summarizeCases(cases: readonly EvalCaseResult[]): EvalCaseSummary[] {
+  const byId = new Map<string, EvalCaseResult[]>();
+  for (const c of cases) byId.set(c.id, [...(byId.get(c.id) ?? []), c]);
+  return [...byId].map(([id, rs]) => {
+    const ran = rs.filter((r) => r.status !== "skipped");
+    const n = ran.length || 1;
+    const passed = ran.filter((r) => r.pass).length;
+    return {
+      id,
+      attempts: ran.length,
+      passed,
+      passRate: ran.length > 0 ? passed / ran.length : 0,
+      avgCostUsd: ran.reduce((s, r) => s + r.costUsd, 0) / n,
+      avgTokens: ran.reduce((s, r) => s + totalTokens(r.usage), 0) / n,
+      avgDurationMs: ran.reduce((s, r) => s + r.durationMs, 0) / n,
+    };
+  });
+}
+
+export type EvalCaseChange = "improved" | "regressed" | "pass" | "fail" | "unchanged" | "added" | "removed";
+
+export interface EvalCaseDelta {
+  id: string;
+  base?: EvalCaseSummary;
+  head?: EvalCaseSummary;
+  change: EvalCaseChange;
+}
+
+export interface EvalComparison {
+  base: { id: string; label?: string; startedAt: string };
+  head: { id: string; label?: string; startedAt: string };
+  cases: EvalCaseDelta[];
+  /** Over the cases both runs ran (per-attempt averages, so different repeat counts compare). */
+  common: {
+    cases: number;
+    base: { passRate: number; costUsd: number; tokens: number; durationMs: number };
+    head: { passRate: number; costUsd: number; tokens: number; durationMs: number };
+  };
+  improved: number;
+  regressed: number;
+}
+
+/** Case-by-case difference between two runs of a suite (`base` = before, `head` = after). */
+export function compareEvalRuns(base: EvalRunRecord, head: EvalRunRecord): EvalComparison {
+  const b = new Map(summarizeCases(base.cases).map((s) => [s.id, s]));
+  const h = new Map(summarizeCases(head.cases).map((s) => [s.id, s]));
+  const ids = [...new Set([...b.keys(), ...h.keys()])];
+  const cases: EvalCaseDelta[] = ids.map((id) => {
+    const bs = b.get(id);
+    const hs = h.get(id);
+    let change: EvalCaseChange;
+    if (!bs || bs.attempts === 0) change = "added";
+    else if (!hs || hs.attempts === 0) change = "removed";
+    else if (hs.passRate > bs.passRate) change = "improved";
+    else if (hs.passRate < bs.passRate) change = "regressed";
+    else change = hs.passRate === 1 ? "pass" : hs.passRate === 0 ? "fail" : "unchanged";
+    return { id, ...(bs ? { base: bs } : {}), ...(hs ? { head: hs } : {}), change };
+  });
+  const common = cases.filter((c) => c.base && c.head && c.base.attempts > 0 && c.head.attempts > 0);
+  const side = (pick: (c: EvalCaseDelta) => EvalCaseSummary) => {
+    const n = common.length || 1;
+    return {
+      passRate: common.reduce((s, c) => s + pick(c).passRate, 0) / n,
+      costUsd: common.reduce((s, c) => s + pick(c).avgCostUsd, 0),
+      tokens: common.reduce((s, c) => s + pick(c).avgTokens, 0),
+      durationMs: common.reduce((s, c) => s + pick(c).avgDurationMs, 0),
+    };
+  };
+  const ref = (r: EvalRunRecord) => ({ id: r.id, ...(r.label ? { label: r.label } : {}), startedAt: r.startedAt });
+  return {
+    base: ref(base),
+    head: ref(head),
+    cases,
+    common: { cases: common.length, base: side((c) => c.base as EvalCaseSummary), head: side((c) => c.head as EvalCaseSummary) },
+    improved: cases.filter((c) => c.change === "improved").length,
+    regressed: cases.filter((c) => c.change === "regressed").length,
+  };
+}

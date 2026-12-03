@@ -1,0 +1,281 @@
+import { join, relative } from "node:path";
+import { ValidationError } from "../core/errors.js";
+import { compareEvalRuns, listEvalRuns, readEvalRun, saveEvalRun, summarizeCases, type EvalComparison } from "../evals/store.js";
+import { loadEvalSuites, type EvalSuite } from "../evals/suite.js";
+import { runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunOptions, type EvalRunRecord } from "../evals/runner.js";
+import { totalTokens } from "../evals/checks.js";
+import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
+import { formatUsd } from "../pricing/models.js";
+import { printJson, resolvePaths, type Command } from "./commands.js";
+import { formatDuration, formatPct, formatTokens, style, table, truncate, type Io } from "./format.js";
+import { parseProviderFlags, PROVIDER_HELP, providerOptions } from "./provider-flags.js";
+import { cliApprover, cliMcpTruster } from "./session.js";
+
+const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "server"];
+/** Pass rates as whole percents ("67%"); formatPct's extra digit below 10% is noise here. */
+const rate = (x: number) => `${Math.round(x * 100)}%`;
+
+function positiveInt(v: unknown, flag: string): number | undefined {
+  if (v === undefined) return undefined;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1) throw new ValidationError(`--${flag} must be a positive integer`);
+  return n;
+}
+
+function positiveNum(v: unknown, flag: string): number | undefined {
+  if (v === undefined) return undefined;
+  const n = Number(v);
+  if (!(n > 0) || !Number.isFinite(n)) throw new ValidationError(`--${flag} must be a positive number`);
+  return n;
+}
+
+/** "-12%" style change; "" when there is no base to compare with. */
+function delta(base: number, head: number): string {
+  if (base === 0) return head === 0 ? "±0%" : "";
+  const d = (head - base) / base;
+  return `${d > 0 ? "+" : d < 0 ? "−" : "±"}${formatPct(Math.abs(d))}`;
+}
+
+const passCell = (io: Io, passed: number, attempts: number) =>
+  attempts === 0 ? style(io, "gray", "skipped") : passed === attempts ? style(io, "green", attempts > 1 ? `${passed}/${attempts}` : "pass") : style(io, "red", attempts > 1 ? `${passed}/${attempts}` : "FAIL");
+
+function caseLine(io: Io, r: EvalCaseResult, repeat: number): string {
+  const name = repeat > 1 ? `${r.id} #${r.attempt}` : r.id;
+  if (r.status === "skipped") return `${style(io, "gray", "–")} ${name}  ${style(io, "gray", r.error ?? "skipped")}`;
+  const mark = r.pass ? style(io, "green", "✓") : style(io, "red", "✗");
+  const stats = `${formatUsd(r.costUsd)} · ${formatTokens(totalTokens(r.usage))} tok · ${formatDuration(r.durationMs)}`;
+  const failed = r.checks.filter((c) => !c.pass && !c.skipped).map((c) => truncate(c.detail, 110));
+  return `${mark} ${name}  ${style(io, "gray", stats)}${failed.map((f) => `\n    ${style(io, "red", f)}`).join("")}`;
+}
+
+function summaryLine(io: Io, r: EvalRunRecord): string {
+  const t = r.totals;
+  const ran = t.attempts - t.skipped;
+  const passed = `${t.passed}/${ran} passed (${rate(t.passRate)})`;
+  return [
+    t.passed === ran && t.skipped === 0 ? style(io, "green", passed) : style(io, "red", passed),
+    ...(t.skipped ? [style(io, "yellow", `${t.skipped} skipped${r.stopped ? ` (${r.stopped})` : ""}`)] : []),
+    `${formatUsd(t.costUsd)}${t.judgeCostUsd > 0 ? ` + judge ${formatUsd(t.judgeCostUsd)}` : ""}`,
+    `${formatTokens(t.tokens)} tokens`,
+    formatDuration(t.durationMs),
+  ].join(" · ");
+}
+
+function comparisonLine(cmp: EvalComparison): string {
+  const { base, head, cases } = cmp.common;
+  if (cases === 0) return "no cases in common with the previous run";
+  const parts = [
+    `pass ${rate(base.passRate)} → ${rate(head.passRate)}${cmp.improved || cmp.regressed ? ` (${cmp.improved} improved, ${cmp.regressed} regressed)` : ""}`,
+    `cost ${formatUsd(base.costUsd)} → ${formatUsd(head.costUsd)} ${delta(base.costUsd, head.costUsd)}`.trimEnd(),
+    `tokens ${formatTokens(base.tokens)} → ${formatTokens(head.tokens)} ${delta(base.tokens, head.tokens)}`.trimEnd(),
+  ];
+  return parts.join(" · ");
+}
+
+const runRef = (r: { id: string; label?: string }) => (r.label ? `${r.id} (${r.label})` : r.id);
+
+export const evalCommand: Command = {
+  usage:
+    'eval [list | run <suite> | history <suite> | show <suite> [run] | compare <suite> [base] [head]] [--case id] [--agent name] [--model id] [--judge-model id] [--context preset] [--provider …] [--access mode] [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec] [--label text] [--yes]',
+  summary: "Run eval suites (.forge/evals/*.yaml): pass rate, cost and tokens per case; compare runs",
+  help:
+    "A suite is a list of tasks with checks (contains, notContains, equals, regex, toolCalled, toolNotCalled, maxCostUsd, maxTokens, maxTurns, maxSeconds, status, judge); see docs/EVALS.md.\n" +
+    "run: runs every case (or --case id, repeatable) and saves the result to .forge/eval-runs/<suite>/; exits 1 unless every case passed.\n" +
+    "  --model replaces the top-level agent's model, --context picks the context preset, --label names the run for later comparison.\n" +
+    "  --repeat N runs each case N times; --max-cost stops starting cases once agent + judge spend reaches the cap.\n" +
+    "  Memory writes during a run go to a scratch copy of .forge/memory. Side-effecting tools need --yes, as in workflows.\n" +
+    "history: saved runs, newest first. show: one run case by case (default: the latest). compare: two runs (default: the latest two).\n" +
+    PROVIDER_HELP,
+  options: {
+    ...providerOptions,
+    case: { type: "string", multiple: true },
+    agent: { type: "string" },
+    model: { type: "string" },
+    "judge-model": { type: "string" },
+    context: { type: "string" },
+    repeat: { type: "string" },
+    concurrency: { type: "string" },
+    "max-cost": { type: "string" },
+    timeout: { type: "string" },
+    label: { type: "string" },
+    limit: { type: "string" },
+    yes: { type: "boolean", short: "y" },
+  },
+  async run(args, io) {
+    const paths = resolvePaths(args, io);
+    const json = Boolean(args.values["json"]);
+    const [action = "list", name, ...rest] = args.positionals;
+    const { suites, errors } = await loadEvalSuites(join(paths.forgeDir, "evals"));
+    for (const e of errors) io.err(`warning: ${relative(paths.root, e.file) || e.file}: ${e.message}`);
+    const suiteNamed = (n: string | undefined): EvalSuite => {
+      if (!n) throw new ValidationError(`eval ${action} needs a suite name (suites: ${suites.map((s) => s.name).join(", ") || "none"})`);
+      const s = suites.find((x) => x.name === n);
+      if (!s) throw new ValidationError(`unknown eval suite "${n}" (suites: ${suites.map((x) => x.name).join(", ") || "none — add YAML files to .forge/evals/"})`);
+      return s;
+    };
+
+    if (action === "list") {
+      const runs = await listEvalRuns(paths.forgeDir);
+      if (json) {
+        printJson(io, suites.map((s) => ({ ...s, lastRun: runs.find((r) => r.suite === s.name) ?? null })));
+      } else if (suites.length === 0) {
+        io.out("No eval suites. Add YAML files to .forge/evals/ (see docs/EVALS.md).");
+      } else {
+        io.out(
+          table(
+            ["suite", "cases", "last run", "passed", "cost", "description"],
+            suites.map((s) => {
+              const last = runs.find((r) => r.suite === s.name);
+              return [
+                s.name,
+                String(s.cases.length),
+                last ? last.startedAt.slice(0, 16).replace("T", " ") : "—",
+                last ? rate(last.totals.passRate) : "—",
+                last ? formatUsd(last.totals.costUsd + last.totals.judgeCostUsd) : "—",
+                truncate(s.description ?? "", 50),
+              ];
+            }),
+          ),
+        );
+      }
+      return errors.length ? 1 : 0;
+    }
+
+    if (action === "history") {
+      const suite = name ?? "";
+      if (!suites.some((s) => s.name === suite)) suiteNamed(suite);
+      const limit = positiveInt(args.values["limit"], "limit") ?? 20;
+      const runs = (await listEvalRuns(paths.forgeDir, suite)).slice(0, limit);
+      if (json) printJson(io, runs);
+      else if (runs.length === 0) io.out(`No saved runs of "${suite}" yet: forge eval run ${suite}`);
+      else
+        io.out(
+          table(
+            ["run", "started", "label", "model", "passed", "cost", "tokens", "time"],
+            runs.map((r) => [
+              r.id,
+              r.startedAt.slice(0, 16).replace("T", " "),
+              truncate(r.label ?? "", 24),
+              truncate(String(r.settings["model"] ?? r.settings["provider"] ?? "default"), 24),
+              `${r.totals.passed}/${r.totals.attempts - r.totals.skipped}`,
+              formatUsd(r.totals.costUsd + r.totals.judgeCostUsd),
+              formatTokens(r.totals.tokens),
+              formatDuration(r.totals.durationMs),
+            ]),
+          ),
+        );
+      return 0;
+    }
+
+    if (action === "show" || action === "compare") {
+      const suite = suiteNamed(name).name;
+      const saved = await listEvalRuns(paths.forgeDir, suite);
+      const load = async (id: string | undefined, fallback: number, what: string): Promise<EvalRunRecord> => {
+        const pick = id ?? saved[fallback]?.id;
+        if (!pick) throw new ValidationError(`no ${what} run of "${suite}" saved (forge eval run ${suite})`);
+        const r = await readEvalRun(paths.forgeDir, suite, pick);
+        if (!r) throw new ValidationError(`no saved run "${pick}" of "${suite}" (see forge eval history ${suite})`);
+        return r;
+      };
+      if (action === "show") {
+        const r = await load(name ? rest[0] : undefined, 0, "saved");
+        if (json) {
+          printJson(io, r);
+          return 0;
+        }
+        io.out(style(io, "bold", `${suite} · ${runRef(r)} · ${r.startedAt}`));
+        io.out(style(io, "gray", Object.entries(r.settings).map(([k, v]) => `${k}=${v}`).join(" ")));
+        for (const c of r.cases) io.out(caseLine(io, c, Number(r.settings["repeat"] ?? 1)));
+        io.out(summaryLine(io, r));
+        return 0;
+      }
+      // compare [base] [head]: defaults are the previous and the latest run.
+      const head = await load(rest[1], 0, "latest");
+      const base = await load(rest[0], rest[0] ? 0 : 1, "earlier");
+      const cmp = compareEvalRuns(base, head);
+      if (json) {
+        printJson(io, cmp);
+        return 0;
+      }
+      io.out(`${style(io, "bold", suite)}: ${runRef(base)} → ${runRef(head)}`);
+      io.out(
+        table(
+          ["case", "before", "after", "change", "cost", "tokens"],
+          cmp.cases.map((c) => [
+            c.id,
+            c.base ? passCell(io, c.base.passed, c.base.attempts) : "—",
+            c.head ? passCell(io, c.head.passed, c.head.attempts) : "—",
+            c.change === "regressed" ? style(io, "red", c.change) : c.change === "improved" ? style(io, "green", c.change) : c.change,
+            c.base && c.head ? `${formatUsd(c.base.avgCostUsd)} → ${formatUsd(c.head.avgCostUsd)}` : "—",
+            c.base && c.head ? `${formatTokens(c.base.avgTokens)} → ${formatTokens(c.head.avgTokens)} ${delta(c.base.avgTokens, c.head.avgTokens)}`.trimEnd() : "—",
+          ]),
+        ),
+      );
+      io.out(comparisonLine(cmp));
+      return cmp.regressed > 0 ? 1 : 0;
+    }
+
+    if (action !== "run") throw new ValidationError(`unknown eval action "${action}" (list, run, history, show, compare)`);
+    const suite = suiteNamed(name);
+    if (rest.length > 0) throw new ValidationError(`unexpected argument "${rest[0]}" (use --case to pick cases)`);
+    // Validate every flag before opening the workspace (which may start servers).
+    const flags = parseProviderFlags(args.values);
+    const context = (args.values["context"] as string | undefined) ?? "balanced";
+    if (!PRESETS.includes(context)) throw new ValidationError(`--context must be one of ${PRESETS.join(", ")}`);
+    const runOpts: EvalRunOptions = {};
+    const caseIds = args.values["case"] as string[] | undefined;
+    if (caseIds?.length) runOpts.cases = caseIds;
+    for (const [flag, key] of [["agent", "agent"], ["model", "model"], ["judge-model", "judgeModel"], ["label", "label"]] as const) {
+      const v = args.values[flag];
+      if (v === undefined) continue;
+      if (typeof v !== "string" || !v.trim()) throw new ValidationError(`--${flag} needs a value`);
+      runOpts[key] = v.trim();
+    }
+    const repeat = positiveInt(args.values["repeat"], "repeat");
+    if (repeat !== undefined) runOpts.repeat = repeat;
+    const concurrency = positiveInt(args.values["concurrency"], "concurrency");
+    if (concurrency !== undefined) runOpts.concurrency = concurrency;
+    const maxCost = positiveNum(args.values["max-cost"], "max-cost");
+    if (maxCost !== undefined) runOpts.maxCostUsd = maxCost;
+    const timeout = positiveNum(args.values["timeout"], "timeout");
+    if (timeout !== undefined) runOpts.timeoutSeconds = timeout;
+    runOpts.settings = { context, provider: flags.provider ?? "default", ...(flags.cliAccess ? { access: flags.cliAccess } : {}) };
+
+    const previous = (await listEvalRuns(paths.forgeDir, suite.name))[0];
+    const memory = await snapshotMemory(join(paths.forgeDir, "memory"));
+    try {
+      const opts: ForgeOptions = { root: paths.root, context: context as ContextPreset, ...flags, cliEnv: io.env, memoryDir: memory.dir };
+      // Unattended like workflows: side-effecting tools need --yes, otherwise they are denied.
+      if (args.values["yes"]) opts.approve = cliApprover({ yes: true, err: io.err });
+      opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), err: io.err });
+      const forge = await Forge.open(opts);
+      let record: EvalRunRecord;
+      try {
+        const repeatShown = runOpts.repeat ?? suite.repeat ?? 1;
+        if (!json) io.err(style(io, "gray", `${suite.name}: ${(runOpts.cases?.length ?? suite.cases.length) * repeatShown} case run(s)…`));
+        record = await runEvalSuite(forge, suite, { ...runOpts, ...(json ? {} : { onCaseEnd: (r) => io.err(caseLine(io, r, repeatShown)) }) });
+      } finally {
+        await forge.close();
+      }
+      const file = await saveEvalRun(paths.forgeDir, record);
+      const cmp = previous ? await readEvalRun(paths.forgeDir, suite.name, previous.id) : undefined;
+      if (json) {
+        printJson(io, { ...record, file, ...(cmp ? { comparison: compareEvalRuns(cmp, record) } : {}) });
+      } else {
+        const byCase = summarizeCases(record.cases);
+        io.out(
+          table(
+            ["case", "result", "cost", "tokens", "time"],
+            byCase.map((c) => [c.id, passCell(io, c.passed, c.attempts), formatUsd(c.avgCostUsd), formatTokens(c.avgTokens), formatDuration(c.avgDurationMs)]),
+          ),
+        );
+        io.out(summaryLine(io, record));
+        if (cmp) io.out(`vs ${runRef(cmp)}: ${comparisonLine(compareEvalRuns(cmp, record))}`);
+        io.out(style(io, "gray", `saved ${relative(paths.root, file)} · details: forge eval show ${suite.name} ${record.id}`));
+      }
+      return record.totals.passed === record.totals.attempts ? 0 : 1;
+    } finally {
+      await memory.cleanup();
+    }
+  },
+};
