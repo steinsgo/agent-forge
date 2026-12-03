@@ -316,6 +316,60 @@ describe("McpStdioClient against a scripted server", () => {
     expect(anonymous.serverInfo).toEqual({ name: "anonymous", version: "" });
   });
 
+  it("keeps working when a server sends invalid JSON-RPC, batches and blank lines before its answer", async () => {
+    const { logs, opts } = logged();
+    const seen: McpNotification[] = [];
+    const client = track(
+      scriptedServer("sloppy", {
+        "tools/list": {
+          before: ['{"hello":"world"}', "", '[{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"in a batch"}}]', '{"jsonrpc":"2.0","id":999,"result":{}}'],
+          result: { tools: [{ name: "a", inputSchema: { type: "object" } }] },
+        },
+      }),
+      { ...opts, onNotification: (n) => seen.push(n) },
+    );
+    await client.connect();
+    expect((await client.listTools()).map((t) => t.name)).toEqual(["a"]);
+    expect(logs.some((l) => l.startsWith('warn: ignoring invalid JSON-RPC message') && l.includes('{"hello":"world"}'))).toBe(true);
+    expect(logs).toContain("debug: ignoring response for unknown or cancelled request id 999");
+    expect(seen).toEqual([{ method: "notifications/message", params: { level: "info", data: "in a batch" } }]);
+  });
+
+  it("isolates a notification handler that throws; an unsubscribed one hears nothing", async () => {
+    const { logs, opts } = logged();
+    const client = track(
+      scriptedServer("notifier", { "tools/list": { before: ['{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}'], result: { tools: [] } } }),
+      { ...opts, onNotification: () => {
+        throw new Error("handler bug");
+      } },
+    );
+    const heard: string[] = [];
+    client.onNotification((n) => heard.push(n.method));
+    const off = client.onNotification((n) => heard.push(`unsubscribed ${n.method}`));
+    off();
+    await client.connect();
+    expect(await client.listTools()).toEqual([]);
+    expect(logs).toContain("warn: notification handler for notifications/tools/list_changed threw: handler bug");
+    expect(heard).toEqual(["notifications/tools/list_changed"]);
+  });
+
+  it("drops a message over the size limit and still reads the next one", async () => {
+    const { logs, opts } = logged();
+    const big = JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { data: "x".repeat(5000) } });
+    const client = track(scriptedServer("chatty", { "tools/list": { before: [big], result: { tools: [] } } }), { ...opts, maxMessageChars: 1000 });
+    await client.connect();
+    expect(await client.listTools()).toEqual([]);
+    expect(logs).toContain(`error: dropped an incoming message of ${big.length} characters (over the size limit)`);
+  });
+
+  it("reads a last answer written without a newline just before the server exits", async () => {
+    const client = track(scriptedServer("abrupt", { "tools/call": { end: true, result: { content: [{ type: "text", text: "last words" }] } } }));
+    await client.connect();
+    const r = await client.callTool("x");
+    expect(r.content).toEqual([{ type: "text", text: "last words" }]);
+    await expect(client.callTool("x")).rejects.toThrow(McpConnectionError);
+  });
+
   it("ignores lines that are not JSON-RPC and keeps waiting for the answer", async () => {
     const { logs, opts } = logged();
     const client = track(scriptedServer("noisy", { "tools/list": [{ raw: "not json at all" }] }), { ...opts, requestTimeoutMs: 300 });
