@@ -121,7 +121,7 @@ export class CliAgentProvider implements ModelProvider {
   private readonly opts: CliAgentProviderOptions;
   private readonly noticed = new Set<string>();
   /** `traceId:agent` → the CLI session holding that conversation, and the conversation it holds. */
-  private readonly sessions = new Map<string, { sessionId: string; holds: string }>();
+  private readonly sessions = new Map<string, { sessionId: string; holds: string; busy?: boolean }>();
 
   constructor(opts: CliAgentProviderOptions) {
     this.opts = opts;
@@ -163,7 +163,10 @@ export class CliAgentProvider implements ModelProvider {
     const key = this.opts.resumeSessions && backend.supportsResume && traceId && agentName ? `${traceId}:${agentName}` : undefined;
     const prior = key ? this.sessions.get(key) : undefined;
     const last = req.messages[req.messages.length - 1];
-    const resume = prior && last?.role === "user" && fingerprint(req.messages.slice(0, -1)) === prior.holds ? prior.sessionId : undefined;
+    // A session already continuing in another (concurrent) turn is not shared:
+    // that turn would add its exchange to the session behind this one's back.
+    const resume = prior && !prior.busy && last?.role === "user" && fingerprint(req.messages.slice(0, -1)) === prior.holds ? prior.sessionId : undefined;
+    if (prior && resume) prior.busy = true;
     const session = key ? { key, ...(resume ? { resume } : {}) } : undefined;
 
     const bridged = (req.tools ?? []).filter((t) => !CLI_NATIVE_TOOLS.has(t.name));

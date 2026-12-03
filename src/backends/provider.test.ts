@@ -348,3 +348,16 @@ describe("tool bridge calls in flight when the CLI exits", () => {
     expect(order).toEqual(["tool.result", "run.end"]); // nothing of this run happens after it ended
   });
 });
+
+describe("session resume and concurrent turns", () => {
+  it("resumes a session in one turn at a time; a concurrent fork replays", async () => {
+    const p = provider("claude-code", { resumeSessions: true });
+    const meta = { traceId: "t1", agent: "pal" };
+    const first = await p.complete(req({ model: "claude-code", metadata: meta }));
+    const history = [...req().messages, { role: "assistant" as const, content: first.content }];
+    const next = (q: string) => req({ model: "claude-code", metadata: meta, messages: [...history, { role: "user", content: [text(q)] }] });
+    const [a, b] = await Promise.all([p.complete(next("branch A")), p.complete(next("branch B"))]);
+    const resumed = [a, b].map((r) => (JSON.parse(textOf(r.content)) as Echo).args.includes("--resume"));
+    expect(resumed.filter(Boolean)).toHaveLength(1);
+  });
+});
