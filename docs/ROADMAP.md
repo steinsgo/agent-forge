@@ -451,6 +451,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 114. Runs say when their cost was simulated: the run index records each run's simulated
       cost; `forge runs` and the dashboard's run lists mark it ("sim" / "~sim"), OTLP model spans
       carry `forge.simulated`. `forge ledger` says "1 of these calls … was"
+- [x] 115. `forge eval list`, `eval history` and the variant table mark simulated run costs
+      ("sim" / "~sim", legend under the table; JSON unchanged)
 
 ## Later / ideas
 
