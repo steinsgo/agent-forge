@@ -411,6 +411,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       away); `--json` gives one object per issue with full messages; `skills list` and the
       dashboard no longer repeat the folder in the message. First tests of workspace-wide
       validate and of `skills usage` without traces
+- [x] 106. Empty `forge eval list` / `forge workflow list` pointed at docs/EVALS.md and
+      docs/WORKFLOWS.md, which the npm package does not ship: they now name `forge eval add
+      <suite> --from-trace latest` and `forge init --template team`. A test pins the first-run
+      message and exit code of every read command in a fresh workspace
 
 ## Later / ideas
 
