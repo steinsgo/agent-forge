@@ -297,6 +297,22 @@ describe("review fixes (Forge)", () => {
     await a.close();
   });
 
+  it("memory extraction after a run is refused once the run's budget is reached, like any model call", async () => {
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    await writeFile(join(dir, ".forge", "agents", "rememberer.md"), "---\nname: rememberer\nmemory: auto\n---\nYou help.\n");
+    const provider = new ScriptedProvider(() => ({ content: "done", usage: { inputTokens: 2900, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } }));
+    const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false, budgets: { limits: [{ id: "all", scope: "global", maxTokens: 3000 }] } });
+    const warnings: string[] = [];
+    forge.bus.on("log", (e) => {
+      if (e.level === "warn") warnings.push(e.message);
+    });
+    expect((await forge.run("rememberer", "remember that I like tea")).status).toBe("ok");
+    await forge.close();
+    // The run's own call only: the extraction call never went out.
+    expect(provider.calls).toHaveLength(1);
+    expect(warnings).toEqual([expect.stringMatching(/^memory extraction skipped: .*budget/i)]);
+  });
+
   it("budgets hold across processes: each Forge counts what the others append to the ledger, its own calls once", async () => {
     const spender = () => new ScriptedProvider(() => ({ content: "done", usage: { inputTokens: 1500, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } }));
     const agent = { name: "a", instructions: "x" };

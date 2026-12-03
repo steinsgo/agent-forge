@@ -1,4 +1,4 @@
-import { errorMessage } from "../core/errors.js";
+import { BudgetExceededError, errorMessage } from "../core/errors.js";
 import { extractMemories, type MemoryExtractionOptions } from "./extract.js";
 import type { AgentPlugin, RunInfo } from "../core/plugin.js";
 import { clip, oneLine, uniqueStrings } from "./normalize.js";
@@ -85,7 +85,8 @@ export function memoryPlugin(store: MemoryStore, opts: MemoryPluginOptions = {})
             run.events.emit({ type: "memory.write", memoryId: record.id, scope: record.scope });
           }
         } catch (err) {
-          run.events.emit({ type: "log", level: "warn", message: `memory extraction failed: ${errorMessage(err)}` });
+          const skipped = err instanceof BudgetExceededError;
+          run.events.emit({ type: "log", level: "warn", message: `memory extraction ${skipped ? "skipped" : "failed"}: ${errorMessage(err)}` });
         }
       }
       if (!opts.recordEpisodes || outcome.status !== "ok") return;

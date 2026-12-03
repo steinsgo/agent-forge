@@ -17,6 +17,8 @@ export interface RunInfo {
   model: string;
   events: ContextEmitter;
   signal?: AbortSignal;
+  /** The run's budget gate: helper model calls made for the run (memory extraction, compaction summaries) check it too. */
+  budget?: BudgetGate;
 }
 
 export interface RunOutcome {

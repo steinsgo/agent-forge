@@ -295,6 +295,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       cost −49% and −74% tokens at the same pass rate; the team template's researcher,
       critic (now checks claims with forge's tools) and writer use it (`report` −56%)
 
+- [x] 87. Budgets also gate the helper calls made for a run (found by the template's critic in
+      the live `report` run): memory extraction and LLM compaction summaries called the
+      provider without a check; over budget they now skip / fall back to the extractive
+      summary, and their cost uses the provider's own figure and the same price lookup
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

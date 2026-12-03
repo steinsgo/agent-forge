@@ -18,8 +18,10 @@ two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
      Skills and memory are plugins.
    - `ContextPolicy` — rewrites the working history before each model call
      (compaction). Implemented by `ContextManager`.
-   - `BudgetGate` — `check()` before every model call; throws
-     `BudgetExceededError`. Implemented by `BudgetGuard`, which counts its own
+   - `BudgetGate` — `check()` before every model call, including the helper
+     calls made for a run (memory extraction is then skipped, compaction falls
+     back to its extractive summary); throws `BudgetExceededError`.
+     Implemented by `BudgetGuard`, which counts its own
      calls from events and follows `.forge/ledger.jsonl` for everyone else's:
      each ledger line names its writer (one random id per `CostLedger`), and a
      check first reads the bytes appended since the last one, skipping the

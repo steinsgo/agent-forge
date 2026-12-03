@@ -174,6 +174,17 @@ export function pricedModelId(reported: string | undefined, requested: string): 
   return undefined;
 }
 
+/**
+ * What one model call cost: the provider's own figure when it reports one (a
+ * CLI backend), else priced by `pricedModelId`. `unpriced` when neither works
+ * (the cost is then 0, i.e. unknown).
+ */
+export function callCost(res: { model?: string; costUsd?: number; usage: Usage }, requested: string): { costUsd: number; unpriced: boolean } {
+  if (res.costUsd !== undefined) return { costUsd: res.costUsd, unpriced: false };
+  const id = pricedModelId(res.model, requested);
+  return id ? { costUsd: costOf(id, res.usage), unpriced: false } : { costUsd: 0, unpriced: true };
+}
+
 /** Register or override pricing (custom / fine-tuned / proxy model ids) for the rest of the process. */
 export function registerPricing(p: ModelPricing): void {
   base.set(p.id, p);

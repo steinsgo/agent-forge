@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { BudgetExceededError } from "../core/errors.js";
 import type { ForgeEvent } from "../core/events.js";
 import { EventBus } from "../core/events.js";
 import type { ContentBlock, Message, ThinkingBlock, ToolResultBlock, ToolUseBlock } from "../core/types.js";
@@ -465,6 +466,36 @@ describe("llmSummarizer", () => {
     expect(ev.costUsd).toBeCloseTo(costOf("claude-haiku-4-5", ev.usage), 12);
     expect(ev.costUsd).toBeGreaterThan(0);
     expect(ev.latencyMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("checks the run's budget first (over it: no call, the extractive summary) and books a provider-reported cost", async () => {
+    // Like a CLI backend: it reports its own cost.
+    const calls: unknown[] = [];
+    const provider = {
+      name: "cli",
+      complete: async (req: unknown) => {
+        calls.push(req);
+        return { id: "m", model: "claude-code:some-model", content: [text("- summary")], stopReason: "end_turn" as const, usage: { inputTokens: 100, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0.123 };
+      },
+    };
+    const summarize = llmSummarizer({ provider, model: "claude-code:haiku" });
+    const asked: { est: number; model: string }[] = [];
+    const refuse = (est: number, model: string) => {
+      asked.push({ est, model });
+      throw new BudgetExceededError("global:all", 1000, 1000 + est, "tokens");
+    };
+    const out = await summarize("[user] the task\n[assistant] working", { checkBudget: refuse });
+    expect(out).toContain("- user: the task");
+    expect(calls).toHaveLength(0);
+    expect(asked[0]?.model).toBe("claude-code:haiku");
+    expect(asked[0]?.est).toBeGreaterThan(estimateTokens(SUMMARY_SYSTEM_PROMPT));
+    // Within budget: the call goes out, and the CLI's own cost figure is what gets booked.
+    const bus = new EventBus();
+    const events: ForgeEvent[] = [];
+    bus.on("model.response", (e) => events.push(e));
+    expect(await summarize("[user] x", { checkBudget: () => undefined, events: bus.withContext({ agent: "coder" }) })).toBe("- summary");
+    expect(events[0]).toMatchObject({ costUsd: 0.123 });
+    expect(events[0]).not.toHaveProperty("unpriced");
   });
 
   it("falls back to the configured emitter and to an extractive summary on empty replies", async () => {

@@ -19,7 +19,7 @@ import {
   type ToolUseBlock,
   type Usage,
 } from "../core/types.js";
-import { costOf, DEFAULT_MODEL, pricedModelId } from "../pricing/models.js";
+import { callCost, DEFAULT_MODEL } from "../pricing/models.js";
 import type { ModelProvider } from "../providers/provider.js";
 import { estimatePrompt, estimateTokens } from "../tokens/estimate.js";
 import type { AgentSpec } from "./agent.js";
@@ -127,6 +127,7 @@ export class AgentRuntime {
       events,
       ...(opts.parentRunId ? { parentRunId: opts.parentRunId } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(this.budget ? { budget: this.budget } : {}),
     };
     events.emit({ type: "run.start", task, model, ...(opts.history?.length ? { history: opts.history.length } : {}) });
 
@@ -206,8 +207,8 @@ export class AgentRuntime {
           if (err instanceof ModelCallError) {
             // The call failed but spent tokens: book them (ledger, budgets, run totals), then fail as before.
             const spent = err.spent;
-            const spentAs = spent.costUsd === undefined ? pricedModelId(spent.model, model) : undefined;
-            const spentCost = spent.costUsd ?? (spentAs ? costOf(spentAs, spent.usage) : 0);
+            const priced = callCost(spent, model);
+            const spentCost = priced.costUsd;
             usage = addUsage(usage, spent.usage);
             costUsd += spentCost;
             events.emit({
@@ -218,27 +219,26 @@ export class AgentRuntime {
               costUsd: spentCost,
               stopReason: "error",
               latencyMs: spent.latencyMs ?? 0,
-              ...(spent.costUsd === undefined && !spentAs ? { unpriced: true as const } : {}),
+              ...(priced.unpriced ? { unpriced: true as const } : {}),
             });
           }
           throw err;
         }
         // A provider-reported cost wins; otherwise the price table (see pricedModelId for which id).
-        const pricedAs = res.costUsd === undefined ? pricedModelId(res.model, model) : undefined;
-        const callCost = res.costUsd ?? (pricedAs ? costOf(pricedAs, res.usage) : 0);
+        const priced = callCost(res, model);
         usage = addUsage(usage, res.usage);
-        costUsd += callCost;
+        costUsd += priced.costUsd;
         const replyText = textOf(res.content);
         events.emit({
           type: "model.response",
           model: res.model || model,
           turn: turns,
           usage: res.usage,
-          costUsd: callCost,
+          costUsd: priced.costUsd,
           stopReason: res.stopReason,
           latencyMs: res.latencyMs ?? 0,
           ...(replyText ? { text: replyText.slice(0, 2000) } : {}),
-          ...(res.costUsd === undefined && !pricedAs ? { unpriced: true as const } : {}),
+          ...(priced.unpriced ? { unpriced: true as const } : {}),
         });
         await this.hooks.afterModel?.(res, run);
 

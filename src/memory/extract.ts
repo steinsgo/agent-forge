@@ -1,6 +1,7 @@
 import type { RunInfo, RunOutcome } from "../core/plugin.js";
 import { textOf, type Message } from "../core/types.js";
-import { costOf } from "../pricing/models.js";
+import { callCost } from "../pricing/models.js";
+import { estimateTokens } from "../tokens/estimate.js";
 import type { ModelProvider } from "../providers/provider.js";
 import { isMemoryKind, type MemoryInput, type MemoryKind } from "./types.js";
 
@@ -61,23 +62,28 @@ export function parseExtractedMemories(output: string, maxFacts = 5): MemoryInpu
 /** Run the extraction model call; emits a model.response event (agent "<agent>:memory") for cost tracking. */
 export async function extractMemories(run: RunInfo, outcome: RunOutcome, opts: MemoryExtractionOptions): Promise<MemoryInput[]> {
   const model = opts.model ?? run.model;
+  const transcript = conversationText(run.task, outcome.messages);
+  // Like every model call of the run: refused (BudgetExceededError) once a budget is reached.
+  run.budget?.check({ traceId: run.traceId, runId: run.runId, agent: run.agent }, estimateTokens(EXTRACTION_SYSTEM_PROMPT) + estimateTokens(transcript), model);
   const res = await opts.provider.complete({
     model,
     system: [{ text: EXTRACTION_SYSTEM_PROMPT, label: "memory-extraction" }],
-    messages: [{ role: "user", content: [{ type: "text", text: conversationText(run.task, outcome.messages) }] }],
+    messages: [{ role: "user", content: [{ type: "text", text: transcript }] }],
     maxTokens: 1024,
     // Reads a transcript and writes nothing: a CLI backend runs it read-only.
     metadata: { purpose: "memory-extraction", access: "read-only" },
     ...(run.signal ? { signal: run.signal } : {}),
   });
+  const priced = callCost(res, model);
   run.events.child({ agent: `${run.agent}:memory` }).emit({
     type: "model.response",
     model: res.model || model,
     turn: -1,
     usage: res.usage,
-    costUsd: res.costUsd ?? costOf(res.model || model, res.usage),
+    costUsd: priced.costUsd,
     stopReason: res.stopReason,
     latencyMs: res.latencyMs ?? 0,
+    ...(priced.unpriced ? { unpriced: true as const } : {}),
   });
   return parseExtractedMemories(textOf(res.content), opts.maxFacts ?? 5);
 }

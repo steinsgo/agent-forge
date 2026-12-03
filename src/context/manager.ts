@@ -125,7 +125,13 @@ export class ContextManager implements ContextPolicy {
           const r2 = await summarizeOldTurns(current, {
             summarize: o.summarizer,
             keepLastTurns: o.keepLastTurns,
-            context: { events, ...(info.run.signal ? { signal: info.run.signal } : {}) },
+            context: {
+              events,
+              ...(info.run.signal ? { signal: info.run.signal } : {}),
+              ...(info.run.budget
+                ? { checkBudget: (est: number, model: string) => info.run.budget?.check({ traceId: info.run.traceId, runId: info.run.runId, agent: info.run.agent }, est, model) }
+                : {}),
+            },
           });
           apply("summarize", r2, `summarized ${r2.changed} block(s), kept the last ${o.keepLastTurns} turn(s)`);
         } catch (err) {

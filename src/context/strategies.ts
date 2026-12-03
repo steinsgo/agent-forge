@@ -1,7 +1,8 @@
 import type { ContextEmitter } from "../core/events.js";
 import type { ContentBlock, Message, TextBlock, ToolResultBlock } from "../core/types.js";
 import { text, textOf, userMessage } from "../core/types.js";
-import { costOf } from "../pricing/models.js";
+import { BudgetExceededError } from "../core/errors.js";
+import { callCost } from "../pricing/models.js";
 import type { ModelProvider } from "../providers/provider.js";
 import { estimateBlockTokens, estimateMessagesTokens, estimateTokens } from "../tokens/estimate.js";
 
@@ -220,6 +221,8 @@ export function clearOldToolResults(messages: readonly Message[], opts: ClearToo
 export interface SummarizerContext {
   events?: ContextEmitter;
   signal?: AbortSignal;
+  /** Budget check for the summary call (throws BudgetExceededError when a limit is reached). */
+  checkBudget?: (estInputTokens: number, model: string) => void;
 }
 
 /** Turns a plain-text transcript into a summary. */
@@ -444,9 +447,17 @@ export interface LlmSummarizerOptions {
 export function llmSummarizer(opts: LlmSummarizerOptions): TranscriptSummarizer {
   return async (transcript, ctx) => {
     const started = Date.now();
+    const system = opts.systemPrompt ?? SUMMARY_SYSTEM_PROMPT;
+    try {
+      ctx?.checkBudget?.(estimateTokens(system) + estimateTokens(transcript), opts.model);
+    } catch (err) {
+      // Over budget: no model call; the free extractive summary still shrinks the context.
+      if (err instanceof BudgetExceededError) return extractiveSummary(transcript);
+      throw err;
+    }
     const res = await opts.provider.complete({
       model: opts.model,
-      system: [{ text: opts.systemPrompt ?? SUMMARY_SYSTEM_PROMPT, label: "compactor" }],
+      system: [{ text: system, label: "compactor" }],
       messages: [userMessage(`Summarize this transcript of earlier turns:\n\n<transcript>\n${transcript}\n</transcript>`)],
       maxTokens: opts.maxTokens ?? 1024,
       metadata: { purpose: "context-compaction", access: "read-only" },
@@ -455,16 +466,17 @@ export function llmSummarizer(opts: LlmSummarizerOptions): TranscriptSummarizer 
     const summary = textOf(res.content).trim();
     const events = ctx?.events ?? opts.events;
     if (events) {
-      const model = res.model || opts.model;
+      const priced = callCost(res, opts.model);
       events.child({ agent: `${events.ctx.agent ?? "agent"}:compactor` }).emit({
         type: "model.response",
-        model,
+        model: res.model || opts.model,
         turn: -1,
         usage: res.usage,
-        costUsd: costOf(model, res.usage),
+        costUsd: priced.costUsd,
         stopReason: res.stopReason,
         latencyMs: res.latencyMs ?? Date.now() - started,
         text: summary,
+        ...(priced.unpriced ? { unpriced: true as const } : {}),
       });
     }
     return summary || extractiveSummary(transcript);
