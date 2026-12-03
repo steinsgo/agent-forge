@@ -26,6 +26,14 @@ A repeated `load_skill` for the same skill in the same run returns a short
 reminder instead of the body again; `load_skill {name, reload: true}` forces a
 resend (useful after context compaction cleared the earlier copy).
 
+L3 resources are the skill folder's files, except dotfiles, `node_modules` and
+well-known secrets files (`.env`, private keys, credential files … — the same
+deny list as forge's file tools): those are never listed or read, also not
+through a symlink. A skill folder may be a symlink to a skill kept elsewhere,
+but not to the skills folder itself or anything above it (e.g.
+`.forge/skills/x -> ../..`, which would make the whole workspace its
+resources): such a skill is not loaded and is reported as a skill error.
+
 ## SKILL.md
 
 ```markdown
