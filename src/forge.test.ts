@@ -297,6 +297,21 @@ describe("review fixes (Forge)", () => {
     await a.close();
   });
 
+  it("a workspace that fails to open leaves no prices behind (they would override an open one's)", async () => {
+    const root = (name: string) => join(dir, name);
+    await mkdir(join(root("b"), ".forge"), { recursive: true });
+    await writeFile(join(root("b"), ".forge", "pricing.json"), JSON.stringify({ models: [{ id: "team-model-t1", inputPerMTok: 1, outputPerMTok: 1 }] }));
+    await mkdir(join(root("a"), ".forge"), { recursive: true });
+    await writeFile(join(root("a"), ".forge", "pricing.json"), JSON.stringify({ models: [{ id: "team-model-t1", inputPerMTok: 100, outputPerMTok: 100 }] }));
+    await writeFile(join(root("a"), ".forge", "mcp.json"), "{ not json");
+    const b = await Forge.open({ root: root("b"), provider: new ScriptedProvider(["ok"]), record: false, userSkills: false, bundledSkills: false });
+    await expect(Forge.open({ root: root("a"), provider: new ScriptedProvider(["ok"]), record: false, userSkills: false, bundledSkills: false })).rejects.toThrow(/mcp\.json/);
+    const { getPricing } = await import("./pricing/models.js");
+    expect(getPricing("team-model-t1")?.inputPerMTok).toBe(1);
+    await b.close();
+    expect(getPricing("team-model-t1")).toBeUndefined();
+  });
+
   it("memory extraction after a run is refused once the run's budget is reached, like any model call", async () => {
     await mkdir(join(dir, ".forge", "agents"), { recursive: true });
     await writeFile(join(dir, ".forge", "agents", "rememberer.md"), "---\nname: rememberer\nmemory: auto\n---\nYou help.\n");

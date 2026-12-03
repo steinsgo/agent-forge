@@ -76,8 +76,10 @@ export function budgetWindowKey(window: BudgetWindow, at: Date): string {
  * restart (run and trace buckets only live as long as their process).
  */
 export class BudgetGuard implements BudgetGate {
-  readonly policy: BudgetPolicy;
-  private readonly limits: ResolvedLimit[];
+  private current: BudgetPolicy;
+  private limits: ResolvedLimit[];
+  /** Buses counted through watch() (besides the attached one). */
+  private readonly watching = new Set<EventBus>();
   private readonly now: () => Date;
   private readonly spend = new Map<string, Spend>();
   private readonly notified = new Set<string>();
@@ -87,8 +89,8 @@ export class BudgetGuard implements BudgetGate {
   private follow: { file: string; offset: number; rest: Buffer; skip: Set<string> } | undefined;
 
   constructor(policy: BudgetPolicy, opts: BudgetGuardOptions = {}) {
-    this.policy = validateBudgetPolicy(policy);
-    this.limits = this.policy.limits.map(resolveLimit);
+    this.current = validateBudgetPolicy(policy);
+    this.limits = this.current.limits.map(resolveLimit);
     this.now = opts.now ?? (() => new Date());
     if (opts.bus) this.attach(opts.bus);
   }
@@ -109,7 +111,38 @@ export class BudgetGuard implements BudgetGate {
   watch(bus: EventBus, ledgerWriter?: string): () => void {
     // That bus's ledger lines are counted here live: the ledger follower must skip them.
     if (ledgerWriter) this.follow?.skip.add(ledgerWriter);
-    return bus.on("model.response", (event) => this.record(event));
+    // A bus counted already (the attached one, or watched before) is not counted twice.
+    if (bus === this.bus || this.watching.has(bus)) return () => undefined;
+    if (!this.bus) {
+      // The first bus also gets the guard's budget.warn / budget.exceeded events.
+      this.attach(bus);
+      return () => {
+        if (this.bus === bus) this.detach();
+      };
+    }
+    this.watching.add(bus);
+    const off = bus.on("model.response", (event) => this.record(event));
+    return () => {
+      off();
+      this.watching.delete(bus);
+    };
+  }
+
+  /** The limits in force. */
+  get policy(): BudgetPolicy {
+    return this.current;
+  }
+
+  /**
+   * Replace the limits (e.g. after budgets.json was edited) and keep the spend
+   * counted so far: a long-running process (the dashboard) applies the new
+   * policy to its next call. Warnings may fire again under the new limits.
+   */
+  setPolicy(policy: BudgetPolicy): this {
+    this.current = validateBudgetPolicy(policy);
+    this.limits = this.current.limits.map(resolveLimit);
+    this.notified.clear();
+    return this;
   }
 
   /**

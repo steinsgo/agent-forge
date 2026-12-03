@@ -334,9 +334,10 @@ background like `forge eval run` — with a scratch copy of the memory and the
 dashboard's provider (`--provider`, `--access`) — shows "running 2/5" while it
 goes and is saved like any other run (`startedFrom=dashboard` in its settings).
 Workspace budgets apply across the dashboard: its agent runs and every eval
-run it starts count against one set of limits (limits are checked before each
-model call, so calls already in flight in parallel jobs can each overshoot by
-one call). A run that fails before it can be saved (e.g. the memory copy
+run it starts count against one set of limits, read from `budgets.json` again
+when each run starts (edits apply without a restart; an invalid file fails the
+run with its error). Limits are checked before each model call, so calls
+already in flight in parallel jobs can each overshoot by one call. A run that fails before it can be saved (e.g. the memory copy
 cannot be made) shows its error next to the suite until the suite runs again,
 instead of "running" forever. The same control-plane rules apply
 as for agent and workflow runs: the page's token, same-origin requests only,

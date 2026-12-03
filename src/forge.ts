@@ -175,114 +175,126 @@ export class Forge {
 
     let budget: BudgetGuard | undefined;
     let unwatchBudget: (() => void) | undefined;
-    if (opts.budgetGuard) {
-      budget = opts.budgetGuard;
-      unwatchBudget = budget.watch(bus, ledger?.writer);
-    } else if (opts.budgets !== false) {
-      const policy = opts.budgets ?? (await loadBudgetPolicy(paths.budgetsFile));
-      if (policy.limits.length > 0) {
-        budget = new BudgetGuard(policy, { bus });
-        // Earlier spend, and from then on what other processes append (this Forge's own calls count live).
-        if (ledger) await budget.followLedger(ledger.file, [ledger.writer]);
-        budget.attach(bus);
+    let pricingToken: number | undefined;
+    try {
+      if (opts.budgetGuard) {
+        budget = opts.budgetGuard;
+        unwatchBudget = budget.watch(bus, ledger?.writer);
+      } else if (opts.budgets !== false) {
+        const policy = opts.budgets ?? (await loadBudgetPolicy(paths.budgetsFile));
+        if (policy.limits.length > 0) {
+          budget = new BudgetGuard(policy, { bus });
+          // Earlier spend, and from then on what other processes append (this Forge's own calls count live).
+          if (ledger) await budget.followLedger(ledger.file, [ledger.writer]);
+          budget.attach(bus);
+        }
       }
-    }
 
-    // Prices for models forge's table does not know, and overrides: this workspace's until close().
-    const pricing = await loadPricingFile(join(paths.forgeDir, "pricing.json"));
-    const pricingToken = setWorkspacePricing(pricing.models);
+      // Prices for models forge's table does not know, and overrides: this workspace's until close().
+      const pricing = await loadPricingFile(join(paths.forgeDir, "pricing.json"));
+      pricingToken = setWorkspacePricing(pricing.models);
 
-    const skills = await openWorkspaceSkills(paths.root, {
-      ...(opts.bundledSkills === false ? { bundled: false } : {}),
-      ...(opts.userSkills === false ? { user: false } : {}),
-    });
-
-    const memory = new FileMemoryStore(opts.memoryDir ?? paths.memoryDir);
-
-    const context = typeof opts.context === "object" ? opts.context : presetContextPolicy(opts.context ?? "balanced");
-    const makeCli = (id: BackendId): CliAgentProvider =>
-      new CliAgentProvider({
-        backend: BACKENDS[id],
-        cwd: paths.root,
-        access: opts.cliAccess ?? "read-only",
-        ...(opts.cliEnv ? { env: opts.cliEnv } : {}),
-        ...(opts.cliTimeoutMs !== undefined ? { timeoutMs: opts.cliTimeoutMs } : {}),
-        ...(opts.cliToolBridge !== undefined ? { toolBridge: opts.cliToolBridge } : {}),
-        ...(opts.cliResumeSessions ? { resumeSessions: true } : {}),
-        skills: () => skills.list().map((s) => ({ name: s.name, file: s.file })),
-        // Stamped with the run's ids so the activity lands in that run's trace.
-        onActivity: (a) =>
-          bus.emit({
-            type: "log",
-            level: "info",
-            message: `${a.agent ? `${a.agent} ` : ""}[${a.backend}] ${a.tool}${a.detail ? `: ${a.detail}` : ""}`,
-            activity: { backend: a.backend, tool: a.tool, ...(isBridgedActivity(a.backend, a) ? { bridged: true } : {}) },
-            ...(a.traceId ? { traceId: a.traceId } : {}),
-            ...(a.runId ? { runId: a.runId } : {}),
-            ...(a.agent ? { agent: a.agent } : {}),
-          }),
-        onNotice: (message) => bus.emit({ type: "log", level: "warn", message }),
+      const skills = await openWorkspaceSkills(paths.root, {
+        ...(opts.bundledSkills === false ? { bundled: false } : {}),
+        ...(opts.userSkills === false ? { user: false } : {}),
       });
-    const cliDefault = isBackendId(opts.provider) ? opts.provider : undefined;
-    const env = opts.cliEnv ?? process.env;
-    const openaiOptions = opts.openai ?? openAIOptionsFromEnv(env);
-    const makeOpenAI = (): ModelProvider =>
-      new OpenAICompatibleProvider({ onNotice: (message) => bus.emit({ type: "log", level: "warn", message }), ...openaiOptions });
-    const base = cliDefault
-      ? makeCli(cliDefault)
-      : opts.provider === "openai"
-        ? makeOpenAI()
-        : resolveProvider(opts.provider as Exclude<ForgeOptions["provider"], BackendId | "openai">, opts.context === "server");
-    if (opts.context === "server" && !(base instanceof AnthropicProvider)) {
-      bus.emit({ type: "log", level: "warn", message: `context preset "server" needs the Anthropic provider; ${base.name} will not clear old tool results` });
-    }
-    // Agents pick a vendor per model id (`codex:…`); everything else goes to the default.
-    // `openai:<model>` goes to the OpenAI-compatible API whatever the default provider is.
-    const provider = new RouterProvider(base, makeCli, { openai: makeOpenAI });
-    // With a CLI as the default provider, unqualified agents use that CLI's own default model;
-    // with the OpenAI-compatible API, FORGE_OPENAI_MODEL (default gpt-5.4-mini).
-    const defaultModel = opts.defaultModel ?? cliDefault ?? (opts.provider === "openai" ? env["FORGE_OPENAI_MODEL"]?.trim() || "gpt-5.4-mini" : undefined);
-    const approve = opts.approve ?? (() => false);
-    const hooks = approvalHooks({ tools: GATED_TOOLS, ask: approve }, opts.hooks ?? {});
-    const runtime = new AgentRuntime({
-      provider,
-      bus,
-      context,
-      hooks,
-      ...(budget ? { budget } : {}),
-      ...(defaultModel ? { defaultModel } : {}),
-    });
 
-    const forge = new Forge(paths, bus, runtime, skills, memory, ledger, budget, recorder);
-    forge.pricingErrors.push(...pricing.errors);
-    forge.pricingToken = pricingToken;
-    forge.unwatchBudget = unwatchBudget;
-    forge.skillsMode = opts.skills === false ? "off" : opts.skills === "preload" ? "preload" : "on";
-    const loaded = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
-    for (const a of loaded.agents) forge.agents.set(a.name, a);
-    forge.definitionErrors.push(...loaded.errors);
+      const memory = new FileMemoryStore(opts.memoryDir ?? paths.memoryDir);
 
-    const mcpFile = [join(paths.forgeDir, "mcp.json"), join(paths.root, ".mcp.json")].find((f) => existsSync(f));
-    if (mcpFile) {
-      // Parsed only: servers are spawned when an agent that uses them runs
-      // (mcpPlugin starts the manager), never just because a workspace opened.
-      // The bytes read here are the ones parsed, hashed for the trust check,
-      // shown for review and spawned: no window for the file to change between.
-      if ((await lstat(mcpFile)).isSymbolicLink()) {
-        forge.mcpWarnings.push(`${relative(paths.root, mcpFile)} is a symlink: its MCP servers are not loaded (copy the file instead)`);
-      } else {
-        const text = await readFile(mcpFile, "utf8");
-        const cfg = parseMcpConfigText(text, mcpFile);
-        forge.mcpConfigFile = mcpFile;
-        forge.mcpConfigDigest = mcpConfigDigest(text);
-        forge.mcpServerTemplates = parseMcpConfigText(text, mcpFile, { expand: false }).servers;
-        forge.mcpTrust = opts.mcpTrust ?? fileMcpTrustStore();
-        forge.trustMcp = opts.trustMcp;
-        forge.mcpServers = cfg.servers;
-        forge.mcpWarnings = [...cfg.warnings, ...cfg.skipped.map((s) => `skipped MCP server ${s.name}: ${s.reason}`)];
+      const context = typeof opts.context === "object" ? opts.context : presetContextPolicy(opts.context ?? "balanced");
+      const makeCli = (id: BackendId): CliAgentProvider =>
+        new CliAgentProvider({
+          backend: BACKENDS[id],
+          cwd: paths.root,
+          access: opts.cliAccess ?? "read-only",
+          ...(opts.cliEnv ? { env: opts.cliEnv } : {}),
+          ...(opts.cliTimeoutMs !== undefined ? { timeoutMs: opts.cliTimeoutMs } : {}),
+          ...(opts.cliToolBridge !== undefined ? { toolBridge: opts.cliToolBridge } : {}),
+          ...(opts.cliResumeSessions ? { resumeSessions: true } : {}),
+          skills: () => skills.list().map((s) => ({ name: s.name, file: s.file })),
+          // Stamped with the run's ids so the activity lands in that run's trace.
+          onActivity: (a) =>
+            bus.emit({
+              type: "log",
+              level: "info",
+              message: `${a.agent ? `${a.agent} ` : ""}[${a.backend}] ${a.tool}${a.detail ? `: ${a.detail}` : ""}`,
+              activity: { backend: a.backend, tool: a.tool, ...(isBridgedActivity(a.backend, a) ? { bridged: true } : {}) },
+              ...(a.traceId ? { traceId: a.traceId } : {}),
+              ...(a.runId ? { runId: a.runId } : {}),
+              ...(a.agent ? { agent: a.agent } : {}),
+            }),
+          onNotice: (message) => bus.emit({ type: "log", level: "warn", message }),
+        });
+      const cliDefault = isBackendId(opts.provider) ? opts.provider : undefined;
+      const env = opts.cliEnv ?? process.env;
+      const openaiOptions = opts.openai ?? openAIOptionsFromEnv(env);
+      const makeOpenAI = (): ModelProvider =>
+        new OpenAICompatibleProvider({ onNotice: (message) => bus.emit({ type: "log", level: "warn", message }), ...openaiOptions });
+      const base = cliDefault
+        ? makeCli(cliDefault)
+        : opts.provider === "openai"
+          ? makeOpenAI()
+          : resolveProvider(opts.provider as Exclude<ForgeOptions["provider"], BackendId | "openai">, opts.context === "server");
+      if (opts.context === "server" && !(base instanceof AnthropicProvider)) {
+        bus.emit({ type: "log", level: "warn", message: `context preset "server" needs the Anthropic provider; ${base.name} will not clear old tool results` });
       }
+      // Agents pick a vendor per model id (`codex:…`); everything else goes to the default.
+      // `openai:<model>` goes to the OpenAI-compatible API whatever the default provider is.
+      const provider = new RouterProvider(base, makeCli, { openai: makeOpenAI });
+      // With a CLI as the default provider, unqualified agents use that CLI's own default model;
+      // with the OpenAI-compatible API, FORGE_OPENAI_MODEL (default gpt-5.4-mini).
+      const defaultModel = opts.defaultModel ?? cliDefault ?? (opts.provider === "openai" ? env["FORGE_OPENAI_MODEL"]?.trim() || "gpt-5.4-mini" : undefined);
+      const approve = opts.approve ?? (() => false);
+      const hooks = approvalHooks({ tools: GATED_TOOLS, ask: approve }, opts.hooks ?? {});
+      const runtime = new AgentRuntime({
+        provider,
+        bus,
+        context,
+        hooks,
+        ...(budget ? { budget } : {}),
+        ...(defaultModel ? { defaultModel } : {}),
+      });
+
+      const forge = new Forge(paths, bus, runtime, skills, memory, ledger, budget, recorder);
+      forge.pricingErrors.push(...pricing.errors);
+      forge.pricingToken = pricingToken;
+      forge.unwatchBudget = unwatchBudget;
+      forge.skillsMode = opts.skills === false ? "off" : opts.skills === "preload" ? "preload" : "on";
+      const loaded = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
+      for (const a of loaded.agents) forge.agents.set(a.name, a);
+      forge.definitionErrors.push(...loaded.errors);
+
+      const mcpFile = [join(paths.forgeDir, "mcp.json"), join(paths.root, ".mcp.json")].find((f) => existsSync(f));
+      if (mcpFile) {
+        // Parsed only: servers are spawned when an agent that uses them runs
+        // (mcpPlugin starts the manager), never just because a workspace opened.
+        // The bytes read here are the ones parsed, hashed for the trust check,
+        // shown for review and spawned: no window for the file to change between.
+        if ((await lstat(mcpFile)).isSymbolicLink()) {
+          forge.mcpWarnings.push(`${relative(paths.root, mcpFile)} is a symlink: its MCP servers are not loaded (copy the file instead)`);
+        } else {
+          const text = await readFile(mcpFile, "utf8");
+          const cfg = parseMcpConfigText(text, mcpFile);
+          forge.mcpConfigFile = mcpFile;
+          forge.mcpConfigDigest = mcpConfigDigest(text);
+          forge.mcpServerTemplates = parseMcpConfigText(text, mcpFile, { expand: false }).servers;
+          forge.mcpTrust = opts.mcpTrust ?? fileMcpTrustStore();
+          forge.trustMcp = opts.trustMcp;
+          forge.mcpServers = cfg.servers;
+          forge.mcpWarnings = [...cfg.warnings, ...cfg.skipped.map((s) => `skipped MCP server ${s.name}: ${s.reason}`)];
+        }
+      }
+      return forge;
+    } catch (err) {
+      // A workspace that failed to open leaves nothing behind: its prices would override those of
+      // Forges still open, its listeners would keep recording.
+      if (pricingToken !== undefined) clearWorkspacePricing(pricingToken);
+      unwatchBudget?.();
+      if (!opts.budgetGuard) budget?.detach();
+      recorder?.detach();
+      ledger?.detach();
+      throw err;
     }
-    return forge;
   }
 
   /** Connect configured MCP servers (idempotent). Failures are recorded, not thrown. */

@@ -309,15 +309,32 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
   const failedEvals = new Map<string, { suite: string; id: string; error: string; at: string }>();
   let closing = false;
   const shutdown = new AbortController();
+  // One budget guard for the dashboard's agent and workflow runs and every eval run it starts, so
+  // their spend counts against the same limits; budgets.json is read again before each run, so an
+  // edit applies without a restart (an invalid file fails the run with its error).
+  let guardPromise: Promise<BudgetGuard> | undefined;
+  const dashboardBudget = async (): Promise<BudgetGuard> => {
+    if (!guardPromise) {
+      const creating = new BudgetGuard({ limits: [] }).followLedger(paths.ledgerFile);
+      creating.catch(() => {
+        if (guardPromise === creating) guardPromise = undefined;
+      });
+      guardPromise = creating;
+    }
+    const guard = await guardPromise;
+    return guard.setPolicy(await loadBudgetPolicy(paths.budgetsFile));
+  };
   let forgePromise: Promise<Forge> | undefined;
   const getForge = () => {
     if (!forgePromise) {
       const provider = opts.runs?.provider;
       const cliAccess = opts.runs?.cliAccess;
-      const opening = Forge.open({ root: paths.root, ...(provider ? { provider } : {}), ...(cliAccess ? { cliAccess } : {}) }).then((f) => {
-        f.bus.on("*", (e) => broadcast(e));
-        return f;
-      });
+      const opening = dashboardBudget()
+        .then((budgetGuard) => Forge.open({ root: paths.root, ...(provider ? { provider } : {}), ...(cliAccess ? { cliAccess } : {}), budgetGuard }))
+        .then((f) => {
+          f.bus.on("*", (e) => broadcast(e));
+          return f;
+        });
       // A failed open (e.g. a malformed mcp.json) is retried on the next request, not cached forever.
       opening.catch(() => {
         if (forgePromise === opening) forgePromise = undefined;
@@ -388,6 +405,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             const agentName = typeof body["agent"] === "string" && body["agent"] ? body["agent"] : "assistant";
             const context = body["context"];
             if (context !== undefined && !["off", "light", "balanced", "aggressive"].includes(String(context))) throw new ValidationError("invalid context preset");
+            await dashboardBudget(); // budgets.json as it is now
             const forge = await getForge();
             const spec = forge.agent(agentName);
             const traceId = newId("trace");
@@ -414,6 +432,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             const { workflows } = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
             const def = workflows.find((w) => w.name === wf[1]);
             if (!def) return sendJson(res, 404, { error: `unknown workflow ${wf[1]}` });
+            await dashboardBudget(); // budgets.json as it is now
             const forge = await getForge();
             const workflow = buildWorkflow(def, (n) => forge.agent(n));
             const traceId = newId("trace");
@@ -448,14 +467,14 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
                 memory = await snapshotMemory(paths.memoryDir);
                 const provider = opts.runs?.provider;
                 const cliAccess = opts.runs?.cliAccess;
-                // The dashboard's own budget guard: agent runs and every eval job count against the same limits.
-                const shared = await getForge();
+                // The dashboard's budget guard (policy re-read now): agent runs and every eval job count against the same limits.
+                const budgetGuard = await dashboardBudget();
                 const forge = await Forge.open({
                   root: paths.root,
                   ...(provider ? { provider } : {}),
                   ...(cliAccess ? { cliAccess } : {}),
                   memoryDir: memory.dir,
-                  ...(shared.budget ? { budgetGuard: shared.budget } : {}),
+                  budgetGuard,
                 });
                 forge.bus.on("*", (e) => broadcast(e));
                 try {

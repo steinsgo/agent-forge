@@ -250,6 +250,28 @@ describe("eval runs from the dashboard", () => {
     expect((await get<EvalsResponse>("/api/evals")).failed).toEqual([]);
   });
 
+  it("applies budgets.json as it is when a run starts: one guard for agent runs and eval runs, edits without a restart", async () => {
+    const paths = workspacePaths(dir);
+    await mkdir(join(paths.forgeDir, "evals"), { recursive: true });
+    await writeFile(join(paths.forgeDir, "evals", "s.yaml"), "name: s\ncases:\n  - {id: a, task: say hello}\n");
+    await saveBudgetPolicy(paths.budgetsFile, { limits: [{ id: "daily", scope: "global", window: "day", maxTokens: 1_000_000_000 }] });
+    dash = await startDashboard({ root: dir, port: 0, runs: { provider: new ScriptedProvider(["fine"]) } });
+    const { url, token } = dash as DashboardHandle;
+    // An agent run first: the dashboard's own workspace handle opens with the generous budget.
+    expect((await post(`${url}/api/runs`, { task: "warm up" }, { "x-forge-token": token })).status).toBe(202);
+    await new Promise((r) => setTimeout(r, 300));
+    // The budget is tightened; the next eval run must obey it.
+    await saveBudgetPolicy(paths.budgetsFile, { limits: [{ id: "daily", scope: "global", window: "day", maxTokens: 10 }] });
+    const started = (await (await post(`${url}/api/evals/s/runs`, {}, { "x-forge-token": token })).json()) as StartEvalRunResponse;
+    let saved: EvalRunResponse | undefined;
+    for (let i = 0; i < 100 && !saved; i++) {
+      const res = await fetch(`${url}/api/evals/s/${started.evalRunId}`);
+      if (res.status === 200) saved = (await res.json()) as EvalRunResponse;
+      else await new Promise((r) => setTimeout(r, 30));
+    }
+    expect(saved?.run.cases[0]?.status).toBe("budget_exceeded");
+  });
+
   it("refuses eval runs when the control plane is off", async () => {
     dash = await startDashboard({ root: dir, port: 0 });
     expect((await post(`${(dash as DashboardHandle).url}/api/evals/faq/runs`, {}, { "x-forge-token": (dash as DashboardHandle).token })).status).toBe(403);

@@ -345,3 +345,41 @@ describe("following the ledger (spend of other processes)", () => {
     expect(used(guard)).toBe(470);
   });
 });
+
+describe("sharing one guard", () => {
+  const spend = (bus: EventBus, tokens: number) =>
+    bus.emit({ type: "model.response", model: OPUS, turn: 1, usage: { inputTokens: tokens, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0, stopReason: "end_turn", latencyMs: 1 });
+  const used = (g: BudgetGuard) => g.status().find((r) => r.limitId === "all")?.used ?? 0;
+
+  it("counts every bus once, however often it is watched", () => {
+    const a = new EventBus();
+    const b = new EventBus();
+    const guard = new BudgetGuard({ limits: [{ id: "all", scope: "global", maxTokens: 1000 }] }, { bus: a });
+    const offA = guard.watch(a); // the attached bus: already counted
+    const offB = guard.watch(b);
+    guard.watch(b); // twice: still once
+    spend(a, 100);
+    spend(b, 10);
+    expect(used(guard)).toBe(110);
+    offB();
+    offA();
+    spend(b, 10); // no longer watched
+    spend(a, 100); // still attached
+    expect(used(guard)).toBe(210);
+  });
+
+  it("the first bus a guard watches also gets its budget events; setPolicy keeps the spend", () => {
+    const bus = new EventBus();
+    const events = watch(bus);
+    const guard = new BudgetGuard({ limits: [] });
+    guard.watch(bus);
+    spend(bus, 500);
+    expect(() => guard.check({ traceId: "t", runId: "r", agent: "a" }, 10, OPUS)).not.toThrow();
+    // budgets.json tightened while the process runs: the next call is refused.
+    guard.setPolicy({ limits: [{ id: "all", scope: "global", maxTokens: 400 }] });
+    expect(guard.policy.limits).toHaveLength(1);
+    expect(() => guard.check({ traceId: "t", runId: "r", agent: "a" }, 10, OPUS)).toThrow(BudgetExceededError);
+    expect(events.map((e) => e.type)).toEqual(["budget.exceeded"]);
+    expect(() => guard.setPolicy({ limits: [{ id: "bad", scope: "global" } as never] })).toThrow(ValidationError);
+  });
+});
