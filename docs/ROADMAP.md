@@ -360,6 +360,14 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       pricing.json from their next run/turn; a bus watched by two Forges stays counted until
       both close; `forge ledger --since 7d`
 
+- [x] 98. `FORGE_PROVIDER`: the default provider from the user's environment (e.g. `claude-code`
+      for people who use their Claude Code login), for run, chat, workflow, eval and dashboard
+      runs; `--provider` still wins; repository content cannot set it. `forge doctor` reports
+      it, stops asking for an Anthropic key it does not need, and fails when its agent CLI is
+      missing or logged out. Live check through real Claude Code 2.1.335 (haiku, $0.0012): an
+      agent with `nativeTools: false` asked to read `.env` was refused by forge's `read_file`,
+      said so, and the token is in no trace
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers
