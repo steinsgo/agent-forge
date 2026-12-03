@@ -174,6 +174,12 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       forge's history is exactly what the session holds, else replays. Codex/Gemini
       still replay (Codex not installed here to verify `exec resume`)
 
+## P6 — Second night (by value to real users)
+
+- [x] 60. Measure resume vs replay for CLI chat (live, Claude Code): resume costs more
+      tokens in short chats (+27%) but keeps the CLI's own context; `forge chat --replay`
+      added, numbers in docs/BACKENDS.md (`scripts/cli-chat-resume.mts`)
+
 ## Later / ideas
 
 - OpenAI-compatible provider adapter

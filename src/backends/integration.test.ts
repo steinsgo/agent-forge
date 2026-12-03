@@ -345,3 +345,24 @@ describe("CLI session resume (chat)", () => {
     }
   });
 });
+
+describe("forge chat with a CLI agent", () => {
+  it("resumes the CLI session by default and replays with --replay", async () => {
+    const { PassThrough } = await import("node:stream");
+    {
+      const chat = async (extra: string[]) => {
+        const input = new PassThrough();
+        input.end("first question\nsecond question\n/exit\n");
+        const written: string[] = [];
+        const io = { out: (s: string) => written.push(s), err: () => {}, cwd: dir, env: cliEnv, color: false, input, write: (s: string) => written.push(s) } as Io & { input: NodeJS.ReadableStream; write: (s: string) => void };
+        expect(await main(["chat", "--provider", "claude-code", ...extra], io)).toBe(0);
+        return written.join("");
+      };
+      const resumed = await chat([]);
+      expect(resumed).toContain('"--resume","session-fake"');
+      const replayed = await chat(["--replay"]);
+      expect(replayed).not.toContain('"--resume"');
+      expect(replayed).toContain("Conversation so far:");
+    }
+  });
+});

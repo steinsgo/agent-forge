@@ -64,7 +64,7 @@ export async function chatLoop(
 }
 
 export const chatCommand: Command = {
-  usage: "chat [--agent name] [--model id] [--provider anthropic|echo|claude-code|codex|gemini] [--access mode] [--context preset] [--allow-write] [--allow-exec] [--yes]",
+  usage: "chat [--agent name] [--model id] [--provider anthropic|echo|claude-code|codex|gemini] [--access mode] [--context preset] [--allow-write] [--allow-exec] [--yes] [--replay]",
   summary: "Interactive multi-turn session (one trace; history is compacted by the context policy)",
   options: {
     agent: { type: "string", short: "a" },
@@ -75,6 +75,7 @@ export const chatCommand: Command = {
     "allow-exec": { type: "boolean" },
     yes: { type: "boolean", short: "y" },
     "cache-ttl": { type: "string" },
+    replay: { type: "boolean" },
   },
   async run(args, io) {
     const chatIo = io as ChatIo;
@@ -92,8 +93,9 @@ export const chatCommand: Command = {
     const opts: ForgeOptions = { root: paths.root, context: context as ContextPreset, ...flags, cliEnv: io.env };
     if (typeof args.values["model"] === "string") opts.defaultModel = args.values["model"] as string;
     opts.approve = approve;
-    // A CLI agent continues its own session between turns instead of re-reading the transcript.
-    opts.cliResumeSessions = true;
+    // A CLI agent continues its own session between turns (keeps its tool
+    // context); --replay sends the transcript to a fresh session instead.
+    opts.cliResumeSessions = !args.values["replay"];
     opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), reader, err: io.err, discardTypeAhead: !chatIo.input && Boolean(process.stdin.isTTY) });
     let forge: Forge | undefined;
     let summary: Awaited<ReturnType<typeof chatLoop>>;

@@ -140,8 +140,25 @@ changes. The consequences:
   the conversation that session holds; after a compaction, an edit or a failed
   turn forge replays the transcript into a fresh session instead. Chat sessions
   are therefore kept on disk by Claude Code (one-shot runs still use
-  `--no-session-persistence`). Codex and Gemini agents replay the transcript
-  every turn (resume not wired up yet).
+  `--no-session-persistence`). `forge chat --replay` turns resume off. Codex and
+  Gemini agents replay the transcript every turn (resume not wired up yet).
+
+  **Measured** (`npx tsx scripts/cli-chat-resume.mts`, Claude Code 2.1.335,
+  `claude-code:haiku`, 2026-12-03; three turns: read a file and summarize it,
+  name a component from it, quote one sentence from it word for word):
+
+  | Mode | Cache read per turn | Cost (3 turns) | Turn 3 exact quote |
+  | --- | --- | --- | --- |
+  | Resume (default) | 63k → 103k → 142k | $0.0117 | yes |
+  | Replay (`--replay`) | 66k → 65k → 65k | $0.0092 | yes (re-read the file) |
+
+  Resume is not a token saver here: the resumed session carries everything
+  earlier turns put in context (tool output included) and grows each turn,
+  while a fresh session costs a flat ~65k (mostly Claude Code's own system
+  prompt, read from cache) and re-reads what it needs. What resume buys is
+  continuity — the agent keeps its own tool results, plan and edits between
+  turns, which matters most for multi-step coding work. Use `--replay` for
+  short question-and-answer chats where cost matters more.
 - **Activity**: the tool calls a CLI makes show up as log events
   (`coder [codex] command_execution: npm test`) in `forge run` output, the
   run's trace (`forge trace`) and the dashboard's live stream.
