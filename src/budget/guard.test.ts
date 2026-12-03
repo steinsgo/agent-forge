@@ -428,15 +428,41 @@ describe("sharing one guard", () => {
     const guard = new BudgetGuard({ limits: [{ id: "all", scope: "global", maxTokens: 1000 }] }, { bus: a });
     const offA = guard.watch(a); // the attached bus: already counted
     const offB = guard.watch(b);
-    guard.watch(b); // twice: still once
+    const offB2 = guard.watch(b); // twice: still once
     spend(a, 100);
     spend(b, 10);
     expect(used(guard)).toBe(110);
     offB();
+    spend(b, 10); // its other handle still holds it
+    expect(used(guard)).toBe(120);
+    offB2();
     offA();
     spend(b, 10); // no longer watched
-    spend(a, 100); // still attached
-    expect(used(guard)).toBe(210);
+    spend(a, 100); // still attached (attach() is undone by detach() only)
+    expect(used(guard)).toBe(220);
+  });
+
+  it("two Forges on one bus: closing one keeps counting the other's calls (and its events)", async () => {
+    const { Forge } = await import("../forge.js");
+    const root = await mkdtemp(join(tmpdir(), "forge-shared-bus-"));
+    try {
+      const bus = new EventBus();
+      const events = watch(bus);
+      const guard = new BudgetGuard({ limits: [] });
+      const first = await Forge.open({ root, bus, budgetGuard: guard, provider: "echo", userSkills: false, bundledSkills: false });
+      const second = await Forge.open({ root, bus, budgetGuard: guard, provider: "echo", userSkills: false, bundledSkills: false });
+      await first.close();
+      spend(bus, 300);
+      guard.setPolicy({ limits: [{ id: "all", scope: "global", maxTokens: 200 }] });
+      expect(used(guard)).toBe(300);
+      expect(() => guard.check({ traceId: "t", runId: "r", agent: "a" }, 1, OPUS)).toThrow(BudgetExceededError);
+      expect(events.map((e) => e.type)).toEqual(["budget.exceeded"]);
+      await second.close();
+      spend(bus, 300);
+      expect(used(guard)).toBe(300);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("the first bus a guard watches also gets its budget events; setPolicy keeps the spend", () => {

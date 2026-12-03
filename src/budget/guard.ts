@@ -122,6 +122,10 @@ export class BudgetGuard implements BudgetGate {
   private limits: ResolvedLimit[];
   /** Buses counted through watch() (besides the attached one), with their unsubscribe functions. */
   private readonly watching = new Map<EventBus, () => void>();
+  /** Open watch() handles per bus: a bus is counted until the last of them is released. */
+  private readonly watchers = new Map<EventBus, number>();
+  /** The attached bus came from watch() (released with its handles), not from attach(). */
+  private attachedByWatch = false;
   private readonly now: () => Date;
   private readonly spend = new Map<string, Spend>();
   private readonly notified = new Set<string>();
@@ -144,6 +148,7 @@ export class BudgetGuard implements BudgetGate {
     this.watching.get(bus)?.();
     this.watching.delete(bus);
     this.bus = bus;
+    this.attachedByWatch = false;
     this.unsubscribe = bus.on("model.response", (event) => this.record(event));
     return this;
   }
@@ -153,19 +158,29 @@ export class BudgetGuard implements BudgetGate {
    * this process, e.g. a dashboard eval job), so one set of limits covers both.
    * Budget events go to one bus: the attached one, else the first bus watched;
    * when that bus is unwatched (its Forge closed), a bus still watched takes
-   * them over. Returns the unsubscribe function.
+   * them over. A bus watched more than once (two Forges sharing one bus) is
+   * counted once, until every handle is released. Returns the unsubscribe
+   * function.
    */
   watch(bus: EventBus, ledgerWriter?: string): () => void {
     // That bus's ledger lines are counted here live: the ledger follower must skip them.
     if (ledgerWriter) this.follow?.skip.add(ledgerWriter);
+    this.watchers.set(bus, (this.watchers.get(bus) ?? 0) + 1);
     // A bus counted already (the attached one, or watched before) is not counted twice.
-    if (bus === this.bus || this.watching.has(bus)) return () => undefined;
-    if (!this.bus) this.attach(bus);
-    else this.watching.set(bus, bus.on("model.response", (event) => this.record(event)));
+    if (bus !== this.bus && !this.watching.has(bus)) {
+      if (this.bus) this.watching.set(bus, bus.on("model.response", (event) => this.record(event)));
+      else {
+        this.attach(bus);
+        this.attachedByWatch = true;
+      }
+    }
     let done = false;
     return () => {
       if (done) return;
       done = true;
+      const left = (this.watchers.get(bus) ?? 1) - 1;
+      if (left > 0) return void this.watchers.set(bus, left);
+      this.watchers.delete(bus);
       this.unwatch(bus);
     };
   }
@@ -178,10 +193,14 @@ export class BudgetGuard implements BudgetGate {
       this.watching.delete(bus);
       return;
     }
-    if (this.bus !== bus) return;
+    // A bus given to attach() stays until detach().
+    if (this.bus !== bus || !this.attachedByWatch) return;
     this.detach();
     const next = this.watching.keys().next();
-    if (!next.done) this.attach(next.value);
+    if (!next.done) {
+      this.attach(next.value);
+      this.attachedByWatch = true;
+    }
   }
 
   /** The limits in force. */
