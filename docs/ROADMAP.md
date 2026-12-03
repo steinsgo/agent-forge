@@ -290,6 +290,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       first reads what other processes appended to `.forge/ledger.jsonl` (agent/global
       windows) — a dashboard left open, a long chat and a cron job share one daily limit
 
+- [x] 86. Measured live: Claude Code's own tools vs forge's for codebase questions —
+      `nativeTools: false` (now in agent definitions; forge's read-only file tools bridged)
+      cost −49% and −74% tokens at the same pass rate; the team template's researcher,
+      critic (now checks claims with forge's tools) and writer use it (`report` −56%)
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

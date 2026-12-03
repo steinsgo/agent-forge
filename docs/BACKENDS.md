@@ -209,6 +209,44 @@ carries usage and cost, Codex reports usage per completed turn — as a
 `model.response` with `stopReason: "error"` in the ledger, budgets and the run's
 totals. A failure that reports nothing (not logged in, crash) records nothing.
 
+### Measured: Claude Code's own tools vs forge's
+
+Claude Code sends its own system prompt and tool definitions (~30k tokens,
+mostly cache reads) on every internal turn. Without them (`nativeTools: false`)
+an agent answers through forge's bridged tools alone — a much smaller prompt.
+Live, 2026-12-04 (JST), Claude Code 2.1.335, haiku, read-only, three
+questions about this repository's own source (`src/`, 219 files: "which file
+defines BudgetGuard and which method runs before every model call", "which
+`FORGE_` variable sets the OpenAI-compatible base URL", "which file is the
+Streamable HTTP MCP client and what does it send on close"), checked by
+`forge eval run` with `contains`/`regex`:
+
+| agent setup | passed | cost (3 questions) | tokens | runs |
+|---|---|---|---|---|
+| Claude Code's tools only | 6/6 | $0.0128 avg | 379k avg | 2 |
+| Claude Code's tools + forge's `repo_map` | 3/3 | $0.0194 | 556k | 1 |
+| forge's tools only (`nativeTools: false`: `repo_map`, `search_text`, `read_file`, `list_files`) | 6/6 | **$0.0066 avg (−49%)** | **97k avg (−74%)** | 2 |
+
+Adding a tool on top of Claude Code's own made it dearer (one more tool to
+load, `repo_map` called five times in one case); taking Claude Code's away
+halved the cost at the same pass rate. Small samples, read-only questions: an
+agent that must run commands or edit files needs Claude Code's tools.
+
+The team template's agents follow from this (no effect on API-backed runs).
+Same workspace, same day, Claude Code haiku, before → after:
+
+| | template with Claude Code's tools | researcher, critic, writer with `nativeTools: false` |
+|---|---|---|
+| `team-smoke` suite | 2/3, $0.010 + judge $0.0008, 280k tokens | 3/3, $0.0052 + judge $0.0005, 64k tokens |
+| `report` workflow ("How does this project enforce budgets before a model call?") | ok, $0.0296 | ok, $0.0129 (−56%) |
+
+The "before" failure was Claude Code refusing its own `Read` of
+`.forge/workflows/report.yaml` in read-only mode in this (managed) environment;
+forge's `read_file` read it. A first attempt that also took the critic's tools
+away entirely cost $0.0089, but the critic could then only flag claims as
+"unverified" and the report hedged; the template's critic therefore checks the
+claims that matter with forge's `search_text`/`read_file` — in API runs too.
+
 ## Environment and credentials
 
 Each CLI is started without a shell and receives an allowlisted environment:
