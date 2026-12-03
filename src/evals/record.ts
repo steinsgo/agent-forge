@@ -31,14 +31,14 @@ const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** `What does this repo do?` → `what-does-this-repo-do`. */
 export function caseIdFor(task: string, taken: readonly string[]): string {
-  const base =
-    task
-      .toLowerCase()
-      .normalize("NFKD")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 48)
-      .replace(/-+$/, "") || "case";
+  const slug = task
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  // At most 48 characters, cut at a word boundary when one is near.
+  const cut = slug.length <= 48 ? slug : slug.slice(0, slug.lastIndexOf("-", 48) >= 24 ? slug.lastIndexOf("-", 48) : 48);
+  const base = cut.replace(/-+$/, "") || "case";
   if (!taken.includes(base)) return base;
   for (let n = 2; ; n++) if (!taken.includes(`${base}-${n}`)) return `${base}-${n}`;
 }

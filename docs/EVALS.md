@@ -35,8 +35,8 @@ above its turns. A comment above the case records the trace, cost, tools and
 the start of the answer, with a TODO: add the checks that make an answer
 right (`contains`, `judge`, …). The suite file is created when missing; in an
 existing file the case is appended and the rest — comments included — is left
-as it was. `latest` is the newest run someone started (not a judge's grading
-run).
+as it was. `latest` is the newest run someone started: eval case and judge
+runs (trace ids `evaltrace_…`) are skipped.
 
 ## Suite files
 
@@ -311,6 +311,13 @@ trace id, judge cost) and the totals. `listEvalRuns`, `readEvalRun`,
   haiku "failure" was the template's fault: haiku wrote "Vitest" and the
   check was case-sensitive. The template now uses `ignoreCase: true`; the
   case then passed 2/2 (`--repeat 2`, $0.0042). Total live spend on evals: ≈ $0.29.
+- From the packed npm tarball, installed globally into a fresh prefix:
+  `forge init --template team`, `forge eval run team-smoke --provider
+  claude-code --model claude-code:haiku --junit reports/evals.xml` → 3/3,
+  $0.0081 + judge $0.0007, valid JUnit; `forge eval add`, `forge models` and
+  the dashboard's `/api/evals` worked from the installed package. With no
+  Claude Code tools (`--tools ""`) the judge's prompt is ≈ 4k tokens instead of
+  ≈ 38k: $0.0007 instead of $0.0027 per judged case (−73%).
 - Not verified live: the Anthropic API path (no key in the build
   environment) and the Codex / Gemini CLI paths (no logins).
 

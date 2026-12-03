@@ -29,6 +29,7 @@ describe("recording runs as eval cases", () => {
     expect(caseIdFor("What does this repo do?", ["what-does-this-repo-do", "what-does-this-repo-do-2"])).toBe("what-does-this-repo-do-3");
     expect(caseIdFor("日本語だけ", [])).toBe("case");
     expect(caseIdFor("x".repeat(80), [])).toHaveLength(48);
+    expect(caseIdFor("Write a two-sentence summary using only these findings: (1) …", [])).toBe("write-a-two-sentence-summary-using-only-these");
     expect(startingChecks({ costUsd: 0.0123, turns: 3 })).toEqual([{ maxCostUsd: 0.019 }, { maxTurns: 5 }]);
     expect(startingChecks({ costUsd: 2, turns: 1 })).toEqual([{ maxCostUsd: 3 }, { maxTurns: 3 }]);
     expect(startingChecks({ costUsd: 0.00012, turns: 0 })).toEqual([{ maxCostUsd: 0.00018 }, { maxTurns: 3 }]);
@@ -67,10 +68,15 @@ describe("recording runs as eval cases", () => {
     expect(add.stdout.join("\n")).toMatch(/checks: maxCostUsd [\d.]+, maxTurns 3 — add what a correct answer must contain/);
     const runIt = testIo();
     expect(await main(["eval", "run", "regressions", "--provider", "echo"], runIt)).toBe(0);
-    // "latest" skips the judge's runs and eval cases are runs too: the newest person-started run is used.
+    // "latest" skips the eval's own case and judge runs: the newest run a person started is used again.
     const again = testIo();
     expect(await main(["eval", "add", "regressions", "--json"], again)).toBe(0);
-    expect((JSON.parse(again.stdout.join("\n")) as { id: string }).id).toBe("summarize-the-readme-2");
+    const added = JSON.parse(again.stdout.join("\n")) as { id: string };
+    expect(added.id).toBe("summarize-the-readme-2");
+    const recorded = [...(await readFile(join(dir, ".forge", "evals", "regressions.yaml"), "utf8")).matchAll(/Recorded from trace (\S+)/g)].map((m) => m[1]);
+    expect(recorded).toHaveLength(2);
+    expect(recorded[1]).toBe(recorded[0]);
+    expect(recorded[0]).toMatch(/^trace_/);
 
     const bad = testIo();
     expect(await main(["eval", "add", "regressions", "--from-trace", "trace_nope"], bad)).toBe(1);

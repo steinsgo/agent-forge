@@ -13,6 +13,10 @@ import type { EvalCase, EvalCheck, EvalRunStatus, EvalSuite } from "./suite.js";
 
 /** Name of the agent that grades `judge` checks (shows up in traces and the ledger). */
 export const JUDGE_AGENT = "eval-judge";
+/** Trace ids of eval case and judge runs start with this (`evaltrace_…`), so they can be told from runs people started. */
+export const EVAL_TRACE_PREFIX = "evaltrace";
+/** True for the trace of an eval case or judge run. */
+export const isEvalTrace = (traceId: string): boolean => traceId.startsWith(`${EVAL_TRACE_PREFIX}_`);
 const OUTPUT_CHARS = 4_000;
 
 export interface EvalCaseResult {
@@ -185,7 +189,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
       return { ...base, status: "skipped", pass: false, checks: [], output: "", error: `skipped: ${stopped}`, costUsd: 0, usage: emptyUsage(), turns: 0, modelCalls: 0, durationMs: 0, tools: {} };
     }
 
-    const traceId = newId("trace");
+    const traceId = newId(EVAL_TRACE_PREFIX);
     ran.set(traceId, {});
     attempted.set(traceId, {});
     const meter = new TraceMeter(forge.bus, traceId);
@@ -224,7 +228,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
         checks.push({ kind: "judge", pass: false, skipped: true, detail: `${describeCheck(e)}: not judged (an earlier check failed)` });
         continue;
       }
-      const judgeTrace = newId("trace");
+      const judgeTrace = newId(EVAL_TRACE_PREFIX);
       const jm = new TraceMeter(forge.bus, judgeTrace);
       let verdict: { pass: boolean; reason: string } | undefined;
       let failure: string | undefined;

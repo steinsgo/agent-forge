@@ -237,6 +237,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       (task, agent, starting cost/turn limits, a comment with trace, tools and answer);
       the suite file is created or appended with its comments kept
 
+- [x] 75. Walk the README path from the packed tarball (init → doctor → live eval through
+      Claude Code → JUnit → eval add → models → dashboard): `latest` picked an eval's own
+      case run (eval traces are now `evaltrace_…` and skipped), ids were cut mid-word, and
+      `forge init` now points key-less users at `--provider claude-code`
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

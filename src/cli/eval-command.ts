@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import { compareEvalRuns, evalGates, listEvalRuns, readEvalRun, readEvalRunFile, saveEvalRun, summarizeCases, type EvalComparison, type EvalGate, type EvalGateLimits } from "../evals/store.js";
 import { loadEvalSuites, type EvalSuite } from "../evals/suite.js";
-import { JUDGE_AGENT, runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunOptions, type EvalRunRecord } from "../evals/runner.js";
+import { isEvalTrace, JUDGE_AGENT, runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunOptions, type EvalRunRecord } from "../evals/runner.js";
 import { addRecordedCase } from "../evals/record.js";
 import { listRuns, readTrace } from "../tracing/recorder.js";
 import { totalTokens } from "../evals/checks.js";
@@ -200,8 +200,8 @@ export const evalCommand: Command = {
       if (!name) throw new ValidationError("eval add needs a suite name (an existing suite, or a new one to create)");
       const ref = typeof args.values["from-trace"] === "string" ? (args.values["from-trace"] as string).trim() : "latest";
       const roots = await listRuns(paths, { rootOnly: true });
-      // "latest": the newest run a person started, not a judge's grading run.
-      const root = ref === "latest" ? roots.find((r) => r.agent !== JUDGE_AGENT) : roots.find((r) => r.traceId === ref);
+      // "latest": the newest run a person started — not an eval case or a judge's grading run.
+      const root = ref === "latest" ? roots.find((r) => r.agent !== JUDGE_AGENT && !isEvalTrace(r.traceId)) : roots.find((r) => r.traceId === ref);
       if (!root) throw new ValidationError(ref === "latest" ? "no runs recorded yet (forge runs)" : `no run with trace id "${ref}" (see forge runs)`);
       const inTrace = (await listRuns(paths)).filter((r) => r.traceId === root.traceId);
       const tools = new Set<string>();
