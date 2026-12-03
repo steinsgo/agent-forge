@@ -377,7 +377,7 @@ describe("mcp command", () => {
     expect(await main(["mcp"], none)).toBe(0);
     expect(none.stdout.join("\n")).toContain("No MCP servers configured");
     const fake = join(process.cwd(), "src", "mcp", "__fixtures__", "fake-server.mjs");
-    await writeFile(join(dir, ".forge", "mcp.json"), JSON.stringify({ mcpServers: { fake: { command: process.execPath, args: [fake] }, web: { type: "http", url: "https://example.com/mcp" } } }));
+    await writeFile(join(dir, ".forge", "mcp.json"), JSON.stringify({ mcpServers: { fake: { command: process.execPath, args: [fake] }, web: { type: "sse", url: "https://example.com/sse" } } }));
     const list = testIo(dir);
     expect(await main(["mcp", "list"], list)).toBe(0);
     expect(list.stdout.join("\n")).toContain("fake");

@@ -61,11 +61,14 @@ describe("loadMcpConfig", () => {
         },
       }),
     );
-    expect(cfg.servers).toEqual([{ name: "ok", command: "x" }]);
+    // http (and a bare url) are Streamable HTTP servers now; only the legacy SSE transport is skipped.
+    expect(cfg.servers).toEqual([
+      { name: "remote", transport: "http", url: "https://example.com/mcp" },
+      { name: "bare", transport: "http", url: "https://example.com/mcp" },
+      { name: "ok", command: "x" },
+    ]);
     expect(cfg.skipped).toEqual([
-      { name: "remote", reason: '"http" transport is not supported (only stdio servers are)' },
-      { name: "events", reason: '"sse" transport is not supported (only stdio servers are)' },
-      { name: "bare", reason: "remote (url) servers are not supported (only stdio servers are)" },
+      { name: "events", reason: 'the legacy "sse" transport is not supported (use the server\'s Streamable HTTP endpoint with "type": "http")' },
       { name: "off", reason: "disabled" },
     ]);
   });
@@ -129,7 +132,7 @@ describe("parseMcpConfig", () => {
     process.env["FORGE_MCP_TEST_VAR"] = "from-env";
     try {
       const cfg = parseMcpConfig({ mcpServers: { s: { command: "x", args: ["${FORGE_MCP_TEST_VAR}"] } } });
-      expect(cfg.servers[0]?.args).toEqual(["from-env"]);
+      expect((cfg.servers[0] as { args?: string[] } | undefined)?.args).toEqual(["from-env"]);
     } finally {
       delete process.env["FORGE_MCP_TEST_VAR"];
     }

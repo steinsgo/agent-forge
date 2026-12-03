@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline";
 import type { ApprovalRequest } from "../agents/approval.js";
 import { isSecretEnv } from "../core/env.js";
-import type { McpServerConfig } from "../mcp/index.js";
+import { isHttpServer, type McpServerConfig } from "../mcp/index.js";
 import { truncate } from "./format.js";
 
 /**
@@ -121,6 +121,12 @@ export function describeMcpServers(servers: McpServerConfig[], defaultCwd = proc
   const mark = (flags: string[]) => (flags.length ? `   ⚠ ${flags.join("; ")}` : "");
   for (const s of servers) {
     lines.push(`  ${quoted(s.name)}`);
+    if (isHttpServer(s)) {
+      // Nothing runs locally, but every tool call goes to this URL with these headers.
+      lines.push(`    url:     ${quoted(s.url)}   (remote server: tool calls and their arguments are sent there)`);
+      for (const [k, v] of Object.entries(s.headers ?? {})) lines.push(`    header:  ${quoted(k)}: ${quoted(v)}${mark(passedSecrets(v))}`);
+      continue;
+    }
     lines.push(`    command: ${quoted(s.command)}${mark(passedSecrets(s.command))}`);
     if (s.args?.length) lines.push(`    args:    ${s.args.map(quoted).join(" ")}${mark(s.args.flatMap(passedSecrets))}`);
     lines.push(`    cwd:     ${s.cwd !== undefined ? quoted(s.cwd) : `${quoted(defaultCwd)} (current directory)`}`);

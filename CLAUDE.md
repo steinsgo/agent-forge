@@ -52,7 +52,8 @@ src/
   agents/        AgentSpec, AgentRuntime (tool loop), definitions (.md), approval
   orchestration/ pipeline, parallel, supervisor/delegate, handoffs, evaluator,
                  Workflow (DAG) + YAML workflows + checkpoints
-  mcp/           stdio MCP client, config (.forge/mcp.json / .mcp.json), plugin,
+  mcp/           MCP clients: stdio (client.ts) and Streamable HTTP (http-client.ts),
+                 config (.forge/mcp.json / .mcp.json), plugin,
                  HTTP tool server (server.ts: the tool bridge for CLI agents),
                  trust store (configs start only once trusted; keyed by path + sha256)
   backends/      vendor agent CLIs as providers: claude-code, codex, gemini adapters

@@ -3,14 +3,14 @@ import { badServer, fakeServer, isAlive } from "./__fixtures__/helpers.js";
 import { McpStdioClient, type McpClientOptions } from "./client.js";
 import { McpConnectionError, McpError, McpRpcError, McpTimeoutError } from "./errors.js";
 import { MCP_PROTOCOL_VERSION } from "./jsonrpc.js";
-import type { McpLogLevel, McpNotification, McpServerConfig } from "./types.js";
+import type { McpLogLevel, McpNotification, McpStdioServerConfig } from "./types.js";
 
 const clients: McpStdioClient[] = [];
 afterEach(async () => {
   await Promise.all(clients.splice(0).map((c) => c.close()));
 });
 
-function track(config: McpServerConfig = fakeServer(), opts: McpClientOptions = {}): McpStdioClient {
+function track(config: McpStdioServerConfig = fakeServer(), opts: McpClientOptions = {}): McpStdioClient {
   const client = new McpStdioClient(config, opts);
   clients.push(client);
   return client;

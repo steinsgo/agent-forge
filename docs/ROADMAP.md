@@ -265,6 +265,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       docs/ARCHITECTURE.md covers the evals module, the OpenAI-compatible provider,
       pricing.json and eval-runs
 
+- [x] 81. Remote MCP servers over Streamable HTTP (`"type": "http"`, `url`, `headers` with
+      `${VAR}` expanded after trust): JSON and SSE replies, session id and protocol-version
+      headers, notifications on the way, server requests declined, cancel on timeout/abort,
+      DELETE on close; the trust prompt shows URL and headers; legacy SSE still skipped
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

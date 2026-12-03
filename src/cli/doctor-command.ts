@@ -101,7 +101,7 @@ export const doctorCommand: Command = {
         if ((await lstat(mcpFile)).isSymbolicLink()) throw new Error(`${shown} is a symlink: its MCP servers are not loaded (copy the file instead)`);
         const text = await readFile(mcpFile, "utf8");
         const cfg = parseMcpConfigText(text, mcpFile);
-        const names = cfg.servers.map((s) => s.name).join(", ") || "no stdio servers";
+        const names = cfg.servers.map((s) => s.name).join(", ") || "no servers";
         const usedBy = defs.agents.filter((a) => a.mcp === true || (Array.isArray(a.mcp) && a.mcp.length > 0)).map((a) => a.name);
         if (cfg.servers.length > 0 && !(await fileMcpTrustStore().isTrusted(mcpFile, mcpConfigDigest(text)))) {
           add("mcp", "warn", `${shown}: ${names} — not trusted yet, servers will not start: review it, then run forge mcp trust`);

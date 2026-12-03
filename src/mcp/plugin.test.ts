@@ -1,3 +1,4 @@
+import type { McpStdioClient } from "./client.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentRuntime, defineAgent } from "../agents/index.js";
 import { ValidationError } from "../core/errors.js";
@@ -91,7 +92,7 @@ describe("McpManager", () => {
   it("closes every server, idempotently, and refuses to start again", async () => {
     const manager = track(new McpManager([fakeServer("one"), fakeServer("two")]));
     await manager.start();
-    const pids = ["one", "two"].map((n) => manager.client(n)?.pid);
+    const pids = ["one", "two"].map((n) => (manager.client(n) as McpStdioClient | undefined)?.pid);
     expect(pids.every((p) => isAlive(p))).toBe(true);
     await Promise.all([manager.close(), manager.close()]);
     await manager.close();

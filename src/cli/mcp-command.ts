@@ -1,4 +1,5 @@
 import { Forge } from "../forge.js";
+import { isHttpServer } from "../mcp/index.js";
 import { ValidationError } from "../core/errors.js";
 import { cliMcpTruster, describeMcpServers, LineReader } from "./session.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
@@ -35,7 +36,9 @@ export const mcpCommand: Command = {
       if (!trusted) io.err(`${forge.mcpConfigFile} is not trusted yet: review everything below, then run \`forge mcp trust\``);
       if (!args.values["connect"]) {
         // The config as parsed, with `${VAR}` unexpanded (expanded values are secrets), nothing truncated.
-        const servers = forge.mcpServerTemplates.map((s) => ({ name: s.name, command: s.command, args: s.args ?? [], env: s.env ?? {}, ...(s.cwd ? { cwd: s.cwd } : {}) }));
+        const servers = forge.mcpServerTemplates.map((s) =>
+          isHttpServer(s) ? { name: s.name, transport: "http", url: s.url, headers: s.headers ?? {} } : { name: s.name, command: s.command, args: s.args ?? [], env: s.env ?? {}, ...(s.cwd ? { cwd: s.cwd } : {}) },
+        );
         if (args.values["json"]) printJson(io, { file: forge.mcpConfigFile, trusted, servers });
         else io.out(describeMcpServers(forge.mcpServerTemplates));
         return 0;

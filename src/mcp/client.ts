@@ -21,7 +21,7 @@ import type {
   McpLogLevel,
   McpNotification,
   McpRequestOptions,
-  McpServerConfig,
+  McpStdioServerConfig,
   McpTool,
 } from "./types.js";
 
@@ -75,7 +75,7 @@ interface EndReason {
  * reconnect.
  */
 export class McpStdioClient {
-  readonly config: McpServerConfig;
+  readonly config: McpStdioServerConfig;
   private readonly clientName: string;
   private readonly clientVersion: string;
   private readonly requestTimeoutMs: number;
@@ -101,7 +101,7 @@ export class McpStdioClient {
   private protocolVersionValue: string | undefined;
   private instructionsValue: string | undefined;
 
-  constructor(config: McpServerConfig, opts: McpClientOptions = {}) {
+  constructor(config: McpStdioServerConfig, opts: McpClientOptions = {}) {
     this.config = { ...config };
     this.clientName = opts.clientName ?? "agent-forge";
     this.clientVersion = opts.clientVersion ?? "0.1.0";

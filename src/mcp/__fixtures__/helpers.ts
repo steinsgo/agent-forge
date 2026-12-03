@@ -2,18 +2,18 @@ import { fileURLToPath } from "node:url";
 import { EventBus, type ForgeEvent } from "../../core/events.js";
 import type { RunInfo } from "../../core/plugin.js";
 import type { ToolContext } from "../../core/tool.js";
-import type { McpServerConfig } from "../types.js";
+import type { McpStdioServerConfig } from "../types.js";
 
 /** Absolute path of the fake MCP server script. */
 export const FAKE_SERVER = fileURLToPath(new URL("./fake-server.mjs", import.meta.url));
 
 /** A config that runs the fake server with the current node binary (no PATH lookup). */
-export function fakeServer(name = "fake", env: Record<string, string> = {}): McpServerConfig {
+export function fakeServer(name = "fake", env: Record<string, string> = {}): McpStdioServerConfig {
   return { name, command: process.execPath, args: [FAKE_SERVER], env };
 }
 
 /** A command that cannot be spawned. */
-export function badServer(name = "bad"): McpServerConfig {
+export function badServer(name = "bad"): McpStdioServerConfig {
   return { name, command: "/nonexistent/agent-forge-mcp-server", args: [] };
 }
 

@@ -4,14 +4,31 @@
  */
 
 /** How to start a stdio MCP server (the `.mcp.json` entry shape). */
-export interface McpServerConfig {
+export interface McpStdioServerConfig {
   /** Unique server name; also the default tool-name prefix (`<name>__<tool>`). */
   name: string;
+  transport?: "stdio";
   command: string;
   args?: string[];
   /** Extra environment variables, merged over `process.env`. */
   env?: Record<string, string>;
   cwd?: string;
+}
+
+/** A remote MCP server over Streamable HTTP (`"type": "http"` in `.mcp.json`). */
+export interface McpHttpServerConfig {
+  name: string;
+  transport: "http";
+  /** The server's MCP endpoint, e.g. `https://example.com/mcp`. */
+  url: string;
+  /** Sent with every request, e.g. `{ "Authorization": "Bearer ${TOKEN}" }` (expanded from the environment). */
+  headers?: Record<string, string>;
+}
+
+export type McpServerConfig = McpStdioServerConfig | McpHttpServerConfig;
+
+export function isHttpServer(config: McpServerConfig): config is McpHttpServerConfig {
+  return config.transport === "http";
 }
 
 /** `serverInfo` / `clientInfo` from the initialize handshake. */

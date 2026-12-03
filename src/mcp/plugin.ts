@@ -3,8 +3,9 @@ import type { ForgeEventInput } from "../core/events.js";
 import type { AgentPlugin } from "../core/plugin.js";
 import type { Tool } from "../core/tool.js";
 import { McpStdioClient, type McpClientOptions } from "./client.js";
+import { McpHttpClient } from "./http-client.js";
 import { mcpToolsFromList, type McpToolsOptions } from "./tools.js";
-import type { McpLogLevel, McpServerConfig, McpTool } from "./types.js";
+import { isHttpServer, type McpLogLevel, type McpServerConfig, type McpTool } from "./types.js";
 
 export interface McpServerFailure {
   server: string;
@@ -41,7 +42,7 @@ export class McpManager {
   readonly failures: McpServerFailure[] = [];
   private readonly configs: McpServerConfig[];
   private readonly opts: McpManagerOptions;
-  private readonly clients = new Map<string, McpStdioClient>();
+  private readonly clients = new Map<string, McpStdioClient | McpHttpClient>();
   private readonly listed = new Map<string, McpTool[]>();
   private toolsByServer = new Map<string, Tool[]>();
   private startPromise: Promise<void> | undefined;
@@ -75,7 +76,7 @@ export class McpManager {
   }
 
   /** The client of a connected server. */
-  client(name: string): McpStdioClient | undefined {
+  client(name: string): McpStdioClient | McpHttpClient | undefined {
     return this.toolsByServer.has(name) ? this.clients.get(name) : undefined;
   }
 
@@ -112,10 +113,8 @@ export class McpManager {
   }
 
   private async startServer(config: McpServerConfig): Promise<void> {
-    const client = new McpStdioClient(config, {
-      ...this.opts.client,
-      onLog: (level, message) => this.log(level, `[mcp:${config.name}] ${message}`),
-    });
+    const clientOpts = { ...this.opts.client, onLog: (level: McpLogLevel, message: string) => this.log(level, `[mcp:${config.name}] ${message}`) };
+    const client = isHttpServer(config) ? new McpHttpClient(config, clientOpts) : new McpStdioClient(config, clientOpts);
     this.clients.set(config.name, client);
     try {
       await client.connect();

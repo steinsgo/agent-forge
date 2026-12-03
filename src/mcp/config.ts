@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { ValidationError, errorMessage } from "../core/errors.js";
 import { isRecord } from "./jsonrpc.js";
-import type { McpServerConfig } from "./types.js";
+import type { McpServerConfig, McpStdioServerConfig } from "./types.js";
 
 /** A configured server that was not loaded (remote transport, disabled…). */
 export interface McpSkippedServer {
@@ -30,6 +30,7 @@ export interface McpConfigOptions {
 }
 
 const KNOWN_KEYS = new Set(["type", "command", "args", "env", "cwd", "disabled"]);
+const KNOWN_HTTP_KEYS = new Set(["type", "url", "headers", "disabled"]);
 const VAR_PATTERN = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
 /**
@@ -93,12 +94,9 @@ export function parseMcpConfig(raw: unknown, opts: McpConfigOptions = {}): McpCo
     }
     const type = entry["type"];
     if (type !== undefined && typeof type !== "string") fail(`${where}.type must be a string`);
-    if (typeof type === "string" && type !== "stdio") {
-      out.skipped.push({ name, reason: `"${type}" transport is not supported (only stdio servers are)` });
-      continue;
-    }
-    if (type === undefined && entry["url"] !== undefined && entry["command"] === undefined) {
-      out.skipped.push({ name, reason: "remote (url) servers are not supported (only stdio servers are)" });
+    const remote = type === "http" || type === "streamable-http" || (type === undefined && entry["url"] !== undefined && entry["command"] === undefined);
+    if (typeof type === "string" && type !== "stdio" && !remote) {
+      out.skipped.push({ name, reason: type === "sse" ? 'the legacy "sse" transport is not supported (use the server\'s Streamable HTTP endpoint with "type": "http")' : `"${type}" transport is not supported (stdio and http are)` });
       continue;
     }
 
@@ -113,10 +111,45 @@ export function parseMcpConfig(raw: unknown, opts: McpConfigOptions = {}): McpCo
         return "";
       });
 
+    if (remote) {
+      const url = entry["url"];
+      if (typeof url !== "string" || url.trim() === "") fail(`${where}.url is required (an http server needs its MCP endpoint URL)`);
+      const expandedUrl = expand(url, `${where}.url`).trim();
+      if (opts.expand !== false) {
+        let parsed: URL;
+        try {
+          parsed = new URL(expandedUrl);
+        } catch {
+          fail(`${where}.url is not a valid URL`);
+        }
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") fail(`${where}.url must be http(s)`);
+        if (parsed.username || parsed.password) fail(`${where}.url must not contain credentials (use headers)`);
+      }
+      const server: McpServerConfig = { name, transport: "http", url: expandedUrl };
+      const headers = entry["headers"];
+      if (headers !== undefined) {
+        if (!isRecord(headers)) fail(`${where}.headers must be an object of string values`);
+        const expanded: Record<string, string> = {};
+        for (const [k, v] of Object.entries(headers)) {
+          if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(k)) fail(`${where}.headers: ${JSON.stringify(k)} is not a valid header name`);
+          if (typeof v !== "string") fail(`${where}.headers.${k} must be a string (got ${describe(v)})`);
+          const value = expand(v, `${where}.headers.${k}`);
+          if (/[\r\n\0]/.test(value)) fail(`${where}.headers.${k} must not contain line breaks`);
+          expanded[k] = value;
+        }
+        server.headers = expanded;
+      }
+      for (const k of Object.keys(entry)) {
+        if (!KNOWN_HTTP_KEYS.has(k)) out.warnings.push(`${where}: ignoring unsupported key "${k}" (http server)`);
+      }
+      out.servers.push(server);
+      continue;
+    }
+
     const command = entry["command"];
     if (command === undefined) fail(`${where}.command is required (a stdio server needs a command)`);
     if (typeof command !== "string" || command.trim() === "") fail(`${where}.command must be a non-empty string`);
-    const server: McpServerConfig = { name, command: expand(command, `${where}.command`) };
+    const server: McpStdioServerConfig = { name, command: expand(command, `${where}.command`) };
 
     const args = entry["args"];
     if (args !== undefined) {
