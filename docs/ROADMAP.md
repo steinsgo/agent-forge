@@ -400,6 +400,12 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       once); an MCP session renewal no longer outlives the caller's abort; a read-only dashboard
       ignores FORGE_PROVIDER and doctor fails when the default provider cannot work; Forges
       sharing one bus record each call once (it was written twice)
+- [x] 104. Fix the ninth review (3 findings): a Forge opened on a bus another Forge had already
+      spent on left that spend out of its own budget (3,268 of 3,000 tokens spent, and it still
+      ran) — a regression from 103; the guard now skips a watched bus's ledger lines only while it
+      counts that bus live (file and size marked when counting starts and stops, rotation-aware);
+      an MCP session renewal that failed after its caller aborted could end the process with an
+      unhandled rejection; the same workspace through a symlinked root recorded each call twice
 
 ## Later / ideas
 
@@ -408,6 +414,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
   `forge ledger` ~1.5 s, so this matters from roughly a million calls
 - Ledger edits: a long-running follower counts a ledger edited in place again (documented in
   TROUBLESHOOTING); per-line identity (e.g. a line hash set) would make edits safe
+- Ledger readers disagree in one case only a non-forge writer can cause: appending straight onto
+  a complete last line that has no newline (`{A}{B}`) — a live follower counted A already, a
+  fresh `forge ledger` drops both. forge's own writer always adds the newline first
 - Embedding-based memory recall (lexical BM25 misses paraphrases with no shared words)
 
 ## Blocked
