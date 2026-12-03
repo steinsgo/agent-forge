@@ -121,11 +121,13 @@ workspace-confined tools instead (and costs about half, see
 apply to forge's tools; for edits, raise the ceiling with `--access workspace-write`.
 
 **`.env looks like a secrets file (.env, private keys, credentials, .git/): forge's file tools do not read it, …`**
-forge's `read_file`/`search_text` never read `.env` files (`.env.example` is
-fine), private keys, credential files or anything under `.git/`, `.ssh/`,
-`.aws/` and similar — in any run, so their contents reach neither a model nor a
-trace. Put the value the task needs in another file (secrets themselves belong
-in the environment).
+forge's `read_file`, `search_text`, `repo_map` and skill resources refuse a
+deny list of well-known secrets files — `.env` files (`.env.example` is fine),
+private keys, credential and service-account files, Terraform state, anything
+under `.git/`, `.ssh/`, `.aws/` and similar — in every run, so those contents
+reach neither a model nor a trace. It is a list of common names, not a
+guarantee: keep secrets in the environment, and put a value the task needs in
+another file.
 
 ## Skills
 
@@ -135,6 +137,13 @@ anyway (measured: 0 loads in 4 runs). `preloadSkills: auto` in the agent
 definition puts the clearly matching skill in the prompt up front; `forge
 eval run <suite> --skills on,preload` shows whether that changes your
 results. See [SKILLS.md](SKILLS.md#making-sure-a-skill-gets-used).
+
+**A skill error: `… resolves to …, not inside …: project skills must live in the workspace (shared skills go in ~/.forge/skills)`**
+A project skill folder — or `.forge/skills` itself — is a symlink leading
+outside the workspace, to its root, or above it; forge does not load it,
+because the skill's files would become readable resources. Copy the skill into
+`.forge/skills` (`forge skills add <path>`), or keep skills you share between
+projects in `~/.forge/skills`.
 
 ## Evals
 
