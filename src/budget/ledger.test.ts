@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -7,6 +7,7 @@ import { EventBus } from "../core/events.js";
 import type { Usage } from "../core/types.js";
 import {
   CostLedger,
+  LedgerSnapshot,
   cacheSavingsOf,
   filterLedger,
   summarizeLedger,
@@ -156,6 +157,48 @@ describe("CostLedger", () => {
     const summary = await ledger.summarize("agent", { until: "2026-12-03" });
     expect(summary.rows.map((r) => r.key)).toEqual(["a"]);
     expect(summary.totals.costUsd).toBe(0.25);
+  });
+});
+
+describe("LedgerSnapshot", () => {
+  const lineOf = (runId: string) => `${JSON.stringify(entry({ runId }))}\n`;
+  it("reads only what was appended, and starts over when the file is replaced or rewritten", async () => {
+    const file = join(dir, "ledger.jsonl");
+    const snap = new LedgerSnapshot(file);
+    const ids = async () => (await snap.read()).map((e) => e.runId);
+    expect(await ids()).toEqual([]); // no file yet
+    await writeFile(file, lineOf("r1") + "not json\n" + lineOf("r2"));
+    expect(await ids()).toEqual(["r1", "r2"]);
+    // A line written in two parts is read once it is complete.
+    const third = lineOf("r3");
+    await appendFile(file, third.slice(0, 20));
+    expect(await ids()).toEqual(["r1", "r2"]);
+    await appendFile(file, third.slice(20));
+    expect(await ids()).toEqual(["r1", "r2", "r3"]);
+    // Rotated: a new file at the path.
+    await rename(file, join(dir, "ledger.1.jsonl"));
+    await writeFile(file, lineOf("n1"));
+    expect(await ids()).toEqual(["n1"]);
+    // Rewritten in place, longer than before.
+    await writeFile(file, lineOf("w1") + lineOf("w2") + lineOf("w3"));
+    expect(await ids()).toEqual(["w1", "w2", "w3"]);
+    // An absurd line is dropped, the next one kept; the same entries as CostLedger.read for the rest.
+    await appendFile(file, `{"ts":"${"x".repeat(2 * 1024 * 1024)}"}\n` + lineOf("w4"));
+    expect(await ids()).toEqual(["w1", "w2", "w3", "w4"]);
+    await rm(file);
+    expect(await ids()).toEqual([]);
+  });
+
+  it("matches CostLedger.read on a real ledger", async () => {
+    const file = join(dir, "ledger.jsonl");
+    const bus = new EventBus();
+    const ledger = new CostLedger(file).attach(bus);
+    const snap = new LedgerSnapshot(file);
+    for (let i = 0; i < 5; i++) {
+      bus.emit({ type: "model.response", traceId: "t", runId: `run_${i}`, agent: "a", model: "claude-haiku-4-5", turn: 1, usage: usage(100 * i, 10), costUsd: 0.001 * i, stopReason: "end_turn", latencyMs: 5 });
+      expect(await snap.read()).toEqual(await ledger.read());
+    }
+    ledger.detach();
   });
 });
 

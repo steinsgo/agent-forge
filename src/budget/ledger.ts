@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { open, stat } from "node:fs/promises";
 import { ValidationError } from "../core/errors.js";
 import type { EventBus, EventOf } from "../core/events.js";
 import { addUsage, emptyUsage, totalInputTokens, type StopReason, type Usage } from "../core/types.js";
@@ -118,6 +119,102 @@ export class CostLedger {
 
   async summarize(groupBy: LedgerGroupBy, filter: LedgerFilter = {}): Promise<LedgerSummary> {
     return summarizeLedger(await this.read(filter), groupBy);
+  }
+}
+
+/** Bytes kept from a ledger's start to notice it being rewritten in place. */
+const SNAPSHOT_HEAD_BYTES = 256;
+const SNAPSHOT_CHUNK_BYTES = 4 * 1024 * 1024;
+/** No ledger line is this long: such a line is dropped, never buffered whole. */
+const SNAPSHOT_MAX_LINE_BYTES = 1024 * 1024;
+
+/**
+ * A ledger's entries kept in memory for a long-running reader (the
+ * dashboard): each read parses only the bytes appended since the last one. A
+ * replaced, shorter or rewritten file is read again from its start; reading
+ * is chunked, and over-long lines are dropped.
+ */
+export class LedgerSnapshot {
+  private id: string | undefined;
+  private size = 0;
+  private head = Buffer.alloc(0);
+  private rest = Buffer.alloc(0);
+  private discarding = false;
+  private entries: LedgerEntry[] = [];
+
+  constructor(readonly file: string) {}
+
+  /** Every valid entry, in file order (do not modify the array). */
+  async read(): Promise<readonly LedgerEntry[]> {
+    let st;
+    try {
+      st = await stat(this.file);
+    } catch {
+      this.reset(undefined);
+      return this.entries;
+    }
+    const id = `${st.dev}:${st.ino}`;
+    const fh = await open(this.file, "r");
+    try {
+      if (id !== this.id || st.size < this.size || !(await this.sameHead(fh))) this.reset(id);
+      while (this.size < st.size) {
+        const chunk = Buffer.alloc(Math.min(SNAPSHOT_CHUNK_BYTES, st.size - this.size));
+        const { bytesRead } = await fh.read(chunk, 0, chunk.length, this.size);
+        if (bytesRead <= 0) break;
+        const data = chunk.subarray(0, bytesRead);
+        if (this.head.length < SNAPSHOT_HEAD_BYTES && this.size === this.head.length) {
+          this.head = Buffer.concat([this.head, data.subarray(0, SNAPSHOT_HEAD_BYTES - this.head.length)]);
+        }
+        this.size += bytesRead;
+        this.consume(data);
+      }
+    } finally {
+      await fh.close();
+    }
+    return this.entries;
+  }
+
+  private reset(id: string | undefined): void {
+    this.id = id;
+    this.size = 0;
+    this.head = Buffer.alloc(0);
+    this.rest = Buffer.alloc(0);
+    this.discarding = false;
+    this.entries = [];
+  }
+
+  private async sameHead(fh: Awaited<ReturnType<typeof open>>): Promise<boolean> {
+    if (this.head.length === 0) return true;
+    const now = Buffer.alloc(this.head.length);
+    const { bytesRead } = await fh.read(now, 0, now.length, 0);
+    return bytesRead === now.length && now.equals(this.head);
+  }
+
+  private consume(input: Buffer): void {
+    let data = input;
+    if (this.discarding) {
+      const nl = data.indexOf(0x0a);
+      if (nl < 0) return;
+      this.discarding = false;
+      data = data.subarray(nl + 1);
+    }
+    const buf = this.rest.length ? Buffer.concat([this.rest, data]) : data;
+    const end = buf.lastIndexOf(0x0a);
+    this.rest = Buffer.from(buf.subarray(end + 1));
+    if (this.rest.length > SNAPSHOT_MAX_LINE_BYTES) {
+      this.rest = Buffer.alloc(0);
+      this.discarding = true;
+    }
+    if (end < 0) return;
+    for (const line of buf.subarray(0, end).toString("utf8").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const entry = parseLedgerEntry(JSON.parse(line));
+        if (entry) this.entries.push(entry);
+      } catch {
+        // not JSON: skipped, as readJsonl does
+      }
+    }
   }
 }
 

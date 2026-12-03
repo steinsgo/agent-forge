@@ -3,7 +3,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BudgetGuard, CostLedger, loadBudgetPolicy, summarizeLedger, unpricedCalls, type BudgetPolicy, type LedgerEntry, type LedgerRow } from "../budget/index.js";
+import { BudgetGuard, LedgerSnapshot, loadBudgetPolicy, summarizeLedger, unpricedCalls, type BudgetPolicy, type LedgerEntry, type LedgerRow } from "../budget/index.js";
 import { loadPricingFile } from "../pricing/file.js";
 import { randomBytes } from "node:crypto";
 import { loadAgentDefinitions } from "../agents/definitions.js";
@@ -109,7 +109,8 @@ const EVAL_RUNS_SHOWN = 200;
 
 /** Build the JSON API handlers for a workspace (exported for tests). */
 export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions = {}) {
-  const ledger = new CostLedger(paths.ledgerFile);
+  // Parsed once, then only what was appended: the overview re-renders on every new ledger line.
+  const ledger = new LedgerSnapshot(paths.ledgerFile);
   // A fresh store per request: other processes append to the memory log while
   // the dashboard runs, and a long-lived store would only show its first snapshot.
   const memoryStore = (): MemoryStore => opts.memory ?? new FileMemoryStore(paths.memoryDir);
@@ -118,7 +119,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
     return opts.skills ?? (await openWorkspaceSkills(paths.root));
   }
 
-  async function budgetRows(entries: LedgerEntry[]): Promise<{ policy: BudgetPolicy; status: BudgetRow[]; error?: string }> {
+  async function budgetRows(entries: readonly LedgerEntry[]): Promise<{ policy: BudgetPolicy; status: BudgetRow[]; error?: string }> {
     let policy: BudgetPolicy;
     try {
       policy = await loadBudgetPolicy(paths.budgetsFile);
@@ -167,14 +168,15 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
       const entries = await ledger.read();
       const runs = await listRuns(paths);
       const traces = await listTraces(paths);
-      const totals = summarizeLedger(entries, "day").totals;
+      const byDay = summarizeLedger(entries, "day");
+      const totals = byDay.totals;
       const { status } = await budgetRows(entries);
       return {
         generatedAt: new Date().toISOString(),
         workspace: paths.root,
         problems: await problems(entries),
         totals: { ...toUsageRow({ ...totals, key: "total" }), runs: runs.length, traces: traces.length },
-        byDay: summarizeLedger(entries, "day").rows.map(toUsageRow),
+        byDay: byDay.rows.map(toUsageRow),
         byModel: summarizeLedger(entries, "model").rows.map(toUsageRow),
         byAgent: summarizeLedger(entries, "agent").rows.map(toUsageRow),
         // Same spend, grouped by where it ran: an API provider or a vendor agent CLI.
