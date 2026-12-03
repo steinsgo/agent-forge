@@ -22,9 +22,12 @@ type Json = Record<string, unknown>;
  * later): every message is a POST to the server's URL; a response comes back
  * as JSON or as a short server-sent-event stream (with any notifications the
  * server sends along the way). The session id from `initialize` is sent on
- * every later request and the session is ended with DELETE on close. The
- * older HTTP+SSE transport (2024-11-05) and server-initiated streams (GET) are
- * not used: forge only needs tools/list and tools/call.
+ * every later request and the session is ended with DELETE on close. When the
+ * server answers HTTP 404 for the session (it restarted, or expired it), a new
+ * session is started and the request is sent once more, as the spec requires
+ * (the server did not run it). The older HTTP+SSE transport (2024-11-05) and
+ * server-initiated streams (GET) are not used: forge only needs tools/list and
+ * tools/call.
  */
 export class McpHttpClient {
   readonly config: McpHttpServerConfig;
@@ -40,6 +43,8 @@ export class McpHttpClient {
   private protocolVersionValue: string | undefined;
   private instructionsValue: string | undefined;
   private readonly inflight = new Set<AbortController>();
+  /** A new session being started after the server ended ours (shared by every request that saw it end). */
+  private renewing: Promise<void> | undefined;
 
   constructor(config: McpHttpServerConfig, opts: McpHttpClientOptions = {}) {
     this.config = { ...config, ...(config.headers ? { headers: { ...config.headers } } : {}) };
@@ -94,6 +99,8 @@ export class McpHttpClient {
       this.serverInfoValue = isRecord(info) && typeof info["name"] === "string" ? { name: info["name"], version: typeof info["version"] === "string" ? info["version"] : "" } : { name: this.name, version: "" };
       if (typeof result["instructions"] === "string") this.instructionsValue = result["instructions"];
       await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, AbortSignal.timeout(this.timeoutOf({})));
+      // close() while the handshake finished: stay closed.
+      if (this.stateValue === "closed") throw this.closedError("connect");
       this.stateValue = "connected";
     } catch (err) {
       this.stateValue = "closed";
@@ -144,9 +151,30 @@ export class McpHttpClient {
 
   /** Send a request once connected; resolves with its raw `result`. */
   async request(method: string, params?: Record<string, unknown>, opts: McpRequestOptions = {}): Promise<unknown> {
-    if (this.stateValue === "connecting" && this.connectPromise) await this.connectPromise;
+    if (this.stateValue === "connecting") await (this.renewing ?? this.connectPromise);
     if (this.stateValue !== "connected") throw this.closedError(method);
-    return this.exchange(method, params, opts);
+    try {
+      return await this.exchange(method, params, opts);
+    } catch (err) {
+      if (!(err instanceof SessionEndedError)) throw err;
+      await this.renewSession(err.session);
+      if (this.stateValue !== "connected") throw this.closedError(method);
+      return this.exchange(method, params, opts);
+    }
+  }
+
+  /** The server ended session `ended`: start a new one (once, however many requests saw it end). */
+  private renewSession(ended: string): Promise<void> {
+    if (this.renewing) return this.renewing;
+    if (this.sessionId !== ended || this.stateValue !== "connected") return Promise.resolve(); // renewed already, or closed
+    this.sessionId = undefined;
+    this.protocolVersionValue = undefined;
+    this.opts.onLog?.("info", "the server ended the session (HTTP 404); starting a new one");
+    const renewing = this.doConnect().finally(() => {
+      if (this.renewing === renewing) this.renewing = undefined;
+    });
+    this.renewing = renewing;
+    return renewing;
   }
 
   /** End the session (DELETE, best effort) and refuse further requests. */
@@ -210,17 +238,19 @@ export class McpHttpClient {
   }
 
   private async post(message: Json, signal: AbortSignal, initializing = false): Promise<Response> {
+    // The session this message belongs to (another request may start a new one meanwhile).
+    const session = this.sessionId;
     let res: Response;
     try {
-      res = await (this.opts.fetch ?? fetch)(this.config.url, { method: "POST", headers: this.headers(), body: JSON.stringify(message), signal });
+      res = await (this.opts.fetch ?? fetch)(this.config.url, { method: "POST", headers: this.headers(session), body: JSON.stringify(message), signal });
     } catch (err) {
       if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : err;
       const cause = (err as { cause?: { code?: string } }).cause;
       throw new McpConnectionError(this.name, `MCP server "${this.name}" (${this.config.url}) is unreachable: ${errorMessage(err)}${cause?.code ? ` (${cause.code})` : ""}`, "", { cause: err });
     }
     if (initializing) {
-      const session = res.headers.get("mcp-session-id");
-      if (session && /^[\x21-\x7e]{1,256}$/.test(session)) this.sessionId = session;
+      const assigned = res.headers.get("mcp-session-id");
+      if (assigned && /^[\x21-\x7e]{1,256}$/.test(assigned)) this.sessionId = assigned;
     }
     if (res.status === 202 || res.status === 204) {
       await res.body?.cancel().catch(() => undefined);
@@ -228,9 +258,8 @@ export class McpHttpClient {
     }
     if (!res.ok) {
       const text = (await res.text().catch(() => "")).slice(0, 300);
-      if (res.status === 404 && !initializing && this.sessionId) {
-        this.stateValue = "closed";
-        throw new McpConnectionError(this.name, `MCP server "${this.name}" ended the session (HTTP 404); reconnect to continue`);
+      if (res.status === 404 && !initializing && session) {
+        throw new SessionEndedError(this.name, session);
       }
       const hint = res.status === 401 || res.status === 403 ? " — check the headers (e.g. Authorization) in the MCP config" : "";
       throw new McpConnectionError(this.name, `MCP server "${this.name}" answered HTTP ${res.status}${text ? `: ${text}` : ""}${hint}`);
@@ -331,3 +360,12 @@ export class McpHttpClient {
 }
 
 const NOT_YET = Symbol("not yet");
+
+/** HTTP 404 for our session id: the server no longer knows the session (request() starts a new one). */
+class SessionEndedError extends McpConnectionError {
+  readonly session: string;
+  constructor(server: string, session: string) {
+    super(server, `MCP server "${server}" ended the session (HTTP 404)`);
+    this.session = session;
+  }
+}
