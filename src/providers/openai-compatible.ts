@@ -48,7 +48,8 @@ export const OPENAI_PREFIX = "openai:";
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
-const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+/** Token counts from the server: finite and not negative (a negative count would book negative spend). */
+const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
 
 /**
  * Options from the environment. `FORGE_OPENAI_BASE_URL` / `FORGE_OPENAI_API_KEY`

@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -338,11 +338,42 @@ describe("following the ledger (spend of other processes)", () => {
     await appendFile(file, "not json\n" + line({ ts: new Date(Date.now() - 2 * 86_400_000).toISOString(), usage: { inputTokens: 500, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } }));
     expect(used(guard)).toBe(450);
     expect(() => guard.check({ traceId: "t", runId: "r", agent: "a" }, 600, OPUS)).toThrow(BudgetExceededError);
-    // Truncated (e.g. replaced) file: nothing is counted twice, following goes on from its new end.
+    // Truncated in place (copytruncate rotation): what it holds now is new — counted from its start.
     await writeFile(file, tokens(10));
-    expect(used(guard)).toBe(450);
+    expect(used(guard)).toBe(460);
     await appendFile(file, tokens(20, { writer: "other-process" }));
-    expect(used(guard)).toBe(470);
+    expect(used(guard)).toBe(480);
+  });
+
+  it("follows a rotated ledger (a new file at the same path, even a bigger one) from its start", async () => {
+    const file = join(dir, "ledger.jsonl");
+    await writeFile(file, tokens(100, { writer: "other" }));
+    const guard = await new BudgetGuard(policy).followLedger(file, ["mine"]);
+    expect(used(guard)).toBe(100);
+    // Moved away; the writers start a new file that grows past the old one's size before we look.
+    await rename(file, join(dir, "ledger.old.jsonl"));
+    expect(used(guard)).toBe(100); // gone for a moment: nothing changes
+    await writeFile(file, tokens(200, { writer: "other" }) + tokens(300, { writer: "other" }));
+    expect(used(guard)).toBe(600);
+    await rm(file);
+    await writeFile(file, tokens(50, { writer: "other" })); // deleted and recreated, smaller
+    expect(used(guard)).toBe(650);
+  });
+
+  it("never lets a line lower the spend, and survives absurd lines", async () => {
+    const file = join(dir, "ledger.jsonl");
+    await writeFile(file, tokens(500, { writer: "other" }));
+    const guard = await new BudgetGuard({ limits: [{ id: "all", scope: "global", window: "day", maxTokens: 1000, maxUsd: 1 }] }).followLedger(file);
+    const spent = (metric: string) => guard.status().find((r) => r.metric === metric)?.used ?? 0;
+    await appendFile(file, line({ costUsd: -1e6, usage: { inputTokens: -1e9, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } }));
+    expect(spent("tokens")).toBe(500);
+    expect(spent("usd")).toBe(0);
+    // A 2 MB line with no newline yet, then its end and a normal line: dropped, the next one counted.
+    await appendFile(file, `{"ts":"${"x".repeat(2 * 1024 * 1024)}`);
+    expect(spent("tokens")).toBe(500);
+    await appendFile(file, `"}\n${tokens(100, { writer: "other" })}`);
+    expect(spent("tokens")).toBe(600);
+    expect(() => guard.check({ traceId: "t", runId: "r", agent: "a" }, 500, OPUS)).toThrow(BudgetExceededError);
   });
 });
 

@@ -267,6 +267,7 @@ export function parseLedgerEntry(raw: unknown): LedgerEntry | undefined {
   if (typeof ts !== "string" || Number.isNaN(Date.parse(ts))) return undefined;
   if (typeof model !== "string" || typeof costUsd !== "number" || !Number.isFinite(costUsd)) return undefined;
   if (!isRecord(usage)) return undefined;
+  // Lines may come from other processes or hand edits: spend is never negative (it would un-block budgets).
   return {
     ts,
     ...contextOf(raw),
@@ -277,7 +278,7 @@ export function parseLedgerEntry(raw: unknown): LedgerEntry | undefined {
       cacheReadTokens: num(usage.cacheReadTokens),
       cacheWriteTokens: num(usage.cacheWriteTokens),
     },
-    costUsd,
+    costUsd: Math.max(0, costUsd),
     latencyMs: num(raw.latencyMs),
     turn: num(raw.turn),
     stopReason: typeof raw.stopReason === "string" ? (raw.stopReason as StopReason) : "end_turn",
@@ -300,5 +301,5 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function num(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 }

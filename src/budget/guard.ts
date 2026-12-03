@@ -1,5 +1,5 @@
 import { closeSync, openSync, readSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { BudgetExceededError } from "../core/errors.js";
 import type { BudgetMetric, EventBus } from "../core/events.js";
 import type { BudgetGate, BudgetScope } from "../core/plugin.js";
@@ -56,6 +56,14 @@ interface ResolvedLimit {
 }
 
 const WINDOWS: readonly BudgetWindow[] = ["all", "day", "month"];
+const FOLLOW_CHUNK_BYTES = 4 * 1024 * 1024;
+const FOLLOW_MAX_BYTES = 64 * 1024 * 1024;
+const FOLLOW_MAX_LINE_BYTES = 1024 * 1024;
+
+/** Which file a path names right now (a rotated ledger is a new file at the same path). */
+function fileId(st: { ino: number | bigint; dev: number | bigint }): string {
+  return `${st.dev}:${st.ino}`;
+}
 /** Tolerance for float sums of USD amounts (a nano-dollar). */
 const EPSILON = 1e-9;
 
@@ -86,7 +94,9 @@ export class BudgetGuard implements BudgetGate {
   private bus: EventBus | undefined;
   private unsubscribe: (() => void) | undefined;
   /** The ledger file followed for other processes' spend (see followLedger). */
-  private follow: { file: string; offset: number; rest: Buffer; skip: Set<string> } | undefined;
+  private follow:
+    | { file: string; offset: number; rest: Buffer; skip: Set<string>; id: string | undefined; discarding: boolean }
+    | undefined;
 
   constructor(policy: BudgetPolicy, opts: BudgetGuardOptions = {}) {
     this.current = validateBudgetPolicy(policy);
@@ -156,55 +166,72 @@ export class BudgetGuard implements BudgetGate {
    */
   async followLedger(file: string, skipWriters: readonly string[] = []): Promise<this> {
     let data: Buffer;
+    let id: string | undefined;
     try {
+      id = fileId(await stat(file));
       data = await readFile(file);
     } catch {
       data = Buffer.alloc(0);
     }
-    this.follow = { file, offset: data.length, rest: Buffer.alloc(0), skip: new Set(skipWriters) };
+    this.follow = { file, offset: data.length, rest: Buffer.alloc(0), skip: new Set(skipWriters), id, discarding: false };
     this.countLines(data);
     return this;
   }
 
-  /** Read what was appended to the followed ledger since the last look. */
+  /** Read what was appended to the followed ledger since the last look (bounded work per call). */
   private catchUp(): void {
     const f = this.follow;
     if (!f) return;
-    let size: number;
-    try {
-      size = statSync(f.file).size;
-    } catch {
-      return;
-    }
-    if (size < f.offset) {
-      // Truncated or replaced: what it held was counted already; follow from its end.
-      f.offset = size;
-      f.rest = Buffer.alloc(0);
-      return;
-    }
-    if (size === f.offset) return;
-    const chunk = Buffer.alloc(size - f.offset);
     let fd: number | undefined;
     try {
+      const st = statSync(f.file);
+      const id = fileId(st);
+      if (id !== f.id || st.size < f.offset) {
+        // Rotated, deleted and recreated, or truncated: a new file, every line of it new to us.
+        f.id = id;
+        f.offset = 0;
+        f.rest = Buffer.alloc(0);
+        f.discarding = false;
+      }
+      if (st.size === f.offset) return;
       fd = openSync(f.file, "r");
-      const got = readSync(fd, chunk, 0, chunk.length, f.offset);
-      f.offset += got;
-      this.countLines(chunk.subarray(0, got));
+      // In chunks, at most FOLLOW_MAX_BYTES per check: a huge append cannot exhaust memory or stall a call.
+      for (let read = 0; f.offset < st.size && read < FOLLOW_MAX_BYTES; ) {
+        const chunk = Buffer.alloc(Math.min(FOLLOW_CHUNK_BYTES, st.size - f.offset));
+        const got = readSync(fd, chunk, 0, chunk.length, f.offset);
+        if (got <= 0) break;
+        f.offset += got;
+        read += got;
+        this.countLines(chunk.subarray(0, got));
+      }
     } catch {
-      // Unreadable for a moment: try again at the next check.
+      // Missing or unreadable for a moment: try again at the next check.
     } finally {
       if (fd !== undefined) closeSync(fd);
     }
   }
 
   /** Count the complete lines of `data` (after any partial line kept from before); keep a trailing partial line. */
-  private countLines(data: Buffer): void {
+  private countLines(input: Buffer): void {
     const f = this.follow;
     if (!f) return;
+    let data = input;
+    if (f.discarding) {
+      // The rest of an over-long line: drop it up to its end.
+      const nl = data.indexOf(0x0a);
+      if (nl < 0) return;
+      f.discarding = false;
+      data = data.subarray(nl + 1);
+    }
     const buf = f.rest.length ? Buffer.concat([f.rest, data]) : data;
     const end = buf.lastIndexOf(0x0a);
     // Split on bytes, so a multi-byte character cut by a read is never decoded in halves.
     f.rest = Buffer.from(buf.subarray(end + 1));
+    if (f.rest.length > FOLLOW_MAX_LINE_BYTES) {
+      // No ledger line is this long: drop it instead of buffering without bound.
+      f.rest = Buffer.alloc(0);
+      f.discarding = true;
+    }
     if (end < 0) return;
     const now = this.now();
     const current = WINDOWS.map((window) => [window, budgetWindowKey(window, now)] as const);
@@ -413,7 +440,8 @@ function noticeId(type: string, limit: ResolvedLimit, metric: BudgetMetric, key:
 }
 
 function amountOf(spend: BudgetSpend): Spend {
-  const usd = Number.isFinite(spend.costUsd) ? spend.costUsd : 0;
+  // Spend is never negative: a provider or ledger line reporting so must not un-block a budget.
+  const usd = Number.isFinite(spend.costUsd) && spend.costUsd > 0 ? spend.costUsd : 0;
   const tokens = totalInputTokens(spend.usage) + spend.usage.outputTokens;
-  return { usd, tokens: Number.isFinite(tokens) ? tokens : 0 };
+  return { usd, tokens: Number.isFinite(tokens) && tokens > 0 ? tokens : 0 };
 }
