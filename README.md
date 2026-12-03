@@ -12,7 +12,7 @@ TypeScript package with a library, a `forge` CLI and a local dashboard.
 | **Token-efficient context** | Head/tail truncation of huge tool output, cache-friendly duplicate removal, threshold-triggered clearing of old tool results, LLM/extractive summaries at safe cut points, prompt-cache layout (stable prefix + tail breakpoint). |
 | **Multi-agent orchestration** | Supervisor + `delegate` (workers in isolated contexts), handoffs, pipelines, parallel fan-out, evaluator loops, DAG workflows in code or YAML with checkpoints/resume. One trace per job. |
 | **Memory** | Scoped persistent memory (global / project / agent), dedupe-merge, BM25 recall with stemming and CJK bigrams, `remember` / `recall` / `forget` tools, budgeted auto-injection, optional automatic extraction after each run (`memory: auto`). |
-| **Budgets & cost ledger** | Every model call priced at list price and recorded (Anthropic, OpenAI and Google tables built in; your own models in `.forge/pricing.json`); run / trace / agent / global limits with day/month windows, warnings and hard stops; agent and global limits hold across processes (each check also counts what other `forge` processes appended to the ledger). |
+| **Budgets & cost ledger** | Every model call priced at list price and recorded (Anthropic, OpenAI and Google tables built in; your own models in `.forge/pricing.json`); run / trace / agent / global limits with day/month windows, warnings and hard stops; agent and global limits hold across processes (each check also counts what other `forge` processes appended to the ledger, each call exactly once). Offline runs (`--provider echo`) are marked as simulated, not spent. |
 | **Observability** | Typed event stream; traces and run index on disk; `forge trace`; dashboard with cost breakdowns, run waterfalls, context-composition charts and eval results, and the workspace's configuration problems (agents, workflows, eval suites, skills, `pricing.json`, `budgets.json`, MCP config) on its first page. |
 | **Cross-vendor dispatch** | Run any agent through Claude Code, Codex CLI or Gemini CLI (`model: codex`, `--provider claude-code`) with their own logins — no API key — or on any OpenAI-compatible API: OpenAI, Ollama, vLLM, LM Studio, OpenRouter (`--provider openai`, `model: openai:<model>`). One workflow can mix vendors; skills, budgets, ledger and traces stay the same. See [docs/BACKENDS.md](docs/BACKENDS.md) and [docs/PROVIDERS.md](docs/PROVIDERS.md). |
 | **Evals** | YAML suites of tasks with checks (contains, regex, tools called, cost/token/turn limits, LLM judge); `forge eval run` saves pass rate, cost and tokens per case, `forge eval compare` shows what a model, skill or context change did. See [docs/EVALS.md](docs/EVALS.md). |
@@ -62,7 +62,7 @@ npm link                                # optional: puts `forge` on your PATH
 cd /path/to/your/project
 forge init --template team              # .forge/ with agents, a workflow and budgets
 forge doctor                            # checks Node, credentials, config
-export ANTHROPIC_API_KEY=...            # without a key: add --provider echo (offline)
+export ANTHROPIC_API_KEY=...            # without a key: add --provider echo (offline; its costs are simulated and marked so)
 forge run "Summarize the architecture of this repository"
 forge run "…" --provider claude-code    # or codex / gemini: use an installed agent CLI, no API key
 export FORGE_PROVIDER=claude-code       # …or make it the default for every command (--provider still wins)
@@ -193,8 +193,9 @@ against a logged-in CLI** — details and the access-mode mapping in
   credential files, `.git/`, `.ssh/`, …) — common names, not a guarantee. `write_file` and
   `run_command` are denied unless approved — an interactive prompt (parallel calls
   ask one at a time) or `--yes`; workflows and the dashboard never approve them.
-- `run_command` runs one program without a shell, with a timeout, an output cap and
-  no credential-like environment variables.
+- `run_command` runs one program without a shell, with a timeout (on timeout or abort
+  everything it started is stopped), an output cap and no credential-like environment
+  variables.
 - MCP servers from a repository's config start only after you trust that exact config
   (`forge mcp trust` or the prompt, which shows every command, argument, cwd and env
   entry) and get an allowlisted environment: keys only if the config passes them.

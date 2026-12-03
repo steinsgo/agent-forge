@@ -48,7 +48,7 @@ npm link                                # 可选：把 forge 放进 PATH
 cd /你的/项目
 forge init --template team              # 生成 .forge/：agent 团队、report 工作流、预算
 forge doctor                            # 检查 Node、凭据、配置
-export ANTHROPIC_API_KEY=...            # 没有 key 时可加 --provider echo 离线试用
+export ANTHROPIC_API_KEY=...            # 没有 key 时可加 --provider echo 离线试用（费用是模拟的，会标注出来）
 forge run "总结这个仓库的架构"
 forge run "…" --provider claude-code    # 或 codex / gemini：用本机已安装的 agent CLI，不需要 API key
 export FORGE_PROVIDER=claude-code       # ……或设为所有命令的默认值（显式的 --provider 仍然优先）
@@ -130,7 +130,7 @@ forge workflow run second-opinion "把 --quiet 改名为 --silent" --access work
 ## 安全默认值
 
 - 文件工具只能访问工作区（符号链接也逃不出去）；`write_file` 和 `run_command` 默认拒绝，需要交互确认（并行调用逐个询问）或 `--yes`；工作流和面板从不自动批准。
-- `run_command` 不经过 shell，带超时和输出上限，子进程拿不到凭据类环境变量。
+- `run_command` 不经过 shell，带超时（超时或中止时连同它启动的进程一起停掉）和输出上限，子进程拿不到凭据类环境变量。
 - 仓库里的 MCP 配置必须先被信任（`forge mcp trust` 或运行时的询问，会完整列出命令、参数、工作目录和 env）才会启动；服务器只拿到白名单环境变量，密钥只有在配置里显式传入时才会给它。
 - 通过厂商 CLI（Claude Code、Codex、Gemini）运行的 agent 默认只读，除非你传 `--access`；agent 定义只能调低、不能调高。在这些 CLI 内部生效的是厂商自己的权限系统，而不是 forge 的工具防护。
 - 以上都不是沙箱：子进程以你的身份运行，在 Linux 上还能通过 `/proc` 读到 forge 进程启动时的环境变量。不可信的代码请放进容器里运行。
