@@ -50,6 +50,50 @@ describe("workflow files", () => {
     expect(() => parseWorkflowFile("name: x\nnodes: [{id: a, agent: b, when: {node: z, contains: q}}]")).toThrow(/when.node/);
     expect(() => parseWorkflowFile("name: x\nnodes: [{id: a, agent: b, deps: [c], when: {node: c}}]")).toThrow(/exactly one/);
     expect(() => parseWorkflowFile(": : :")).toThrow(/YAML|mapping/);
+    // Each field's own message, so a typo is found without guessing.
+    const bad: [string, RegExp][] = [
+      ["- just a list", /must be a mapping/],
+      ["name: x\nnodes: [5]", /nodes\[0\] must be a mapping/],
+      ["name: x\nnodes: [{id: 'bad id', agent: b}]", /nodes\[0\]\.id must match/],
+      ["name: x\nnodes: [{id: a, agent: b, prompt: 5}]", /prompt must be a string/],
+      ["name: x\nnodes: [{id: a, agent: b, retries: -1}]", /retries must be a non-negative integer/],
+      ["name: x\nnodes: [{id: a, agent: b, retries: 1.5}]", /retries must be a non-negative integer/],
+      ["name: x\nnodes: [{id: a, agent: b, when: yes}]", /when needs \{ node, contains \| notContains \}/],
+      ["name: x\nnodes: [{id: a, agent: b}, {id: c, agent: b, deps: [a], when: {node: a, contains: 5}}]", /when values must be strings/],
+      ["name: x\nconcurrency: 0\nnodes: [{id: a, agent: b}]", /concurrency/],
+    ];
+    for (const [text, message] of bad) expect(() => parseWorkflowFile(text), text).toThrow(message);
+  });
+
+  it("retries a failed node as many times as the file says, and reports two files with one name", async () => {
+    await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+    await writeFile(join(dir, ".forge", "workflows", "flaky.yaml"), "name: flaky\nnodes:\n  - id: fetch\n    agent: assistant\n    retries: 2\n");
+    await writeFile(join(dir, ".forge", "workflows", "z-copy.yaml"), "name: flaky\nnodes:\n  - id: other\n    agent: assistant\n");
+    const loaded = await loadWorkflowFiles(join(dir, ".forge", "workflows"));
+    expect(loaded.workflows.map((w) => w.name)).toEqual(["flaky"]);
+    expect(loaded.errors.map((e) => e.message)).toEqual([expect.stringMatching(/duplicate workflow name "flaky"/)]);
+    let calls = 0;
+    const provider = new ScriptedProvider(() => {
+      calls++;
+      if (calls < 3) throw new Error(`upstream hiccup ${calls}`);
+      return "fetched";
+    });
+    const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false });
+    try {
+      const def = loaded.workflows[0];
+      if (!def) throw new Error("missing workflow");
+      const r = await buildWorkflow(def, (n) => forge.agent(n)).run(forge.runtime, "x");
+      expect(r.status).toBe("ok");
+      expect(r.nodes["fetch"]).toMatchObject({ status: "ok", attempts: 3, output: "fetched" });
+      // One retry fewer than needed: the node fails with the last error.
+      calls = 0;
+      const once = parseWorkflowFile("name: once\nnodes:\n  - id: fetch\n    agent: assistant\n    retries: 1\n");
+      const failed = await buildWorkflow(once, (n) => forge.agent(n)).run(forge.runtime, "x");
+      expect(failed.status).toBe("error");
+      expect(failed.nodes["fetch"]).toMatchObject({ status: "error", attempts: 2, error: expect.stringContaining("upstream hiccup 2") });
+    } finally {
+      await forge.close();
+    }
   });
 
   it("runs through Forge with agents from definition files, honoring when-conditions", async () => {
