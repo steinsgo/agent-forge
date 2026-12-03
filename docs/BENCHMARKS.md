@@ -1,6 +1,6 @@
 # Token-savings benchmarks
 
-Generated 2026-12-02 by `npm run bench` (scale: full). Model priced: `claude-opus-5-5`.
+Generated 2026-12-03 by `npm run bench` (scale: full). Model priced: `claude-opus-5-5`.
 
 **How to read this.** Every scenario runs the real agent-forge runtime, skills,
 context manager, memory and delegation code against an offline
@@ -66,9 +66,9 @@ An agent reads 48 files one per turn (~2.5k tokens each, two ~12k-token files, e
 | Setup | Variant | Model calls | Prompt tokens (Σ) | Δ tokens | Peak prompt | Cost | Δ cost | questions | answer in prompt |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | English | **replay full history** (baseline) | 14 | 186k | – | 13k | $0.933 | – | 14 | 100% |
-| English | memory recall (top-5) | 14 | 2.3k | −99% | 173 | $0.0099 | −99% | 14 | 100% |
+| English | memory recall (top-5) | 14 | 2.3k | −99% | 174 | $0.0100 | −99% | 14 | 100% |
 | 中文 | **replay full history** (baseline) | 14 | 217k | – | 15k | $1.09 | – | 14 | 100% |
-| 中文 | memory recall (top-5) | 14 | 2.3k | −99% | 171 | $0.0099 | −99% | 14 | 100% |
+| 中文 | memory recall (top-5) | 14 | 2.3k | −99% | 170 | $0.0099 | −99% | 14 | 100% |
 
 - 'answer in prompt' checks whether the exact answer string reached the model — a recall-quality guard, not just a token count.
 - Chinese recall relies on CJK character bigrams (no segmenter); English uses a light stemmer. Paraphrases with no shared words would need embeddings.
