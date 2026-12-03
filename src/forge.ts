@@ -140,6 +140,7 @@ export class Forge {
   private unwatchBudget: (() => void) | undefined;
   /** The budget guard is this Forge's own (not ForgeOptions.budgetGuard): close() releases it. */
   private ownsBudget = false;
+  private closed = false;
   /** Agents get no skills (ForgeOptions.skills === false). */
   private skillsMode: "on" | "off" | "preload" = "on";
   /** MCP servers from .forge/mcp.json (or .mcp.json); started on first use. */
@@ -439,7 +440,23 @@ export class Forge {
    * memories other processes wrote meanwhile (`forge memory compact` is the
    * explicit, single-writer way to do it).
    */
+  /**
+   * Read `.forge/pricing.json` again, for long-running processes (the
+   * dashboard, a chat): a price added or changed applies from the next call.
+   * Calls already recorded keep the cost they were given.
+   */
+  async reloadPricing(): Promise<void> {
+    if (this.closed) return;
+    const pricing = await loadPricingFile(join(this.paths.forgeDir, "pricing.json"));
+    if (this.closed) return;
+    const token = setWorkspacePricing(pricing.models);
+    if (this.pricingToken !== undefined) clearWorkspacePricing(this.pricingToken);
+    this.pricingToken = token;
+    this.pricingErrors.splice(0, this.pricingErrors.length, ...pricing.errors);
+  }
+
   async close(): Promise<void> {
+    this.closed = true;
     this.recorder?.detach();
     this.ledger?.detach();
     if (this.pricingToken !== undefined) clearWorkspacePricing(this.pricingToken);

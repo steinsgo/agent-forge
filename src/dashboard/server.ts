@@ -414,6 +414,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             if (context !== undefined && !["off", "light", "balanced", "aggressive"].includes(String(context))) throw new ValidationError("invalid context preset");
             await dashboardBudget(); // budgets.json as it is now
             const forge = await getForge();
+            await forge.reloadPricing(); // and pricing.json
             const spec = forge.agent(agentName);
             const traceId = newId("trace");
             if (context !== undefined) {
@@ -441,6 +442,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             if (!def) return sendJson(res, 404, { error: `unknown workflow ${wf[1]}` });
             await dashboardBudget(); // budgets.json as it is now
             const forge = await getForge();
+            await forge.reloadPricing(); // and pricing.json
             const workflow = buildWorkflow(def, (n) => forge.agent(n));
             const traceId = newId("trace");
             if (closing) return sendJson(res, 503, { error: "the dashboard is shutting down" });

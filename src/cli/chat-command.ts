@@ -45,6 +45,8 @@ export async function chatLoop(
       continue;
     }
     let streamed = false;
+    // A price added to .forge/pricing.json while chatting applies from this turn.
+    await forge.reloadPricing();
     const r = await forge.run(spec, text, {
       traceId,
       history,

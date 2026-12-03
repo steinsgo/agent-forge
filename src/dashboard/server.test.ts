@@ -209,6 +209,34 @@ describe("control plane", () => {
   });
 });
 
+describe("prices added while the dashboard runs", () => {
+  it("apply to its next run (and the problem it listed goes away)", async () => {
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    await writeFile(join(dir, ".forge", "agents", "assistant.md"), "---\nname: assistant\nmodel: llama-local-p1\n---\nAnswer.\n");
+    dash = await startDashboard({ root: dir, port: 0, userSkills: false, runs: { provider: new ScriptedProvider(["hello", "again"]) } } as never);
+    const ledgerFile = join(dir, ".forge", "ledger.jsonl");
+    const lines = async () => (await readFile(ledgerFile, "utf8").catch(() => "")).split("\n").filter(Boolean);
+    const run = async (task: string) => {
+      const before = (await lines()).length;
+      const r = await fetch(`${dash!.url}/api/runs`, { method: "POST", headers: { "content-type": "application/json", "x-forge-token": dash!.token }, body: JSON.stringify({ task }) });
+      expect(r.status).toBe(202);
+      for (let i = 0; i < 100; i++) {
+        const now = await lines();
+        if (now.length > before) return JSON.parse(now.at(-1) as string) as { model: string; costUsd: number; unpriced?: boolean };
+        await new Promise((res) => setTimeout(res, 30));
+      }
+      throw new Error("run did not finish");
+    };
+    expect(await run("first")).toMatchObject({ model: "llama-local-p1", costUsd: 0, unpriced: true });
+    await writeFile(join(dir, ".forge", "pricing.json"), JSON.stringify({ models: [{ id: "llama-local-p1", inputPerMTok: 1000, outputPerMTok: 1000 }] }));
+    const second = await run("second");
+    expect(second.unpriced).toBeUndefined();
+    expect(second.costUsd).toBeGreaterThan(0);
+    const overview = (await (await fetch(`${dash.url}/api/overview`)).json()) as { problems: { message: string }[] };
+    expect(overview.problems.filter((p) => p.message.includes("llama-local-p1"))).toEqual([]);
+  });
+});
+
 describe("configuration problems", () => {
   it("lists config files that did not load, and a broken budgets.json no longer takes the pages down", async () => {
     const paths = workspacePaths(dir);

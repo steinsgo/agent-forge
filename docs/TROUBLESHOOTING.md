@@ -67,8 +67,10 @@ use token budgets (`forge budget set --max-tokens …`).
 **`costs incomplete: 12 call(s) had no price and count as $0 — llama-local (12); add them to .forge/pricing.json`** (end of `forge ledger`)
 The same, after the fact: the totals above it are too low by an unknown
 amount. The dashboard lists the models that still have no price among its
-configuration problems. Once you add a price, new calls are priced; the calls
-already recorded stay at $0, and `forge ledger` marks the model `priced now`.
+configuration problems. Once you add a price, new calls are priced (a running
+dashboard or `forge chat` reads `pricing.json` again before each run or turn);
+the calls already recorded stay at $0, and `forge ledger` marks the model
+`priced now`.
 
 **`warning: …/.forge/pricing.json: models[0] (…): unknown field(s) inputPerMtok`**
 A typo in the price file; that entry is skipped (a misspelled field must not
