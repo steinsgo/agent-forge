@@ -6,7 +6,7 @@
 
 ### 一句话总结
 
-在另一个会话加入的“跨厂商调度”（让 agent 通过 Claude Code / Codex CLI / Gemini CLI 运行）之上，补齐了它留下的 4 个条目（56–59），又按价值追加了 60–65。其中最重要的是两件事：CLI agent 现在能通过**工具桥**调用 forge 自己的工具（skill、记忆、委派），以及一次独立审查发现的 7 个问题全部修复——最严重的一个是：克隆来的仓库里的 `.claude/settings.json` hook 在“只读” agent 下也会执行命令，已实测复现并修复。
+在另一个会话加入的“跨厂商调度”（让 agent 通过 Claude Code / Codex CLI / Gemini CLI 运行）之上，补齐了它留下的 4 个条目（56–59），又按价值追加了 60–71。最重要的三件事：CLI agent 能通过**工具桥**调用 forge 自己的工具（skill、记忆、委派）；新增**评测（`forge eval`）**——用 YAML 写任务和检查项，保存每次的通过率、成本和 token，一条命令横向对比多个模型；新增 **OpenAI 兼容 provider**（OpenAI、Ollama、vLLM、OpenRouter……）。两轮独立审查共发现 17 个问题，全部修复——最严重的一个是：克隆来的仓库里的 `.claude/settings.json` hook 在“只读” agent 下也会执行命令，已实测复现并修复。
 
 ### 做了什么
 
@@ -20,30 +20,42 @@
 | 62 面板 | 总览页新增“按后端统计费用”（Anthropic API / Claude Code / Codex CLI / Gemini CLI）。 |
 | 63 无 API key 路径 | 只装了 Claude Code、没有 API key，也能完整跑团队模板的工作流（实测见下）。 |
 | 64 工具桥提示词 | 实跑中发现的两个问题：agent 会把 skill 读两遍（文件一遍、工具一遍），以及第一次调用常猜错参数名；改为只提示工具、并列出参数签名后，实测一次成功。 |
-| 65 审查修复 | 见下方“验证结果”。 |
+| 65 审查修复 | 第五轮审查的 7 个问题，见“验证结果”。 |
+| 66 评测 `forge eval` | `.forge/evals/*.yaml` 写任务和检查项：包含/不包含/等于/正则、调用了（没调用）哪些工具（CLI agent 自己的 `Read`/`Bash` 也算）、成本/token/轮数/耗时上限、运行状态、**LLM 评审**（独立 trace、单独计费，其它检查已失败时不花钱请评审）。`--repeat`、`--concurrency`、`--max-cost`（到上限后不再启动新用例）、`--model`/`--context` 覆盖；评测期间的记忆写入进临时副本，不污染项目记忆；结果存 `.forge/eval-runs/`，`history`/`show`/`compare` 逐用例对比；团队模板自带示例套件；docs/EVALS.md。 |
+| 67 面板评测页 | 套件及最近结果、历次运行、单次运行的逐用例检查（失败的排前面）、工具、回答、trace 链接，以及与上一次运行的对比；Chromium 端到端检查覆盖。 |
+| 68 CI 报告 | `--junit <file>` 输出 JUnit XML（失败/错误/跳过、回答与花费），GitHub Actions、GitLab、Jenkins 可直接展示；文档附 GitHub Actions 示例。 |
+| 69 横向对比 | `--model a,b --context x,y`：每个组合各存一次运行，表格对比通过率、成本、token，并指出“通过率最高的里面最便宜的一个”；`--max-cost` 覆盖整条命令。 |
+| 70 OpenAI 兼容 provider | `--provider openai` 和 agent 定义里的 `model: openai:<模型>`：OpenAI、Ollama、vLLM、LM Studio、OpenRouter 等任何 Chat Completions 接口；forge 自己跑工具循环，所以 skill、记忆、委派、MCP、预算、trace、评测都照常工作；流式（含跨 chunk 拼接工具调用）、缓存 token、重试、`forge doctor` 检查；不新增依赖；docs/PROVIDERS.md。 |
+| 71 审查修复 | 第六轮审查（针对评测）的 10 个问题，见“验证结果”。 |
 
 ### 验证结果
 
-- **测试**：58 个测试文件、535 个测试全部通过；每个提交前都跑了类型检查和全部测试（有一次因为命令写法没拦住失败的测试而推送了约 30 秒的红色提交，随即修复，之后的提交都按 `npm run check` 的退出码把关）。
-- **用真实 Claude Code 2.1.335（haiku）实测**，总花费约 $0.1：
+- **测试**：62 个测试文件、580 个测试全部通过；每个提交前都跑了类型检查和全部测试（有一次因为命令写法没拦住失败的测试而推送了约 30 秒的红色提交，随即修复，之后的提交都按 `npm run check` 的退出码把关）。GitHub Actions 在已完成的提交上全部 success。
+- **用真实 Claude Code 2.1.335 实测**（不需要 API key），总花费约 $0.39：
   - 工具桥：agent 调 `mcp__forge__remember` 写入 forge 记忆；`mcp__forge__load_skill` 加载 skill；`mcp__forge__delegate` 把任务委派给另一个 Claude Code agent（嵌套的第二个 CLI 进程读文件后回答正确）——都出现在同一个 trace 里。
   - 会话续接：第二轮确实带 `--resume` 运行，并从会话里答对了第一轮的数字。
   - 团队模板 `report` 工作流（研究 → 评审 → 撰写）全程走 Claude Code，3/3 节点成功，$0.015。
   - 预算：trace 预算 $0.006 时，前两个节点跑完后第三个节点在调用前被拒（CLI 调用无法中途打断，所以会超出最多一次调用的花费，文档已写明）。
   - 安全：仓库自带 `.claude/settings.json` 的 `SessionStart` hook 在旧参数下**确实执行了命令**，修复后不再执行。
-- **第五轮独立审查**（针对跨厂商模块和本晚的改动）发现 7 个问题，全部修复并加了回归测试（每个都确认测试在修复前会失败）：仓库的 Claude Code 设置/hook 绕过只读；记忆抽取等内部调用按用户上限权限运行；超时杀不掉 CLI 启动的子进程且会卡住；运行中途死掉时花费记为 $0；价格按子串匹配给“同族不同档”的模型（如 gpt-5-pro）套错价；工具桥上的调用在运行结束后还在跑；并发分叉会共用同一个会话。
+  - 评测：`forge init --template team` 后 `forge eval run team-smoke`（haiku）3/3 通过，agent $0.0086 + 评审 $0.0027；第二次运行后 `forge eval compare` 正确给出逐用例的费用变化。haiku 对 sonnet 横向对比：haiku 2/3、$0.010，sonnet 3/3、$0.256——haiku 那个“失败”其实是**模板的问题**（它写了 “Vitest”，而检查区分大小写），改成不区分大小写后重跑 2/2 通过。这正是评测该发现的那类问题。
+- **两轮独立审查**（只读子 agent，问题都附复现脚本；修复前先自己确认）：
+  - 第五轮（跨厂商模块）7 个：仓库的 Claude Code 设置/hook 绕过只读；记忆抽取等内部调用按用户上限权限运行；超时杀不掉 CLI 启动的子进程且会卡住；运行中途死掉时花费记为 $0；价格按子串匹配给“同族不同档”的模型套错价；工具桥调用在运行结束后还在跑；并发分叉共用同一个会话。
+  - 第六轮（评测）10 个：被拒绝执行的 `write_file` 也算“调用过”（现在只数真正执行了的，被拒/未知/截断的单独列出）；给不支持 `effort` 参数的模型（Claude Haiku 4.5）发了 effort，请求会失败；`compare --json` 有退步时仍返回 0；评审结论解析会把 “PASS/FAIL: FAIL” 读成通过；通过 Claude Code 运行的评审还能用 CLI 自带的读文件工具（现在 `--tools ""`）；Codex 的桥接调用被数两次；面板只看最新 200 次运行；残缺的保存记录会让 `list` 崩溃；旧工作区的 `.gitignore` 不忽略 `eval-runs/`（现在会提示）；Ctrl-C 后临时记忆副本残留（现在中止、保存并以 130 退出）。文档示例里的 Claude Sonnet 4.5 已于 11 月 30 日退役，改为当前模型。
+- **测试联网事故（已处理）**：新增 `openai` provider 后，一个旧测试原本把 `openai` 当作“非法 provider”的例子，结果真的用测试里的假 key（`sk-test`）向 api.openai.com 发了一次请求（返回 401，没有泄露任何真实凭据）。已改用不存在的名字，并新增 `vitest.setup.ts`：测试中任何发往非本机地址的 `fetch` 都会直接报错。
 
 ### 没做完的 / 未验证的
 
-- **Codex CLI、Gemini CLI 仍未实测**（本环境没有安装、也没有登录）：Codex 的工具桥注册方式按官方配置文档实现、只有离线测试；Gemini 没有工具桥（它只从设置文件读 MCP 服务器，写设置文件会改动用户配置）；Codex 的会话续接没有实现。
-- **真实 Anthropic API 仍未验证**（没有 `ANTHROPIC_API_KEY`），同第一晚。
-- Claude Code 每次调用都有约 37k–65k token 的固定开销（主要是它自己的系统提示，按缓存读计价）：很小的任务用 API agent 会便宜得多。
+- **OpenAI 兼容 provider 没有连真实服务器验证**：本环境没有 OpenAI key，安装本地模型服务器（llama.cpp）被环境的权限策略拒绝；只有针对本地仿真服务器的离线测试。已记入 ROADMAP 的 Blocked。
+- **Codex CLI、Gemini CLI 仍未实测**（本环境没有安装、也没有登录）：Codex 的工具桥注册方式按官方配置文档实现、只有离线测试；Gemini 没有工具桥；Codex 的会话续接没有实现；评审在这两个 CLI 上无法关掉它们自带的只读工具。
+- **真实 Anthropic API 仍未验证**（没有 `ANTHROPIC_API_KEY`），同第一晚；`--context` 预设的省 token 效果因此还不能用 `forge eval` 在真实 API 上实测（CLI agent 自己管理上下文，预设对它不起作用）。
+- Claude Code 每次调用都有约 37k–65k token 的固定开销（主要是它自己的系统提示，按缓存读计价）：很小的任务用 API agent 会便宜得多；sonnet 经 Claude Code 的费用主要是 1 小时缓存写入。
 
 ### 建议下一步
 
-1. 有 OpenAI / Google 登录的人跑一次 `forge run "say hi" --provider codex` / `--provider gemini`，按 docs/BACKENDS.md 核对解析、用量和工具桥。
-2. 有 API key 时跑 `npx tsx examples/live-smoke.ts`（第一晚遗留）。
-3. 选定许可证、发布 npm 包。
+1. 有 key 时用 `forge eval run <suite> --context off,balanced,aggressive` 在真实 API 上测上下文预设的实际节省，并跑 `npx tsx examples/live-smoke.ts`。
+2. 用 Ollama 跑一次 `OPENAI_BASE_URL=http://localhost:11434/v1 forge run "list the files" --provider openai --model qwen3:8b`，核对 docs/PROVIDERS.md。
+3. 有 OpenAI / Google 登录的人跑 `forge run "say hi" --provider codex` / `--provider gemini`，按 docs/BACKENDS.md 核对。
+4. 选定许可证、发布 npm 包。
 
 ## 第一晚 · 2026-12-03 03:00–08:40 JST
 
