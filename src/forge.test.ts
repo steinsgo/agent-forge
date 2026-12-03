@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -132,6 +132,25 @@ describe("Forges sharing one bus", () => {
     // Nobody holds the bus any more: nothing is recorded.
     bus.emit({ type: "model.response", model: "claude-haiku-4-5", turn: 1, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0, stopReason: "end_turn", latencyMs: 1 });
     expect(await ledger.read()).toHaveLength(2);
+  });
+
+  it("record each call once when one of them reaches the workspace through a symlink", async () => {
+    const { EventBus } = await import("./core/events.js");
+    const link = `${dir}-link`;
+    await symlink(dir, link);
+    try {
+      const bus = new EventBus();
+      const common = { bus, provider: new ScriptedProvider(["one"]), userSkills: false, bundledSkills: false } as const;
+      const a = await Forge.open({ ...common, root: dir });
+      const b = await Forge.open({ ...common, root: link });
+      await b.run(b.agent(), "first");
+      expect(await new CostLedger(join(dir, ".forge", "ledger.jsonl")).read()).toHaveLength(1);
+      expect(await listRuns(a.paths)).toHaveLength(1);
+      await a.close();
+      await b.close();
+    } finally {
+      await rm(link, { force: true });
+    }
   });
 
   it("count against the budget what another Forge on the bus spent before they opened, and after they closed", async () => {

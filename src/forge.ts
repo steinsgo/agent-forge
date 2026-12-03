@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import type { AgentSpec } from "./agents/agent.js";
 import { approvalHooks, type ApprovalRequest } from "./agents/approval.js";
 import { BACKENDS, CliAgentProvider, isBackendId, isBridgedActivity, RouterProvider, type AccessMode, type BackendId } from "./backends/index.js";
@@ -477,10 +477,12 @@ function holdRecording(bus: EventBus, paths: WorkspacePaths): { recorder: TraceR
     recordings.set(bus, byFile);
   }
   const files = byFile;
-  let held = files.get(paths.ledgerFile);
+  // The same workspace reached by another path (a symlinked root) is the same recording.
+  const key = realLedgerPath(paths.ledgerFile);
+  let held = files.get(key);
   if (!held) {
     held = { recorder: new TraceRecorder(paths).attach(bus), ledger: new CostLedger(paths.ledgerFile).attach(bus), holders: 0 };
-    files.set(paths.ledgerFile, held);
+    files.set(key, held);
   }
   const entry = held;
   entry.holders++;
@@ -494,9 +496,18 @@ function holdRecording(bus: EventBus, paths: WorkspacePaths): { recorder: TraceR
       if (--entry.holders > 0) return;
       entry.recorder.detach();
       entry.ledger.detach();
-      files.delete(paths.ledgerFile);
+      files.delete(key);
     },
   };
+}
+
+/** The ledger's path with its folder's links resolved (the folder exists once the workspace is set up). */
+function realLedgerPath(file: string): string {
+  try {
+    return join(realpathSync(dirname(file)), basename(file));
+  } catch {
+    return file;
+  }
 }
 
 /** Budget guards Forge.open made: they stop following the ledger once no Forge holds them. */
