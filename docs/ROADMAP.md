@@ -421,6 +421,12 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 108. The npm package ships the user docs the README links to (it had none of them), and
       `forge eval --help` / `forge models --help` name the doc's path on the machine; a test keeps
       README links and package contents in step. docs/SKILLS.md lists every validation code
+- [x] 109. Simulated spend is marked: calls of the offline providers (`--provider echo`, the one
+      `forge init` suggests without a key, and `ScriptedProvider`) were booked as claude-opus-5-5
+      spend on the Anthropic API. They now carry `simulated` from the provider to the ledger;
+      `forge run`/`workflow`/`chat`/`eval` print "simulated (offline provider, not spent)",
+      `forge ledger` separates them, the dashboard shows them as "offline (simulated)". Budgets
+      still count them (so budgets can be tried offline)
 
 ## Later / ideas
 
