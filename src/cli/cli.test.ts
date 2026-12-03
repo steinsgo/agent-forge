@@ -366,6 +366,62 @@ describe("workflow command", () => {
     expect(JSON.parse(run.stdout.join("\n")).output).toBe("echo: again: echo: hello");
     expect(await main(["workflow", "run", "nope", "x"], testIo(dir))).toBe(1);
   });
+
+  it("a failed node keeps the finished ones: --resume after raising the budget does not pay for them again", async () => {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const { CostLedger } = await import("../budget/index.js");
+    await main(["init"], testIo(dir));
+    await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+    await writeFile(join(dir, ".forge", "agents", "second.md"), "---\nname: second\ndescription: Second step\n---\nYou refine the draft.\n");
+    await writeFile(join(dir, ".forge", "workflows", "two.yaml"), "name: two\ndescription: Draft, then refine\nnodes:\n  - id: draft\n    agent: assistant\n  - id: refine\n    agent: second\n    deps: [draft]\n    prompt: 'refine: {{draft}}'\n");
+    // The second agent may spend nothing: its node is refused before its first call.
+    expect(await main(["budget", "set", "--scope", "agent", "--agent", "second", "--max-tokens", "1", "--id", "second-cap"], testIo(dir))).toBe(0);
+    const calls = async () => (await new CostLedger(join(dir, ".forge", "ledger.jsonl")).read()).map((e) => e.agent);
+
+    const failed = testIo(dir);
+    expect(await main(["workflow", "run", "two", "hello", "--provider", "echo"], failed)).toBe(1);
+    const err = failed.stderr.join("\n");
+    expect(err).toContain("progress saved — rerun with --resume to skip the 1 finished node(s)");
+    expect(err).toMatch(/draft\s+ok\s+1/);
+    expect(err).toMatch(/refine\s+error/);
+    expect(err).toMatch(/^error · 1 model calls · \$[\d.]+ · trace \S+$/m);
+    expect(await calls()).toEqual(["assistant"]);
+
+    // The user raises the budget and resumes: only the failed node runs.
+    expect(await main(["budget", "rm", "second-cap"], testIo(dir))).toBe(0);
+    const resumed = testIo(dir);
+    expect(await main(["workflow", "run", "two", "hello", "--provider", "echo", "--resume"], resumed)).toBe(0);
+    expect(resumed.stdout.join("\n")).toBe("echo: refine: echo: hello");
+    expect(resumed.stderr.join("\n")).toMatch(/^ok · 1 model calls/m);
+    expect(await calls()).toEqual(["assistant", "second"]);
+
+    // Done: the checkpoint is cleared, so the next run starts over.
+    expect(await main(["workflow", "run", "two", "hello", "--provider", "echo"], testIo(dir))).toBe(0);
+    expect(await calls()).toEqual(["assistant", "second", "assistant", "second"]);
+    // Show, list (JSON and empty) and usage errors.
+    const show = testIo(dir);
+    expect(await main(["workflow", "show", "two", "--json"], show)).toBe(0);
+    expect(JSON.parse(show.stdout.join("\n")).layers).toEqual([["draft"], ["refine"]]);
+    const list = testIo(dir);
+    expect(await main(["workflow", "list", "--json"], list)).toBe(0);
+    expect((JSON.parse(list.stdout.join("\n")) as { name: string }[]).map((w) => w.name)).toEqual(["two"]);
+    expect(await main(["workflow", "run", "two"], testIo(dir))).toBe(1);
+    expect(await main(["workflow", "frob", "two"], testIo(dir))).toBe(1);
+    expect(await main(["workflow", "run", "two", "x", "--provider", "echo", "--concurrency", "0"], testIo(dir))).toBe(1);
+  });
+
+  it("lists nothing helpfully and reports a broken workflow file", async () => {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await main(["init"], testIo(dir));
+    const none = testIo(dir);
+    expect(await main(["workflow", "list"], none)).toBe(0);
+    expect(none.stdout.join("\n")).toContain("No workflows. Add YAML files to .forge/workflows/");
+    await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+    await writeFile(join(dir, ".forge", "workflows", "broken.yaml"), "name: broken\nnodes: 5\n");
+    const broken = testIo(dir);
+    expect(await main(["workflow", "list"], broken)).toBe(1);
+    expect(broken.stderr.join("\n")).toMatch(/warning: .*broken\.yaml: /);
+  });
 });
 
 describe("init --template team", () => {
