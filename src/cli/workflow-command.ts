@@ -24,7 +24,7 @@ export const workflowCommand: Command = {
 
     if (action === "list") {
       if (args.values["json"]) printJson(io, workflows);
-      else if (workflows.length === 0) io.out("No workflows. Add YAML files to .forge/workflows/ (see docs/WORKFLOWS.md).");
+      else if (workflows.length === 0) io.out("No workflows yet. forge init --template team adds one to start from (.forge/workflows/report.yaml: research, critique, write).");
       else io.out(table(["name", "nodes", "description"], workflows.map((w) => [w.name, String(w.nodes.length), truncate(w.description ?? "", 60)])));
       return errors.length ? 1 : 0;
     }

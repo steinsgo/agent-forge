@@ -170,6 +170,31 @@ describe("skills command", () => {
   });
 });
 
+describe("a fresh workspace", () => {
+  it("every read command says what to do next, with the right exit code", async () => {
+    const cases: [string[], number, RegExp][] = [
+      [["--version"], 0, /^\d+\.\d+\.\d+/],
+      [["runs"], 0, /^No runs yet\. Try: forge run "hello"$/],
+      [["trace"], 1, /^No runs recorded yet\.$/],
+      [["trace", "tr_nope"], 1, /^No events for trace tr_nope$/],
+      [["context"], 1, /^No runs recorded yet\.$/],
+      [["context", "tr_nope"], 1, /^No events for trace tr_nope$/],
+      [["ledger"], 0, /^Ledger is empty — no model calls recorded yet\.$/],
+      [["budget", "show"], 0, /^No budget limits\. Add one: forge budget set --scope run --max-usd 0\.5$/],
+      [["eval", "list"], 0, /forge eval add <suite> --from-trace latest .*\n.*forge init --template team/],
+      [["workflow", "list"], 0, /^No workflows yet\. forge init --template team adds one/],
+      [["frobnicate"], 2, /^Unknown command "frobnicate"\.\n[\s\S]*Usage: forge <command>/],
+      [["runs", "--bogus"], 2, /^forge runs: Unknown option '--bogus'[\s\S]*\nusage: forge runs /],
+      [["runs", "--help"], 0, /^usage: forge runs \[--limit N\] \[--all\]\n\nList recent runs/],
+    ];
+    for (const [argv, code, text] of cases) {
+      const io = testIo(dir);
+      expect(await main(argv, io), argv.join(" ")).toBe(code);
+      expect([...io.stdout, ...io.stderr].join("\n"), argv.join(" ")).toMatch(text);
+    }
+  });
+});
+
 describe("skills validate and usage", () => {
   it("validates every skill of the workspace: rule issues, and folders that did not load by their short path", async () => {
     await main(["init"], testIo(dir));
@@ -530,7 +555,7 @@ describe("workflow command", () => {
     await main(["init"], testIo(dir));
     const none = testIo(dir);
     expect(await main(["workflow", "list"], none)).toBe(0);
-    expect(none.stdout.join("\n")).toContain("No workflows. Add YAML files to .forge/workflows/");
+    expect(none.stdout.join("\n")).toContain("No workflows yet. forge init --template team adds one to start from");
     await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
     await writeFile(join(dir, ".forge", "workflows", "broken.yaml"), "name: broken\nnodes: 5\n");
     const broken = testIo(dir);

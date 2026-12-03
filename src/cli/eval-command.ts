@@ -181,7 +181,11 @@ export const evalCommand: Command = {
       if (json) {
         printJson(io, suites.map((s) => ({ ...s, lastRun: runs.find((r) => r.suite === s.name) ?? null })));
       } else if (suites.length === 0) {
-        io.out("No eval suites. Add YAML files to .forge/evals/ (see docs/EVALS.md).");
+        // docs/ is not in the npm package: name the commands that make a first suite.
+        io.out(
+          "No eval suites yet. Turn a run into a test case: forge eval add <suite> --from-trace latest (writes .forge/evals/<suite>.yaml),\n" +
+            "or add an example suite to edit: forge init --template team (.forge/evals/team-smoke.yaml).",
+        );
       } else {
         io.out(
           table(
