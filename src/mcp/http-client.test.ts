@@ -415,3 +415,42 @@ describe("McpHttpClient protocol edge cases", () => {
     expect(client.state).toBe("closed");
   });
 });
+
+describe("ninth review (a failed session renewal is never left unhandled)", () => {
+  it("leaves no unhandled rejection when the caller aborts just as its request sees the session end", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => void unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      // The abort lands k microtasks after the 404: one k falls between the request seeing it and waiting for the renewal.
+      for (let k = 0; k <= 30; k++) {
+        const ctrl = new AbortController();
+        let inits = 0;
+        const fetchImpl = (async (_url: string, init: RequestInit) => {
+          if (init.method === "DELETE") return new Response(null, { status: 204 });
+          const body = JSON.parse(String(init.body)) as { id?: number; method?: string };
+          if (body.method === "initialize") {
+            if (++inits === 1) {
+              const result = { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "s", version: "1" } };
+              return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }), { status: 200, headers: { "content-type": "application/json", "mcp-session-id": "sess-1" } });
+            }
+            await new Promise((r) => setTimeout(r, 2));
+            throw new TypeError("fetch failed"); // the new session cannot be started
+          }
+          if (body.id === undefined) return new Response(null, { status: 202 });
+          const tick = (n: number): void => (n === 0 ? ctrl.abort() : queueMicrotask(() => tick(n - 1)));
+          queueMicrotask(() => tick(k));
+          return new Response("gone", { status: 404 });
+        }) as unknown as typeof fetch;
+        const client = new McpHttpClient({ name: "s", transport: "http", url: "http://127.0.0.1:9/mcp" }, { fetch: fetchImpl });
+        await client.connect();
+        await expect(client.callTool("x", {}, { signal: ctrl.signal })).rejects.toThrow();
+        await new Promise((r) => setTimeout(r, 10));
+        await client.close();
+      }
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+});

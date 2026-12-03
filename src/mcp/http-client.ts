@@ -186,6 +186,9 @@ export class McpHttpClient {
     const renewing = this.doConnect().finally(() => {
       if (this.renewing === renewing) this.renewing = undefined;
     });
+    // Shared by every request that saw the session end; if all of them stopped waiting (aborted),
+    // a failure must not go unhandled (it would end the process). Waiters still get it.
+    renewing.catch(() => undefined);
     this.renewing = renewing;
     return renewing;
   }
