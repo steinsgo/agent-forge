@@ -181,6 +181,10 @@ Traces are JSONL event streams under `.forge/traces/`. `forge export` converts a
 trace to OpenTelemetry (OTLP/JSON): one span per run (nested by parent run),
 child spans per model call (`chat <model>`) and tool call (`execute_tool
 <name>`) with gen_ai semantic-convention attributes, other events as span events.
+Each model span names its provider (`gen_ai.provider.name`, and `gen_ai.system`
+for older tools) from the model id — the agent CLI's vendor for `codex:…` /
+`gemini:…` / `claude-code:…`, else the priced model's vendor — and leaves it
+out when forge cannot tell (a local model behind an OpenAI-style server).
 
 ## Persistence (`.forge/`)
 

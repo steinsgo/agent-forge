@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { parseBackendModel } from "../backends/provider.js";
 import type { ForgeEvent } from "../core/events.js";
+import { getPricing } from "../pricing/models.js";
 
 /**
  * Convert an agent-forge trace (its event stream) into OTLP/JSON spans so it
@@ -55,6 +57,23 @@ function attr(key: string, v: string | number | boolean | undefined): OtlpAttrib
   if (typeof v === "string") return [{ key, value: { stringValue: v } }];
   if (typeof v === "boolean") return [{ key, value: { boolValue: v } }];
   return Number.isInteger(v) ? [{ key, value: { intValue: String(v) } }] : [{ key, value: { doubleValue: v } }];
+}
+
+/** The vendor behind an agent CLI (`codex:…`), as OpenTelemetry names GenAI providers. */
+const CLI_PROVIDER = { "claude-code": "anthropic", codex: "openai", gemini: "gcp.gemini" } as const;
+
+/**
+ * `gen_ai.provider.name` for a model id: the agent CLI's vendor, else the
+ * priced model's vendor. Undefined when forge cannot tell (a local model
+ * behind an OpenAI-style server): no attribute beats a wrong one.
+ */
+export function genAiProvider(model: string): string | undefined {
+  const cli = parseBackendModel(model);
+  if (cli) return CLI_PROVIDER[cli.backend];
+  const priced = getPricing(model.replace(/^openai:/, ""));
+  if (!priced) return model.startsWith("openai:") ? "openai" : undefined;
+  const vendor = priced.vendor ?? "anthropic";
+  return vendor === "google" ? "gcp.gemini" : vendor;
 }
 
 export function traceToOtlp(traceId: string, events: readonly ForgeEvent[], opts: { serviceName?: string; version?: string } = {}): OtlpExport {
@@ -124,7 +143,9 @@ export function traceToOtlp(traceId: string, events: readonly ForgeEvent[], opts
           endTimeUnixNano: nanos(e.ts),
           attributes: [
             ...attr("gen_ai.operation.name", "chat"),
-            ...attr("gen_ai.system", "anthropic"),
+            // Both names: gen_ai.system (older semantic conventions, still read by many tools) and its successor.
+            ...attr("gen_ai.system", genAiProvider(e.model)),
+            ...attr("gen_ai.provider.name", genAiProvider(e.model)),
             ...attr("gen_ai.request.model", e.model),
             ...attr("gen_ai.response.finish_reasons", e.stopReason),
             ...attr("gen_ai.usage.input_tokens", e.usage.inputTokens + e.usage.cacheReadTokens + e.usage.cacheWriteTokens),
