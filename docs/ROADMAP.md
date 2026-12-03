@@ -161,7 +161,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       per-run Streamable-HTTP server on 127.0.0.1 (token, Host check), calls traced
       through the runtime's tool path; Claude Code verified live (remember via
       `mcp__forge__remember`), Codex registration untested, Gemini not registered
-- [ ] 57. Record usage and cost of failed CLI runs (today a failed run records none)
+- [x] 57. Record usage and cost of failed CLI runs (today a failed run records none) —
+      `ModelCallError` carries what the CLI reported; the runtime books it as a
+      `model.response` with `stopReason: "error"` (ledger, budgets, run totals)
 - [ ] 58. Price table entries for common OpenAI and Google models, so Codex/Gemini
       runs count against USD budgets (they are recorded as $0 today)
 - [ ] 59. Resume vendor sessions in `forge chat` (`claude --resume`, `codex exec resume`)

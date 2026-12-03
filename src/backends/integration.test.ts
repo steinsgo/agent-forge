@@ -273,3 +273,29 @@ describe("tool bridge (forge tools inside a CLI agent)", () => {
     }
   });
 });
+
+describe("failed CLI runs are booked", () => {
+  it("records the usage and cost a failing CLI reported, then fails the run", async () => {
+    await writeFile(join(dir, ".forge", "agents", "worker.md"), "---\nname: worker\nmodel: claude-code\n---\nWork.\n");
+    const forge = await Forge.open({ root: dir, provider: "echo", userSkills: false, cliEnv });
+    try {
+      const r = await forge.run("worker", "FAKE:billed-fail");
+      expect(r.status).toBe("error");
+      expect(r.error).toContain("Reached maximum number of turns (3)");
+      expect(r.totalCostUsd).toBe(0.02);
+      expect(r.totalUsage).toMatchObject({ inputTokens: 100, outputTokens: 50 });
+      const entries = await forge.ledger?.read();
+      expect(entries).toHaveLength(1);
+      expect(entries?.[0]).toMatchObject({ agent: "worker", model: "claude-code:claude-haiku-5-5", costUsd: 0.02, stopReason: "error" });
+      const traced = await readTrace(forge.paths, r.traceId);
+      expect(traced.some((e) => e.type === "model.response" && e.stopReason === "error" && e.costUsd === 0.02)).toBe(true);
+
+      // A failure that reports nothing (not logged in) still records nothing.
+      const before = (await forge.ledger?.read())?.length;
+      expect((await forge.run("worker", "FAKE:fail")).status).toBe("error");
+      expect((await forge.ledger?.read())?.length).toBe(before);
+    } finally {
+      await forge.close();
+    }
+  });
+});

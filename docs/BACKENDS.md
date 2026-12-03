@@ -155,7 +155,11 @@ USD budgets therefore do not limit Codex or Gemini agents; use token budgets
 (`forge budget set --max-tokens …`), or register a price with `registerPricing`
 for the model you name after the colon (Codex does not say which model it used,
 so an agent with plain `model: codex` is recorded as `codex:default`). A CLI run
-that fails is recorded as a failed run without its partial usage.
+that fails (turn limit, error result, timeout, abort) is still booked with
+whatever the CLI reported before failing — e.g. Claude Code's error result
+carries usage and cost, Codex reports usage per completed turn — as a
+`model.response` with `stopReason: "error"` in the ledger, budgets and the run's
+totals. A failure that reports nothing (not logged in, crash) records nothing.
 
 ## Environment and credentials
 

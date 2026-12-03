@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cliAgentEnv } from "../core/env.js";
-import { ForgeError, ValidationError } from "../core/errors.js";
+import { ForgeError, ModelCallError, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
 import { text, type ModelRequest, type ModelResponse } from "../core/types.js";
 import { getPricing } from "../pricing/models.js";
@@ -220,17 +220,23 @@ export class CliAgentProvider implements ModelProvider {
         { cause: proc.spawnError },
       );
     }
-    if (proc.aborted) throw new ForgeError("aborted", `${backend.label} run was aborted`);
-    if (proc.timedOut) {
-      throw new ForgeError("backend_timeout", `${backend.label} did not finish within ${Math.round((this.opts.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS) / 1000)}s and was stopped`);
-    }
-
+    // Whatever the CLI reported before failing (an error result with usage,
+    // completed turns before a timeout) is still spent: fail with it attached so
+    // the runtime books it in the ledger, budgets and the run's totals.
     const out = parser.finish({ code: proc.code, stderrTail: proc.stderrTail });
+    const responseModel = `${backend.id}:${out.model ?? model ?? "default"}`;
+    const spent = out.usage.inputTokens + out.usage.outputTokens + out.usage.cacheReadTokens + out.usage.cacheWriteTokens > 0 || (out.costUsd ?? 0) > 0
+      ? { model: responseModel, usage: out.usage, latencyMs, ...(out.costUsd !== undefined ? { costUsd: out.costUsd } : {}) }
+      : undefined;
+    const fail = (code: string, message: string): never => {
+      throw spent ? new ModelCallError(code, message, spent) : new ForgeError(code, message);
+    };
+    if (proc.aborted) fail("aborted", `${backend.label} run was aborted`);
+    if (proc.timedOut) fail("backend_timeout", `${backend.label} did not finish within ${Math.round((this.opts.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS) / 1000)}s and was stopped`);
     if (!out.ok) {
       const hint = /auth|login|credential|api[ _-]?key|unauthorized|401/i.test(out.error ?? "") ? ` — ${backend.loginHint}` : "";
-      throw new ForgeError("backend_failed", `${backend.label} failed: ${out.error ?? "unknown error"}${hint}`);
+      fail("backend_failed", `${backend.label} failed: ${out.error ?? "unknown error"}${hint}`);
     }
-    const responseModel = `${backend.id}:${out.model ?? model ?? "default"}`;
     if (out.costUsd === undefined && !getPricing(responseModel) && !this.noticed.has(responseModel)) {
       this.noticed.add(responseModel);
       this.opts.onNotice?.(

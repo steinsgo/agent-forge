@@ -113,7 +113,9 @@ export type StopReason =
   | "max_tokens"
   | "stop_sequence"
   | "pause_turn"
-  | "refusal";
+  | "refusal"
+  /** The call failed after spending tokens; recorded so ledgers and budgets count it (see ModelCallError). */
+  | "error";
 
 /** Token usage of one model call. `inputTokens` excludes cache reads/writes. */
 export interface Usage {

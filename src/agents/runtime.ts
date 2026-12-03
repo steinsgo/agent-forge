@@ -1,4 +1,4 @@
-import { BudgetExceededError, errorMessage } from "../core/errors.js";
+import { BudgetExceededError, errorMessage, ModelCallError } from "../core/errors.js";
 import { EventBus, type ContextEmitter, type RunStatus } from "../core/events.js";
 import { newId } from "../core/ids.js";
 import type { BudgetGate, ContextPolicy, RunInfo, RunOutcome, RunnerHooks } from "../core/plugin.js";
@@ -12,6 +12,7 @@ import {
   type ContentBlock,
   type Message,
   type ModelRequest,
+  type ModelResponse,
   type SystemBlock,
   type ToolResultBlock,
   type ToolSpec,
@@ -193,10 +194,23 @@ export class AgentRuntime {
         this.budget?.check({ traceId, runId, agent: agent.name }, estimate.total, model);
         await this.hooks.beforeModel?.({ system: req.system, messages, tools: toolSpecs, turn: turns }, run);
 
-        const res = await this.provider.complete(req, {
-          ...(opts.onText ? { onText: opts.onText } : {}),
-          ...(tools.size > 0 ? { callTool: bridgeCall } : {}),
-        });
+        let res: ModelResponse;
+        try {
+          res = await this.provider.complete(req, {
+            ...(opts.onText ? { onText: opts.onText } : {}),
+            ...(tools.size > 0 ? { callTool: bridgeCall } : {}),
+          });
+        } catch (err) {
+          if (err instanceof ModelCallError) {
+            // The call failed but spent tokens: book them (ledger, budgets, run totals), then fail as before.
+            const spent = err.spent;
+            const spentCost = spent.costUsd ?? costOf(spent.model || model, spent.usage);
+            usage = addUsage(usage, spent.usage);
+            costUsd += spentCost;
+            events.emit({ type: "model.response", model: spent.model || model, turn: turns, usage: spent.usage, costUsd: spentCost, stopReason: "error", latencyMs: spent.latencyMs ?? 0 });
+          }
+          throw err;
+        }
         const callCost = res.costUsd ?? costOf(res.model || model, res.usage);
         usage = addUsage(usage, res.usage);
         costUsd += callCost;
