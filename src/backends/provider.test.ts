@@ -207,7 +207,7 @@ describe("CliAgentProvider", () => {
   it("treats the granted access as a ceiling a request can only lower", async () => {
     const sandbox = async (ceiling: "read-only" | "workspace-write" | "full" | undefined, asked?: string): Promise<string> => {
       const p = provider("codex", ceiling ? { access: ceiling } : {});
-      const res = await p.complete(req({ metadata: { ...(asked ? { access: asked } : {}) } }));
+      const res = await p.complete(req({ metadata: { agent: "coder", ...(asked ? { access: asked } : {}) } }));
       const { args } = JSON.parse(textOf(res.content)) as Echo;
       return args[args.indexOf("-s") + 1] as string;
     };
