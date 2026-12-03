@@ -705,6 +705,22 @@ describe("calls counted live are skipped in the ledger by their id, whatever hap
     expect(used(guard)).toBe(600);
   });
 
+  it("keeps an emitter's call id only if the ledger can carry it, so each call counts once", async () => {
+    const file = join(dir, "ledger.jsonl");
+    const bus = recorded(file);
+    const guard = await new BudgetGuard(policy).followLedger(file);
+    guard.watch(bus);
+    const emit = (callId: string) =>
+      bus.emit({ type: "model.response", model: OPUS, turn: 1, usage: { inputTokens: 1000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0, stopReason: "end_turn", latencyMs: 1, callId });
+    const kept = emit("x".repeat(36));
+    const long = emit("y".repeat(65));
+    const empty = emit("");
+    expect(kept.type === "model.response" && kept.callId).toBe("x".repeat(36));
+    expect(long.type === "model.response" && long.callId).toMatch(/^call_/);
+    expect(empty.type === "model.response" && empty.callId).toMatch(/^call_/);
+    expect(used(guard)).toBe(3000);
+  });
+
   it("remembers a bounded number of live calls", () => {
     const guard = new BudgetGuard(policy);
     const bus = new EventBus();

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { scrubbedEnv } from "../core/env.js";
-import { descendantPids, signalAll } from "../core/process-tree.js";
+import { descendants, signalProcesses } from "../core/process-tree.js";
 import { defineTool, optionalNumber, optionalStringArray, requireString, ToolInputError, type Tool } from "../core/tool.js";
 import { resolveInside } from "./fs.js";
 
@@ -17,15 +17,45 @@ export interface ExecToolOptions {
   scrubEnv?: string[];
 }
 
-/** Grace period between SIGTERM and SIGKILL when a command is stopped. */
-const KILL_GRACE_MS = 2_000;
+/** Grace period between SIGTERM and SIGKILL when a command is stopped (shorter than DRAIN_MS: a killed holder is gone by then). */
+const KILL_GRACE_MS = 1_000;
 /** After the command exits, how long to wait for its output to close. */
 const DRAIN_MS = 2_000;
 
-function clip(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const head = Math.floor(max * 0.6);
-  return `${text.slice(0, head)}\n…[${text.length - max} chars omitted]…\n${text.slice(text.length - (max - head))}`;
+/** The start and the true end of a command's output, at most `max` characters, with what was left out counted. */
+class OutputTail {
+  private head = "";
+  private tail = "";
+  private dropped = 0;
+  private readonly headMax: number;
+  private readonly tailMax: number;
+
+  constructor(max: number) {
+    this.headMax = Math.floor(max * 0.6);
+    this.tailMax = max - this.headMax;
+  }
+
+  push(chunk: string): void {
+    let rest = chunk;
+    if (this.head.length < this.headMax) {
+      const take = rest.slice(0, this.headMax - this.head.length);
+      this.head += take;
+      rest = rest.slice(take.length);
+    }
+    if (!rest) return;
+    this.tail += rest;
+    // Trimmed in batches, not on every chunk.
+    if (this.tail.length > this.tailMax * 2) {
+      this.dropped += this.tail.length - this.tailMax;
+      this.tail = this.tail.slice(-this.tailMax);
+    }
+  }
+
+  text(): string {
+    const over = Math.max(0, this.tail.length - this.tailMax);
+    const omitted = this.dropped + over;
+    return omitted > 0 ? `${this.head}\n…[${omitted} chars omitted]…\n${this.tail.slice(over)}` : this.head + this.tail;
+  }
 }
 
 /**
@@ -68,29 +98,43 @@ export function execTool(opts: ExecToolOptions): Tool {
       const cwd = await resolveInside(opts.root, cwdInput);
       const timeout = Math.min(Math.max(1000, optionalNumber(input, "timeout_ms") ?? defaultTimeout), maxTimeout);
 
+      const shown = `$ ${[command, ...args].join(" ")}`;
+      // A run already stopped (a timeout while the approval prompt was open, an earlier tool aborted it): do not start.
+      if (ctx.signal?.aborted) return { content: `${shown}\nnot run: the run was aborted`, isError: true };
+
       return await new Promise((resolve) => {
         const started = Date.now();
-        let output = "";
+        let exitedAt: number | undefined;
+        const out = new OutputTail(maxOutput);
+        let collecting = true;
         let stopped: "timeout" | "aborted" | undefined;
         let settled = false;
         let killTimer: NodeJS.Timeout | undefined;
         const child = spawn(command, args, { cwd, env: scrubbedEnv(process.env, opts.scrubEnv), shell: false, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-        const onData = (chunk: Buffer) => {
-          if (output.length < maxOutput * 4) output += chunk.toString("utf8");
+        const running = () => child.exitCode === null && child.signalCode === null;
+        // Decoded as UTF-8 across chunk boundaries (a character cut by a read is not mangled).
+        child.stdout.setEncoding("utf8");
+        child.stderr.setEncoding("utf8");
+        const onData = (chunk: string) => {
+          if (collecting) out.push(chunk);
         };
         child.stdout.on("data", onData);
         child.stderr.on("data", onData);
         // Everything the command started goes too (`npm test` → node → a server): stopping only the
         // command would leave them running, holding its output open, and the call would not return.
         const stop = (why: "timeout" | "aborted") => {
+          if (!running()) return; // it has exited already: nothing to stop, and nothing to report as stopped
           stopped ??= why;
-          if (child.exitCode !== null || child.signalCode !== null) return;
-          const tree = child.pid ? descendantPids(child.pid) : [];
-          signalAll(tree, "SIGTERM");
+          const tree = child.pid ? descendants(child.pid) : [];
+          signalProcesses(tree, "SIGTERM");
           child.kill("SIGTERM");
+          // Whatever ignored SIGTERM gets SIGKILL — after the call has returned too (the timer does not keep
+          // forge alive). Only the same processes (a reused pid is left alone), and the command's new children
+          // while it still runs.
           killTimer ??= setTimeout(() => {
-            signalAll([...tree, ...(child.pid ? descendantPids(child.pid) : [])], "SIGKILL");
-            child.kill("SIGKILL");
+            const later = running() && child.pid ? descendants(child.pid) : [];
+            signalProcesses([...tree, ...later], "SIGKILL");
+            if (running()) child.kill("SIGKILL");
           }, KILL_GRACE_MS);
           killTimer.unref();
         };
@@ -101,26 +145,28 @@ export function execTool(opts: ExecToolOptions): Tool {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
-          if (killTimer) clearTimeout(killTimer);
           ctx.signal?.removeEventListener("abort", abort);
           resolve({ content, isError });
         };
         const report = (code: number | null, signal: NodeJS.Signals | null, note = "") => {
-          const secs = ((Date.now() - started) / 1000).toFixed(1);
+          const secs = (((exitedAt ?? Date.now()) - started) / 1000).toFixed(1);
           const status =
             stopped === "timeout" ? `killed after ${secs}s (timeout ${timeout}ms)` : stopped === "aborted" ? `stopped after ${secs}s (the run was aborted)` : `exit code ${code ?? signal} in ${secs}s`;
-          const body = clip(output.trimEnd(), maxOutput) || "(no output)";
-          finish(`$ ${[command, ...args].join(" ")}\n${status}${note}\n${body}`, stopped !== undefined || code !== 0);
+          const body = out.text().trimEnd() || "(no output)";
+          finish(`${shown}\n${status}${note}\n${body}`, stopped !== undefined || code !== 0);
         };
         child.on("error", (err) => finish(`failed to start ${command}: ${err.message}`, true));
         child.on("close", (code, signal) => report(code, signal));
         // 'close' waits for every holder of the output; a process the command left running in the
         // background may hold it for good. The command is done when it exits.
         child.on("exit", (code, signal) => {
+          exitedAt = Date.now();
           setTimeout(() => {
             if (settled) return;
-            child.stdout.destroy();
-            child.stderr.destroy();
+            // Stop collecting but keep reading (a closed pipe would kill that process at its next write),
+            // without keeping forge alive for it.
+            collecting = false;
+            for (const stream of [child.stdout, child.stderr]) (stream as unknown as { unref?: () => void }).unref?.();
             report(code, signal, " (a process it started is still running and holds its output: not waited for)");
           }, DRAIN_MS).unref();
         });

@@ -257,11 +257,10 @@ export class BudgetGuard implements BudgetGate {
    * other processes (a dashboard, a chat and a cron job on one workspace) — in
    * the agent and global day/month/all windows. Reads the file once now (like
    * `seed`, use one or the other), then before every `check()` only the bytes
-   * appended since. Every line written by `skipWriters` is skipped (a ledger
-   * made together with this guard, on the bus it is attached to: all its calls
-   * are counted live); a bus that may have been written for before is given
-   * with its ledger to `watch(bus, ledger)` instead, which skips only the lines
-   * written while it is counted. Run and trace limits stay per process.
+   * appended since. Lines of calls this guard counted live (from a bus it is
+   * attached to or watches) are skipped by their callId; every line written by
+   * `skipWriters` is skipped too (a ledger whose calls are all counted live).
+   * Run and trace limits stay per process.
    */
   async followLedger(file: string, skipWriters: readonly string[] = []): Promise<this> {
     for (const w of skipWriters) this.skipWriters.add(w);

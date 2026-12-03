@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -128,5 +128,77 @@ describe("run_command stops what the command started", () => {
     } finally {
       process.kill(pid, "SIGKILL"); // left running by design (a command may start a server on purpose)
     }
+  });
+});
+
+describe("run_command, twelfth review", () => {
+  const alive = (pid: number) => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
+    } catch {
+      // No /proc (macOS) or no such process.
+    }
+    try {
+      process.kill(pid, 0);
+      return process.platform !== "linux";
+    } catch {
+      return false;
+    }
+  };
+  const pidIn = async (file: string) => Number((await import("node:fs/promises").then((fs) => fs.readFile(file, "utf8"))).trim());
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("does not start a command once the run is aborted", async () => {
+    const marker = join(root, "ran.txt");
+    const controller = new AbortController();
+    controller.abort();
+    const out = normalizeToolOutput(await execTool({ root }).run({ command: node, args: ["-e", `require('fs').writeFileSync(${JSON.stringify(marker)}, 'x')`] }, { ...ctx, signal: controller.signal }));
+    expect(out.isError).toBe(true);
+    expect(out.content).toMatch(/not run: the run was aborted$/);
+    await wait(300);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("SIGKILLs a descendant that ignores SIGTERM, even one that holds no output, after the call returned", async () => {
+    const pidFile = join(root, "stubborn.pid");
+    // The child ignores SIGTERM and writes nowhere (its output is not the command's).
+    const childCode = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
+    const parent = `const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(childCode)}], { stdio: 'ignore' }); require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); setInterval(() => {}, 1000);`;
+    const out = normalizeToolOutput(await execTool({ root }).run({ command: node, args: ["-e", parent], timeout_ms: 1000 }, ctx));
+    expect(out.content).toMatch(/killed after 1\.\ds/);
+    const pid = await pidIn(pidFile);
+    await wait(1800); // past the SIGKILL grace period
+    expect(alive(pid)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("does not claim a kill after the command exited, and leaves a background writer running", async () => {
+    const pidFile = join(root, "writer.pid");
+    // Exits at once; its child keeps writing to the shared output every 200 ms (it would die of SIGPIPE on a closed pipe).
+    const writer = "setInterval(() => process.stdout.write('tick\\n'), 200)";
+    const parent = `const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(writer)}], { stdio: 'inherit' }); require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); c.unref();`;
+    const t0 = Date.now();
+    const out = normalizeToolOutput(await execTool({ root }).run({ command: node, args: ["-e", parent], timeout_ms: 1000 }, ctx));
+    const pid = await pidIn(pidFile);
+    try {
+      expect(Date.now() - t0).toBeLessThan(5000);
+      expect(out.isError).toBe(false);
+      expect(out.content).toMatch(/exit code 0 in 0\.\ds \(a process it started is still running/);
+      await wait(1000); // several writes after the call returned
+      expect(alive(pid)).toBe(true);
+    } finally {
+      process.kill(pid, "SIGKILL");
+    }
+  });
+
+  it("keeps the true end of long output and decodes characters cut between reads", async () => {
+    const tool = execTool({ root, maxOutputChars: 1000 });
+    const long = normalizeToolOutput(await tool.run({ command: node, args: ["-e", "for (let i = 1; i <= 200000; i++) process.stdout.write(i + '\\n')"] }, ctx));
+    expect(long.content).toMatch(/chars omitted/);
+    expect(long.content.trimEnd().endsWith("199999\n200000")).toBe(true);
+    const euros = normalizeToolOutput(await execTool({ root, maxOutputChars: 200_000 }).run({ command: node, args: ["-e", "process.stdout.write('€'.repeat(30000))"] }, ctx));
+    expect(euros.content).not.toContain("�");
+    const body = euros.content.split("\n").slice(2).join("\n"); // after the command line and the status
+    expect((body.match(/€/g) ?? []).length).toBe(30000);
   });
 });

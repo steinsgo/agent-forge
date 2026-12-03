@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { descendantPids, signalAll } from "../core/process-tree.js";
+import { descendants, signalProcesses } from "../core/process-tree.js";
 import { createInterface } from "node:readline";
 
 export interface ProcessRequest {
@@ -58,15 +58,19 @@ export function runProcess(req: ProcessRequest): Promise<ProcessResult> {
 
     const child = spawn(req.command, req.args, { cwd: req.cwd, env: req.env, stdio: ["pipe", "pipe", "pipe"], shell: false, windowsHide: true });
 
+    const running = (): boolean => child.exitCode === null && child.signalCode === null;
     const kill = (): void => {
-      if (child.exitCode !== null || child.signalCode !== null) return;
+      if (!running()) return;
       // Descendants first (they are found through the child), then the child.
-      const tree = child.pid ? descendantPids(child.pid) : [];
-      signalAll(tree, "SIGTERM");
+      const tree = child.pid ? descendants(child.pid) : [];
+      signalProcesses(tree, "SIGTERM");
       child.kill("SIGTERM");
+      // SIGKILL for whatever ignored SIGTERM, even after the result settled (the timer does not keep the
+      // process alive); only the same processes (a reused pid is left alone) and, while the CLI still runs, its new children.
       killTimer ??= setTimeout(() => {
-        signalAll([...tree, ...(child.pid ? descendantPids(child.pid) : [])], "SIGKILL");
-        child.kill("SIGKILL");
+        const later = running() && child.pid ? descendants(child.pid) : [];
+        signalProcesses([...tree, ...later], "SIGKILL");
+        if (running()) child.kill("SIGKILL");
       }, KILL_GRACE_MS);
       killTimer.unref();
     };
@@ -78,7 +82,6 @@ export function runProcess(req: ProcessRequest): Promise<ProcessResult> {
       if (settled) return;
       settled = true;
       if (timeout) clearTimeout(timeout);
-      if (killTimer) clearTimeout(killTimer);
       req.signal?.removeEventListener("abort", onAbort);
       resolve(result);
     };

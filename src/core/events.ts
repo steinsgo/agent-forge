@@ -139,7 +139,8 @@ export class EventBus {
     const event = { ...input, ts: input.ts ?? nowIso() } as ForgeEvent;
     // Each model call gets an id: its ledger line carries it, so a budget guard that counted the call
     // live (from this event) can skip exactly that line when it reads the ledger.
-    if (event.type === "model.response" && event.callId === undefined) event.callId = newId("call");
+    // An id the emitter gave is kept if the ledger can carry it (1–64 characters), else replaced.
+    if (event.type === "model.response" && !(typeof event.callId === "string" && event.callId.length > 0 && event.callId.length <= 64)) event.callId = newId("call");
     for (const key of [event.type, "*"]) {
       const set = this.handlers.get(key);
       if (!set) continue;
