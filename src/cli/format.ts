@@ -6,6 +6,8 @@ export interface Io {
   cwd: string;
   env: NodeJS.ProcessEnv;
   color: boolean;
+  /** Stops long-running commands (`forge dashboard`) like Ctrl+C would — for tests and embedders. */
+  signal?: AbortSignal;
 }
 
 export function processIo(): Io {

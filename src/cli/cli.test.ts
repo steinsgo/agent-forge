@@ -516,3 +516,36 @@ describe("run command flags", () => {
     }
   });
 });
+
+describe("forge dashboard", () => {
+  it("serves until stopped, checks --port and explains a busy port", async () => {
+    await main(["init"], testIo(dir));
+    const ctrl = new AbortController();
+    const io = { ...testIo(dir), signal: ctrl.signal };
+    const running = main(["dashboard", "--port", "0"], io);
+    let url: string | undefined;
+    for (let i = 0; i < 100 && !url; i++) {
+      url = /→ (http:\/\/127\.0\.0\.1:\d+)/.exec(io.stdout.join("\n"))?.[1];
+      if (!url) await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(url).toBeDefined();
+    expect((await fetch(`${url}/api/overview`)).status).toBe(200);
+    // The same port again: a clear error instead of a stack.
+    const busy = testIo(dir);
+    expect(await main(["dashboard", "--port", String(new URL(url as string).port)], busy)).toBe(1);
+    expect(busy.stderr.join("\n")).toMatch(/port \d+ on 127\.0\.0\.1 is in use \(another dashboard\?\): choose one with --port, or --port 0/);
+    ctrl.abort();
+    expect(await running).toBe(0);
+
+    for (const port of ["abc", "70000", "1.5", " "]) {
+      const bad = testIo(dir);
+      expect(await main(["dashboard", "--port", port], bad), port).toBe(1);
+      expect(bad.stderr.join("\n"), port).toContain("--port must be a whole number from 0 to 65535");
+    }
+    const stopped = new AbortController();
+    stopped.abort();
+    const warned = { ...testIo(dir), signal: stopped.signal };
+    expect(await main(["dashboard", "--port", "0", "--provider", "echo"], warned)).toBe(0);
+    expect(warned.stderr.join("\n")).toContain("--provider and --access only matter with --allow-runs");
+  });
+});
