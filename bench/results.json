@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03T19:45:19.033Z",
+  "generatedAt": "2026-12-03T20:59:01.116Z",
   "model": "claude-opus-5-5",
   "scale": "full",
   "scenarios": [
@@ -252,10 +252,10 @@
         {
           "variant": "memory recall (top-5)",
           "calls": 14,
-          "promptTokens": 2288,
-          "peakPromptTokens": 174,
+          "promptTokens": 2265,
+          "peakPromptTokens": 171,
           "outputTokens": 42,
-          "costUsd": 0.009992,
+          "costUsd": 0.009899999999999999,
           "extra": {
             "questions": 14,
             "answer in prompt": "100%"
@@ -278,10 +278,10 @@
         {
           "variant": "memory recall (top-5)",
           "calls": 14,
-          "promptTokens": 2266,
-          "peakPromptTokens": 170,
+          "promptTokens": 2257,
+          "peakPromptTokens": 171,
           "outputTokens": 42,
-          "costUsd": 0.009904000000000003,
+          "costUsd": 0.009868000000000002,
           "extra": {
             "questions": 14,
             "answer in prompt": "100%"

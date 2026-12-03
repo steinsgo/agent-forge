@@ -293,3 +293,15 @@ describe.each(factories)("%s", (_name, make) => {
     });
   });
 });
+
+describe("reproducible ids", () => {
+  it("names new memories with an injected id generator (a duplicate keeps its id)", async () => {
+    let n = 0;
+    const store = new InMemoryStore({ newId: () => `mem_fixed${++n}`, now: () => new Date("2026-12-01T00:00:00.000Z") });
+    const a = await store.add({ text: "We deploy on Fridays", scope: "project" });
+    const b = await store.add({ text: "Refunds within 30 days", scope: "project" });
+    const again = await store.add({ text: "We deploy on Fridays", scope: "project" });
+    expect([a.record.id, b.record.id, again.record.id]).toEqual(["mem_fixed1", "mem_fixed2", "mem_fixed1"]);
+    expect(a.record.createdAt).toBe("2026-12-01T00:00:00.000Z");
+  });
+});

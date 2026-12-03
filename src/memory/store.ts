@@ -51,6 +51,8 @@ export type MemoryOp = { op: "put"; record: MemoryRecord } | { op: "delete"; id:
 export interface MemoryStoreOptions {
   /** Clock for timestamps and recency (inject a fixed one in tests). */
   now?: () => Date;
+  /** Ids for new memories (default `mem_…`, time-based and random; inject a fixed sequence for reproducible output). */
+  newId?: () => string;
 }
 
 /**
@@ -62,6 +64,7 @@ export interface MemoryStoreOptions {
  */
 export abstract class BaseMemoryStore implements MemoryStore {
   protected readonly now: () => Date;
+  private readonly makeId: () => string;
   /** Live records. Internal objects: callers only ever get clones. */
   protected readonly records = new Map<string, MemoryRecord>();
   private loading: Promise<void> | undefined;
@@ -69,6 +72,7 @@ export abstract class BaseMemoryStore implements MemoryStore {
 
   constructor(opts: MemoryStoreOptions = {}) {
     this.now = opts.now ?? (() => new Date());
+    this.makeId = opts.newId ?? (() => newId("mem"));
   }
 
   protected abstract loadRecords(): Promise<Iterable<MemoryRecord>>;
@@ -116,7 +120,7 @@ export abstract class BaseMemoryStore implements MemoryStore {
     }
 
     const record: MemoryRecord = {
-      id: newId("mem"),
+      id: this.makeId(),
       scope,
       kind: kind ?? "note",
       text,

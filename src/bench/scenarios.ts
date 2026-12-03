@@ -347,7 +347,11 @@ async function memoryScenario(scale: BenchScale, model: string): Promise<Scenari
       variants.push({ ...m.result("replay full history", { questions: questions.length, "answer in prompt": "100%" }), group: lang.group });
     }
     {
-      const store = new InMemoryStore();
+      // Fixed ids and clock: recall lines carry each memory's id, so random ids would move the token counts.
+      // The ids keep the real shape (mem_ + 9 base-36 time chars + 10 hex chars), so the counts stay realistic.
+      const at = new Date("2026-12-01T00:00:00.000Z");
+      let seq = 0;
+      const store = new InMemoryStore({ newId: () => `mem_${at.getTime().toString(36).padStart(9, "0")}${(++seq).toString(16).padStart(10, "0")}`, now: () => at });
       for (const f of lang.facts) await store.add({ text: f.text, scope: "project", kind: "fact" });
       const bus = new EventBus();
       const m = meter(bus);
