@@ -12,7 +12,7 @@ TypeScript library, CLI (`forge`) and local dashboard.
 ```bash
 npm install                 # install deps (Node >= 22.6)
 npm run typecheck           # tsc --noEmit over src/, bench/, examples/
-npm test                    # vitest run (all *.test.ts, offline, ~700 tests)
+npm test                    # vitest run (all *.test.ts, offline, ~750 tests)
 npm run check               # typecheck + tests — must be green before every commit
 npm run coverage            # coverage summary (v8)
 npm run build               # dist/ via tsconfig.build.json + copy dashboard assets
@@ -31,7 +31,8 @@ npx tsx examples/live-smoke.ts                      # live API smoke test (needs
 src/
   core/          types (Message, ContentBlock incl. opaque blocks, Usage), ids,
                  errors, EventBus, Tool helpers, plugin interfaces, BM25,
-                 validateConversation, child-process env filters (env.ts)
+                 validateConversation, child-process env filters (env.ts),
+                 process trees for stopping commands (process-tree.ts)
   providers/     ModelProvider; AnthropicProvider (SDK; streaming, refusal
                  fallback beta, server-side context editing beta, 1h cache TTL);
                  OpenAICompatibleProvider (Chat Completions over fetch: OpenAI,
