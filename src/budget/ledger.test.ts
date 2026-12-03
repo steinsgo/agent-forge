@@ -65,7 +65,7 @@ describe("CostLedger", () => {
     expect(entries).toHaveLength(2);
     expect(entries[0]).toEqual({
       ts: "2026-12-02T10:00:00.000Z", traceId: "tr_1", runId: "run_1", agent: "lead", model: "claude-opus-5-5",
-      usage: usage(1_000, 200, 5_000, 300), costUsd: 0.0123, latencyMs: 850, turn: 1, stopReason: "tool_use",
+      usage: usage(1_000, 200, 5_000, 300), costUsd: 0.0123, latencyMs: 850, turn: 1, stopReason: "tool_use", writer: ledger.writer,
     });
     expect(entries[1]).toMatchObject({
       traceId: "tr_1", runId: "run_2", parentRunId: "run_1", agent: "worker", model: "claude-haiku-4-5", turn: 2,

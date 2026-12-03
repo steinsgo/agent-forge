@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { ValidationError } from "../core/errors.js";
 import type { EventBus, EventOf } from "../core/events.js";
 import { addUsage, emptyUsage, totalInputTokens, type StopReason, type Usage } from "../core/types.js";
@@ -23,6 +24,12 @@ export interface LedgerEntry {
   latencyMs: number;
   turn: number;
   stopReason: StopReason;
+  /**
+   * Which CostLedger instance wrote the line (random per instance). A budget
+   * guard following the file skips the lines of ledgers whose spend it already
+   * counts live, and counts everyone else's (other processes).
+   */
+  writer?: string;
 }
 
 export interface LedgerFilter {
@@ -67,6 +74,8 @@ type ContextKey = (typeof CONTEXT_KEYS)[number];
 
 export class CostLedger {
   private unsubscribe: (() => void) | undefined;
+  /** Stamped on every line this instance appends (see LedgerEntry.writer). */
+  readonly writer = randomBytes(6).toString("hex");
 
   constructor(readonly file: string) {}
 
@@ -84,7 +93,7 @@ export class CostLedger {
 
   /** Synchronous append: on-disk order matches call order, nothing lost on crash. */
   record(entry: LedgerEntry): void {
-    appendJsonlSync(this.file, entry);
+    appendJsonlSync(this.file, { ...entry, writer: this.writer });
   }
 
   /** Entries in file order. Missing file → []; unusable lines are skipped. */
@@ -242,7 +251,7 @@ function instant(value: string | Date, name: "since" | "until"): number {
  * usage object are skipped; missing counters default to 0 so hand-written or
  * imported entries still aggregate.
  */
-function parseLedgerEntry(raw: unknown): LedgerEntry | undefined {
+export function parseLedgerEntry(raw: unknown): LedgerEntry | undefined {
   if (!isRecord(raw)) return undefined;
   const { ts, model, costUsd, usage } = raw;
   if (typeof ts !== "string" || Number.isNaN(Date.parse(ts))) return undefined;
@@ -262,6 +271,7 @@ function parseLedgerEntry(raw: unknown): LedgerEntry | undefined {
     latencyMs: num(raw.latencyMs),
     turn: num(raw.turn),
     stopReason: typeof raw.stopReason === "string" ? (raw.stopReason as StopReason) : "end_turn",
+    ...(typeof raw.writer === "string" ? { writer: raw.writer } : {}),
   };
 }
 

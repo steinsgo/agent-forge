@@ -19,7 +19,15 @@ two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
    - `ContextPolicy` — rewrites the working history before each model call
      (compaction). Implemented by `ContextManager`.
    - `BudgetGate` — `check()` before every model call; throws
-     `BudgetExceededError`. Implemented by `BudgetGuard`.
+     `BudgetExceededError`. Implemented by `BudgetGuard`, which counts its own
+     calls from events and follows `.forge/ledger.jsonl` for everyone else's:
+     each ledger line names its writer (one random id per `CostLedger`), and a
+     check first reads the bytes appended since the last one, skipping the
+     lines of ledgers it already counts live. Agent and global windows thus hold
+     across processes (a dashboard, a chat and a cron job on one workspace); run
+     and trace limits are per process. Calls already in flight elsewhere are not
+     visible until they are written, so parallel processes can overshoot by up
+     to one call each.
    - `RunnerHooks` — before/after model and tool calls (approval gates, logging).
 3. **Provider-neutral core.** `Message`/`ContentBlock` mirror the Anthropic
    Messages API block model (text, tool_use, tool_result, thinking) but belong to

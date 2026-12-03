@@ -1,9 +1,11 @@
+import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { BudgetExceededError } from "../core/errors.js";
 import type { BudgetMetric, EventBus } from "../core/events.js";
 import type { BudgetGate, BudgetScope } from "../core/plugin.js";
 import { emptyUsage, totalInputTokens } from "../core/types.js";
 import { costOf } from "../pricing/models.js";
-import type { LedgerEntry } from "./ledger.js";
+import { parseLedgerEntry, type LedgerEntry } from "./ledger.js";
 import {
   DEFAULT_WARN_AT,
   validateBudgetPolicy,
@@ -81,6 +83,8 @@ export class BudgetGuard implements BudgetGate {
   private readonly notified = new Set<string>();
   private bus: EventBus | undefined;
   private unsubscribe: (() => void) | undefined;
+  /** The ledger file followed for other processes' spend (see followLedger). */
+  private follow: { file: string; offset: number; rest: Buffer; skip: Set<string> } | undefined;
 
   constructor(policy: BudgetPolicy, opts: BudgetGuardOptions = {}) {
     this.policy = validateBudgetPolicy(policy);
@@ -102,8 +106,91 @@ export class BudgetGuard implements BudgetGate {
    * this process, e.g. a dashboard eval job), so one set of limits covers both.
    * Events are still emitted on the attached bus. Returns the unsubscribe function.
    */
-  watch(bus: EventBus): () => void {
+  watch(bus: EventBus, ledgerWriter?: string): () => void {
+    // That bus's ledger lines are counted here live: the ledger follower must skip them.
+    if (ledgerWriter) this.follow?.skip.add(ledgerWriter);
     return bus.on("model.response", (event) => this.record(event));
+  }
+
+  /**
+   * Count spend from the ledger file that this guard does not see as events —
+   * other processes (a dashboard, a chat and a cron job on one workspace) — in
+   * the agent and global day/month/all windows. Reads the file once now (like
+   * `seed`, use one or the other), then before every `check()` only the bytes
+   * appended since. Lines written by `skipWriters` (the ledgers of the buses
+   * this guard is attached to or watches) are skipped: their calls are counted
+   * live. Run and trace limits stay per process.
+   */
+  async followLedger(file: string, skipWriters: readonly string[] = []): Promise<this> {
+    let data: Buffer;
+    try {
+      data = await readFile(file);
+    } catch {
+      data = Buffer.alloc(0);
+    }
+    this.follow = { file, offset: data.length, rest: Buffer.alloc(0), skip: new Set(skipWriters) };
+    this.countLines(data);
+    return this;
+  }
+
+  /** Read what was appended to the followed ledger since the last look. */
+  private catchUp(): void {
+    const f = this.follow;
+    if (!f) return;
+    let size: number;
+    try {
+      size = statSync(f.file).size;
+    } catch {
+      return;
+    }
+    if (size < f.offset) {
+      // Truncated or replaced: what it held was counted already; follow from its end.
+      f.offset = size;
+      f.rest = Buffer.alloc(0);
+      return;
+    }
+    if (size === f.offset) return;
+    const chunk = Buffer.alloc(size - f.offset);
+    let fd: number | undefined;
+    try {
+      fd = openSync(f.file, "r");
+      const got = readSync(fd, chunk, 0, chunk.length, f.offset);
+      f.offset += got;
+      this.countLines(chunk.subarray(0, got));
+    } catch {
+      // Unreadable for a moment: try again at the next check.
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+  }
+
+  /** Count the complete lines of `data` (after any partial line kept from before); keep a trailing partial line. */
+  private countLines(data: Buffer): void {
+    const f = this.follow;
+    if (!f) return;
+    const buf = f.rest.length ? Buffer.concat([f.rest, data]) : data;
+    const end = buf.lastIndexOf(0x0a);
+    // Split on bytes, so a multi-byte character cut by a read is never decoded in halves.
+    f.rest = Buffer.from(buf.subarray(end + 1));
+    if (end < 0) return;
+    const now = this.now();
+    const current = WINDOWS.map((window) => [window, budgetWindowKey(window, now)] as const);
+    for (const line of buf.subarray(0, end).toString("utf8").split("\n")) {
+      if (!line.trim()) continue;
+      let raw: unknown;
+      try {
+        raw = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const entry = parseLedgerEntry(raw);
+      if (!entry || (entry.writer !== undefined && f.skip.has(entry.writer))) continue;
+      const at = new Date(Date.parse(entry.ts));
+      const amount = amountOf(entry);
+      for (const [window, key] of current) {
+        if (budgetWindowKey(window, at) === key) this.addWindowed(entry.agent, key, amount);
+      }
+    }
   }
 
   /** Stop tracking spend and stop emitting events. Accumulated spend is kept. */
@@ -149,6 +236,7 @@ export class BudgetGuard implements BudgetGate {
    * bound; the actual response is counted when it arrives.
    */
   check(scope: BudgetScope, estInputTokens: number, model: string): void {
+    this.catchUp();
     const now = this.now();
     const estTokens = Number.isFinite(estInputTokens) && estInputTokens > 0 ? estInputTokens : 0;
     const estUsd = estTokens > 0 ? costOf(model, { ...emptyUsage(), inputTokens: estTokens }) : 0;
@@ -177,6 +265,7 @@ export class BudgetGuard implements BudgetGate {
    * otherwise every bucket seen so far in the current window is listed.
    */
   status(scope: Partial<BudgetScope> = {}): BudgetStatusRow[] {
+    this.catchUp();
     const now = this.now();
     const rows: BudgetStatusRow[] = [];
     for (const limit of this.limits) {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ForgeEvent } from "./core/events.js";
 import type { ModelRequest } from "./core/types.js";
-import { Forge } from "./forge.js";
+import { Forge, type ForgeOptions } from "./forge.js";
 import { fileMcpTrustStore } from "./mcp/index.js";
 import { CostLedger } from "./budget/index.js";
 import { ScriptedProvider, type ScriptedReply } from "./providers/scripted.js";
@@ -295,6 +295,33 @@ describe("review fixes (Forge)", () => {
     expect((await b.run(agent, "four")).status).toBe("budget_exceeded");
     await b.close();
     await a.close();
+  });
+
+  it("budgets hold across processes: each Forge counts what the others append to the ledger, its own calls once", async () => {
+    const spender = () => new ScriptedProvider(() => ({ content: "done", usage: { inputTokens: 1500, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } }));
+    const agent = { name: "a", instructions: "x" };
+    const open = (maxTokens: number, extra: Partial<ForgeOptions> = {}) =>
+      Forge.open({ root: dir, provider: spender(), userSkills: false, bundledSkills: false, budgets: { limits: [{ id: "all", scope: "global", maxTokens }] }, ...extra });
+    // Two "processes" (separate guards and ledgers), both opened before anything was spent.
+    const a = await open(3000);
+    const b = await open(3000);
+    expect((await a.run(agent, "one")).status).toBe("ok");
+    expect((await b.run(agent, "two")).status).toBe("ok");
+    expect((await a.run(agent, "three")).status).toBe("budget_exceeded");
+    expect((await b.run(agent, "four")).status).toBe("budget_exceeded");
+    await a.close();
+    await b.close();
+
+    // Own calls (and a sharing Forge's) count once: 3,000 of 3,100 spent, a small call still fits.
+    await rm(join(dir, ".forge", "ledger.jsonl"));
+    const c = await open(3100);
+    const d = await open(3100, c.budget ? { budgetGuard: c.budget } : {});
+    expect((await c.run(agent, "five")).status).toBe("ok");
+    expect((await d.run(agent, "six")).status).toBe("ok");
+    expect((await c.run(agent, "seven")).status).toBe("ok");
+    expect((await d.run(agent, "eight")).status).toBe("budget_exceeded");
+    await d.close();
+    await c.close();
   });
 
   it("preloads the clearly matching skill: skills: \"preload\" or preloadSkills in the definition", async () => {

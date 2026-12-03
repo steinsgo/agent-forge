@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { appendFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -308,5 +308,40 @@ describe("helper spend attribution", () => {
     guard.record({ agent: "writer:compactor", runId: "r", traceId: "t", usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0.4 });
     const row = guard.status({ agent: "writer" }).find((s) => s.limitId === "a" && s.metric === "usd");
     expect(row?.used).toBeCloseTo(0.4);
+  });
+});
+
+describe("following the ledger (spend of other processes)", () => {
+  const line = (o: Record<string, unknown>) => `${JSON.stringify({ ts: new Date().toISOString(), model: OPUS, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0, ...o })}\n`;
+  const tokens = (n: number, extra: Record<string, unknown> = {}) => line({ usage: { inputTokens: n, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, ...extra });
+  const policy: BudgetPolicy = { limits: [{ id: "all", scope: "global", window: "day", maxTokens: 1000 }] };
+  const used = (g: BudgetGuard) => g.status().find((r) => r.limitId === "all")?.used ?? 0;
+
+  it("counts what is appended after it opened, skips its own ledgers' lines, and survives cut lines and characters", async () => {
+    const file = join(dir, "ledger.jsonl");
+    await writeFile(file, tokens(100) + tokens(50, { writer: "mine" }));
+    const guard = await new BudgetGuard(policy).followLedger(file, ["mine"]);
+    expect(used(guard)).toBe(100);
+    await appendFile(file, tokens(200, { writer: "other-process" }));
+    expect(used(guard)).toBe(300);
+    await appendFile(file, tokens(999, { writer: "mine" })); // counted live through the bus, not again here
+    expect(used(guard)).toBe(300);
+    // A line written in two pieces, cut inside a multi-byte character of the agent name.
+    const bytes = Buffer.from(tokens(150, { agent: "研究者", writer: "other-process" }), "utf8");
+    const cut = bytes.indexOf(Buffer.from("究", "utf8")) + 1;
+    await appendFile(file, bytes.subarray(0, cut));
+    expect(used(guard)).toBe(300);
+    await appendFile(file, bytes.subarray(cut));
+    expect(used(guard)).toBe(450);
+    expect(guard.status().some((r) => r.key.startsWith("agent:"))).toBe(false); // no agent limit, only global
+    // Garbage lines are skipped; yesterday's spend is not today's.
+    await appendFile(file, "not json\n" + line({ ts: new Date(Date.now() - 2 * 86_400_000).toISOString(), usage: { inputTokens: 500, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } }));
+    expect(used(guard)).toBe(450);
+    expect(() => guard.check({ traceId: "t", runId: "r", agent: "a" }, 600, OPUS)).toThrow(BudgetExceededError);
+    // Truncated (e.g. replaced) file: nothing is counted twice, following goes on from its new end.
+    await writeFile(file, tokens(10));
+    expect(used(guard)).toBe(450);
+    await appendFile(file, tokens(20, { writer: "other-process" }));
+    expect(used(guard)).toBe(470);
   });
 });

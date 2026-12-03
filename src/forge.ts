@@ -177,12 +177,13 @@ export class Forge {
     let unwatchBudget: (() => void) | undefined;
     if (opts.budgetGuard) {
       budget = opts.budgetGuard;
-      unwatchBudget = budget.watch(bus);
+      unwatchBudget = budget.watch(bus, ledger?.writer);
     } else if (opts.budgets !== false) {
       const policy = opts.budgets ?? (await loadBudgetPolicy(paths.budgetsFile));
       if (policy.limits.length > 0) {
         budget = new BudgetGuard(policy, { bus });
-        if (ledger) budget.seed(await ledger.read());
+        // Earlier spend, and from then on what other processes append (this Forge's own calls count live).
+        if (ledger) await budget.followLedger(ledger.file, [ledger.writer]);
         budget.attach(bus);
       }
     }

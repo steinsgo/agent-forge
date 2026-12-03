@@ -286,6 +286,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       dashboard could show "running" forever and its eval jobs bypassed shared budgets;
       new-suite quoting, multi-turn timeout messages, pricing.json validation gaps
 
+- [x] 85. Budgets across processes: ledger lines name their writer, and every budget check
+      first reads what other processes appended to `.forge/ledger.jsonl` (agent/global
+      windows) — a dashboard left open, a long chat and a cron job share one daily limit
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers
