@@ -228,6 +228,12 @@ in the repository, so a cloned project cannot redirect the commands:
   name, retried correctly; the memory was written to `.forge/memory` and both
   calls appear in the run's trace. The offline tests drive the same path with a
   fake CLI that acts as an MCP client.
+- **No API key, Claude Code only** (2026-12-03): `forge init --template team`
+  then `forge workflow run report "How is authentication implemented?"
+  --provider claude-code` with `FORGE_CLAUDE_CODE_ARGS="--model haiku"` — all
+  three nodes (research → critique → write) ok, $0.015 reported, ~42 s; the
+  report cited the workspace's files and flagged what read-only mode kept it
+  from checking (Bash).
 - **Tool bridge with Codex CLI**: the registration follows Codex's documented
   config overrides and is covered by the offline tests' argument checks only —
   **not run against a real Codex CLI**.
