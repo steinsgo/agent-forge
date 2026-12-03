@@ -246,6 +246,9 @@ forge's `read_file` read it. A first attempt that also took the critic's tools
 away entirely cost $0.0089, but the critic could then only flag claims as
 "unverified" and the report hedged; the template's critic therefore checks the
 claims that matter with forge's `search_text`/`read_file` — in API runs too.
+The `lead` keeps Claude Code's tools: asked the same question, it answered
+itself with them for $0.0071, while without them it delegated to the
+researcher and cost $0.0092 (one run each).
 
 ## Environment and credentials
 
