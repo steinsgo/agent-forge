@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -66,6 +67,66 @@ describe("run_command", () => {
     } finally {
       delete process.env["FORGE_TEST_API_KEY"];
       delete process.env["FORGE_TEST_PLAIN"];
+    }
+  });
+});
+
+describe("run_command stops what the command started", () => {
+  // A killed process nobody reaps stays a zombie (state Z in /proc on Linux): that counts as gone.
+  const alive = (pid: number) => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
+    } catch {
+      // No /proc (macOS) or no such process.
+    }
+    try {
+      process.kill(pid, 0);
+      return process.platform !== "linux";
+    } catch {
+      return false;
+    }
+  };
+  // A parent that starts a long-lived child sharing its output (npm test → node → a server) and reports its pid.
+  const parentOf = (pidFile: string, parentExits: boolean) =>
+    `const c = require('child_process').spawn('sleep', ['30'], { stdio: 'inherit' }); require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); ${parentExits ? "c.unref();" : "setInterval(() => {}, 1000);"}`;
+  const pidIn = async (file: string) => Number((await import("node:fs/promises").then((fs) => fs.readFile(file, "utf8"))).trim());
+
+  it.skipIf(process.platform === "win32")("on timeout, kills the whole tree and returns at the timeout, not when a grandchild ends", async () => {
+    const pidFile = join(root, "child.pid");
+    const t0 = Date.now();
+    const out = normalizeToolOutput(await execTool({ root }).run({ command: node, args: ["-e", parentOf(pidFile, false)], timeout_ms: 1000 }, ctx));
+    expect(Date.now() - t0).toBeLessThan(6000);
+    expect(out.isError).toBe(true);
+    expect(out.content).toMatch(/killed after 1\.\ds \(timeout 1000ms\)/);
+    const pid = await pidIn(pidFile);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(alive(pid)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("on abort, says so and stops the tree", async () => {
+    const pidFile = join(root, "child.pid");
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 500);
+    const out = normalizeToolOutput(await execTool({ root }).run({ command: node, args: ["-e", parentOf(pidFile, false)], timeout_ms: 60_000 }, { ...ctx, signal: controller.signal }));
+    expect(out.isError).toBe(true);
+    expect(out.content).toMatch(/stopped after \d+\.\ds \(the run was aborted\)/);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(alive(await pidIn(pidFile))).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("returns soon after the command exits, even if a process it left behind holds its output", async () => {
+    const pidFile = join(root, "child.pid");
+    const t0 = Date.now();
+    const out = normalizeToolOutput(await execTool({ root }).run({ command: node, args: ["-e", parentOf(pidFile, true)], timeout_ms: 60_000 }, ctx));
+    const pid = await pidIn(pidFile);
+    try {
+      expect(Date.now() - t0).toBeLessThan(10_000);
+      expect(out.isError).toBe(false);
+      expect(out.content).toContain("exit code 0");
+      expect(out.content).toContain("a process it started is still running and holds its output: not waited for");
+    } finally {
+      process.kill(pid, "SIGKILL"); // left running by design (a command may start a server on purpose)
     }
   });
 });

@@ -1,4 +1,5 @@
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
+import { descendantPids, signalAll } from "../core/process-tree.js";
 import { createInterface } from "node:readline";
 
 export interface ProcessRequest {
@@ -32,40 +33,7 @@ const KILL_GRACE_MS = 3_000;
  */
 const DRAIN_MS = 2_000;
 
-/** PIDs of every descendant of `pid` (POSIX `ps`; empty where unavailable). */
-export function descendantPids(pid: number): number[] {
-  if (process.platform === "win32") return [];
-  let table: string;
-  try {
-    table = execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 });
-  } catch {
-    return [];
-  }
-  const children = new Map<number, number[]>();
-  for (const line of table.split("\n")) {
-    const [p, pp] = line.trim().split(/\s+/).map(Number);
-    if (!p || pp === undefined || Number.isNaN(pp)) continue;
-    children.set(pp, [...(children.get(pp) ?? []), p]);
-  }
-  const out: number[] = [];
-  const stack = [...(children.get(pid) ?? [])];
-  while (stack.length) {
-    const p = stack.pop() as number;
-    out.push(p);
-    stack.push(...(children.get(p) ?? []));
-  }
-  return out;
-}
-
-function signalAll(pids: number[], sig: NodeJS.Signals): void {
-  for (const p of pids) {
-    try {
-      process.kill(p, sig);
-    } catch {
-      // already gone
-    }
-  }
-}
+export { descendantPids } from "../core/process-tree.js";
 
 /**
  * Run a command without a shell, feed it stdin, stream stdout line by line and
