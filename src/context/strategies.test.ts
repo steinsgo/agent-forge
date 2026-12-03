@@ -508,3 +508,50 @@ describe("llmSummarizer", () => {
     expect(events[0]).toMatchObject({ agent: "agent:compactor", model: "claude-opus-5-5" });
   });
 });
+
+describe("compaction edge cases", () => {
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+  it("never cuts an emoji (a surrogate pair) in half when truncating a tool result", () => {
+    // No newlines to snap to: every cut lands wherever the token budget says.
+    for (const unit of ["😀", "a😀", "ab😀", "𠀋x"]) {
+      const content = unit.repeat(3000);
+      for (const maxTokens of [50, 101, 257, 500, 999]) {
+        for (const headRatio of [0.3, 0.5, 0.7]) {
+          const out = truncateMiddle(content, maxTokens, headRatio);
+          expect(lone.test(out), `${unit} ${maxTokens} ${headRatio}`).toBe(false);
+          expect(out).toContain("…[truncated ~");
+        }
+      }
+    }
+  });
+
+  it("a conversation compacted twice keeps the first summary inside the second", async () => {
+    const long = (s: string) => `${s} ${"detail ".repeat(120)}`;
+    let messages: Message[] = [
+      userMessage(long("u0 plan the migration to Postgres 16")),
+      assistantMessage(long("a1 inventory done")),
+      userMessage(long("u2 keep the read replicas")),
+      assistantMessage(long("a3 replicas noted")),
+      userMessage("u4 next"),
+      assistantMessage("a5 ok"),
+    ];
+    const first = await summarizeOldTurns(messages, { summarize: async (t) => extractiveSummary(t), keepLastTurns: 1 });
+    expect(first.saved).toBeGreaterThan(0);
+    messages = [
+      ...first.messages,
+      assistantMessage(long("a6 cut-over plan written")),
+      userMessage(long("u7 schedule it for Sunday")),
+      assistantMessage(long("a8 scheduled")),
+      userMessage("u9 thanks"),
+      assistantMessage("a10 done"),
+    ];
+    const second = await summarizeOldTurns(messages, { summarize: async (t) => extractiveSummary(t), keepLastTurns: 1 });
+    const summary = (second.messages[0]?.content[0] as { text?: string }).text ?? "";
+    expect(summary).toMatch(/- earlier summary: Earlier conversation \(extractive summary; details omitted\): - user: u0 plan the migration to Postgres 16/);
+    expect(summary).toContain("- assistant: a6 cut-over plan written");
+    // Still one summary block, not one nested inside another's tags.
+    expect(summary.match(/<conversation-summary>/g)).toHaveLength(1);
+  });
+});
+
