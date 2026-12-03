@@ -99,8 +99,9 @@ export class McpHttpClient {
       this.serverInfoValue = isRecord(info) && typeof info["name"] === "string" ? { name: info["name"], version: typeof info["version"] === "string" ? info["version"] : "" } : { name: this.name, version: "" };
       if (typeof result["instructions"] === "string") this.instructionsValue = result["instructions"];
       await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, AbortSignal.timeout(this.timeoutOf({})));
-      // close() while the handshake finished: stay closed.
-      if (this.stateValue === "closed") throw this.closedError("connect");
+      // close() while the handshake finished: stay closed (read through the getter: an await
+      // above may have changed the state, which TypeScript's narrowing does not see).
+      if (this.state === "closed") throw this.closedError("connect");
       this.stateValue = "connected";
     } catch (err) {
       this.stateValue = "closed";
