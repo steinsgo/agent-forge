@@ -382,6 +382,12 @@ trace id, judge cost) and the totals. `listEvalRuns`, `readEvalRun`,
   the dashboard's `/api/evals` worked from the installed package. With no
   Claude Code tools (`--tools ""`) the judge's prompt is ≈ 4k tokens instead of
   ≈ 38k: $0.0007 instead of $0.0027 per judged case (−73%).
+- Again from a freshly packed tarball on 2026-12-04 (03:20 JST), after the team
+  template moved its researcher, critic and writer to `nativeTools: false`:
+  `team-smoke` 3/3, $0.0055 + judge $0.0008, valid JUnit, `eval add`, `forge
+  ledger` and the dashboard (UI assets and API) from the installed package. The
+  first attempt ran into the account's usage limit: every case failed fast with
+  Claude Code's own message, reported as errors in the table and the JUnit file.
 - Not verified live: the Anthropic API path (no key in the build
   environment) and the Codex / Gemini CLI paths (no logins).
 
