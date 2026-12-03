@@ -99,7 +99,7 @@ forge eval run <suite> [--case id]... [--agent name] [--model id] [--judge-model
                        [--context off|light|balanced|aggressive|server]
                        [--provider anthropic|echo|claude-code|codex|gemini] [--access mode]
                        [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec]
-                       [--label text] [--yes] [--json]
+                       [--label text] [--junit file] [--yes] [--json]
 ```
 
 - `--case` (repeatable) runs only those cases.
@@ -129,6 +129,43 @@ of the same run remembered). In the library: `snapshotMemory()` and
 
 **Exit codes.** `run` exits 0 only when every case passed and none was
 skipped, so it can gate CI. `compare` exits 1 when a case regressed.
+
+## In CI
+
+`forge eval run` exits 1 unless every case passed, and `--junit <file>` also
+writes the run as JUnit XML (one testcase per case attempt: failed checks as
+`<failure>`, crashed runs as `<error>`, cases skipped by the cost cap as
+`<skipped>`, the answer, cost, tokens and trace id in `<system-out>`), which
+GitHub Actions test reporters, GitLab (`artifacts:reports:junit`), Jenkins and
+CircleCI display per case. Missing directories in the path are created.
+
+```yaml
+# .github/workflows/evals.yml
+name: evals
+on: [pull_request]
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npx forge eval run support --max-cost 1.00 --label "pr-${{ github.event.number }}" --junit reports/evals.xml
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-results
+          path: |
+            reports/evals.xml
+            .forge/eval-runs/
+```
+
+`--max-cost` bounds what one CI run can spend. `.forge/eval-runs/` is not kept
+between CI jobs; upload it (as above) or commit chosen runs if you want
+`forge eval compare` against a baseline later.
 
 ## Comparing runs
 

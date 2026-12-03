@@ -1,9 +1,11 @@
-import { join, relative } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import { compareEvalRuns, listEvalRuns, readEvalRun, saveEvalRun, summarizeCases, type EvalComparison } from "../evals/store.js";
 import { loadEvalSuites, type EvalSuite } from "../evals/suite.js";
 import { runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunOptions, type EvalRunRecord } from "../evals/runner.js";
 import { totalTokens } from "../evals/checks.js";
+import { evalRunToJUnit } from "../evals/junit.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
@@ -76,7 +78,7 @@ const runRef = (r: { id: string; label?: string }) => (r.label ? `${r.id} (${r.l
 
 export const evalCommand: Command = {
   usage:
-    'eval [list | run <suite> | history <suite> | show <suite> [run] | compare <suite> [base] [head]] [--case id] [--agent name] [--model id] [--judge-model id] [--context preset] [--provider …] [--access mode] [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec] [--label text] [--yes]',
+    'eval [list | run <suite> | history <suite> | show <suite> [run] | compare <suite> [base] [head]] [--case id] [--agent name] [--model id] [--judge-model id] [--context preset] [--provider …] [--access mode] [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec] [--label text] [--junit file] [--yes]',
   summary: "Run eval suites (.forge/evals/*.yaml): pass rate, cost and tokens per case; compare runs",
   help:
     "A suite is a list of tasks with checks (contains, notContains, equals, regex, toolCalled, toolNotCalled, maxCostUsd, maxTokens, maxTurns, maxSeconds, status, judge); see docs/EVALS.md.\n" +
@@ -84,6 +86,7 @@ export const evalCommand: Command = {
     "  --model replaces the top-level agent's model, --context picks the context preset, --label names the run for later comparison.\n" +
     "  --repeat N runs each case N times; --max-cost stops starting cases once agent + judge spend reaches the cap.\n" +
     "  Memory writes during a run go to a scratch copy of .forge/memory. Side-effecting tools need --yes, as in workflows.\n" +
+    "  --junit report.xml also writes the result as JUnit XML for CI test reports.\n" +
     "history: saved runs, newest first. show: one run case by case (default: the latest). compare: two runs (default: the latest two).\n" +
     PROVIDER_HELP,
   options: {
@@ -98,6 +101,7 @@ export const evalCommand: Command = {
     "max-cost": { type: "string" },
     timeout: { type: "string" },
     label: { type: "string" },
+    junit: { type: "string" },
     limit: { type: "string" },
     yes: { type: "boolean", short: "y" },
   },
@@ -240,6 +244,8 @@ export const evalCommand: Command = {
     const timeout = positiveNum(args.values["timeout"], "timeout");
     if (timeout !== undefined) runOpts.timeoutSeconds = timeout;
     runOpts.settings = { context, provider: flags.provider ?? "default", ...(flags.cliAccess ? { access: flags.cliAccess } : {}) };
+    const junit = args.values["junit"];
+    if (junit !== undefined && (typeof junit !== "string" || !junit.trim())) throw new ValidationError("--junit needs a file path");
 
     const previous = (await listEvalRuns(paths.forgeDir, suite.name))[0];
     const memory = await snapshotMemory(join(paths.forgeDir, "memory"));
@@ -258,9 +264,14 @@ export const evalCommand: Command = {
         await forge.close();
       }
       const file = await saveEvalRun(paths.forgeDir, record);
+      const junitFile = typeof junit === "string" ? resolve(io.cwd, junit) : undefined;
+      if (junitFile) {
+        await mkdir(dirname(junitFile), { recursive: true });
+        await writeFile(junitFile, evalRunToJUnit(record), "utf8");
+      }
       const cmp = previous ? await readEvalRun(paths.forgeDir, suite.name, previous.id) : undefined;
       if (json) {
-        printJson(io, { ...record, file, ...(cmp ? { comparison: compareEvalRuns(cmp, record) } : {}) });
+        printJson(io, { ...record, file, ...(junitFile ? { junit: junitFile } : {}), ...(cmp ? { comparison: compareEvalRuns(cmp, record) } : {}) });
       } else {
         const byCase = summarizeCases(record.cases);
         io.out(
@@ -272,6 +283,7 @@ export const evalCommand: Command = {
         io.out(summaryLine(io, record));
         if (cmp) io.out(`vs ${runRef(cmp)}: ${comparisonLine(compareEvalRuns(cmp, record))}`);
         io.out(style(io, "gray", `saved ${relative(paths.root, file)} · details: forge eval show ${suite.name} ${record.id}`));
+        if (junitFile) io.out(style(io, "gray", `JUnit XML: ${relative(io.cwd, junitFile) || junitFile}`));
       }
       return record.totals.passed === record.totals.attempts ? 0 : 1;
     } finally {

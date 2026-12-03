@@ -203,6 +203,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       the comparison with the previous run; `/api/evals`, `/api/evals/:suite/:run`; the demo
       workspace gains two eval runs and the Chromium e2e check covers both pages
 
+- [x] 68. `forge eval run --junit <file>`: JUnit XML for CI test reports (failures,
+      errors, skipped, answer/cost/trace in system-out; XML-invalid characters replaced,
+      checked with a real XML parser); docs/EVALS.md gains a GitHub Actions example
+
 ## Later / ideas
 
 - OpenAI-compatible provider adapter
