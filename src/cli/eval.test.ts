@@ -190,6 +190,20 @@ describe("forge eval", () => {
     expect(xml).toContain('<testsuite name="smoke (context balanced)"');
   });
 
+  it("--skills on,off measures what the skills add (the index leaves the prompt)", async () => {
+    await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
+    const io = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--skills", "on,off", "--json"], io)).toBe(0);
+    const r = JSON.parse(io.stdout.join("\n")) as { runs: { variant: string; settings: Record<string, unknown>; totals: { tokens: number } }[] };
+    expect(r.runs.map((x) => x.variant)).toEqual(["skills on", "skills off"]);
+    expect(r.runs[1]?.settings).toMatchObject({ skills: "off" });
+    expect(r.runs[0]?.settings).not.toHaveProperty("skills");
+    expect(r.runs[1]?.totals.tokens).toBeLessThan(r.runs[0]?.totals.tokens ?? 0);
+    const bad = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--skills", "maybe"], bad)).toBe(1);
+    expect(bad.stderr.join("\n")).toContain('--skills must be on, off or on,off (got "maybe")');
+  });
+
   it("counts earlier variants against --max-cost and rejects empty list entries", async () => {
     await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
     const io = testIo();

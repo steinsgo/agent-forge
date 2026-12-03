@@ -79,6 +79,11 @@ export interface ForgeOptions {
   budgets?: BudgetPolicy | false;
   /** Where agents read and write memories (default `.forge/memory`); evals point it at a scratch copy. */
   memoryDir?: string;
+  /**
+   * false: agents built from definitions get no skills (no index in the
+   * prompt, no load_skill), e.g. to measure what skills add (`forge eval run --skills on,off`).
+   */
+  skills?: boolean;
   /** Include the skills bundled with agent-forge (default true). */
   bundledSkills?: boolean;
   /** Include ~/.forge/skills (default true). */
@@ -123,6 +128,8 @@ export class Forge {
   readonly definitionErrors: { file: string; message: string }[] = [];
   /** Problems in .forge/pricing.json (its valid entries are still used). */
   readonly pricingErrors: string[] = [];
+  /** Agents get no skills (ForgeOptions.skills === false). */
+  private skillsOff = false;
   /** MCP servers from .forge/mcp.json (or .mcp.json); started on first use. */
   mcpServers: McpServerConfig[] = [];
   mcpWarnings: string[] = [];
@@ -233,6 +240,7 @@ export class Forge {
 
     const forge = new Forge(paths, bus, runtime, skills, memory, ledger, budget, recorder);
     forge.pricingErrors.push(...pricing.errors);
+    forge.skillsOff = opts.skills === false;
     const loaded = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
     for (const a of loaded.agents) forge.agents.set(a.name, a);
     forge.definitionErrors.push(...loaded.errors);
@@ -337,8 +345,10 @@ export class Forge {
       tools.push(t);
     }
     const plugins: AgentPlugin[] = [];
-    if (def.skills === true) plugins.push(skillsPlugin(this.skills));
-    else if (Array.isArray(def.skills) && def.skills.length > 0) plugins.push(skillsPlugin(this.skills, { include: def.skills }));
+    if (!this.skillsOff) {
+      if (def.skills === true) plugins.push(skillsPlugin(this.skills));
+      else if (Array.isArray(def.skills) && def.skills.length > 0) plugins.push(skillsPlugin(this.skills, { include: def.skills }));
+    }
     if (def.memory === "auto") {
       plugins.push(memoryPlugin(this.memory, { extract: { provider: this.runtime.provider, ...(def.model ? { model: def.model } : {}) } }));
     } else if (def.memory) plugins.push(memoryPlugin(this.memory));

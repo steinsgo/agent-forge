@@ -59,7 +59,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge run "<任务>"` | 运行 agent（`--agent`、`--model`、`--context off\|light\|balanced\|aggressive\|server`、`--budget-usd`、`--timeout`、`--cache-ttl 1h`、`--allow-write [--yes]`、`--json`；`--provider anthropic\|openai\|echo\|claude-code\|codex\|gemini`、`--access read-only\|workspace-write\|full` 用于 agent CLI） |
 | `forge chat` | 交互式会话（`/new`、`/cost`、`/exit`），整段对话在一条 trace 里 |
 | `forge workflow list\|show\|run` | YAML 工作流；失败后 `--resume` 复用已成功的节点 |
-| `forge eval list\|run\|history\|show\|compare\|add` | `.forge/evals/*.yaml` 评测套件：每个用例的通过率、成本、token，以及两次运行的对比；`--model a,b --context x,y` 一条命令横向对比多个模型/上下文预设（`--repeat`、`--max-cost`、`--label`；CI 用 `--junit` 生成测试报告，`--baseline` 加 `--max-cost-increase` / `--max-token-increase` 拦住成本回退）；`add --from-trace latest` 把真实运行变成用例 |
+| `forge eval list\|run\|history\|show\|compare\|add` | `.forge/evals/*.yaml` 评测套件：每个用例的通过率、成本、token，以及两次运行的对比；`--model a,b --context x,y --skills on,off` 一条命令横向对比多个模型/上下文预设/有无技能（`--repeat`、`--max-cost`、`--label`；CI 用 `--junit` 生成测试报告，`--baseline` 加 `--max-cost-increase` / `--max-token-increase` 拦住成本回退）；`add --from-trace latest` 把真实运行变成用例 |
 | `forge skills list\|usage\|show\|validate\|new\|add\|remove\|enable\|disable` | 技能管理与 token 成本；`usage` 看哪些技能真的被加载过 |
 | `forge memory list\|search\|add\|forget\|compact` | 查看和编辑记忆 |
 | `forge ledger --by agent\|model\|day` | 成本、token、缓存命中率与缓存节省 |

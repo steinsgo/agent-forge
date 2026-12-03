@@ -270,6 +270,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       headers, notifications on the way, server requests declined, cancel on timeout/abort,
       DELETE on close; the trust prompt shows URL and headers; legacy SSE still skipped
 
+- [x] 82. `forge eval run --skills on,off`: every case with and without skills (Forge option
+      `skills: false` builds agents without the index or load_skill), side by side —
+      what skills add in pass rate and cost in tokens
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

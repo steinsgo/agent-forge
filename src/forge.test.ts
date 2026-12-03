@@ -263,4 +263,21 @@ describe("review fixes (Forge)", () => {
     expect(["budget_exceeded", "max_turns", "ok"]).toContain(r.status);
     await forge.close();
   });
+
+  it("skills: false builds agents without skills (no index, no load_skill)", async () => {
+    const run = async (skills: boolean | undefined) => {
+      const provider = new ScriptedProvider(["done"]);
+      const forge = await Forge.open({ root: dir, provider, record: false, userSkills: false, ...(skills === undefined ? {} : { skills }) });
+      await forge.run("assistant", "hi");
+      await forge.close();
+      const req = provider.calls[0];
+      return { tools: (req?.tools ?? []).map((t) => t.name), labels: (req?.system ?? []).map((b) => b.label) };
+    };
+    const on = await run(undefined);
+    expect(on.tools).toContain("load_skill");
+    expect(on.labels).toContain("skills-index");
+    const off = await run(false);
+    expect(off.tools).not.toContain("load_skill");
+    expect(off.labels).not.toContain("skills-index");
+  });
 });

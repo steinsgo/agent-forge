@@ -154,7 +154,7 @@ fails the check with the reply quoted.
 
 ```
 forge eval run <suite> [--case id]... [--agent name] [--model id] [--judge-model id]
-                       [--context off|light|balanced|aggressive|server]
+                       [--context off|light|balanced|aggressive|server] [--skills on,off]
                        [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode]
                        [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec]
                        [--label text] [--junit file] [--baseline run|file.json]
@@ -198,9 +198,12 @@ started are stopped), the remaining ones are skipped, and the run is still
 saved with what finished; the memory copy is removed. A second Ctrl-C quits at
 once.
 
-## Several models or context presets in one command
+## Several models, context presets or skills on/off in one command
 
-`--model` and `--context` take comma-separated lists. The suite runs once per
+`--model` and `--context` take comma-separated lists, and `--skills on,off`
+runs every case with and without skills (no skills index in the prompt, no
+`load_skill`, for delegated agents too) — what the skills add in pass rate,
+and what they cost in tokens. The suite runs once per
 combination, each run is saved on its own (labelled with its model and
 preset, after `--label` if you gave one), and a side-by-side table names the
 cheapest variant among those with the best pass rate:

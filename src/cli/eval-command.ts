@@ -107,12 +107,12 @@ async function gitignoreHint(forgeDir: string, io: Io): Promise<void> {
 
 export const evalCommand: Command = {
   usage:
-    'eval [list | run <suite> | history <suite> | show <suite> [run] | compare <suite> [base] [head] | add <suite> --from-trace <id|latest> [--id case]] [--case id] [--agent name] [--model id] [--judge-model id] [--context preset] [--provider …] [--access mode] [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec] [--label text] [--junit file] [--baseline run|file.json] [--max-cost-increase pct] [--max-token-increase pct] [--yes]',
+    'eval [list | run <suite> | history <suite> | show <suite> [run] | compare <suite> [base] [head] | add <suite> --from-trace <id|latest> [--id case]] [--case id] [--agent name] [--model id] [--judge-model id] [--context preset] [--skills on,off] [--provider …] [--access mode] [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec] [--label text] [--junit file] [--baseline run|file.json] [--max-cost-increase pct] [--max-token-increase pct] [--yes]',
   summary: "Run eval suites (.forge/evals/*.yaml): pass rate, cost and tokens per case; compare runs",
   help:
     "A suite is a list of tasks with checks (contains, notContains, equals, regex, toolCalled, toolNotCalled, maxCostUsd, maxTokens, maxTurns, maxSeconds, status, judge); see docs/EVALS.md.\n" +
     "run: runs every case (or --case id, repeatable) and saves the result to .forge/eval-runs/<suite>/; exits 1 unless every case passed.\n" +
-    "  --model a,b and/or --context x,y run the suite once per combination and print them side by side (cheapest at the best pass rate first named).\n" +
+    "  --model a,b, --context x,y and/or --skills on,off run the suite once per combination and print them side by side (cheapest at the best pass rate first named).\n" +
     "  --model replaces the top-level agent's model, --context picks the context preset, --label names the run for later comparison.\n" +
     "  --repeat N runs each case N times; --max-cost stops starting cases once agent + judge spend reaches the cap.\n" +
     "  Memory writes during a run go to a scratch copy of .forge/memory. Side-effecting tools need --yes, as in workflows.\n" +
@@ -129,6 +129,7 @@ export const evalCommand: Command = {
     model: { type: "string" },
     "judge-model": { type: "string" },
     context: { type: "string" },
+    skills: { type: "string" },
     repeat: { type: "string" },
     concurrency: { type: "string" },
     "max-cost": { type: "string" },
@@ -335,6 +336,8 @@ export const evalCommand: Command = {
     const contexts = list("context") ?? ["balanced"];
     for (const c of contexts) if (!PRESETS.includes(c)) throw new ValidationError(`--context must be one of ${PRESETS.join(", ")} (got "${c}")`);
     const models = list("model");
+    const skillModes = list("skills") ?? ["on"];
+    for (const m of skillModes) if (m !== "on" && m !== "off") throw new ValidationError(`--skills must be on, off or on,off (got "${m}")`);
     const runOpts: EvalRunOptions = {};
     const caseIds = args.values["case"] as string[] | undefined;
     if (caseIds?.length) runOpts.cases = caseIds;
@@ -358,10 +361,10 @@ export const evalCommand: Command = {
     if (baselineRef !== undefined && (typeof baselineRef !== "string" || !baselineRef.trim())) throw new ValidationError("--baseline needs a run id or a saved run file");
 
     // One run per (model, context) combination; a single one is the plain case.
-    const variants = (models ?? [undefined]).flatMap((model) => contexts.map((context) => ({ model, context })));
+    const variants = (models ?? [undefined]).flatMap((model) => contexts.flatMap((context) => skillModes.map((skills) => ({ model, context, skills }))));
     const matrix = variants.length > 1;
-    const variantName = (v: { model: string | undefined; context: string }) =>
-      [models && models.length > 1 ? v.model : undefined, contexts.length > 1 ? `context ${v.context}` : undefined].filter(Boolean).join(" · ");
+    const variantName = (v: { model: string | undefined; context: string; skills: string }) =>
+      [models && models.length > 1 ? v.model : undefined, contexts.length > 1 ? `context ${v.context}` : undefined, skillModes.length > 1 ? `skills ${v.skills}` : undefined].filter(Boolean).join(" · ");
     const previous = (await listEvalRuns(paths.forgeDir, suite.name))[0];
     if ((gated || baselineRef !== undefined) && matrix) {
       throw new ValidationError("--baseline and the cost/token gates take a single variant; compare variants with forge eval compare");
@@ -390,7 +393,7 @@ export const evalCommand: Command = {
         // Every variant starts from the same memory: writes go to a fresh scratch copy.
         const memory = await snapshotMemory(join(paths.forgeDir, "memory"));
         try {
-          const opts: ForgeOptions = { root: paths.root, context: v.context as ContextPreset, ...flags, cliEnv: io.env, memoryDir: memory.dir };
+          const opts: ForgeOptions = { root: paths.root, context: v.context as ContextPreset, ...flags, cliEnv: io.env, memoryDir: memory.dir, ...(v.skills === "off" ? { skills: false } : {}) };
           // Unattended like workflows: side-effecting tools need --yes, otherwise they are denied.
           if (args.values["yes"]) opts.approve = cliApprover({ yes: true, err: io.err });
           opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), err: io.err });
@@ -404,7 +407,7 @@ export const evalCommand: Command = {
               ...(v.model ? { model: v.model } : {}),
               spentUsd: spent,
               signal: interrupt.signal,
-              settings: { context: v.context, provider: flags.provider ?? "default", ...(flags.cliAccess ? { access: flags.cliAccess } : {}) },
+              settings: { context: v.context, provider: flags.provider ?? "default", ...(flags.cliAccess ? { access: flags.cliAccess } : {}), ...(v.skills === "off" ? { skills: "off" } : {}) },
               ...(json ? {} : { onCaseEnd: (r: EvalCaseResult) => io.err(caseLine(io, r, repeatShown)) }),
             });
           } finally {

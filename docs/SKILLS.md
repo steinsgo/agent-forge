@@ -146,3 +146,11 @@ The dashboard's Skills page shows the same in a "Used (30d)" column. Loads by
 the auto-preload count, as do loads through the tool bridge from CLI agents;
 a CLI agent reading a `SKILL.md` with its own file tools is not seen.
 
+## Does a skill help?
+
+Run an eval suite with and without skills and compare pass rate and tokens:
+`forge eval run <suite> --skills on,off` (see [EVALS.md](EVALS.md)). The run
+without skills has no index in the prompt and no `load_skill` tool, for every
+agent of the workspace, so the difference is what the skills add — answers that
+pass only with the skill, and the tokens the index and the loaded bodies cost.
+
