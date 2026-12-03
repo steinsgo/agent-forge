@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { stringify } from "yaml";
 import { ValidationError } from "../core/errors.js";
 import {
   hasSkillErrors,
@@ -19,11 +20,9 @@ import { skillUsage } from "../tracing/skill-usage.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { formatTokens, style, table, truncate } from "./format.js";
 
+// Front matter written by the YAML library, so any description (": ", " #", quotes, newlines) reads back as given.
 const SKILL_TEMPLATE = (name: string, description: string) => `---
-name: ${name}
-description: ${description}
-tags: []
-version: "0.1"
+${stringify({ name, description, tags: [], version: "0.1" }, { lineWidth: 0 }).trimEnd()}
 ---
 # ${name}
 

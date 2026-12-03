@@ -144,6 +144,30 @@ describe("skills command", () => {
     expect(ioShow.stdout.join("\n")).toContain('<skill name="code-review"');
     expect(await main(["skills", "show", "nope"], testIo(dir))).toBe(1);
   });
+
+  it("skills new writes a skill that loads, whatever its description says", async () => {
+    // The default description has ": " in it; these would break or cut a plain YAML value.
+    const descriptions: [string, string | undefined][] = [
+      ["default-text", undefined],
+      ["colon", "Writes reports: weekly ones, for the team"],
+      ["hash", "Summarise logs #ops channel before the standup"],
+      ["quoted", '"Quoted" start, and a trailing backslash \\'],
+      ["dash", "- starts like a list item; [brackets] {braces} & *stars*"],
+      ["two-lines", "First line of the description.\nSecond line: more detail."],
+    ];
+    for (const [name, description] of descriptions) {
+      // `--description=…`: a value starting with "-" must be attached (node's parseArgs refuses it otherwise).
+      expect(await main(["skills", "new", name, ...(description === undefined ? [] : [`--description=${description}`])], testIo(dir)), name).toBe(0);
+      const v = testIo(dir);
+      expect(await main(["skills", "validate", join(".forge", "skills", name)], v), `${name}: ${v.stdout.join(" ")}`).toBe(0);
+      const show = testIo(dir);
+      expect(await main(["skills", "show", name, "--json"], show)).toBe(0);
+      const skill = JSON.parse(show.stdout.join("\n")) as { description: string; tags: string[]; version?: string };
+      // Read back as given (skills keep the description on one line: it is the index line).
+      expect(skill.description).toBe(description?.replace(/\s*\n\s*/g, " ") ?? `TODO: what ${name} does and when to use it.`);
+      expect(skill.tags).toEqual([]);
+    }
+  });
 });
 
 describe("memory command", () => {
