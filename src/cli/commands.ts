@@ -7,7 +7,7 @@ import { loadAgentDefinitions } from "../agents/definitions.js";
 import type { ForgeEvent } from "../core/events.js";
 import { totalInputTokens } from "../core/types.js";
 import { loadPricingFile } from "../pricing/file.js";
-import { formatUsd, listPricing, registerPricing } from "../pricing/models.js";
+import { clearWorkspacePricing, formatUsd, listPricing, setWorkspacePricing } from "../pricing/models.js";
 import { ensureWorkspace, findWorkspaceRoot, workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
 import { listRuns, readTrace, type RunSummary } from "../tracing/recorder.js";
 import { formatDuration, formatTokens, style, table, truncate, type Io } from "./format.js";
@@ -130,9 +130,10 @@ export const modelsCommand: Command = {
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const custom = await loadPricingFile(join(paths.forgeDir, "pricing.json"));
-    for (const m of custom.models) registerPricing(m);
+    const token = setWorkspacePricing(custom.models);
     for (const e of custom.errors) io.err(`warning: ${e}`);
     const rows = listPricing();
+    clearWorkspacePricing(token);
     if (args.values["json"]) {
       printJson(io, rows);
       return 0;

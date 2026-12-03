@@ -56,6 +56,27 @@ describe("pricing file", () => {
     expect(parsePricingText("[]").errors).toEqual(['pricing.json: expected { "models": [ … ] }']);
   });
 
+  it("rejects bad limits and labels, and prices openai:-prefixed ids without the prefix", () => {
+    const r = parsePricingText(
+      JSON.stringify({
+        models: [
+          { id: "cw", inputPerMTok: 1, outputPerMTok: 1, contextWindow: "big" },
+          { id: "mo", inputPerMTok: 1, outputPerMTok: 1, maxOutputTokens: 0.5 },
+          { id: "lbl", inputPerMTok: 1, outputPerMTok: 1, label: 5 },
+          { id: "openai:routed-r1", inputPerMTok: 1, outputPerMTok: 1, contextWindow: 32768 },
+          { id: "routed-r1", inputPerMTok: 2, outputPerMTok: 2 },
+        ],
+      }),
+    );
+    expect(r.models.map((m) => [m.id, m.contextWindow])).toEqual([["routed-r1", 32768]]);
+    expect(r.errors).toEqual([
+      "pricing.json: models[0] (cw): contextWindow must be a positive whole number of tokens",
+      "pricing.json: models[1] (mo): maxOutputTokens must be a positive whole number of tokens",
+      "pricing.json: models[2] (lbl): label must be a non-empty string (at most 200 characters)",
+      'pricing.json: models[4]: "routed-r1" is listed twice',
+    ]);
+  });
+
   it("treats a missing file as no prices and reports an unreadable one", async () => {
     expect(await loadPricingFile(join(dir, "none.json"))).toEqual({ models: [], errors: [] });
     const r = await loadPricingFile(dir); // a directory
@@ -88,10 +109,12 @@ describe("pricing file", () => {
     expect(getPricing("proxy-model-x1")?.custom).toBe(true);
     const free = await forge.run({ name: "a", instructions: "x", model: "unpriced-model-y1" }, "hi");
     await forge.run({ name: "a", instructions: "x", model: "unpriced-model-y1" }, "again");
+    expect(costOf("proxy-model-x1-20260101", { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })).toBeCloseTo(1, 6);
     await forge.close();
     expect(free.costUsd).toBe(0);
     expect(warnings).toEqual([expect.stringContaining('openai: "unpriced-model-y1" has no price in forge\'s table or .forge/pricing.json')]);
-    expect(costOf("proxy-model-x1-20260101", { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })).toBeCloseTo(1, 6);
+    // The workspace's prices apply while it is open, not to whatever the process opens next.
+    expect(getPricing("proxy-model-x1")).toBeUndefined();
   });
 
   it("prices a deployment by its configured id when the server reports the underlying model, and flags unpriced calls", async () => {

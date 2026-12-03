@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { costBreakdown, costOf, formatUsd, getPricing, registerPricing } from "./index.js";
+import { acceptsEffort, clearWorkspacePricing, costBreakdown, costOf, formatUsd, getPricing, registerPricing, setWorkspacePricing, type ModelPricing } from "./index.js";
 
 describe("pricing", () => {
   it("prices the default model including cache read/write", () => {
@@ -101,5 +101,48 @@ describe("model variants vs siblings", () => {
     for (const id of ["codex:gpt-5-pro", "gpt-5.2-pro", "gpt-5-nano", "codex:gpt-5.2-codex", "gpt-5.1-codex-mini", "gemini-3.1-pro-preview-tts", "xclaude-opus-5-5"]) {
       expect(getPricing(id), id).toBeUndefined();
     }
+  });
+});
+
+describe("workspace prices (.forge/pricing.json)", () => {
+  const price = (id: string, input: number, output: number, extra: Partial<ModelPricing> = {}): ModelPricing => ({
+    id, label: id, inputPerMTok: input, outputPerMTok: output, cacheReadPerMTok: input / 10, cacheWrite5mPerMTok: input, cacheWrite1hPerMTok: input, contextWindow: 0, maxOutputTokens: 0, custom: true, ...extra,
+  });
+  const usage = (input: number, output: number) => ({ inputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0 });
+
+  it("an override of a known model changes its prices, not its traits", () => {
+    const token = setWorkspacePricing([price("claude-haiku-4-5", 0.8, 4), price("gpt-5.4", 2, 12)]);
+    try {
+      const haiku = getPricing("claude-haiku-4-5");
+      expect(haiku).toMatchObject({ inputPerMTok: 0.8, outputPerMTok: 4, custom: true, effort: false, label: "Claude Haiku 4.5" });
+      expect(haiku?.contextWindow).toBeGreaterThan(0);
+      expect(acceptsEffort("claude-haiku-4-5")).toBe(false);
+      // gpt-5.4's tier above 272k (2x input, 1.5x output at list prices) keeps its shape at the new rates.
+      expect(getPricing("gpt-5.4")?.longContext).toEqual({ thresholdTokens: 272_000, inputPerMTok: 4, outputPerMTok: 18, cacheReadPerMTok: 0.4 });
+      expect(costOf("gpt-5.4", usage(300_000, 10_000))).toBeCloseTo(0.3 * 4 + 0.01 * 18, 6);
+      expect(getPricing("gpt-5.4")?.vendor).toBe("openai");
+    } finally {
+      clearWorkspacePricing(token);
+    }
+    expect(getPricing("claude-haiku-4-5")?.custom).toBeUndefined();
+    expect(getPricing("gpt-5.4")?.inputPerMTok).toBe(2.5);
+  });
+
+  it("the newest workspace's prices apply; clearing one falls back to the previous; registerPricing stays", () => {
+    const opus = () => costOf("claude-opus-5-5", usage(1_000_000, 0));
+    const listPrice = opus();
+    const a = setWorkspacePricing([price("claude-opus-5-5", 1, 1), price("only-in-a", 1, 1)]);
+    expect(opus()).toBeCloseTo(1);
+    const b = setWorkspacePricing([]); // a workspace without pricing.json
+    expect(opus()).toBeCloseTo(listPrice);
+    expect(getPricing("only-in-a")).toBeUndefined();
+    clearWorkspacePricing(b);
+    expect(opus()).toBeCloseTo(1);
+    clearWorkspacePricing(a);
+    clearWorkspacePricing(a); // twice is harmless
+    expect(opus()).toBeCloseTo(listPrice);
+    registerPricing(price("from-code", 3, 3));
+    clearWorkspacePricing(setWorkspacePricing([]));
+    expect(getPricing("from-code")?.inputPerMTok).toBe(3);
   });
 });

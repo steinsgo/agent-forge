@@ -143,7 +143,19 @@ const BUILTIN: ModelPricing[] = [
 
 export const DEFAULT_MODEL = "claude-opus-5-5";
 
-const registry = new Map<string, ModelPricing>(BUILTIN.map((p) => [p.id, p]));
+/** Built-in prices plus registerPricing() calls: permanent for the process. */
+const base = new Map<string, ModelPricing>(BUILTIN.map((p) => [p.id, p]));
+/** Prices from open workspaces' `.forge/pricing.json`, oldest first; the newest one applies. */
+const installed: { token: number; prices: Map<string, ModelPricing> }[] = [];
+let nextToken = 1;
+/** What lookups read: `base` overlaid with the newest installed workspace prices. */
+const registry = new Map<string, ModelPricing>(base);
+
+function rebuild(): void {
+  registry.clear();
+  for (const [id, p] of base) registry.set(id, p);
+  for (const [id, p] of installed.at(-1)?.prices ?? []) registry.set(id, p);
+}
 
 /** Routing prefixes of model ids (`openai:gpt-x`, `codex:o4`) that are not part of the priced id. */
 const ROUTING_PREFIX = /^(?:openai|codex|gemini|claude-code):/;
@@ -162,9 +174,64 @@ export function pricedModelId(reported: string | undefined, requested: string): 
   return undefined;
 }
 
-/** Register or override pricing (custom / fine-tuned / proxy model ids). */
+/** Register or override pricing (custom / fine-tuned / proxy model ids) for the rest of the process. */
 export function registerPricing(p: ModelPricing): void {
-  registry.set(p.id, p);
+  base.set(p.id, p);
+  rebuild();
+}
+
+/**
+ * A workspace price for a model forge already knows changes its prices, not
+ * what it is: the vendor, effort support (`effort: false`), context window and
+ * output limit (unless given) and label stay, and a long-context tier keeps
+ * its threshold with its rates scaled like the base rates. A scheduled price
+ * change (`until`/`then`) no longer applies — the workspace's price is the price.
+ */
+export function overridePricing(known: ModelPricing | undefined, p: ModelPricing): ModelPricing {
+  if (!known) return p;
+  const now = effective(known, new Date());
+  const scaled = (tier: number, was: number, is: number) => (was > 0 ? (tier * is) / was : tier);
+  const { until: _until, then: _then, longContext: _lc, effort: _effort, vendor: _vendor, ...rest } = p;
+  return {
+    ...rest,
+    label: p.label && p.label !== p.id ? p.label : known.label,
+    contextWindow: p.contextWindow || known.contextWindow,
+    maxOutputTokens: p.maxOutputTokens || known.maxOutputTokens,
+    ...(known.vendor ? { vendor: known.vendor } : {}),
+    ...(known.effort === false ? { effort: false as const } : {}),
+    ...(known.longContext
+      ? {
+          longContext: {
+            thresholdTokens: known.longContext.thresholdTokens,
+            inputPerMTok: scaled(known.longContext.inputPerMTok, now.inputPerMTok, p.inputPerMTok),
+            outputPerMTok: scaled(known.longContext.outputPerMTok, now.outputPerMTok, p.outputPerMTok),
+            cacheReadPerMTok: scaled(known.longContext.cacheReadPerMTok, now.cacheReadPerMTok, p.cacheReadPerMTok),
+          },
+        }
+      : {}),
+  };
+}
+
+/**
+ * Apply a workspace's `.forge/pricing.json` prices (overrides of known models
+ * keep their traits, see overridePricing) on top of the built-in table. The
+ * newest installation applies — another workspace opened later in the same
+ * process replaces them — until it is cleared with the returned token, when
+ * the previous one (if still installed) applies again.
+ */
+export function setWorkspacePricing(models: readonly ModelPricing[]): number {
+  const token = nextToken++;
+  installed.push({ token, prices: new Map(models.map((m) => [m.id, overridePricing(base.get(m.id), m)])) });
+  rebuild();
+  return token;
+}
+
+/** Remove the prices installed with `token` (e.g. when its workspace closes). */
+export function clearWorkspacePricing(token: number): void {
+  const at = installed.findIndex((x) => x.token === token);
+  if (at < 0) return;
+  installed.splice(at, 1);
+  rebuild();
 }
 
 export function listPricing(): ModelPricing[] {

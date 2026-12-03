@@ -47,8 +47,11 @@ export function parsePricingText(text: string, file = "pricing.json"): PricingFi
   raw["models"].forEach((m: unknown, i: number) => {
     const at = `${file}: models[${i}]`;
     if (!isObj(m)) return void out.errors.push(`${at} must be an object`);
-    const id = m["id"];
-    if (typeof id !== "string" || !/^\S{1,200}$/.test(id)) return void out.errors.push(`${at}.id must be a model id (no spaces, at most 200 characters)`);
+    const rawId = m["id"];
+    if (typeof rawId !== "string" || !/^\S{1,200}$/.test(rawId)) return void out.errors.push(`${at}.id must be a model id (no spaces, at most 200 characters)`);
+    // `openai:qwen3:8b` is how the model is asked for; it is priced (and listed) without the routing prefix.
+    const id = rawId.replace(/^openai:/, "");
+    if (!id) return void out.errors.push(`${at}.id must be a model id (no spaces, at most 200 characters)`);
     if (seen.has(id)) return void out.errors.push(`${at}: "${id}" is listed twice`);
     const unknown = Object.keys(m).filter((k) => !KNOWN.has(k));
     if (unknown.length) return void out.errors.push(`${at} (${id}): unknown field(s) ${unknown.join(", ")}`);
@@ -63,15 +66,20 @@ export function parsePricingText(text: string, file = "pricing.json"): PricingFi
     const input = values.inputPerMTok;
     const output = values.outputPerMTok;
     if (input === undefined || output === undefined || input === null || output === null) return void out.errors.push(`${at} (${id}): inputPerMTok and outputPerMTok are required`);
-    const int = (k: string): number | undefined => {
+    const int = (k: string): number | undefined | null => {
       const v = m[k];
-      return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : undefined;
+      if (v === undefined) return undefined;
+      return typeof v === "number" && Number.isInteger(v) && v > 0 && v <= 100_000_000 ? v : null;
     };
+    const badInts = ["contextWindow", "maxOutputTokens"].filter((k) => int(k) === null);
+    if (badInts.length) return void out.errors.push(`${at} (${id}): ${badInts.join(", ")} must be a positive whole number of tokens`);
+    const label = m["label"];
+    if (label !== undefined && (typeof label !== "string" || !label.trim() || label.length > 200)) return void out.errors.push(`${at} (${id}): label must be a non-empty string (at most 200 characters)`);
     const write5m = values.cacheWritePerMTok ?? input;
     seen.add(id);
     out.models.push({
       id,
-      label: typeof m["label"] === "string" && m["label"].trim() ? m["label"].trim() : id,
+      label: typeof label === "string" ? label.trim() : id,
       inputPerMTok: input,
       outputPerMTok: output,
       cacheReadPerMTok: values.cacheReadPerMTok ?? input,

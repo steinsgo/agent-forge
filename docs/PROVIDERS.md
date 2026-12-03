@@ -105,11 +105,15 @@ one-time warning, and USD budgets cannot limit it. Give it a price in
 
 - `cacheReadPerMTok` and `cacheWritePerMTok` default to the input price;
   `cacheWrite1hPerMTok` defaults to `cacheWritePerMTok`. Optional: `label`,
-  `contextWindow`, `maxOutputTokens`. Unknown fields are errors (a typo must not
-  silently price a model at $0).
+  `contextWindow`, `maxOutputTokens` (positive whole numbers). Unknown fields
+  and bad values are errors (a typo must not silently price a model at $0).
 - Ids match like built-in ones, including dated or versioned variants
-  (`my-model-20260101`, `…@2026-11`). An entry with a built-in id replaces
-  that model's price (e.g. a negotiated rate).
+  (`my-model-20260101`, `…@2026-11`); an `openai:` prefix is dropped (the id is
+  priced as `qwen3:8b`, however it is asked for). An entry with a built-in id
+  replaces that model's prices (e.g. a negotiated rate) but not what it is:
+  effort support, context window, output limit and label stay, and a
+  long-context tier keeps its threshold with its rates scaled like the base
+  rates (gpt-5.4 at $2/$12 instead of $2.50/$15 costs $4/$18 above 272k tokens).
 - A call is priced by the id you asked for when this file prices it (an Azure
   deployment name, although the server reports the underlying model), else by
   the model the server reports, else by the id you asked for (`openai:` prefix
@@ -122,9 +126,13 @@ one-time warning, and USD budgets cannot limit it. Give it a price in
   a cost gate fails, and the run's cost is marked incomplete (also on the
   dashboard) — a $0 → $0 comparison would vouch for nothing.
 - Loaded when a workspace opens (`forge run`, `chat`, `workflow`, `eval`,
-  `dashboard --allow-runs`) and shown by `forge models` (vendor `custom`);
-  `forge doctor` reports errors in the file. Costs already in the ledger are
-  not recomputed. In code: `registerPricing({ … })`.
+  `dashboard --allow-runs`) and applied until it closes — another workspace
+  opened later in the same process (a library user, the dashboard's eval
+  jobs) brings its own prices, not these; a running dashboard picks up edits
+  for new eval jobs, its own agent runs after a restart. Shown by `forge models`
+  (vendor `custom`); `forge doctor` reports errors in the file. Costs already in
+  the ledger are not recomputed. In code: `registerPricing({ … })` (for the
+  whole process) or `setWorkspacePricing([…])` / `clearWorkspacePricing(token)`.
 
 In code:
 

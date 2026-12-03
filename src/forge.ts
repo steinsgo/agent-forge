@@ -21,7 +21,7 @@ import { AnthropicProvider, hasAnthropicCredentials } from "./providers/anthropi
 import type { ModelProvider } from "./providers/provider.js";
 import { EchoProvider } from "./providers/scripted.js";
 import { loadPricingFile } from "./pricing/file.js";
-import { registerPricing } from "./pricing/models.js";
+import { clearWorkspacePricing, setWorkspacePricing } from "./pricing/models.js";
 import { OpenAICompatibleProvider, openAIOptionsFromEnv, type OpenAICompatibleOptions } from "./providers/openai-compatible.js";
 import { openWorkspaceSkills, SkillRegistry, skillsPlugin, type SkillsPluginOptions } from "./skills/index.js";
 import { ensureWorkspace, findWorkspaceRoot, workspacePaths, type WorkspacePaths } from "./storage/workspace.js";
@@ -130,6 +130,7 @@ export class Forge {
   readonly definitionErrors: { file: string; message: string }[] = [];
   /** Problems in .forge/pricing.json (its valid entries are still used). */
   readonly pricingErrors: string[] = [];
+  private pricingToken: number | undefined;
   /** Agents get no skills (ForgeOptions.skills === false). */
   private skillsMode: "on" | "off" | "preload" = "on";
   /** MCP servers from .forge/mcp.json (or .mcp.json); started on first use. */
@@ -175,9 +176,9 @@ export class Forge {
       }
     }
 
-    // Prices for models forge's table does not know (process-wide, like registerPricing).
+    // Prices for models forge's table does not know, and overrides: this workspace's until close().
     const pricing = await loadPricingFile(join(paths.forgeDir, "pricing.json"));
-    for (const m of pricing.models) registerPricing(m);
+    const pricingToken = setWorkspacePricing(pricing.models);
 
     const skills = await openWorkspaceSkills(paths.root, {
       ...(opts.bundledSkills === false ? { bundled: false } : {}),
@@ -242,6 +243,7 @@ export class Forge {
 
     const forge = new Forge(paths, bus, runtime, skills, memory, ledger, budget, recorder);
     forge.pricingErrors.push(...pricing.errors);
+    forge.pricingToken = pricingToken;
     forge.skillsMode = opts.skills === false ? "off" : opts.skills === "preload" ? "preload" : "on";
     const loaded = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
     for (const a of loaded.agents) forge.agents.set(a.name, a);
@@ -408,6 +410,8 @@ export class Forge {
   async close(): Promise<void> {
     this.recorder?.detach();
     this.ledger?.detach();
+    if (this.pricingToken !== undefined) clearWorkspacePricing(this.pricingToken);
+    this.pricingToken = undefined;
     await this.mcpManager?.close();
   }
 }
