@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -167,6 +167,56 @@ describe("skills command", () => {
       expect(skill.description).toBe(description?.replace(/\s*\n\s*/g, " ") ?? `TODO: what ${name} does and when to use it.`);
       expect(skill.tags).toEqual([]);
     }
+  });
+});
+
+describe("skills validate and usage", () => {
+  it("validates every skill of the workspace: rule issues, and folders that did not load by their short path", async () => {
+    await main(["init"], testIo(dir));
+    await mkdir(join(dir, ".forge", "skills", "bad-skill"), { recursive: true });
+    await writeFile(join(dir, ".forge", "skills", "bad-skill", "SKILL.md"), "---\nname: Bad_Skill\ndescription: x\n---\nBody\n");
+    await mkdir(join(dir, ".forge", "skills", "broken"), { recursive: true });
+    await writeFile(join(dir, ".forge", "skills", "broken", "SKILL.md"), "no front matter at all\n");
+    const broken = join(".forge", "skills", "broken");
+    const reason = "SKILL.md: missing YAML frontmatter (SKILL.md must start with a '---' line, then name and description, then '---')";
+
+    const io = testIo(dir);
+    expect(await main(["skills", "validate"], io)).toBe(1);
+    const text = io.stdout.join("\n");
+    expect(text).toMatch(/Bad_Skill +error +name-format +name "Bad_Skill" must use only/);
+    expect(text).toMatch(/Bad_Skill +warning +name-mismatch/);
+    expect(text).toContain(`${broken}  error    load                   SKILL.md: missing YAML frontmatter`);
+    expect(text).not.toContain(dir); // no absolute paths widening the table
+    // JSON: one object per issue, messages in full.
+    const js = testIo(dir);
+    expect(await main(["skills", "validate", "--json"], js)).toBe(1);
+    const issues = JSON.parse(js.stdout.join("\n")) as { skill: string; level: string; code: string; message: string }[];
+    expect(issues).toContainEqual({ skill: broken, level: "error", code: "load", message: reason });
+    expect(issues.filter((i) => i.skill === "Bad_Skill").map((i) => i.code)).toEqual(["name-format", "name-mismatch", "description-too-short"]);
+    // One folder: its issues one per line, in full.
+    const one = testIo(dir);
+    expect(await main(["skills", "validate", join(".forge", "skills", "bad-skill")], one)).toBe(1);
+    expect(one.stdout[0]).toBe('error name-format: name "Bad_Skill" must use only lowercase letters, digits and single hyphens (e.g. "pdf-forms")');
+    // `skills list` names the folder that did not load once, with its reason.
+    const list = testIo(dir);
+    expect(await main(["skills", "list"], list)).toBe(0);
+    expect(list.stderr).toEqual([`${broken}: ${reason}`]);
+    // Fixed: valid again.
+    await writeFile(join(dir, ".forge", "skills", "broken", "SKILL.md"), "---\nname: broken\ndescription: Repairs broken things; use when something is broken.\n---\nBody\n");
+    await rm(join(dir, ".forge", "skills", "bad-skill"), { recursive: true });
+    const ok = testIo(dir);
+    expect(await main(["skills", "validate"], ok)).toBe(0);
+    expect(ok.stdout).toEqual(["✓ all skills valid"]);
+  });
+
+  it("skills usage says when there are no traces yet, and refuses a bad --days", async () => {
+    await main(["init"], testIo(dir));
+    const io = testIo(dir);
+    expect(await main(["skills", "usage"], io)).toBe(0);
+    expect(io.stdout.join("\n")).toBe("No traces in the last 30 days: run some agents first (forge run, forge chat, forge eval run).");
+    const bad = testIo(dir);
+    expect(await main(["skills", "usage", "--days", "0"], bad)).toBe(1);
+    expect(bad.stderr.join("\n")).toContain("--days must be a positive number");
   });
 });
 

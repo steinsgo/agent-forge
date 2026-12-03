@@ -20,7 +20,7 @@ import { listTraces, listRuns, readTrace } from "../tracing/recorder.js";
 import { skillUsage } from "../tracing/skill-usage.js";
 import { FileMemoryStore, type MemoryStore } from "../memory/index.js";
 import { fileMcpTrustStore, mcpConfigDigest, parseMcpConfigText } from "../mcp/index.js";
-import { openWorkspaceSkills, SkillRegistry, skillTokenReport, validateSkill } from "../skills/index.js";
+import { openWorkspaceSkills, SkillRegistry, skillLoadErrorText, skillTokenReport, validateSkill } from "../skills/index.js";
 import { workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
 import type {
   BudgetRow,
@@ -152,7 +152,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
     } catch (err) {
       add("budgets", paths.budgetsFile, errorMessage(err));
     }
-    for (const e of (await skillRegistry()).errors) add("skills", e.dir, e.message);
+    for (const e of (await skillRegistry()).errors) add("skills", e.dir, skillLoadErrorText(e));
     const mcp = (await mcpStatus(paths)).mcp;
     if (mcp?.error) out.push({ area: "mcp", file: mcp.file, message: mcp.error });
     // Recorded calls whose model still has no price: the spend shown is too low by an unknown amount.

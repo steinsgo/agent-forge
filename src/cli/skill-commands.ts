@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { stringify } from "yaml";
 import { ValidationError } from "../core/errors.js";
 import {
@@ -10,6 +10,7 @@ import {
   removeSkill,
   openWorkspaceSkills,
   renderSkillBody,
+  skillLoadErrorText,
   skillStateFile,
   skillTokenReport,
   SKILL_NAME_RE,
@@ -113,20 +114,15 @@ export const skillsCommand: Command = {
     }
 
     if (action === "validate") {
-      let errors = 0;
-      const rows: string[][] = [];
+      const issues: { skill: string; level: string; code: string; message: string }[] = [];
       for (const s of registry.list({ includeDisabled: true })) {
-        const issues = validateSkill(s);
-        errors += issues.filter((i) => i.level === "error").length;
-        for (const i of issues) rows.push([s.name, i.level, i.code, truncate(i.message, 70)]);
+        for (const i of validateSkill(s)) issues.push({ skill: s.name, level: i.level, code: i.code, message: i.message });
       }
-      for (const e of registry.errors) {
-        errors++;
-        rows.push([e.dir, "error", "parse", truncate(e.message, 70)]);
-      }
-      if (args.values["json"]) printJson(io, rows);
-      else io.out(rows.length ? table(["skill", "level", "code", "message"], rows) : "✓ all skills valid");
-      return errors > 0 ? 1 : 0;
+      // A folder that did not load has no name yet: it is named by where it is.
+      for (const e of registry.errors) issues.push({ skill: shortDir(paths.root, e.dir), level: "error", code: "load", message: skillLoadErrorText(e) });
+      if (args.values["json"]) printJson(io, issues);
+      else io.out(issues.length ? table(["skill", "level", "code", "message"], issues.map((i) => [i.skill, i.level, i.code, truncate(i.message, 70)])) : "✓ all skills valid");
+      return issues.some((i) => i.level === "error") ? 1 : 0;
     }
 
     if (action === "usage") {
@@ -188,7 +184,13 @@ export const skillsCommand: Command = {
     io.out(
       `\nProgressive loading puts ${formatTokens(t.progressiveBaseline)} tokens in every prompt vs ${formatTokens(t.eagerBaseline)} if all bodies were inlined (${t.savingsPct}% less, est.).`,
     );
-    for (const e of registry.errors) io.err(`${e.dir}: ${e.message}`);
+    for (const e of registry.errors) io.err(`${shortDir(paths.root, e.dir)}: ${skillLoadErrorText(e)}`);
     return 0;
   },
 };
+
+/** A folder relative to the workspace when it is inside it (a project skill), else as it is. */
+function shortDir(root: string, dir: string): string {
+  const rel = relative(root, dir);
+  return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : dir;
+}

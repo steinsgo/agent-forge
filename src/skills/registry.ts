@@ -1,7 +1,7 @@
 import type { Dirent } from "node:fs";
 import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ValidationError, errorMessage } from "../core/errors.js";
 import { workspacePaths } from "../storage/workspace.js";
@@ -37,6 +37,11 @@ export interface SkillLoadError {
   dir: string;
   source: string;
   message: string;
+}
+
+/** A load error's message without its folder's path in front of file names (it is shown next to the folder). */
+export function skillLoadErrorText(e: SkillLoadError): string {
+  return e.message.split(`${e.dir}${sep}`).join("");
 }
 
 interface Entry {

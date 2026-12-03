@@ -264,6 +264,8 @@ describe("configuration problems", () => {
     await writeFile(join(paths.forgeDir, "agents", "bad.md"), "no frontmatter here\n");
     await mkdir(join(paths.forgeDir, "evals"), { recursive: true });
     await writeFile(join(paths.forgeDir, "evals", "typo.yaml"), "name: typo\ncases:\n  - id: a\n    task: t\n    expect: [{ contians: x }]\n");
+    await mkdir(join(paths.forgeDir, "skills", "broken"), { recursive: true });
+    await writeFile(join(paths.forgeDir, "skills", "broken", "SKILL.md"), "no front matter\n");
     dash = await startDashboard({ root: dir, port: 0 });
     const overview = await get<OverviewResponse>("/api/overview");
     expect(overview.problems.map((p) => [p.area, p.file])).toEqual([
@@ -271,8 +273,11 @@ describe("configuration problems", () => {
       ["evals", ".forge/evals/typo.yaml"],
       ["pricing", ".forge/pricing.json"],
       ["budgets", ".forge/budgets.json"],
+      ["skills", ".forge/skills/broken"],
     ]);
     expect(overview.problems.find((p) => p.area === "pricing")?.message).toBe("models[0] (x): unknown field(s) inputPerMtok");
+    // The folder is shown next to the message: not repeated in it.
+    expect(overview.problems.find((p) => p.area === "skills")?.message).toMatch(/^SKILL\.md: missing YAML frontmatter/);
     expect(overview.budgets).toEqual([]);
     expect(overview.totals.runs).toBe(1); // the rest of the page still works
     const budgets = await get<BudgetsResponse>("/api/budgets");
