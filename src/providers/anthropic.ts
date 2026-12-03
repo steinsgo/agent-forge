@@ -316,6 +316,7 @@ function mapStopReason(r: Anthropic.Message["stop_reason"]): StopReason {
     case "stop_sequence":
     case "pause_turn":
     case "refusal":
+    case "model_context_window_exceeded":
     case "end_turn":
       return r;
     default:

@@ -314,6 +314,49 @@ describe("Anthropic mapping", () => {
     expect((echoed.messages[1]?.content as { type: string }[]).map((b) => b.type)).toEqual(["fallback", "thinking", "tool_use"]);
   });
 
+  it("forwards streamed text on the default (beta) path and maps thinking and stop reasons both ways", async () => {
+    const apiContent = [
+      { type: "thinking", thinking: "let me see", signature: "sig-1" },
+      { type: "redacted_thinking", data: "opaque-bytes" },
+      { type: "text", text: "Checking." },
+      { type: "tool_use", id: "tu_1", name: "search_text", input: { pattern: "x" } },
+    ];
+    const finalMsg = {
+      id: "m", type: "message", role: "assistant", model: "claude-opus-5-5", stop_reason: "model_context_window_exceeded", stop_sequence: null,
+      content: apiContent,
+      usage: { input_tokens: 5, output_tokens: 7, cache_read_input_tokens: null, cache_creation_input_tokens: null },
+    };
+    const fake = {
+      beta: {
+        messages: {
+          stream: () => {
+            let cb: ((d: string) => void) | undefined;
+            return { on: (_e: string, f: (d: string) => void) => void (cb = f), finalMessage: async () => (cb?.("Check"), cb?.("ing."), finalMsg) };
+          },
+          create: async () => finalMsg,
+        },
+      },
+      messages: { create: async () => finalMsg },
+    } as unknown as Anthropic;
+    const deltas: string[] = [];
+    const r = await new AnthropicProvider({ client: fake }).complete(baseReq(), { onText: (d) => deltas.push(d) });
+    expect(deltas).toEqual(["Check", "ing."]);
+    expect(r.stopReason).toBe("model_context_window_exceeded");
+    expect(r.usage).toEqual({ inputTokens: 5, outputTokens: 7, cacheReadTokens: 0, cacheWriteTokens: 0 });
+    // Without streaming (beta and plain endpoints), onText gets each text block once.
+    for (const opts of [{ stream: false }, { stream: false, refusalFallback: false }]) {
+      const once: string[] = [];
+      await new AnthropicProvider({ client: fake, ...opts }).complete(baseReq(), { onText: (d) => once.push(d) });
+      expect(once).toEqual(["Checking."]);
+    }
+    // The assistant turn goes back to the API exactly as it came: thinking (signed and redacted) unchanged.
+    const params = toAnthropicParams({ ...baseReq(), messages: [userMessage("q"), { role: "assistant", content: r.content }, { role: "user", content: [{ type: "tool_result", toolUseId: "tu_1", content: "found", cacheControl: { type: "ephemeral" } }] }] });
+    expect(params.messages[1]?.content).toEqual(apiContent);
+    expect(params.messages[2]?.content).toEqual([{ type: "tool_result", tool_use_id: "tu_1", content: "found", cache_control: { type: "ephemeral" } }]);
+    // A stop reason forge does not know yet ends the turn normally.
+    expect(fromAnthropicMessage({ ...finalMsg, stop_reason: "something_new" } as unknown as Anthropic.Message).stopReason).toBe("end_turn");
+  });
+
   it("rejects structurally invalid conversations before calling the API", async () => {
     const fake = { messages: { stream: () => { throw new Error("must not be called"); } } } as unknown as Anthropic;
     const bad = baseReq({ messages: [{ role: "assistant", content: [{ type: "text", text: "hi" }] }] });

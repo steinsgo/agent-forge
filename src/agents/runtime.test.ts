@@ -272,6 +272,27 @@ describe("review fixes", () => {
     expect(asked).toBe(0);
   });
 
+  it("treats a reply cut off by a full context window like max_tokens: partial tool inputs never run", async () => {
+    let ran = 0;
+    let asked = 0;
+    const counted = defineTool({ name: "add", description: "add", inputSchema: { type: "object", properties: {} } }, () => {
+      ran++;
+      return "3";
+    });
+    const provider = new ScriptedProvider([{ content: [toolUse("t", "add", { a: 1 })], stopReason: "model_context_window_exceeded" }, { content: [{ type: "text", text: "partial ans" }], stopReason: "model_context_window_exceeded" }]);
+    const bus = new EventBus();
+    const warnings: string[] = [];
+    bus.on("log", (e) => void (e.level === "warn" && warnings.push(e.message)));
+    const runtime = new AgentRuntime({ provider, bus, hooks: { beforeTool: () => void asked++ } });
+    const r = await runtime.run(defineAgent({ name: "m", instructions: "i", tools: [counted] }), "go");
+    expect([ran, asked]).toEqual([0, 0]);
+    const result = provider.calls[1]?.messages.at(-1)?.content[0];
+    expect(result).toMatchObject({ type: "tool_result", toolUseId: "t", isError: true });
+    expect(result && "content" in result ? result.content : "").toContain("the conversation filled the context window");
+    expect(r.output).toBe("partial ans");
+    expect(warnings).toEqual([expect.stringContaining("filled the model's context window; output may be truncated")]);
+  });
+
   it("drops thinking blocks from carried-over history", async () => {
     const provider = new ScriptedProvider(["second"]);
     const runtime = new AgentRuntime({ provider });

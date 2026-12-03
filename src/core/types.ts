@@ -114,6 +114,12 @@ export type StopReason =
   | "stop_sequence"
   | "pause_turn"
   | "refusal"
+  /**
+   * Generation stopped because the conversation filled the model's context
+   * window (Claude 4.5+). Cut off like `max_tokens`, but a larger `maxTokens`
+   * does not help: the conversation must get shorter.
+   */
+  | "model_context_window_exceeded"
   /** The call failed after spending tokens; recorded so ledgers and budgets count it (see ModelCallError). */
   | "error";
 

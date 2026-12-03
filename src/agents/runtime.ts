@@ -159,7 +159,7 @@ export class AgentRuntime {
       const bridgeCall = async (name: string, input: Record<string, unknown>, signal?: AbortSignal) => {
         const use: ToolUseBlock = { type: "tool_use", id: newId("toolu_bridge"), name, input };
         const callRun = signal ? { ...run, signal: run.signal ? AbortSignal.any([run.signal, signal]) : signal } : run;
-        const { blocks } = await this.executeTools([use], tools, callRun, events, false, false);
+        const { blocks } = await this.executeTools([use], tools, callRun, events, undefined, false);
         const block = blocks[0];
         return { content: block?.content ?? "(no output)", isError: block?.isError ?? false };
       };
@@ -257,15 +257,23 @@ export class AgentRuntime {
           break;
         }
         if (res.stopReason === "pause_turn") continue;
+        // A reply cut off by max_tokens or by a full context window: its last tool input may be partial.
+        const cutOff = res.stopReason === "max_tokens" || res.stopReason === "model_context_window_exceeded" ? res.stopReason : undefined;
         if (toolUses.length === 0) {
           output = replyText;
-          if (res.stopReason === "max_tokens") {
+          if (cutOff === "max_tokens") {
             events.emit({ type: "log", level: "warn", message: "response hit max_tokens; output may be truncated" });
+          } else if (cutOff) {
+            events.emit({
+              type: "log",
+              level: "warn",
+              message: "the conversation filled the model's context window; output may be truncated — shorten it (a stronger --context preset, or a new conversation)",
+            });
           }
           break;
         }
 
-        const truncatedInputs = res.stopReason === "max_tokens";
+        const truncatedInputs = cutOff;
         const results = await this.executeTools(toolUses, tools, run, events, truncatedInputs, agent.parallelTools ?? true);
         messages = [...messages, { role: "user", content: results.blocks }];
         const control = results.controls[0];
@@ -356,7 +364,7 @@ export class AgentRuntime {
     tools: Map<string, Tool>,
     run: RunInfo,
     events: ContextEmitter,
-    truncatedInputs: boolean,
+    truncatedInputs: "max_tokens" | "model_context_window_exceeded" | undefined,
     parallel: boolean,
   ): Promise<{ blocks: ToolResultBlock[]; controls: ToolControl[] }> {
     const ctx: ToolContext = {
@@ -386,7 +394,10 @@ export class AgentRuntime {
         }
       }
       if (truncatedInputs) {
-        content = "Tool input was cut off (max_tokens reached). Retry with a smaller input.";
+        content =
+          truncatedInputs === "max_tokens"
+            ? "Tool input was cut off (max_tokens reached). Retry with a smaller input."
+            : "Tool input was cut off: the conversation filled the context window. Finish with what you have, or ask for less at a time.";
         isError = true;
       } else if (hookError !== undefined) {
         content = hookError;
