@@ -430,6 +430,17 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 110. `npm run bench` is reproducible: the memory-recall rows moved by a few tokens every run
       (recall lines carry random memory ids); memory stores take a `newId` generator and the
       scenario uses fixed ids of the real shape. Two runs now give identical output
+- [x] 111. `run_command` stops what a command started: on timeout or abort only the command got
+      SIGTERM and the call waited for every holder of its output, so `npm test` → node → a server
+      ran past the timeout (1 s timeout, returned after 8 s; with a server, never). Now the whole
+      process tree is stopped, an abort is reported as such, and the call returns 2 s after the
+      command exits even if something it left running holds the output
+- [x] 112. Fix the tenth review (4 findings in 104's budget fix): marks by file identity and byte
+      offset broke under copytruncate (chat and dashboard Forges counted calls twice; a borrowed
+      guard skipped another Forge's spend), inode reuse (5,000 tokens uncounted), a replaced
+      recording or two workspaces on one bus (counted twice), and were never pruned. Every model
+      call now gets an id that the ledger writes; a guard skips exactly the lines of calls it
+      counted live (last 50,000 ids)
 
 ## Later / ideas
 
