@@ -42,6 +42,16 @@ all 216 files with their symbols in ~4.4k tokens, and `repo_map` with
 `query: "budget enforcement"` returns the budget modules first in ~570 tokens
 (reading one of them costs ~1.9k).
 
+Measured live (real CLI and model, small samples; details in
+[docs/BACKENDS.md](docs/BACKENDS.md#measured-claude-codes-own-tools-vs-forges)
+and [docs/EVALS.md](docs/EVALS.md)), Claude Code 2.1.335 with haiku, no API key:
+
+| Setting | Scenario | Tokens | Cost |
+|---------|----------|--------|------|
+| `nativeTools: false` (forge's tools instead of Claude Code's) | 3 questions about this repo's source, 2 rounds, all answers right | −74% | −49% |
+| same, team template | `report` workflow (research → critique → write) | — | −56% |
+| Eval judge without Claude Code's tools | one judged case | 38k → 4k | −73% |
+
 ## Quick start
 
 ```bash
