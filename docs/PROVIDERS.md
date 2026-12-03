@@ -110,8 +110,17 @@ one-time warning, and USD budgets cannot limit it. Give it a price in
 - Ids match like built-in ones, including dated or versioned variants
   (`my-model-20260101`, `…@2026-11`). An entry with a built-in id replaces
   that model's price (e.g. a negotiated rate).
+- A call is priced by the id you asked for when this file prices it (an Azure
+  deployment name, although the server reports the underlying model), else by
+  the model the server reports, else by the id you asked for (`openai:` prefix
+  removed).
 - A price of 0 marks a model as free on purpose (a local model) and silences
   the warning.
+- A model with no price at all is not free: its calls are flagged as unpriced.
+  `forge run`, `chat`, `workflow` and `eval` print the warning and the file's
+  errors; in evals a `maxCostUsd` check on such a case fails ("cost unknown"),
+  a cost gate fails, and the run's cost is marked incomplete (also on the
+  dashboard) — a $0 → $0 comparison would vouch for nothing.
 - Loaded when a workspace opens (`forge run`, `chat`, `workflow`, `eval`,
   `dashboard --allow-runs`) and shown by `forge models` (vendor `custom`);
   `forge doctor` reports errors in the file. Costs already in the ledger are

@@ -109,7 +109,7 @@ Each `expect` item is a mapping with exactly one of these keys. Lists mean
 | `regex: pattern` | the JavaScript regular expression matches (`flags: i`, `m`, `s`, `u`) |
 | `toolCalled: name` or `[a, b]` | each tool was called at least once anywhere in the case's trace (sub-agents included) |
 | `toolNotCalled: name` or `[a, b]` | none of them was called |
-| `maxCostUsd: 0.02` | the case's spend (sub-agents included, judge excluded) is at most this |
+| `maxCostUsd: 0.02` | the case's spend (sub-agents included, judge excluded) is at most this; fails as "cost unknown" when a model it called has no price |
 | `maxTokens: 20000` | input + output + cache read + cache write tokens of the whole trace |
 | `maxTurns: 5` | model calls of the top-level agent |
 | `maxSeconds: 30` | wall-clock time of the case |
@@ -293,7 +293,9 @@ before anything runs; a `--baseline` configured differently is used but flagged
 (`note: the runs differ in model …`). `forge eval compare <suite> <base> [head]`
 takes the same flags, and either run may be a file path. With no cases in
 common a gate fails (there is nothing to vouch for); from a $0 baseline any cost
-is an increase. Gates take one variant (not `--model a,b`).
+is an increase; a model without a price (not in forge's table or
+`.forge/pricing.json`) fails the cost gate, because its calls count as $0 on
+both sides. Gates take one variant (not `--model a,b`).
 
 ## Comparing runs
 

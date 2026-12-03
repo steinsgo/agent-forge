@@ -42,7 +42,9 @@ export interface EvalCaseResult {
   /** Calls that did not run: denied (no --yes), unknown tool, input cut off. */
   toolsNotRun?: Record<string, number>;
   traceId?: string;
-  judge?: { costUsd: number; usage: Usage; traceIds: string[] };
+  judge?: { costUsd: number; usage: Usage; traceIds: string[]; unpriced?: string[] };
+  /** Models the agent called that have no price: their cost is not in `costUsd`. */
+  unpriced?: string[];
 }
 
 export interface EvalTotals {
@@ -75,6 +77,8 @@ export interface EvalRunRecord {
   totals: EvalTotals;
   /** Why some cases were skipped, when they were. */
   stopped?: string;
+  /** Models called without a price anywhere in the run: its costs are lower bounds. */
+  unpriced?: string[];
 }
 
 export interface EvalRunOptions {
@@ -231,7 +235,8 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
     const notRun = Object.fromEntries(Object.entries(tried).flatMap(([t, n]) => (n > (used[t] ?? 0) ? [[t, n - (used[t] ?? 0)]] : [])));
     spent += totals.costUsd;
 
-    const observation: EvalObservation = { output, status, costUsd: totals.costUsd, usage: totals.usage, turns, durationMs, tools: used, toolAttempts: tried };
+    const observation: EvalObservation = { output, status, costUsd: totals.costUsd, usage: totals.usage, turns, durationMs, tools: used, toolAttempts: tried, ...(totals.unpriced.length ? { unpriced: totals.unpriced } : {}) };
+    const judgeUnpriced = new Set<string>();
     const checks: EvalCheckResult[] = [];
     if (!c.expect.some((e) => e.kind === "status")) checks.push(evaluateCheck({ kind: "status", value: "ok" }, observation));
     for (const e of c.expect) if (e.kind !== "judge") checks.push(evaluateCheck(e, observation));
@@ -257,6 +262,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
         failure = `judge failed: ${errorMessage(err)}`;
       }
       const jt = jm.stop();
+      for (const m of jt.unpriced) judgeUnpriced.add(m);
       spent += jt.costUsd;
       judged.costUsd += jt.costUsd;
       judged.usage = addUsage(judged.usage, jt.usage);
@@ -279,7 +285,8 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
       tools: used,
       ...(Object.keys(notRun).length ? { toolsNotRun: notRun } : {}),
       traceId,
-      ...(judged.traceIds.length > 0 ? { judge: judged } : {}),
+      ...(judged.traceIds.length > 0 ? { judge: { ...judged, ...(judgeUnpriced.size ? { unpriced: [...judgeUnpriced].sort() } : {}) } } : {}),
+      ...(totals.unpriced.length ? { unpriced: totals.unpriced } : {}),
     };
   };
 
@@ -315,6 +322,8 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
     totals: evalTotals(caseResults, Date.now() - started),
     ...(stopped ? { stopped } : {}),
   };
+  const unpriced = [...new Set(caseResults.flatMap((r) => [...(r.unpriced ?? []), ...(r.judge?.unpriced ?? [])]))].sort();
+  if (unpriced.length) record.unpriced = unpriced;
   return record;
 }
 

@@ -94,6 +94,34 @@ describe("pricing file", () => {
     expect(costOf("proxy-model-x1-20260101", { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 })).toBeCloseTo(1, 6);
   });
 
+  it("prices a deployment by its configured id when the server reports the underlying model, and flags unpriced calls", async () => {
+    await writeFile(join(dir, ".forge", "pricing.json"), JSON.stringify({ models: [{ id: "my-deploy-d1", inputPerMTok: 1, outputPerMTok: 2 }] }));
+    server = createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c: Buffer) => (raw += c.toString()));
+      req.on("end", () => {
+        // Like an Azure deployment: the reply names the underlying model, not the id asked for.
+        const asked = (JSON.parse(raw) as { model: string }).model;
+        const model = asked.startsWith("anon-") ? "underlying-u1" : "gpt-5";
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ id: "c", model, choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 1_000_000, completion_tokens: 500_000 } }));
+      });
+    });
+    await new Promise<void>((r) => server?.listen(0, "127.0.0.1", () => r()));
+    const addr = server.address();
+    const baseUrl = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}/v1`;
+    const forge = await Forge.open({ root: dir, provider: "openai", openai: { baseUrl }, userSkills: false, bundledSkills: false });
+    const responses: Extract<ForgeEvent, { type: "model.response" }>[] = [];
+    forge.bus.on("model.response", (e) => responses.push(e));
+    // The workspace's price for the deployment wins over the built-in price of what the server reports.
+    expect((await forge.run({ name: "a", instructions: "x", model: "openai:my-deploy-d1" }, "hi")).costUsd).toBeCloseTo(2, 6);
+    // Otherwise the reported model's price applies (gpt-5: 1M × $1.25 + 0.5M × $10).
+    expect((await forge.run({ name: "a", instructions: "x", model: "other-deploy" }, "hi")).costUsd).toBeCloseTo(6.25, 6);
+    const unknown = await forge.run({ name: "a", instructions: "x", model: "anon-deploy" }, "hi");
+    await forge.close();
+    expect(unknown.costUsd).toBe(0);
+    expect(responses.map((e) => [e.model, e.unpriced ?? false])).toEqual([["gpt-5", false], ["gpt-5", false], ["underlying-u1", true]]);
+  });
+
   it("forge models lists the workspace's prices; forge doctor validates the file", async () => {
     await writeFile(join(dir, ".forge", "pricing.json"), JSON.stringify({ models: [{ id: "doc-model-z1", label: "Doc model", inputPerMTok: 3, outputPerMTok: 9 }] }));
     const out: string[] = [];

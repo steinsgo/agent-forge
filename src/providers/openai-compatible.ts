@@ -1,7 +1,7 @@
 import { ForgeError, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
 import type { ContentBlock, Message, ModelRequest, ModelResponse, StopReason, Usage } from "../core/types.js";
-import { getPricing } from "../pricing/models.js";
+import { pricedModelId } from "../pricing/models.js";
 import { estimateBlockTokens, estimatePrompt } from "../tokens/estimate.js";
 import type { CompleteOptions, ModelProvider } from "./provider.js";
 
@@ -280,7 +280,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
       if (timeout.aborted) this.fail(`no complete reply from ${this.baseUrl} within ${Math.round(timeoutMs / 1000)}s`);
       throw err;
     }
-    if (!getPricing(out.model) && !this.noticed.has(out.model)) {
+    if (!pricedModelId(out.model, req.model) && !this.noticed.has(out.model)) {
       this.noticed.add(out.model);
       this.opts.onNotice?.(
         `${this.name}: "${out.model}" has no price in forge's table or .forge/pricing.json, so its calls are recorded as $0 ` +

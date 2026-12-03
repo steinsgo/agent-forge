@@ -6,7 +6,7 @@ import { formatUsd } from "../pricing/models.js";
 import { describeEvent, printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, formatTokens, style } from "./format.js";
 import { parseProviderFlags, PROVIDER_HELP, providerOptions } from "./provider-flags.js";
-import { cliApprover, cliMcpTruster, LineReader } from "./session.js";
+import { cliApprover, cliMcpTruster, LineReader, printWarnings, printWorkspaceWarnings } from "./session.js";
 
 const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "server"];
 /** setTimeout's limit (2^31-1 ms) in whole seconds. */
@@ -78,7 +78,7 @@ export const runCommand: Command = {
     let result: Awaited<ReturnType<Forge["run"]>>;
     try {
       forge = await Forge.open(opts);
-      for (const e of forge.definitionErrors) io.err(`warning: ${e.file}: ${e.message}`);
+      printWorkspaceWarnings(forge, io.err);
       const spec = forge.agent((args.values["agent"] as string | undefined) ?? "assistant");
       if (ttl !== undefined) spec.cacheTtl = ttl as "5m" | "1h";
       for (const [flag, name] of [[allowWrite, "write_file"], [allowExec, "run_command"]] as const) {
@@ -89,7 +89,8 @@ export const runCommand: Command = {
       if (typeof args.values["model"] === "string") spec.model = args.values["model"] as string;
       if (maxTurns !== undefined) spec.maxTurns = maxTurns;
 
-      if (!quiet) {
+      if (quiet) printWarnings(forge, io.err);
+      else {
         forge.bus.on("*", (e) => {
           if (e.type === "log" || e.type === "tool.call" || e.type === "agent.delegate" || e.type === "context.compact" || e.type === "skill.load" || e.type === "budget.warn" || e.type === "budget.exceeded" || e.type === "memory.write") {
             io.err(style(io, "gray", describeEvent(e).trim()));

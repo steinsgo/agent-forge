@@ -6,7 +6,7 @@ import { cliAgentEnv } from "../core/env.js";
 import { ForgeError, ModelCallError, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
 import { text, type Message, type ModelRequest, type ModelResponse } from "../core/types.js";
-import { getPricing } from "../pricing/models.js";
+import { pricedModelId } from "../pricing/models.js";
 import type { CompleteOptions, ModelProvider } from "../providers/provider.js";
 import { claudeCodeBackend } from "./claude-code.js";
 import { codexBackend } from "./codex.js";
@@ -296,7 +296,7 @@ export class CliAgentProvider implements ModelProvider {
       const hint = /auth|login|credential|api[ _-]?key|unauthorized|401/i.test(out.error ?? "") ? ` — ${backend.loginHint}` : "";
       fail("backend_failed", `${backend.label} failed: ${out.error ?? "unknown error"}${hint}`);
     }
-    if (out.costUsd === undefined && !getPricing(responseModel) && !this.noticed.has(responseModel)) {
+    if (out.costUsd === undefined && !pricedModelId(responseModel, req.model) && !this.noticed.has(responseModel)) {
       this.noticed.add(responseModel);
       this.opts.onNotice?.(
         `${backend.label} reports tokens but no cost, and "${responseModel}" has no price registered: its runs are recorded as $0. ` +

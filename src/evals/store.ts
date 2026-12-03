@@ -113,6 +113,8 @@ export interface EvalCaseSummary {
   avgCostUsd: number;
   avgTokens: number;
   avgDurationMs: number;
+  /** Models the agent called without a price in any attempt: avgCostUsd is not the whole cost. */
+  unpriced?: string[];
 }
 
 export function summarizeCases(cases: readonly EvalCaseResult[]): EvalCaseSummary[] {
@@ -122,6 +124,7 @@ export function summarizeCases(cases: readonly EvalCaseResult[]): EvalCaseSummar
     const ran = rs.filter((r) => r.status !== "skipped");
     const n = ran.length || 1;
     const passed = ran.filter((r) => r.pass).length;
+    const unpriced = [...new Set(ran.flatMap((r) => r.unpriced ?? []))].sort();
     return {
       id,
       attempts: ran.length,
@@ -130,6 +133,7 @@ export function summarizeCases(cases: readonly EvalCaseResult[]): EvalCaseSummar
       avgCostUsd: ran.reduce((s, r) => s + r.costUsd, 0) / n,
       avgTokens: ran.reduce((s, r) => s + totalTokens(r.usage), 0) / n,
       avgDurationMs: ran.reduce((s, r) => s + r.durationMs, 0) / n,
+      ...(unpriced.length ? { unpriced } : {}),
     };
   });
 }
@@ -152,6 +156,8 @@ export interface EvalComparison {
     cases: number;
     base: { passRate: number; costUsd: number; tokens: number; durationMs: number };
     head: { passRate: number; costUsd: number; tokens: number; durationMs: number };
+    /** Models without a price in those cases (either run): their costs are unknown. */
+    unpriced: string[];
   };
   improved: number;
   regressed: number;
@@ -188,7 +194,12 @@ export function compareEvalRuns(base: EvalRunRecord, head: EvalRunRecord): EvalC
     base: ref(base),
     head: ref(head),
     cases,
-    common: { cases: common.length, base: side((c) => c.base as EvalCaseSummary), head: side((c) => c.head as EvalCaseSummary) },
+    common: {
+      cases: common.length,
+      base: side((c) => c.base as EvalCaseSummary),
+      head: side((c) => c.head as EvalCaseSummary),
+      unpriced: [...new Set(common.flatMap((c) => [...(c.base?.unpriced ?? []), ...(c.head?.unpriced ?? [])]))].sort(),
+    },
     improved: cases.filter((c) => c.change === "improved").length,
     regressed: cases.filter((c) => c.change === "regressed").length,
   };
@@ -267,6 +278,8 @@ export interface EvalGate {
   changePct: number | null;
   limitPct: number;
   ok: boolean;
+  /** Cost gate only: models without a price, which make the costs unknown (the gate fails). */
+  unpriced?: string[];
 }
 
 /**
@@ -278,8 +291,10 @@ export function evalGates(cmp: EvalComparison, limits: EvalGateLimits): EvalGate
   const add = (metric: EvalGate["metric"], base: number, head: number, limitPct: number | undefined) => {
     if (limitPct === undefined) return;
     const changePct = base > 0 ? ((head - base) / base) * 100 : null;
-    const ok = cmp.common.cases > 0 && (base > 0 ? head <= base * (1 + limitPct / 100) + 1e-12 : head === 0);
-    gates.push({ metric, base, head, changePct, limitPct, ok });
+    // An unpriced model makes its calls $0: "no increase" would be meaningless, so the cost gate fails.
+    const unpriced = metric === "cost" ? (cmp.common.unpriced ?? []) : [];
+    const ok = cmp.common.cases > 0 && unpriced.length === 0 && (base > 0 ? head <= base * (1 + limitPct / 100) + 1e-12 : head === 0);
+    gates.push({ metric, base, head, changePct, limitPct, ok, ...(unpriced.length ? { unpriced } : {}) });
   };
   add("cost", cmp.common.base.costUsd, cmp.common.head.costUsd, limits.maxCostIncreasePct);
   add("tokens", cmp.common.base.tokens, cmp.common.head.tokens, limits.maxTokenIncreasePct);

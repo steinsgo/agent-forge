@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline";
 import type { ApprovalRequest } from "../agents/approval.js";
 import { isSecretEnv } from "../core/env.js";
+import type { EventBus } from "../core/events.js";
 import { isHttpServer, type McpServerConfig } from "../mcp/index.js";
 import { truncate } from "./format.js";
 
@@ -175,4 +176,30 @@ export function cliMcpTruster(o: ApprovalCliOptions): (info: { file: string; ser
     const before = () => o.err(`${file} starts these MCP servers (local commands):\n${list}`);
     return isYes(await o.reader.ask("Trust this config and start them? [y/N] ", { ...askOpts(o), before }));
   };
+}
+
+/** What `printWorkspaceWarnings` and `printWarnings` need of a Forge (kept structural: no import cycle). */
+interface WarningSource {
+  readonly definitionErrors: readonly { file: string; message: string }[];
+  readonly pricingErrors: readonly string[];
+  readonly bus: EventBus;
+}
+
+/** Problems found when the workspace was opened: agent definitions that did not load, `.forge/pricing.json` errors. */
+export function printWorkspaceWarnings(forge: WarningSource, err: (line: string) => void): void {
+  for (const e of forge.definitionErrors) err(`warning: ${e.file}: ${e.message}`);
+  for (const e of forge.pricingErrors) err(`warning: ${e}`);
+}
+
+/**
+ * Prints warn-level log events (a model without a price, a skill that could not
+ * be preloaded, …) to stderr, each message once — also across several Forges
+ * when they share `seen`. Returns the unsubscribe function.
+ */
+export function printWarnings(forge: WarningSource, err: (line: string) => void, seen: Set<string> = new Set()): () => void {
+  return forge.bus.on("log", (e) => {
+    if (e.level !== "warn" || seen.has(e.message)) return;
+    seen.add(e.message);
+    err(`warning: ${e.message}`);
+  });
 }

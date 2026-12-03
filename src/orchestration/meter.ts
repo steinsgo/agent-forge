@@ -10,6 +10,8 @@ export class TraceMeter {
   usage: Usage = emptyUsage();
   costUsd = 0;
   calls = 0;
+  /** Models called without a price (their cost is counted as 0, i.e. unknown). */
+  readonly unpriced = new Set<string>();
   private readonly off: () => void;
 
   constructor(bus: EventBus, readonly traceId: string) {
@@ -18,11 +20,12 @@ export class TraceMeter {
       this.usage = addUsage(this.usage, e.usage);
       this.costUsd += e.costUsd;
       this.calls++;
+      if (e.unpriced) this.unpriced.add(e.model);
     });
   }
 
-  stop(): { usage: Usage; costUsd: number; calls: number } {
+  stop(): { usage: Usage; costUsd: number; calls: number; unpriced: string[] } {
     this.off();
-    return { usage: this.usage, costUsd: this.costUsd, calls: this.calls };
+    return { usage: this.usage, costUsd: this.costUsd, calls: this.calls, unpriced: [...this.unpriced].sort() };
   }
 }

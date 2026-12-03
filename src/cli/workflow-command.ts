@@ -4,7 +4,7 @@ import { Forge, type ForgeOptions } from "../forge.js";
 import { checkpointPath, fileCheckpoint } from "../orchestration/checkpoint.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
-import { cliApprover, cliMcpTruster } from "./session.js";
+import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings } from "./session.js";
 import { formatUsd } from "../pricing/models.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, style, table, truncate } from "./format.js";
@@ -37,6 +37,8 @@ export const workflowCommand: Command = {
     // Untrusted MCP configs start only with --yes (or after `forge mcp trust`).
     opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), err: io.err });
     const forge = await Forge.open(opts);
+    printWorkspaceWarnings(forge, io.err);
+    printWarnings(forge, io.err);
     try {
       const wf = buildWorkflow(def, (agentName) => forge.agent(agentName));
       if (action === "show") {

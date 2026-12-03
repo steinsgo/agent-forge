@@ -235,10 +235,13 @@ describe("OpenAICompatibleProvider against a local server", () => {
     const fake = await fakeServer((_b, _n, res) => json(res, 200, completion({ content: "Hello from the local model." }, "stop", { prompt_tokens: 20, completion_tokens: 6 }, "qwen3:8b")));
     servers.push(fake.server);
     const out: string[] = [];
-    const io = { out: (s: string) => out.push(s), err: (s: string) => out.push(s), cwd: dir, env: { OPENAI_BASE_URL: fake.url, OPENAI_API_KEY: "ollama", FORGE_OPENAI_MODEL: "qwen3:8b" }, color: false };
+    const err: string[] = [];
+    const io = { out: (s: string) => out.push(s), err: (s: string) => err.push(s), cwd: dir, env: { OPENAI_BASE_URL: fake.url, OPENAI_API_KEY: "ollama", FORGE_OPENAI_MODEL: "qwen3:8b" }, color: false };
     expect(await main(["run", "--provider", "openai", "--json", "say hello"], io)).toBe(0);
     const r = JSON.parse(out.join("\n")) as { status: string; output: string; model?: string };
     expect(r).toMatchObject({ status: "ok", output: "Hello from the local model." });
+    // stdout stays JSON; the unpriced-model warning goes to stderr, also with --json.
+    expect(err.join("\n")).toContain('warning: openai: "qwen3:8b" has no price');
     expect(fake.seen[0]?.body["model"]).toBe("qwen3:8b");
     expect(fake.seen[0]?.headers["authorization"]).toBe("Bearer ollama");
     const bad: string[] = [];

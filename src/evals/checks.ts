@@ -20,6 +20,8 @@ export interface EvalObservation {
   tools: Record<string, number>;
   /** Every tool call the agent made, including denied, unknown and cut-off ones (defaults to `tools`). */
   toolAttempts?: Record<string, number>;
+  /** Models called without a price: `costUsd` is then a lower bound, not the cost. */
+  unpriced?: string[];
 }
 
 export interface EvalCheckResult {
@@ -104,6 +106,8 @@ export function evaluateCheck(c: Exclude<EvalCheck, { kind: "judge" }>, o: EvalO
       return result(false, `called ${used.join(", ")}${notRun.length ? ` (${notRun.join(", ")} attempted but not run)` : ""}`);
     }
     case "maxCostUsd":
+      // Without a price the spend is unknown: a cost cap cannot vouch for it.
+      if (o.unpriced?.length) return result(false, `cost unknown: no price for ${o.unpriced.join(", ")} (add it to .forge/pricing.json)`);
       return result(o.costUsd <= c.value, `spent ${formatUsd(o.costUsd)}`);
     case "maxTokens": {
       const n = totalTokens(o.usage);

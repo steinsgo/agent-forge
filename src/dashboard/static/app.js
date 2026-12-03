@@ -3200,7 +3200,15 @@ function renderEvalRun(pg, d) {
     "div",
     { class: "kpis" },
     kpi("Passed", ran ? `${fmtInt(num(t.passed))}/${fmtInt(ran)}` : "—", ran ? `${fmtPct(num(t.passRate))} pass rate${num(t.skipped) ? ` · ${fmtInt(t.skipped)} skipped` : ""}` : r.stopped ?? null),
-    kpi("Agent cost", fmtUsd(num(t.costUsd)), ran ? `${fmtUsd(num(t.costUsd) / ran)} per case run` : null),
+    kpi(
+      "Agent cost",
+      fmtUsd(num(t.costUsd)),
+      Array.isArray(r.unpriced) && r.unpriced.length
+        ? `incomplete: no price for ${r.unpriced.map(String).join(", ")} (.forge/pricing.json)`
+        : ran
+          ? `${fmtUsd(num(t.costUsd) / ran)} per case run`
+          : null,
+    ),
     kpi("Judge cost", fmtUsd(num(t.judgeCostUsd)), num(t.judgeCostUsd) ? "graded by a model" : "no judge checks run"),
     kpi("Tokens", fmtTok(num(t.tokens)), ran ? `${fmtTok(num(t.tokens) / ran)} per case run` : null),
     kpi("Duration", fmtDur(num(t.durationMs)), `concurrency ${fmtInt(num(st.concurrency) || 1)}`),
@@ -3213,8 +3221,8 @@ function renderEvalRun(pg, d) {
   const cmp = d?.comparison;
   const cmpCard = cmp
     ? card(
-        "Compared with the previous run",
-        h("span", null, "Previous: ", h("a", { href: evalHref(r.suite, cmp.base?.id) }, cmp.base?.label ?? shortId(cmp.base?.id)), ` · ${fmtAgo(cmp.base?.startedAt)}`),
+        "Compared with an earlier run",
+        h("span", null, "Earlier run that ran these cases: ", h("a", { href: evalHref(r.suite, cmp.base?.id) }, cmp.base?.label ?? shortId(cmp.base?.id)), ` · ${fmtAgo(cmp.base?.startedAt)}`),
         h(
           "div",
           { class: "stats eval-cmp" },

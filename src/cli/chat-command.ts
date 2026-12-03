@@ -7,7 +7,7 @@ import { formatUsd } from "../pricing/models.js";
 import { resolvePaths, type Command } from "./commands.js";
 import { style, type Io } from "./format.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
-import { cliApprover, cliMcpTruster, LineReader } from "./session.js";
+import { cliApprover, cliMcpTruster, LineReader, printWarnings, printWorkspaceWarnings } from "./session.js";
 
 const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "server"];
 
@@ -101,6 +101,8 @@ export const chatCommand: Command = {
     let summary: Awaited<ReturnType<typeof chatLoop>>;
     try {
       forge = await Forge.open(opts);
+      printWorkspaceWarnings(forge, io.err);
+      printWarnings(forge, io.err);
       const spec = forge.agent((args.values["agent"] as string | undefined) ?? "assistant");
       if (ttl !== undefined) spec.cacheTtl = ttl as "5m" | "1h";
       for (const [flag, name] of [[allowWrite, "write_file"], [allowExec, "run_command"]] as const) {

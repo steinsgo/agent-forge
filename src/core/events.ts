@@ -46,6 +46,8 @@ export type ForgeEventBody =
       stopReason: StopReason;
       latencyMs: number;
       text?: string;
+      /** The model has no price (none in forge's table or .forge/pricing.json, none reported): costUsd 0 means "unknown". */
+      unpriced?: true;
     }
   | { type: "tool.call"; tool: string; toolUseId: string; input: Record<string, unknown> }
   | {

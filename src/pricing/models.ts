@@ -145,6 +145,23 @@ export const DEFAULT_MODEL = "claude-opus-5-5";
 
 const registry = new Map<string, ModelPricing>(BUILTIN.map((p) => [p.id, p]));
 
+/** Routing prefixes of model ids (`openai:gpt-x`, `codex:o4`) that are not part of the priced id. */
+const ROUTING_PREFIX = /^(?:openai|codex|gemini|claude-code):/;
+
+/**
+ * The model id a call is priced by: a `.forge/pricing.json` price for the
+ * requested id first (e.g. an Azure deployment name, whose server reports the
+ * underlying model), then the id the provider reported, then the requested id
+ * (routing prefix removed). Undefined when none of them has a price.
+ */
+export function pricedModelId(reported: string | undefined, requested: string): string | undefined {
+  const asked = requested.replace(ROUTING_PREFIX, "");
+  if (getPricing(asked)?.custom) return asked;
+  if (reported && getPricing(reported)) return reported;
+  if (getPricing(asked)) return asked;
+  return undefined;
+}
+
 /** Register or override pricing (custom / fine-tuned / proxy model ids). */
 export function registerPricing(p: ModelPricing): void {
   registry.set(p.id, p);

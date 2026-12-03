@@ -360,6 +360,26 @@ describe("forge eval", () => {
     expect(named.out).toContain("note: the runs differ in context balanced → aggressive");
   });
 
+  it("an unpriced model fails maxCostUsd checks and the cost gate instead of passing at $0", async () => {
+    await writeFile(join(dir, ".forge", "evals", "p.yaml"), "name: p\ncases:\n  - id: a\n    task: hi\n    expect: [{ maxCostUsd: 0.01 }]\n");
+    // A typo in pricing.json is reported, not silently ignored.
+    await writeFile(join(dir, ".forge", "pricing.json"), JSON.stringify({ models: [{ id: "mystery-model-m1", inputPerMtok: 1, outputPerMTok: 2 }] }));
+    const first = testIo();
+    expect(await main(["eval", "run", "p", "--provider", "echo", "--model", "mystery-model-m1"], first)).toBe(1);
+    expect(first.stderr.join("\n")).toMatch(/warning: .*pricing\.json: models\[0\] \(mystery-model-m1\): unknown field\(s\) inputPerMtok/);
+    expect(first.stderr.join("\n")).toContain("maxCostUsd 0.01: cost unknown: no price for mystery-model-m1 (add it to .forge/pricing.json)");
+    expect(first.stdout.join("\n")).toContain("no price for mystery-model-m1: costs incomplete");
+    const gated = testIo();
+    expect(await main(["eval", "run", "p", "--provider", "echo", "--model", "mystery-model-m1", "--max-cost-increase", "10", "--json"], gated)).toBe(1);
+    const r = JSON.parse(gated.stdout.join("\n")) as EvalRunRecord & { gates: { metric: string; ok: boolean; unpriced?: string[] }[] };
+    expect(r.unpriced).toEqual(["mystery-model-m1"]);
+    expect(r.cases[0]?.unpriced).toEqual(["mystery-model-m1"]);
+    expect(r.gates).toEqual([expect.objectContaining({ metric: "cost", ok: false, unpriced: ["mystery-model-m1"] })]);
+    const text = testIo();
+    expect(await main(["eval", "compare", "p", "--max-cost-increase", "10"], text)).toBe(1);
+    expect(text.stdout.join("\n")).toContain("gate cost unknown (no price for mystery-model-m1: add it to .forge/pricing.json): FAIL");
+  });
+
   it("init --template team adds the example eval suite", async () => {
     const io = testIo();
     expect(await main(["init", "--template", "team"], io)).toBe(0);

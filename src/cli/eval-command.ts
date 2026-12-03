@@ -14,7 +14,7 @@ import { formatUsd } from "../pricing/models.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, formatPct, formatTokens, style, table, truncate, type Io } from "./format.js";
 import { parseProviderFlags, PROVIDER_HELP, providerOptions } from "./provider-flags.js";
-import { cliApprover, cliMcpTruster } from "./session.js";
+import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings } from "./session.js";
 
 const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "server"];
 /** Pass rates as whole percents ("67%"); formatPct's extra digit below 10% is noise here. */
@@ -61,6 +61,7 @@ function summaryLine(io: Io, r: EvalRunRecord): string {
     t.passed === ran && t.skipped === 0 ? style(io, "green", passed) : style(io, "red", passed),
     ...(t.skipped ? [style(io, "yellow", `${t.skipped} skipped${r.stopped ? ` (${r.stopped})` : ""}`)] : []),
     `${formatUsd(t.costUsd)}${t.judgeCostUsd > 0 ? ` + judge ${formatUsd(t.judgeCostUsd)}` : ""}`,
+    ...(r.unpriced?.length ? [style(io, "yellow", `no price for ${r.unpriced.join(", ")}: costs incomplete`)] : []),
     `${formatTokens(t.tokens)} tokens`,
     formatDuration(t.durationMs),
   ].join(" · ");
@@ -95,6 +96,7 @@ function gateLine(io: Io, g: EvalGate, cmp: EvalComparison): string {
   const verdict = g.ok ? style(io, "green", "ok") : style(io, "red", "FAIL");
   const ran = cmp.cases.filter((c) => c.head && c.head.attempts > 0).length;
   const over = cmp.common.cases < ran ? `, over ${cmp.common.cases} of ${ran} cases` : "";
+  if (g.unpriced?.length) return `gate cost unknown (no price for ${g.unpriced.join(", ")}: add it to .forge/pricing.json): ${verdict}`;
   return `gate ${what} (${change}, at most +${g.limitPct}%${over}): ${verdict}`;
 }
 
@@ -410,6 +412,7 @@ export const evalCommand: Command = {
     }
     const repeatShown = runOpts.repeat ?? suite.repeat ?? 1;
     const done: { name: string; record: EvalRunRecord; file: string }[] = [];
+    const warned = new Set<string>();
     let spent = 0;
     // Ctrl-C: running cases are aborted, the rest skipped, the partial run saved and the
     // memory copy removed; a second Ctrl-C quits at once (the default handler).
@@ -432,6 +435,9 @@ export const evalCommand: Command = {
           if (args.values["yes"]) opts.approve = cliApprover({ yes: true, err: io.err });
           opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), err: io.err });
           const forge = await Forge.open(opts);
+          // Once per command (every variant opens the same workspace); runtime warnings once per message.
+          if (done.length === 0) printWorkspaceWarnings(forge, io.err);
+          printWarnings(forge, io.err, warned);
           let record: EvalRunRecord;
           try {
             if (!json) io.err(style(io, "gray", `${suite.name}${name ? ` · ${name}` : ""}: ${(runOpts.cases?.length ?? suite.cases.length) * repeatShown} case run(s)…`));
