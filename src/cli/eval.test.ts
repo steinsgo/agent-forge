@@ -396,6 +396,16 @@ describe("forge eval", () => {
     expect(text.stdout.join("\n")).toContain("gate cost unknown (no price for mystery-model-m1: add it to .forge/pricing.json): FAIL");
   });
 
+  it("stops at the first case that fails for a reason every case shares (the agent CLI is missing)", async () => {
+    await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
+    const io = testIo({ PATH: process.env["PATH"], FORGE_CLAUDE_CODE_BIN: join(dir, "no-such-claude") });
+    expect(await main(["eval", "run", "smoke", "--provider", "claude-code", "--json"], io)).toBe(1);
+    const r = JSON.parse(io.stdout.join("\n")) as EvalRunRecord;
+    expect(r.cases.map((c) => c.status)).toEqual(["error", "skipped"]);
+    expect(r.cases[0]?.error).toContain("Claude Code is not installed or not on PATH");
+    expect(r.stopped).toMatch(/not installed or not on PATH.*\(the remaining cases would fail the same way\)$/);
+  });
+
   it("a run in which every case failed before the model answered (an outage) is never the baseline", async () => {
     await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
     const good = testIo();

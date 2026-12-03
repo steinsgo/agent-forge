@@ -47,6 +47,13 @@ export interface EvalCaseResult {
   unpriced?: string[];
 }
 
+/**
+ * Failures every later case would repeat: no provider, the agent CLI missing or
+ * not logged in, the CLI's usage limit reached. The run stops starting cases
+ * (they are skipped with this reason) instead of failing each one the same way.
+ */
+const SETUP_FAILURE = /No model provider configured|is not installed or not on PATH|— log in by running|hit your [\w -]*limit|usage limit/i;
+
 export interface EvalTotals {
   /** Case runs (cases × repeat). */
   attempts: number;
@@ -236,6 +243,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
       error = errorMessage(err);
     }
     const durationMs = Date.now() - t0;
+    if (status === "error" && error && SETUP_FAILURE.test(error)) stopped ??= `${error} (the remaining cases would fail the same way)`;
     const totals = meter.stop();
     const used = ran.get(traceId) ?? {};
     const tried = attempted.get(traceId) ?? {};

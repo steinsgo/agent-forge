@@ -325,6 +325,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       showed that a run whose cases all failed before the model answered became the default
       baseline (any cost "up from $0") — such runs are no longer baselines
 
+- [x] 93. `forge eval run` stops at the first case that fails for a reason every case
+      shares (no provider, CLI missing / not logged in / at its usage limit): the rest are
+      skipped with that reason instead of failing one by one
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

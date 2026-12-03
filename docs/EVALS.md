@@ -177,6 +177,10 @@ forge eval run <suite> [--case id]... [--agent name] [--model id] [--judge-model
 - `--max-cost 0.50` stops *starting* cases once agent + judge spend reaches
   the cap; cases already running finish (with `--concurrency N`, up to N − 1
   may still be in flight). Skipped cases are listed and the run exits 1.
+- A case that fails for a reason every case shares — no provider configured,
+  the agent CLI missing or not logged in, its usage limit reached — stops the
+  run the same way: the remaining cases are skipped with that reason instead of
+  failing one by one.
   Workspace budgets (`.forge/budgets.json`) apply to every case as usual.
 - Side-effecting tools (`write_file`, `run_command`) are denied unless `--yes`,
   as in workflows; untrusted MCP configs start only with `--yes`.
