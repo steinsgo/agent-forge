@@ -74,6 +74,7 @@ Rules checked by `forge skills validate`:
 | `body-too-many-lines` | warning | the spec recommends keeping SKILL.md under 500 lines |
 | `compatibility-invalid` | error | optional `compatibility` must be 1–500 characters |
 | `load` | error | the folder did not load at all (no YAML front matter, unreadable, or a link leading outside the workspace); named by its path, e.g. `.forge/skills/x` |
+| `parse` | error | `forge skills validate <folder>`: its SKILL.md could not be read or parsed |
 
 `--json` prints one object per issue: `{ "skill", "level", "code", "message" }`.
 
