@@ -38,10 +38,12 @@
 | 80 体检 | `forge doctor` 检查评测套件（例如把 `contains` 拼错成 `contians` 会报错）；ARCHITECTURE.md 补上评测模块、OpenAI 兼容 provider、pricing.json 和 eval-runs。 |
 | 81 远程 MCP 服务器 | `.mcp.json` 里 `"type": "http"` 的服务器不再被跳过：Streamable HTTP 客户端（JSON 与 SSE 回复、会话 id、协议版本头、途中的通知、拒绝服务器发起的请求、超时/中止时取消、关闭时 DELETE）；`headers` 支持 `${VAR}`，且只在配置被信任后展开；信任提示会显示 URL 和 headers 原文。实测连上 DeepWiki 的公开 MCP 服务器（4.0.2），并由 Claude Code agent 经工具桥调用它答对问题（$0.0032）。 |
 | 82 有无技能对比 | `forge eval run --skills on,off`：同一套用例分别在有技能和完全没有技能（提示里没有索引、没有 load_skill）时运行，横向对比通过率和 token。 |
+| 83 技能预加载 | 实测发现 agent 从不主动调用 load_skill（4 次里 0 次）。agent 定义新增 `preloadSkills: auto`（与任务明显匹配的那个技能直接放进提示词）或技能名列表；`--skills on,off,preload` 可以量化它的效果。小样本实测：预加载时技能正文每次都在提示里，格式 2/2 正确，每次多约 345 token；默认行为不变（证据不足以改默认值）。 |
+| 84 第三轮审查修复 | 10 个问题全部修复，每个都有在旧代码上失败的回归测试（详见下方“审查”）。 |
 
 ### 验证结果
 
-- **测试**：66 个测试文件、614 个测试全部通过；每个提交前都跑了类型检查和全部测试（有一次因为命令写法没拦住失败的测试而推送了约 30 秒的红色提交，随即修复，之后的提交都按 `npm run check` 的退出码把关）。GitHub Actions 在已完成的提交上全部 success。
+- **测试**：66 个测试文件、629 个测试全部通过；每个提交前都跑了类型检查和全部测试（有一次因为命令写法没拦住失败的测试而推送了约 30 秒的红色提交，随即修复，之后的提交都按 `npm run check` 的退出码把关）。GitHub Actions 在已完成的提交上全部 success。
 - **用真实 Claude Code 2.1.335 实测**（不需要 API key），总花费约 $0.39：
   - 工具桥：agent 调 `mcp__forge__remember` 写入 forge 记忆；`mcp__forge__load_skill` 加载 skill；`mcp__forge__delegate` 把任务委派给另一个 Claude Code agent（嵌套的第二个 CLI 进程读文件后回答正确）——都出现在同一个 trace 里。
   - 会话续接：第二轮确实带 `--resume` 运行，并从会话里答对了第一轮的数字。
@@ -49,8 +51,9 @@
   - 预算：trace 预算 $0.006 时，前两个节点跑完后第三个节点在调用前被拒（CLI 调用无法中途打断，所以会超出最多一次调用的花费，文档已写明）。
   - 安全：仓库自带 `.claude/settings.json` 的 `SessionStart` hook 在旧参数下**确实执行了命令**，修复后不再执行。
   - 评测：`forge init --template team` 后 `forge eval run team-smoke`（haiku）3/3 通过，agent $0.0086 + 评审 $0.0027；第二次运行后 `forge eval compare` 正确给出逐用例的费用变化。haiku 对 sonnet 横向对比：haiku 2/3、$0.010，sonnet 3/3、$0.256——haiku 那个“失败”其实是**模板的问题**（它写了 “Vitest”，而检查区分大小写），改成不区分大小写后重跑 2/2 通过。这正是评测该发现的那类问题。
-  - 从安装包（`npm pack` → 全局安装到临时前缀）实跑：团队模板评测 3/3、$0.0081 + 评审 $0.0007，JUnit 正常；关掉 Claude Code 自带工具后评审的提示从约 38k 降到约 4k token，**每次评审费用降 73%**（$0.0027 → $0.0007）。多轮用例（先告知截止日期、再提问）实跑通过，$0.0067。`--skills on,off`（提交信息用例，haiku 经 Claude Code，各 2 次）：agent 两种情况下都没有调用 load_skill，有技能时 2 次里 1 次用了 Conventional Commits 格式、无技能时 0 次，且都把回答包在代码块里；技能索引每次多花约 2k token——这正是这个对比要暴露的真实情况。
-- **两轮独立审查**（只读子 agent，问题都附复现脚本；修复前先自己确认）：
+  - 从安装包（`npm pack` → 全局安装到临时前缀）实跑：团队模板评测 3/3、$0.0081 + 评审 $0.0007，JUnit 正常；关掉 Claude Code 自带工具后评审的提示从约 38k 降到约 4k token，**每次评审费用降 73%**（$0.0027 → $0.0007）。多轮用例（先告知截止日期、再提问）实跑通过，$0.0067。`--skills on,off`（提交信息用例，haiku 经 Claude Code，各 2 次）：agent 两种情况下都没有调用 load_skill，有技能时 2 次里 1 次用了 Conventional Commits 格式、无技能时 0 次，且都把回答包在代码块里；技能索引每次多花约 2k token——这正是这个对比要暴露的真实情况。第二次（`--skills on,preload`）：有技能但不预加载时 2/2 用了正确格式（索引那一行描述里就写着 “Conventional Commits style”），仍然没有调用 load_skill；预加载时 2/2；代码块问题各 1/2。
+- **三轮独立审查**（只读子 agent，问题都附复现脚本；修复前先自己确认）：
+  - 第八轮（评测门禁、价格文件、`eval add`、多轮、面板运行评测）10 个：不带 `--baseline` 时基线是“最新一次保存的运行”，哪怕它只跑了一个用例——用例 b 费用涨了 27 倍门禁仍然通过（现在默认基线是设置相同且跑过全部这些用例的最新一次，未比较的用例会点名）；没有价格的模型按 $0 记账，`maxCostUsd` 检查和费用门禁都“通过”，而 pricing.json 拼写错误只有 `forge doctor` 会说（现在标记为“费用未知”并判失败，`run/chat/workflow/eval` 都会打印警告；Azure 部署名的价格也按请求的 id 生效）；`eval add` 把工作流的两个节点、`/new` 前后的两段聊天拼成一段假对话（现在只串起真正接着上一轮历史的运行）；覆盖内置模型价格时丢掉 `effort:false` 等属性（Haiku 4.5 会收到它拒绝的 effort 参数），而且价格在同一进程里泄漏到别的工作区；面板评测在准备阶段失败会永远显示“运行中”，各个评测任务的预算互不可见；`eval add` 重排整个 YAML 文件（CRLF、长行、空行都被改掉）；名为 `2026` 的套件、名为 `null` 的 agent 无法新建；多轮超时信息报的是剩余时间；pricing.json 的部分坏值被静默忽略。
   - 第五轮（跨厂商模块）7 个：仓库的 Claude Code 设置/hook 绕过只读；记忆抽取等内部调用按用户上限权限运行；超时杀不掉 CLI 启动的子进程且会卡住；运行中途死掉时花费记为 $0；价格按子串匹配给“同族不同档”的模型套错价；工具桥调用在运行结束后还在跑；并发分叉共用同一个会话。
   - 第七轮（OpenAI 兼容 provider）11 个：API key 中间带换行时，fetch 的报错会带出 key 并写进 trace（现在启动时拒绝、所有报错脱敏）；流被截断、llama.cpp 的 `error:` 行、跨多行的 data 事件都会被当成正常的空回答（现在严格报错/拼接）；`length` 截断时仍按 tool_use 执行半截的工具调用；只认 api.openai.com，EU/Azure 主机拿到错误的参数；对非推理模型也发 `reasoning_effort`；vLLM 默认 16k 输出上限会超上下文（新增上限设置）；`OPENAI_BASE_URL` 会让 Codex agent 也连到 Ollama（新增 `FORGE_OPENAI_*` 变量）；流式工具调用分片缺 index 或复用 index 时拼错；退避等待不响应中止；`forge doctor` 与 provider 的校验不一致且会打印 URL 里的密码；若干报错信息不清楚。全部修复，9 个回归测试在旧代码上确认失败。
   - 第六轮（评测）10 个：被拒绝执行的 `write_file` 也算“调用过”（现在只数真正执行了的，被拒/未知/截断的单独列出）；给不支持 `effort` 参数的模型（Claude Haiku 4.5）发了 effort，请求会失败；`compare --json` 有退步时仍返回 0；评审结论解析会把 “PASS/FAIL: FAIL” 读成通过；通过 Claude Code 运行的评审还能用 CLI 自带的读文件工具（现在 `--tools ""`）；Codex 的桥接调用被数两次；面板只看最新 200 次运行；残缺的保存记录会让 `list` 崩溃；旧工作区的 `.gitignore` 不忽略 `eval-runs/`（现在会提示）；Ctrl-C 后临时记忆副本残留（现在中止、保存并以 130 退出）。文档示例里的 Claude Sonnet 4.5 已于 11 月 30 日退役，改为当前模型。
