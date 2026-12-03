@@ -242,6 +242,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       case run (eval traces are now `evaltrace_…` and skipped), ids were cut mid-word, and
       `forge init` now points key-less users at `--provider claude-code`
 
+- [x] 76. Multi-turn eval cases (`turns: [...]`): one trace, each turn with the conversation
+      so far (chat and memory behaviour), checks on the last answer, the judge sees every
+      turn, a failing turn stops the rest; `eval add` records a chat trace as turns
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

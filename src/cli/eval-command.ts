@@ -204,6 +204,9 @@ export const evalCommand: Command = {
       const root = ref === "latest" ? roots.find((r) => r.agent !== JUDGE_AGENT && !isEvalTrace(r.traceId)) : roots.find((r) => r.traceId === ref);
       if (!root) throw new ValidationError(ref === "latest" ? "no runs recorded yet (forge runs)" : `no run with trace id "${ref}" (see forge runs)`);
       const inTrace = (await listRuns(paths)).filter((r) => r.traceId === root.traceId);
+      // A chat session is one trace with a root run per message: record the whole conversation.
+      const conversation = inTrace.filter((r) => !r.parentRunId && r.agent === root.agent).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+      const last = conversation.at(-1) ?? root;
       const tools = new Set<string>();
       for (const e of await readTrace(paths, root.traceId)) {
         if (e.type === "tool.result" && e.executed) tools.add(e.tool);
@@ -216,20 +219,22 @@ export const evalCommand: Command = {
         name,
         {
           task: root.task,
+          ...(conversation.length > 1 ? { messages: conversation.map((r) => r.task) } : {}),
           agent: root.agent,
           traceId: root.traceId,
-          startedAt: root.startedAt,
-          status: root.status,
+          startedAt: (conversation[0] ?? root).startedAt,
+          status: conversation.find((r) => r.status !== "ok")?.status ?? root.status,
           costUsd: inTrace.reduce((n, r) => n + r.costUsd, 0),
-          turns: root.turns,
-          ...(root.output ? { output: root.output } : {}),
+          turns: conversation.length > 1 ? conversation.reduce((n, r) => n + r.turns, 0) : root.turns,
+          ...(last.output ? { output: last.output } : {}),
           tools: [...tools],
         },
         { ...(id ? { id } : {}), ...(existing?.file ? { file: existing.file } : {}) },
       );
       if (json) printJson(io, added);
       else {
-        io.out(`${added.created ? "created" : "updated"} ${relative(paths.root, added.file) || added.file}: case "${added.id}" (${truncate(root.task, 60)})`);
+        const what = conversation.length > 1 ? `${conversation.length} turns: ${truncate(conversation[0]?.task ?? "", 40)} …` : truncate(root.task, 60);
+        io.out(`${added.created ? "created" : "updated"} ${relative(paths.root, added.file) || added.file}: case "${added.id}" (${what})`);
         io.out(style(io, "gray", `checks: ${added.expect.map((e) => Object.entries(e).map(([k, v]) => `${k} ${String(v)}`).join("")).join(", ")} — add what a correct answer must contain, then: forge eval run ${name} --case ${added.id}`));
         if (root.status !== "ok") io.err(style(io, "yellow", `note: the recorded run ended "${root.status}"; the case expects ok`));
       }

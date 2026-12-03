@@ -86,6 +86,21 @@ describe("recording runs as eval cases", () => {
     expect(noName.stderr.join("\n")).toContain("eval add needs a suite name");
   });
 
+  it("a chat session (one trace, a run per message) becomes a multi-turn case", async () => {
+    const { Forge } = await import("../forge.js");
+    const { EchoProvider } = await import("../providers/scripted.js");
+    const forge = await Forge.open({ root: dir, provider: new EchoProvider(), userSkills: false, bundledSkills: false });
+    let history = (await forge.run("assistant", "Remember that I like tea.", { traceId: "trace_chat1" })).messages;
+    history = (await forge.run("assistant", "What do I like?", { traceId: "trace_chat1", history })).messages;
+    await forge.close();
+    const add = testIo();
+    expect(await main(["eval", "add", "chats", "--from-trace", "trace_chat1"], add)).toBe(0);
+    expect(add.stdout.join("\n")).toContain('case "remember-that-i-like-tea" (2 turns: Remember that I like tea. …)');
+    const suite = parseEvalSuite(await readFile(join(dir, ".forge", "evals", "chats.yaml"), "utf8"));
+    expect(suite.cases[0]).toMatchObject({ id: "remember-that-i-like-tea", turns: ["Remember that I like tea.", "What do I like?"] });
+    expect(await main(["eval", "run", "chats", "--provider", "echo"], testIo())).toBe(0);
+  });
+
   it("an existing suite defined in a differently named file is updated in place", async () => {
     await mkdir(join(dir, ".forge", "evals"), { recursive: true });
     await writeFile(join(dir, ".forge", "evals", "support-cases.yml"), "# hand-written\nname: support\ncases:\n  - id: existing\n    task: hello\n");

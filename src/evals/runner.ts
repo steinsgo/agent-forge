@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { AgentSpec } from "../agents/agent.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import { newId, nowIso } from "../core/ids.js";
-import { addUsage, emptyUsage, type Usage } from "../core/types.js";
+import { addUsage, emptyUsage, type Message, type Usage } from "../core/types.js";
 import type { Forge } from "../forge.js";
 import { TraceMeter } from "../orchestration/meter.js";
 import { describeCheck, evaluateCheck, JUDGE_INSTRUCTIONS, judgePrompt, parseJudgeReply, totalTokens, type EvalCheckResult, type EvalObservation } from "./checks.js";
@@ -200,11 +200,23 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
     let turns = 0;
     try {
       const timeout = c.timeoutSeconds ?? timeoutSeconds;
-      const r = await forge.run(spec, c.task, { traceId, ...(timeout ? { timeoutMs: timeout * 1000 } : {}), ...(opts.signal ? { signal: opts.signal } : {}) });
-      status = r.status;
-      output = r.output;
-      turns = r.turns;
-      if (r.error) error = r.error;
+      const deadline = timeout ? t0 + timeout * 1000 : undefined;
+      const messages = c.turns ?? [c.task];
+      // One trace; each turn continues the conversation of the previous one.
+      let history: Message[] = [];
+      for (const [i, message] of messages.entries()) {
+        const left = deadline !== undefined ? Math.max(1, deadline - Date.now()) : undefined;
+        const r = await forge.run(spec, message, { traceId, history, ...(left !== undefined ? { timeoutMs: left } : {}), ...(opts.signal ? { signal: opts.signal } : {}) });
+        status = r.status;
+        output = r.output;
+        turns += r.turns;
+        history = r.messages;
+        if (r.error) error = messages.length > 1 ? `turn ${i + 1}: ${r.error}` : r.error;
+        if (r.status !== "ok") {
+          if (i < messages.length - 1 && !r.error) error = `turn ${i + 1} of ${messages.length} ended ${r.status}`;
+          break;
+        }
+      }
     } catch (err) {
       error = errorMessage(err);
     }
@@ -233,7 +245,9 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
       let verdict: { pass: boolean; reason: string } | undefined;
       let failure: string | undefined;
       try {
-        const r = await forge.run(judge, judgePrompt(e.rubric, c.task, output), { traceId: judgeTrace, ...(opts.signal ? { signal: opts.signal } : {}) });
+        // For a conversation the judge sees every user turn; the answer is the last one.
+        const asked = c.turns && c.turns.length > 1 ? c.turns.map((t, i) => `Turn ${i + 1}: ${t}`).join("\n") : c.task;
+        const r = await forge.run(judge, judgePrompt(e.rubric, asked, output), { traceId: judgeTrace, ...(opts.signal ? { signal: opts.signal } : {}) });
         if (r.status === "ok") verdict = parseJudgeReply(r.output);
         if (r.status !== "ok") failure = `judge run ended ${r.status}${r.error ? `: ${r.error}` : ""}`;
         else if (!verdict) failure = `judge reply not understood: ${JSON.stringify(r.output.slice(0, 120))}`;

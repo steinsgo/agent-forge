@@ -8,6 +8,8 @@ import { parseEvalSuite } from "./suite.js";
 /** What a recorded run contributes to a new eval case. */
 export interface RecordedRun {
   task: string;
+  /** Every user turn, oldest first, when the trace holds a conversation (forge chat). */
+  messages?: string[];
   agent: string;
   traceId: string;
   startedAt: string;
@@ -76,12 +78,18 @@ export async function addRecordedCase(evalsDir: string, suite: string, run: Reco
   const cases = doc.get("cases", true);
   if (!isSeq(cases)) throw new ValidationError(`${file}: "cases" must be a list`);
   const taken = cases.items.flatMap((c) => (isMap(c) && typeof c.get("id") === "string" ? [c.get("id") as string] : []));
-  const id = opts.id ?? caseIdFor(run.task, taken);
+  const conversation = run.messages && run.messages.length > 1 ? run.messages : undefined;
+  const id = opts.id ?? caseIdFor(conversation ? (conversation[0] as string) : run.task, taken);
   if (taken.includes(id)) throw new ValidationError(`suite "${suite}" already has a case "${id}" (use --id)`);
 
   const expect = startingChecks(run);
   const suiteAgent = doc.get("agent");
-  const node = doc.createNode({ id, task: run.task, ...(run.agent !== (typeof suiteAgent === "string" ? suiteAgent : "assistant") ? { agent: run.agent } : {}), expect }) as YAMLMap;
+  const node = doc.createNode({
+    id,
+    ...(conversation ? { turns: conversation } : { task: run.task }),
+    ...(run.agent !== (typeof suiteAgent === "string" ? suiteAgent : "assistant") ? { agent: run.agent } : {}),
+    expect,
+  }) as YAMLMap;
   const answer = run.output ? oneLine(run.output, 200) : "";
   node.commentBefore = [
     ` Recorded from trace ${run.traceId} (${run.agent}, ${run.startedAt.slice(0, 16).replace("T", " ")}, ${run.status}, $${run.costUsd.toFixed(4)}, ${run.turns} turn${run.turns === 1 ? "" : "s"}${run.tools.length ? `, tools: ${run.tools.join(", ")}` : ""})`,

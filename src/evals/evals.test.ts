@@ -84,6 +84,9 @@ describe("eval suite files", () => {
     expect(bad("name: a b\ncases: [{id: x, task: t}]")).toThrow(/"name" must match/);
     expect(bad("name: a\ncases: [{id: x, task: t}, {id: x, task: u}]")).toThrow(/cases\[1\]: duplicate case id "x"/);
     expect(bad("name: a\ncases: [{id: x}]")).toThrow(/cases\[0\]\.task must be a non-empty string/);
+    expect(bad("name: a\ncases: [{id: x, task: t, turns: [a]}]")).toThrow(/give either task or turns, not both/);
+    expect(bad("name: a\ncases: [{id: x, turns: []}]")).toThrow(/turns must be a non-empty list of messages/);
+    expect(bad("name: a\ncases: [{id: x, turns: [ok, '  ']}]")).toThrow(/turns must be a non-empty list of messages/);
     expect(bad("name: a\ncases: [{id: x, task: t, prompt: p}]")).toThrow(/unknown field\(s\) prompt/);
     expect(bad("name: a\nmodle: x\ncases: [{id: x, task: t}]")).toThrow(/unknown field\(s\) modle/);
     expect(bad("name: a\nrepeat: 0\ncases: [{id: x, task: t}]")).toThrow(/repeat must be a positive integer/);
@@ -317,6 +320,40 @@ describe("runEvalSuite", () => {
       ["toolNotCalled", false, "toolNotCalled write_file: called write_file (write_file attempted but not run)"],
       ["toolNotCalled", true, "toolNotCalled list_files: not called"],
     ]);
+  });
+
+  it("runs a conversation turn by turn in one trace, and stops at a turn that fails", async () => {
+    await workspace({ helper: "maxTurns: 1\ntools: [list_files]" });
+    const provider = new ScriptedProvider((req) => {
+      if (isJudge(req)) return lastUser(req).includes("Turn 1: My name is Ada.") && lastUser(req).includes("Turn 2: What is my name?") ? "PASS\nRemembers." : "FAIL\nNo conversation.";
+      const said = req.messages.flatMap((m) => m.content).map((b) => (b.type === "text" ? b.text : "")).join(" ");
+      if (lastUser(req) === "loop") return { content: [{ type: "tool_use", id: "t", name: "list_files", input: {} }] };
+      return lastUser(req).startsWith("What is my name") ? (said.includes("Ada") ? "Your name is Ada." : "I don't know.") : "Nice to meet you.";
+    });
+    const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false });
+    const suite = parseEvalSuite(
+      [
+        "name: s",
+        "agent: helper",
+        "cases:",
+        "  - id: name",
+        "    turns: [My name is Ada., What is my name?]",
+        "    expect: [{ contains: Ada }, { maxTurns: 2 }, { judge: Remembers the name }]",
+        "  - id: broken",
+        "    turns: [loop, What is my name?]",
+      ].join("\n"),
+    );
+    expect(suite.cases[0]).toMatchObject({ task: "My name is Ada. ⏎ What is my name?", turns: ["My name is Ada.", "What is my name?"] });
+    const r = await runEvalSuite(forge, suite);
+    await forge.close();
+    const [name, broken] = r.cases as [EvalCaseResult, EvalCaseResult];
+    expect(name).toMatchObject({ pass: true, output: "Your name is Ada.", turns: 2, modelCalls: 2 });
+    expect(name.checks.at(-1)?.detail).toContain("PASS — Remembers.");
+    const runs = (await readFile(join(dir, ".forge", "runs.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { traceId: string; task: string });
+    expect(runs.filter((x) => x.traceId === name.traceId).map((x) => x.task)).toEqual(["My name is Ada.", "What is my name?"]);
+    // The first turn hit its turn limit: the second is never sent.
+    expect(broken).toMatchObject({ status: "max_turns", pass: false, error: "turn 1 of 2 ended max_turns" });
+    expect(runs.filter((x) => x.traceId === broken.traceId)).toHaveLength(1);
   });
 
   it("fails fast on an unknown agent, before any model call", async () => {

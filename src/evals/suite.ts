@@ -45,7 +45,14 @@ export type EvalCheckKind = EvalCheck["kind"];
 
 export interface EvalCase {
   id: string;
+  /** The task; for a multi-turn case, its turns joined for display. */
   task: string;
+  /**
+   * A conversation: each turn is sent after the previous answer, in one
+   * trace, with the history (so memory and chat behaviour can be tested).
+   * Checks look at the last answer; cost, tokens and turns cover all of it.
+   */
+  turns?: string[];
   /** Agent for this case; overrides the suite's (and --agent). */
   agent?: string;
   expect: EvalCheck[];
@@ -171,17 +178,26 @@ export function parseEvalSuite(text: string, file?: string): EvalSuite {
     if (typeof c["id"] !== "string" || !ID_RE.test(c["id"])) throw new ValidationError(`${cat}.id must match ${ID_RE}`);
     if (seen.has(c["id"])) throw new ValidationError(`${cat}: duplicate case id "${c["id"]}"`);
     seen.add(c["id"]);
-    if (typeof c["task"] !== "string" || !c["task"].trim()) throw new ValidationError(`${cat}.task must be a non-empty string`);
+    const turnsRaw = c["turns"];
+    if (turnsRaw !== undefined && c["task"] !== undefined) throw new ValidationError(`${cat}: give either task or turns, not both`);
+    let turns: string[] | undefined;
+    if (turnsRaw !== undefined) {
+      if (!Array.isArray(turnsRaw) || turnsRaw.length === 0 || !turnsRaw.every((t) => typeof t === "string" && t.trim())) {
+        throw new ValidationError(`${cat}.turns must be a non-empty list of messages`);
+      }
+      turns = turnsRaw as string[];
+    } else if (typeof c["task"] !== "string" || !c["task"].trim()) throw new ValidationError(`${cat}.task must be a non-empty string (or give turns: [...])`);
     const expectRaw = c["expect"] ?? [];
     if (!Array.isArray(expectRaw)) throw new ValidationError(`${cat}.expect must be a list of checks`);
-    const out: EvalCase = { id: c["id"], task: c["task"], expect: expectRaw.map((e, j) => parseCheck(e, `${cat}.expect[${j}]`)) };
+    const task = turns ? turns.join(" ⏎ ") : (c["task"] as string);
+    const out: EvalCase = { id: c["id"], task, ...(turns ? { turns } : {}), expect: expectRaw.map((e, j) => parseCheck(e, `${cat}.expect[${j}]`)) };
     if (c["agent"] !== undefined) {
       if (typeof c["agent"] !== "string" || !c["agent"]) throw new ValidationError(`${cat}.agent must be an agent name`);
       out.agent = c["agent"];
     }
     const timeout = c["timeoutSeconds"] === undefined ? undefined : positive(c["timeoutSeconds"], `${cat}.timeoutSeconds`);
     if (timeout !== undefined) out.timeoutSeconds = timeout;
-    const unknown = Object.keys(c).filter((k) => !["id", "task", "agent", "expect", "timeoutSeconds"].includes(k));
+    const unknown = Object.keys(c).filter((k) => !["id", "task", "turns", "agent", "expect", "timeoutSeconds"].includes(k));
     if (unknown.length > 0) throw new ValidationError(`${cat}: unknown field(s) ${unknown.join(", ")}`);
     return out;
   });

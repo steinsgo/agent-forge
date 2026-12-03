@@ -74,6 +74,27 @@ cases:
 
 Unknown fields are errors (a typo like `modle:` must not silently do nothing).
 
+**Conversations.** Instead of `task`, a case can give `turns`: each message is
+sent after the previous answer, in one trace, with the conversation so far —
+so chat behaviour and memory can be tested:
+
+```yaml
+  - id: remembers-the-deadline
+    agent: lead                       # memory: true
+    turns:
+      - "Note for later: the Q3 report is due on the 14th."
+      - "When is the Q3 report due? One line."
+    expect:
+      - contains: "14"
+      - judge: Gives the date from the earlier message without asking again.
+```
+
+Checks look at the last answer; cost, tokens, `maxTurns` (model calls) and
+time cover the whole conversation, and the judge sees every user turn. If a
+turn does not end `ok`, the later turns are not sent and the case reports
+which turn stopped. `forge eval add` on a `forge chat` trace records all its
+messages as `turns`.
+
 ## Checks
 
 Each `expect` item is a mapping with exactly one of these keys. Lists mean
