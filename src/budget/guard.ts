@@ -46,6 +46,9 @@ interface Spend {
   tokens: number;
 }
 
+/** Where counted ledger spend goes: the guard's buckets, or a first read's pending totals. */
+type SpendSink = (agent: string | undefined, windowKey: string, amount: Spend) => void;
+
 interface ResolvedLimit {
   id: string;
   scope: BudgetLimitScope;
@@ -126,6 +129,10 @@ export class BudgetGuard implements BudgetGate {
   private readonly watchers = new Map<EventBus, number>();
   /** The attached bus came from watch() (released with its handles), not from attach(). */
   private attachedByWatch = false;
+  /** Ledger writers whose lines are counted live (their buses are attached or watched): the follower skips them. */
+  private readonly skipWriters = new Set<string>();
+  /** Bumped by every followLedger/stopFollowing: a first read that finishes late does not undo a later call. */
+  private followGeneration = 0;
   private readonly now: () => Date;
   private readonly spend = new Map<string, Spend>();
   private readonly notified = new Set<string>();
@@ -143,6 +150,11 @@ export class BudgetGuard implements BudgetGate {
 
   /** Track spend from `model.response` and emit budget events on this bus. */
   attach(bus: EventBus): this {
+    // A bus that came from watch() and still has handles keeps being counted, as a watched bus.
+    const previous = this.bus;
+    if (previous && previous !== bus && this.attachedByWatch && this.watchers.has(previous)) {
+      this.watching.set(previous, previous.on("model.response", (event) => this.record(event)));
+    }
     this.detach();
     // A watched bus that becomes the attached one is still counted once.
     this.watching.get(bus)?.();
@@ -163,8 +175,8 @@ export class BudgetGuard implements BudgetGate {
    * function.
    */
   watch(bus: EventBus, ledgerWriter?: string): () => void {
-    // That bus's ledger lines are counted here live: the ledger follower must skip them.
-    if (ledgerWriter) this.follow?.skip.add(ledgerWriter);
+    // That bus's ledger lines are counted here live: the ledger follower (now or later) must skip them.
+    if (ledgerWriter) this.skipWriters.add(ledgerWriter);
     this.watchers.set(bus, (this.watchers.get(bus) ?? 0) + 1);
     // A bus counted already (the attached one, or watched before) is not counted twice.
     if (bus !== this.bus && !this.watching.has(bus)) {
@@ -203,6 +215,11 @@ export class BudgetGuard implements BudgetGate {
     }
   }
 
+  /** Whether any watch() handle is still open (a Forge holds this guard). */
+  get watched(): boolean {
+    return this.watchers.size > 0;
+  }
+
   /** The limits in force. */
   get policy(): BudgetPolicy {
     return this.current;
@@ -230,7 +247,23 @@ export class BudgetGuard implements BudgetGate {
    * live. Run and trace limits stay per process.
    */
   async followLedger(file: string, skipWriters: readonly string[] = []): Promise<this> {
-    const f: LedgerFollow = { file, fd: undefined, id: undefined, offset: 0, head: Buffer.alloc(0), rest: Buffer.alloc(0), skip: new Set(skipWriters), discarding: false };
+    for (const w of skipWriters) this.skipWriters.add(w);
+    // Already following this file: its lines are counted already.
+    if (this.follow?.file === file) return this;
+    this.stopFollowing();
+    const generation = ++this.followGeneration;
+    // The first read is added to the guard only once it is complete and still wanted: an abandoned
+    // read (stopFollowing, or another followLedger meanwhile) leaves nothing counted behind.
+    const pending = new Map<string, { agent: string | undefined; key: string; amount: Spend }>();
+    const collect: SpendSink = (agent, key, amount) => {
+      const id = `${agent ?? ""}\u0000${key}`;
+      const p = pending.get(id);
+      if (p) {
+        p.amount.usd += amount.usd;
+        p.amount.tokens += amount.tokens;
+      } else pending.set(id, { agent, key, amount: { ...amount } });
+    };
+    const f: LedgerFollow = { file, fd: undefined, id: undefined, offset: 0, head: Buffer.alloc(0), rest: Buffer.alloc(0), skip: this.skipWriters, discarding: false };
     try {
       f.fd = openSync(file, "r");
       f.id = fileId(fstatSync(f.fd));
@@ -239,20 +272,26 @@ export class BudgetGuard implements BudgetGate {
         const chunk = Buffer.alloc(FOLLOW_CHUNK_BYTES);
         const { bytesRead } = await readAsync(f.fd, chunk, 0, chunk.length, f.offset);
         if (bytesRead <= 0) break;
-        this.consume(f, chunk.subarray(0, bytesRead));
+        this.consume(f, chunk.subarray(0, bytesRead), collect);
       }
     } catch {
       // No ledger yet (or unreadable for now): the first check opens it.
       if (f.fd !== undefined) closeSync(f.fd);
       Object.assign(f, { fd: undefined, id: undefined, offset: 0, head: Buffer.alloc(0), rest: Buffer.alloc(0), discarding: false });
     }
-    this.stopFollowing();
+    if (generation !== this.followGeneration) {
+      // stopFollowing() or another followLedger() came while reading: this follow is abandoned.
+      if (f.fd !== undefined) closeSync(f.fd);
+      return this;
+    }
+    for (const p of pending.values()) this.addWindowed(p.agent, p.key, p.amount);
     this.follow = f;
     return this;
   }
 
   /** Stop following the ledger and release its file (Forge.close does this for a guard it made). */
   stopFollowing(): void {
+    this.followGeneration++;
     const f = this.follow;
     this.follow = undefined;
     if (f?.fd !== undefined) {
@@ -321,16 +360,16 @@ export class BudgetGuard implements BudgetGate {
   }
 
   /** Bytes read at `f.offset`: remember the file's first bytes, then count the lines. */
-  private consume(f: LedgerFollow, data: Buffer): void {
+  private consume(f: LedgerFollow, data: Buffer, add: SpendSink = (agent, key, amount) => this.addWindowed(agent, key, amount)): void {
     if (f.head.length < FOLLOW_HEAD_BYTES && f.offset === f.head.length) {
       f.head = Buffer.concat([f.head, data.subarray(0, FOLLOW_HEAD_BYTES - f.head.length)]);
     }
     f.offset += data.length;
-    this.countLines(f, data);
+    this.countLines(f, data, add);
   }
 
   /** Count the complete lines of `data` (after any partial line kept from before); keep a trailing partial line. */
-  private countLines(f: LedgerFollow, input: Buffer): void {
+  private countLines(f: LedgerFollow, input: Buffer, add: SpendSink): void {
     let data = input;
     if (f.discarding) {
       // The rest of an over-long line: drop it up to its end.
@@ -364,7 +403,7 @@ export class BudgetGuard implements BudgetGate {
       const at = new Date(Date.parse(entry.ts));
       const amount = amountOf(entry);
       for (const [window, key] of current) {
-        if (budgetWindowKey(window, at) === key) this.addWindowed(entry.agent, key, amount);
+        if (budgetWindowKey(window, at) === key) add(entry.agent, key, amount);
       }
     }
   }

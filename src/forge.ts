@@ -138,8 +138,6 @@ export class Forge {
   readonly pricingErrors: string[] = [];
   private pricingToken: number | undefined;
   private unwatchBudget: (() => void) | undefined;
-  /** The budget guard is this Forge's own (not ForgeOptions.budgetGuard): close() releases it. */
-  private ownsBudget = false;
   private closed = false;
   /** Agents get no skills (ForgeOptions.skills === false). */
   private skillsMode: "on" | "off" | "preload" = "on";
@@ -186,10 +184,12 @@ export class Forge {
       } else if (opts.budgets !== false) {
         const policy = opts.budgets ?? (await loadBudgetPolicy(paths.budgetsFile));
         if (policy.limits.length > 0) {
-          budget = new BudgetGuard(policy, { bus });
+          budget = new BudgetGuard(policy);
+          forgeGuards.add(budget);
           // Earlier spend, and from then on what other processes append (this Forge's own calls count live).
           if (ledger) await budget.followLedger(ledger.file, [ledger.writer]);
-          budget.attach(bus);
+          // Held like a shared guard: other Forges may borrow it (budgetGuard) and outlive this one.
+          unwatchBudget = budget.watch(bus, ledger?.writer);
         }
       }
 
@@ -262,7 +262,6 @@ export class Forge {
       forge.pricingErrors.push(...pricing.errors);
       forge.pricingToken = pricingToken;
       forge.unwatchBudget = unwatchBudget;
-      forge.ownsBudget = budget !== undefined && !opts.budgetGuard;
       forge.skillsMode = opts.skills === false ? "off" : opts.skills === "preload" ? "preload" : "on";
       const loaded = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
       for (const a of loaded.agents) forge.agents.set(a.name, a);
@@ -293,11 +292,7 @@ export class Forge {
       // A workspace that failed to open leaves nothing behind: its prices would override those of
       // Forges still open, its listeners would keep recording.
       if (pricingToken !== undefined) clearWorkspacePricing(pricingToken);
-      unwatchBudget?.();
-      if (!opts.budgetGuard) {
-        budget?.detach();
-        budget?.stopFollowing();
-      }
+      releaseBudget(budget, unwatchBudget);
       recorder?.detach();
       ledger?.detach();
       throw err;
@@ -461,15 +456,24 @@ export class Forge {
     this.ledger?.detach();
     if (this.pricingToken !== undefined) clearWorkspacePricing(this.pricingToken);
     this.pricingToken = undefined;
-    this.unwatchBudget?.();
+    releaseBudget(this.budget, this.unwatchBudget);
     this.unwatchBudget = undefined;
-    // Its own guard: stop counting and release the followed ledger file (a shared guard stays with its owner).
-    if (this.ownsBudget) {
-      this.budget?.detach();
-      this.budget?.stopFollowing();
-    }
     await this.mcpManager?.close();
   }
+}
+
+/** Budget guards Forge.open made: they stop following the ledger once no Forge holds them. */
+const forgeGuards = new WeakSet<BudgetGuard>();
+
+/**
+ * Let go of a Forge's guard: its bus stops being counted (once no other Forge
+ * on that bus holds it), and a guard Forge.open made releases the ledger file
+ * when nobody holds it any more — whichever Forge closes last. A guard passed
+ * in from outside (the dashboard's) stays with its owner.
+ */
+function releaseBudget(budget: BudgetGuard | undefined, unwatch: (() => void) | undefined): void {
+  unwatch?.();
+  if (budget && forgeGuards.has(budget) && !budget.watched) budget.stopFollowing();
 }
 
 function resolveProvider(p: ModelProvider | "anthropic" | "echo" | undefined, serverContext = false): ModelProvider {

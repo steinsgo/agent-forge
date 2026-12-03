@@ -417,6 +417,80 @@ describe("following the ledger (spend of other processes)", () => {
   }, 30_000);
 });
 
+describe("seventh review (guard ownership and follower API)", () => {
+  const line = (o: Record<string, unknown>) => `${JSON.stringify({ ts: new Date().toISOString(), model: OPUS, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0, ...o })}\n`;
+  const tokens = (n: number, extra: Record<string, unknown> = {}) => line({ usage: { inputTokens: n, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, ...extra });
+  const policy: BudgetPolicy = { limits: [{ id: "all", scope: "global", window: "day", maxTokens: 1000 }] };
+  const used = (g: BudgetGuard) => g.status().find((r) => r.limitId === "all")?.used ?? 0;
+  const spend = (bus: EventBus, tokens: number) =>
+    bus.emit({ type: "model.response", model: OPUS, turn: 1, usage: { inputTokens: tokens, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0, stopReason: "end_turn", latencyMs: 1 });
+  const tokensUsed = (g: BudgetGuard) => g.status().find((r) => r.limitId === "all")?.used ?? 0;
+
+  it("a Forge's own guard keeps working for a Forge that borrowed it, after the owner closes", async () => {
+    const { Forge } = await import("../forge.js");
+    const root = await mkdtemp(join(tmpdir(), "forge-owned-guard-"));
+    try {
+      const opts = { root, provider: "echo" as const, userSkills: false, bundledSkills: false, budgets: { limits: [{ id: "all", scope: "global" as const, maxTokens: 1_000_000 }] } };
+      const owner = await Forge.open(opts);
+      const guard = owner.budget;
+      if (!guard) throw new Error("no guard");
+      // Same bus, and a separate one.
+      const sameBus = await Forge.open({ ...opts, bus: owner.bus, budgetGuard: guard });
+      const otherBus = await Forge.open({ ...opts, budgetGuard: guard });
+      await owner.close();
+      expect(guard.watched).toBe(true);
+      spend(sameBus.bus, 100);
+      spend(otherBus.bus, 10);
+      expect(tokensUsed(guard)).toBe(110);
+      // Still following the ledger for other processes' spend.
+      await appendFile(join(root, ".forge", "ledger.jsonl"), tokens(1000, { writer: "another-process" }));
+      expect(tokensUsed(guard)).toBe(1110);
+      await sameBus.close();
+      await otherBus.close();
+      expect(guard.watched).toBe(false);
+      // The last one out released the ledger file.
+      await appendFile(join(root, ".forge", "ledger.jsonl"), tokens(5, { writer: "another-process" }));
+      expect(tokensUsed(guard)).toBe(1110);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("follows a ledger once: twice is a no-op, writers watched before count once, a stop during the first read sticks", async () => {
+    const file = join(dir, "ledger.jsonl");
+    await writeFile(file, tokens(10, { writer: "other" }));
+    const guard = new BudgetGuard(policy);
+    // watch() before followLedger: that writer's lines are still skipped.
+    const bus = new EventBus();
+    guard.watch(bus, "mine");
+    await guard.followLedger(file);
+    await guard.followLedger(file);
+    expect(used(guard)).toBe(10);
+    await appendFile(file, tokens(1, { writer: "mine" }));
+    spend(bus, 1); // the same call, counted live
+    expect(used(guard)).toBe(11);
+    // Stopped while the first read is in flight: nothing counted, nothing followed.
+    const late = new BudgetGuard(policy);
+    const reading = late.followLedger(file);
+    late.stopFollowing();
+    await reading;
+    expect(used(late)).toBe(0);
+    await appendFile(file, tokens(5, { writer: "other" }));
+    expect(used(late)).toBe(0);
+  });
+
+  it("attach() does not drop a bus that watch() handles still hold", () => {
+    const a = new EventBus();
+    const c = new EventBus();
+    const guard = new BudgetGuard({ limits: [{ id: "all", scope: "global", maxTokens: 1000 }] });
+    guard.watch(a);
+    guard.attach(c);
+    spend(a, 1);
+    spend(c, 2);
+    expect(tokensUsed(guard)).toBe(3);
+  });
+});
+
 describe("sharing one guard", () => {
   const spend = (bus: EventBus, tokens: number) =>
     bus.emit({ type: "model.response", model: OPUS, turn: 1, usage: { inputTokens: tokens, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0, stopReason: "end_turn", latencyMs: 1 });
