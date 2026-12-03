@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { loadAgentDefinitions } from "../agents/definitions.js";
 import { parseBackendModel } from "../backends/provider.js";
 import type { BackendId } from "../backends/types.js";
-import { getPricing } from "../pricing/models.js";
+import { getPricing, hasPrice } from "../pricing/models.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import { newId, nowIso } from "../core/ids.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
@@ -144,7 +144,8 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
     for (const e of (await loadWorkflowFiles(join(paths.forgeDir, "workflows"))).errors) add("workflows", e.file, e.message);
     for (const e of (await loadEvalSuites(join(paths.forgeDir, "evals"))).errors) add("evals", e.file, e.message);
     const pricingFile = join(paths.forgeDir, "pricing.json");
-    for (const e of (await loadPricingFile(pricingFile)).errors) add("pricing", pricingFile, e);
+    const pricing = await loadPricingFile(pricingFile);
+    for (const e of pricing.errors) add("pricing", pricingFile, e);
     try {
       await loadBudgetPolicy(paths.budgetsFile);
     } catch (err) {
@@ -153,8 +154,9 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
     for (const e of (await skillRegistry()).errors) add("skills", e.dir, e.message);
     const mcp = (await mcpStatus(paths)).mcp;
     if (mcp?.error) out.push({ area: "mcp", file: mcp.file, message: mcp.error });
-    // Recorded calls whose model has no price: the spend shown is too low by an unknown amount.
-    for (const u of unpricedCalls(entries)) {
+    // Recorded calls whose model still has no price: the spend shown is too low by an unknown amount.
+    // (Once the price is added, new calls are priced; the earlier ones stay $0 in the ledger.)
+    for (const u of unpricedCalls(entries).filter((x) => !hasPrice(x.model, pricing.models))) {
       out.push({ area: "pricing", file: rel(pricingFile), message: `no price for model "${u.model}": ${u.calls} call(s) counted as $0 — add its price (0 if it is free)` });
     }
     return out;

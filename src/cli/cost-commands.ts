@@ -1,7 +1,9 @@
 import { BudgetGuard, CostLedger, LEDGER_GROUP_BYS, loadBudgetPolicy, saveBudgetPolicy, summarizeLedger, unpricedCalls, type BudgetLimit, type LedgerGroupBy } from "../budget/index.js";
 import { ValidationError } from "../core/errors.js";
 import { totalInputTokens } from "../core/types.js";
-import { formatUsd } from "../pricing/models.js";
+import { join } from "node:path";
+import { loadPricingFile } from "../pricing/file.js";
+import { formatUsd, hasPrice } from "../pricing/models.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, formatPct, formatTokens, style, table } from "./format.js";
 
@@ -47,8 +49,12 @@ export const ledgerCommand: Command = {
     io.out(style(io, "gray", `${formatTokens(totalInputTokens(summary.totals.usage) + summary.totals.usage.outputTokens)} tokens across ${summary.totals.calls} calls (list prices; offline/scripted runs are simulated).`));
     if (unpriced.length) {
       const calls = unpriced.reduce((n, u) => n + u.calls, 0);
+      // A model priced since then: its new calls are priced, the recorded ones stay $0.
+      const prices = (await loadPricingFile(join(paths.forgeDir, "pricing.json"))).models;
+      const pricedNow = new Set(unpriced.filter((u) => hasPrice(u.model, prices)).map((u) => u.model));
+      const advice = pricedNow.size === unpriced.length ? "" : pricedNow.size ? "; add the others to .forge/pricing.json" : "; add them to .forge/pricing.json";
       io.out(
-        style(io, "yellow", `costs incomplete: ${calls} call(s) had no price and count as $0 — ${unpriced.map((u) => `${u.model} (${u.calls})`).join(", ")}; add them to .forge/pricing.json`),
+        style(io, "yellow", `costs incomplete: ${calls} call(s) had no price and count as $0 — ${unpriced.map((u) => `${u.model} (${u.calls}${pricedNow.has(u.model) ? ", priced now" : ""})`).join(", ")}${advice}`),
       );
     }
     return 0;

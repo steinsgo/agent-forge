@@ -55,38 +55,44 @@ for (const [vpName, viewport] of [["desktop", { width: 1280, height: 800 }], ["m
 }
 
 // Live refresh: append a run while the page is open and check that the runs list updates.
+// A marker of its own, so the script can run again on the same workspace.
+const marker = `live-refresh-check-${Date.now().toString(36)}`;
 const live = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 await live.goto(`${dash.url}/#/runs`, { waitUntil: "networkidle" });
-const before = await live.evaluate(() => document.body.innerText.includes("live-refresh-check"));
+const before = await live.evaluate((m) => document.body.innerText.includes(m), marker);
 const { main } = await import("../src/cli/main.ts");
-await main(["run", "--provider", "echo", "--json", "--root", ws, "live-refresh-check"], { out: () => {}, err: () => {}, cwd: ws, env: {}, color: false });
+await main(["run", "--provider", "echo", "--json", "--root", ws, marker], { out: () => {}, err: () => {}, cwd: ws, env: {}, color: false });
 await live.waitForTimeout(2500);
-const after = await live.evaluate(() => document.body.innerText.includes("live-refresh-check"));
+const after = await live.evaluate((m) => document.body.innerText.includes(m), marker);
 if (before || !after) problems.push(`live refresh: before=${before} after=${after}`);
 await live.close();
 
 // Broken config: the overview lists it (and still renders), the budgets page explains it.
-const { readFile, writeFile } = await import("node:fs/promises");
+const { readFile, rm, writeFile } = await import("node:fs/promises");
 const paths = workspacePaths(ws);
 const budgetsBefore = await readFile(paths.budgetsFile, "utf8").catch(() => undefined);
 await writeFile(paths.budgetsFile, '{"limits": [{"scope": "global", "maxUsd": "five"}]}');
-const broken = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-broken.on("pageerror", (err: Error) => problems.push(`[broken config] pageerror: ${err.message}`));
-broken.on("response", (res: { status(): number; url(): string }) => {
-  if (res.status() >= 400) problems.push(`[broken config] HTTP ${res.status()} ${res.url()}`);
-});
-await broken.goto(`${dash.url}/#/`, { waitUntil: "networkidle" });
-await broken.waitForTimeout(400);
-const shown = await broken.evaluate(() => document.body.innerText);
-if (!shown.includes("configuration problem") || !shown.includes(".forge/budgets.json")) problems.push("broken config: the overview does not list budgets.json as a problem");
-if (!shown.includes("Total spend")) problems.push("broken config: the overview's figures are gone");
-await broken.screenshot({ path: join(shots, "overview-problems-desktop.png") });
-await broken.goto(`${dash.url}/#/budgets`, { waitUntil: "networkidle" });
-await broken.waitForTimeout(400);
-if (!(await broken.evaluate(() => document.body.innerText.includes("budgets.json did not load")))) problems.push("broken config: the budgets page does not explain the error");
-await broken.close();
-if (budgetsBefore === undefined) await writeFile(paths.budgetsFile, "{}");
-else await writeFile(paths.budgetsFile, budgetsBefore);
+try {
+  const broken = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  broken.on("pageerror", (err: Error) => problems.push(`[broken config] pageerror: ${err.message}`));
+  broken.on("response", (res: { status(): number; url(): string }) => {
+    if (res.status() >= 400) problems.push(`[broken config] HTTP ${res.status()} ${res.url()}`);
+  });
+  await broken.goto(`${dash.url}/#/`, { waitUntil: "networkidle" });
+  await broken.waitForTimeout(400);
+  const shown = await broken.evaluate(() => document.body.innerText);
+  if (!shown.includes("configuration problem") || !shown.includes(".forge/budgets.json")) problems.push("broken config: the overview does not list budgets.json as a problem");
+  if (!shown.includes("Total spend")) problems.push("broken config: the overview's figures are gone");
+  await broken.screenshot({ path: join(shots, "overview-problems-desktop.png") });
+  await broken.goto(`${dash.url}/#/budgets`, { waitUntil: "networkidle" });
+  await broken.waitForTimeout(400);
+  if (!(await broken.evaluate(() => document.body.innerText.includes("budgets.json did not load")))) problems.push("broken config: the budgets page does not explain the error");
+  await broken.close();
+} finally {
+  // The workspace as it was: no budgets.json if there was none (an empty object is not a valid policy).
+  if (budgetsBefore === undefined) await rm(paths.budgetsFile, { force: true });
+  else await writeFile(paths.budgetsFile, budgetsBefore);
+}
 
 await browser.close();
 await dash.close();

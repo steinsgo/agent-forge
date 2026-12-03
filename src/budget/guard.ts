@@ -86,8 +86,8 @@ export function budgetWindowKey(window: BudgetWindow, at: Date): string {
 export class BudgetGuard implements BudgetGate {
   private current: BudgetPolicy;
   private limits: ResolvedLimit[];
-  /** Buses counted through watch() (besides the attached one). */
-  private readonly watching = new Set<EventBus>();
+  /** Buses counted through watch() (besides the attached one), with their unsubscribe functions. */
+  private readonly watching = new Map<EventBus, () => void>();
   private readonly now: () => Date;
   private readonly spend = new Map<string, Spend>();
   private readonly notified = new Set<string>();
@@ -108,6 +108,9 @@ export class BudgetGuard implements BudgetGate {
   /** Track spend from `model.response` and emit budget events on this bus. */
   attach(bus: EventBus): this {
     this.detach();
+    // A watched bus that becomes the attached one is still counted once.
+    this.watching.get(bus)?.();
+    this.watching.delete(bus);
     this.bus = bus;
     this.unsubscribe = bus.on("model.response", (event) => this.record(event));
     return this;
@@ -116,26 +119,37 @@ export class BudgetGuard implements BudgetGate {
   /**
    * Also count the spend on another bus (another Forge of the same workspace in
    * this process, e.g. a dashboard eval job), so one set of limits covers both.
-   * Events are still emitted on the attached bus. Returns the unsubscribe function.
+   * Budget events go to one bus: the attached one, else the first bus watched;
+   * when that bus is unwatched (its Forge closed), a bus still watched takes
+   * them over. Returns the unsubscribe function.
    */
   watch(bus: EventBus, ledgerWriter?: string): () => void {
     // That bus's ledger lines are counted here live: the ledger follower must skip them.
     if (ledgerWriter) this.follow?.skip.add(ledgerWriter);
     // A bus counted already (the attached one, or watched before) is not counted twice.
     if (bus === this.bus || this.watching.has(bus)) return () => undefined;
-    if (!this.bus) {
-      // The first bus also gets the guard's budget.warn / budget.exceeded events.
-      this.attach(bus);
-      return () => {
-        if (this.bus === bus) this.detach();
-      };
-    }
-    this.watching.add(bus);
-    const off = bus.on("model.response", (event) => this.record(event));
+    if (!this.bus) this.attach(bus);
+    else this.watching.set(bus, bus.on("model.response", (event) => this.record(event)));
+    let done = false;
     return () => {
+      if (done) return;
+      done = true;
+      this.unwatch(bus);
+    };
+  }
+
+  /** Stop counting a watched bus; if it carried the budget events, hand them to a bus still watched. */
+  private unwatch(bus: EventBus): void {
+    const off = this.watching.get(bus);
+    if (off) {
       off();
       this.watching.delete(bus);
-    };
+      return;
+    }
+    if (this.bus !== bus) return;
+    this.detach();
+    const next = this.watching.keys().next();
+    if (!next.done) this.attach(next.value);
   }
 
   /** The limits in force. */

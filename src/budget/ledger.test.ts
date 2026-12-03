@@ -1,4 +1,4 @@
-import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -246,8 +246,15 @@ describe("calls without a price", () => {
     expect(shown.lines.join("\n")).toContain("costs incomplete: 2 call(s) had no price and count as $0 — mystery-model-q1 (2); add them to .forge/pricing.json");
     const dash = await startDashboard({ root: dir, port: 0 });
     try {
-      const overview = (await (await fetch(`${dash.url}/api/overview`)).json()) as { problems: { area: string; message: string }[] };
-      expect(overview.problems).toEqual([expect.objectContaining({ area: "pricing", message: expect.stringContaining('no price for model "mystery-model-q1": 2 call(s) counted as $0') })]);
+      const problems = async () => ((await (await fetch(`${dash.url}/api/overview`)).json()) as { problems: { area: string; message: string }[] }).problems;
+      expect(await problems()).toEqual([expect.objectContaining({ area: "pricing", message: expect.stringContaining('no price for model "mystery-model-q1": 2 call(s) counted as $0') })]);
+      // Its price added: no longer a problem (new calls are priced); the ledger still says the old calls are $0.
+      await writeFile(join(dir, ".forge", "pricing.json"), JSON.stringify({ models: [{ id: "mystery-model-q1", inputPerMTok: 1, outputPerMTok: 2 }] }));
+      expect(await problems()).toEqual([]);
+      const after = io();
+      expect(await main(["ledger"], after)).toBe(0);
+      expect(after.lines.join("\n")).toContain("costs incomplete: 2 call(s) had no price and count as $0 — mystery-model-q1 (2, priced now)");
+      expect(after.lines.join("\n")).not.toContain("add them");
     } finally {
       await dash.close();
     }

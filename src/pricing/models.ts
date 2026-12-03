@@ -180,6 +180,17 @@ export function pricedModelId(reported: string | undefined, requested: string): 
   return undefined;
 }
 
+/**
+ * Whether forge can price this model id now: the built-in table (and
+ * registerPricing), or the given workspace prices (`.forge/pricing.json` as it
+ * is on disk), whatever workspace prices are installed in this process.
+ */
+export function hasPrice(modelId: string, workspace: readonly ModelPricing[] = []): boolean {
+  const id = modelId.replace(ROUTING_PREFIX, "");
+  const prices = (p: ModelPricing) => p.id === id || isVariantOf(id, p.id);
+  return [...base.values()].some(prices) || workspace.some(prices);
+}
+
 /** The built-in (or registerPricing) entry for exactly this id, ignoring workspace prices. */
 export function basePricing(id: string): ModelPricing | undefined {
   return base.get(id);

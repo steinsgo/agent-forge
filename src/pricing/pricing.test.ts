@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptsEffort, clearWorkspacePricing, costBreakdown, costOf, formatUsd, getPricing, parsePricingText, registerPricing, setWorkspacePricing, type ModelPricing } from "./index.js";
+import { acceptsEffort, clearWorkspacePricing, costBreakdown, costOf, formatUsd, getPricing, hasPrice, parsePricingText, registerPricing, setWorkspacePricing, type ModelPricing } from "./index.js";
 
 describe("pricing", () => {
   it("prices the default model including cache read/write", () => {
@@ -144,6 +144,24 @@ describe("workspace prices (.forge/pricing.json)", () => {
       expect(getPricing("claude-opus-5-5")?.cacheReadPerMTok).toBe(1);
       expect(getPricing("claude-opus-5-5")?.cacheWrite5mPerMTok).toBeCloseTo(4.5, 9);
       clearWorkspacePricing(given);
+    } finally {
+      clearWorkspacePricing(token);
+    }
+  });
+
+  it("hasPrice: the built-in table and the given workspace prices, not whatever is installed", () => {
+    expect(hasPrice("claude-opus-5-5")).toBe(true);
+    expect(hasPrice("us.anthropic.claude-opus-5-5-v1:0")).toBe(true);
+    expect(hasPrice("codex:gpt-5.4")).toBe(true);
+    expect(hasPrice("gpt-5-pro")).toBe(false);
+    const local = price("llama-local-h1", 0, 0);
+    expect(hasPrice("openai:llama-local-h1")).toBe(false);
+    expect(hasPrice("openai:llama-local-h1", [local])).toBe(true);
+    // Installed by an open Forge but gone from the file: no longer a price.
+    const token = setWorkspacePricing([local]);
+    try {
+      expect(getPricing("llama-local-h1")).toBeDefined();
+      expect(hasPrice("llama-local-h1", [])).toBe(false);
     } finally {
       clearWorkspacePricing(token);
     }

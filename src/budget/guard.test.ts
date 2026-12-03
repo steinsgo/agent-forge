@@ -413,4 +413,36 @@ describe("sharing one guard", () => {
     expect(events.map((e) => e.type)).toEqual(["budget.exceeded"]);
     expect(() => guard.setPolicy({ limits: [{ id: "bad", scope: "global" } as never] })).toThrow(ValidationError);
   });
+
+  it("when the bus carrying its events is unwatched, a bus still watched takes them over (counted once)", () => {
+    // The dashboard: an eval job's Forge watched first, the dashboard's own Forge second; the eval ends.
+    const evalBus = new EventBus();
+    const dashBus = new EventBus();
+    const evalEvents = watch(evalBus);
+    const dashEvents = watch(dashBus);
+    const guard = new BudgetGuard({ limits: [] });
+    const offEval = guard.watch(evalBus);
+    const offDash = guard.watch(dashBus);
+    offEval();
+    offEval(); // twice: harmless
+    spend(dashBus, 300);
+    spend(evalBus, 300); // closed: no longer counted
+    guard.setPolicy({ limits: [{ id: "all", scope: "global", maxTokens: 400 }] });
+    expect(used(guard)).toBe(300);
+    expect(() => guard.check({ traceId: "t", runId: "r", agent: "a" }, 200, OPUS)).toThrow(BudgetExceededError);
+    expect(dashEvents.map((e) => e.type)).toEqual(["budget.exceeded"]);
+    expect(evalEvents).toEqual([]);
+    // The last bus goes too: nothing is counted and nothing is emitted, and a new bus picks the events up.
+    offDash();
+    spend(dashBus, 300);
+    expect(used(guard)).toBe(300);
+    const next = new EventBus();
+    const nextEvents = watch(next);
+    guard.watch(next);
+    spend(next, 10);
+    expect(used(guard)).toBe(310);
+    guard.setPolicy({ limits: [{ id: "all", scope: "global", maxTokens: 300 }, { id: "warn", scope: "global", maxTokens: 1000 }] });
+    expect(() => guard.check({ traceId: "t", runId: "r2", agent: "a" }, 1, OPUS)).toThrow(BudgetExceededError);
+    expect(nextEvents.map((e) => e.type)).toContain("budget.exceeded");
+  });
 });
