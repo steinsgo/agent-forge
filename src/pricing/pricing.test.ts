@@ -149,6 +149,20 @@ describe("workspace prices (.forge/pricing.json)", () => {
     }
   });
 
+  it("a long-context tier scales its cache read rate from the override's effective cache rate", () => {
+    // gpt-5.4 at list: $2.50 input, $0.25 cache read; above 272k: $5 input, $0.50 cache read.
+    // An override to $2 input that leaves cache rates out keeps reads at a tenth of input in both tiers.
+    const token = setWorkspacePricing(parsePricingText(JSON.stringify({ models: [{ id: "gpt-5.4", inputPerMTok: 2, outputPerMTok: 12 }] })).models);
+    try {
+      const p = getPricing("gpt-5.4");
+      expect(p?.cacheReadPerMTok).toBeCloseTo(0.2, 9);
+      expect(p?.longContext?.cacheReadPerMTok).toBeCloseTo(0.4, 9);
+      expect(p?.longContext?.inputPerMTok).toBeCloseTo(4, 9);
+    } finally {
+      clearWorkspacePricing(token);
+    }
+  });
+
   it("the newest workspace's prices apply; clearing one falls back to the previous; registerPricing stays", () => {
     const opus = () => costOf("claude-opus-5-5", usage(1_000_000, 0));
     const listPrice = opus();

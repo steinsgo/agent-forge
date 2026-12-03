@@ -232,7 +232,8 @@ export function overridePricing(known: ModelPricing | undefined, p: ModelPricing
             thresholdTokens: known.longContext.thresholdTokens,
             inputPerMTok: scaled(known.longContext.inputPerMTok, now.inputPerMTok, p.inputPerMTok),
             outputPerMTok: scaled(known.longContext.outputPerMTok, now.outputPerMTok, p.outputPerMTok),
-            cacheReadPerMTok: scaled(known.longContext.cacheReadPerMTok, now.cacheReadPerMTok, p.cacheReadPerMTok),
+            // The cache read rate this override ends up with (a left-out one is the scaled default, not `input`).
+            cacheReadPerMTok: scaled(known.longContext.cacheReadPerMTok, now.cacheReadPerMTok, cache.cacheReadPerMTok ?? p.cacheReadPerMTok),
           },
         }
       : {}),
