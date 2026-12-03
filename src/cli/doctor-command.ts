@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { loadAgentDefinitions } from "../agents/definitions.js";
-import { BACKENDS, detectBackends, parseBackendModel } from "../backends/index.js";
+import { BACKENDS, detectBackends, parseBackendModel, type BackendId } from "../backends/index.js";
 import { loadBudgetPolicy } from "../budget/index.js";
 import { errorMessage } from "../core/errors.js";
 import { lstat, readFile } from "node:fs/promises";
@@ -12,6 +12,7 @@ import { loadPricingFile } from "../pricing/file.js";
 import { loadEvalSuites } from "../evals/suite.js";
 import { openWorkspaceSkills, validateSkill } from "../skills/index.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
+import { parseProviderFlags } from "./provider-flags.js";
 import { style } from "./format.js";
 
 export interface DoctorCheck {
@@ -30,10 +31,23 @@ export const doctorCommand: Command = {
 
     const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
     add("node", major > 22 || (major === 22 && minor >= 6) ? "ok" : "fail", `v${process.versions.node} (need >= 22.6)`);
+    // The default provider from the environment (FORGE_PROVIDER), if any: what every command uses without --provider.
+    let defaultProvider: string | undefined;
+    try {
+      defaultProvider = parseProviderFlags({}, io.env).provider;
+      if (defaultProvider) add("provider", "ok", `FORGE_PROVIDER=${defaultProvider}: the default for run, chat, workflow, eval and dashboard runs`);
+    } catch (err) {
+      add("provider", "fail", errorMessage(err));
+    }
+    const needsAnthropic = defaultProvider === undefined || defaultProvider === "anthropic";
     add(
       "credentials",
-      hasAnthropicCredentials(io.env) ? "ok" : "warn",
-      hasAnthropicCredentials(io.env) ? "ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN set" : "no Anthropic credentials — use an agent CLI (--provider claude-code|codex|gemini), an OpenAI-compatible API (--provider openai) or --provider echo (offline)",
+      hasAnthropicCredentials(io.env) ? "ok" : needsAnthropic ? "warn" : "ok",
+      hasAnthropicCredentials(io.env)
+        ? "ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN set"
+        : needsAnthropic
+          ? "no Anthropic credentials — use an agent CLI (--provider claude-code|codex|gemini, or FORGE_PROVIDER=claude-code for every command), an OpenAI-compatible API (--provider openai) or --provider echo (offline)"
+          : `no Anthropic credentials (not needed: FORGE_PROVIDER=${defaultProvider})`,
     );
     add("workspace", existsSync(paths.forgeDir) ? "ok" : "warn", existsSync(paths.forgeDir) ? paths.forgeDir : `no .forge/ under ${paths.root} — run forge init`);
 
@@ -60,9 +74,11 @@ export const doctorCommand: Command = {
 
     // Agent CLIs for cross-vendor runs. Missing ones only matter if an agent asks for them.
     const wanted = new Set(defs.agents.map((a) => (a.model ? parseBackendModel(a.model)?.backend : undefined)).filter(Boolean));
+    // The default provider is used by every agent without a model of another vendor.
+    if (defaultProvider && defaultProvider !== "anthropic" && defaultProvider !== "echo" && defaultProvider !== "openai") wanted.add(defaultProvider as BackendId);
     for (const b of await detectBackends(io.env, paths.root)) {
       const users = defs.agents.filter((a) => a.model && parseBackendModel(a.model)?.backend === b.id).map((a) => a.name);
-      const usedBy = users.length ? `; used by ${users.join(", ")}` : "";
+      const usedBy = users.length ? `; used by ${users.join(", ")}` : b.id === defaultProvider ? "; the default provider (FORGE_PROVIDER)" : "";
       if (b.installed && b.login && !b.login.loggedIn) add(b.id, wanted.has(b.id) ? "fail" : "warn", `${b.detail}, not logged in — ${BACKENDS[b.id].loginHint}${usedBy}`);
       else if (b.installed) add(b.id, "ok", `${b.detail}${b.login ? `, logged in${b.login.method ? ` (${b.login.method})` : ""}` : " (login not checked)"}${usedBy}`);
       else add(b.id, wanted.has(b.id) ? "fail" : "warn", `${b.detail}${usedBy}`);
@@ -79,7 +95,7 @@ export const doctorCommand: Command = {
     // OpenAI-compatible API (OpenAI, Ollama, vLLM, …): only reported when configured or used.
     const openai = openAIOptionsFromEnv(io.env);
     const openaiUsers = defs.agents.filter((a) => a.model?.startsWith(OPENAI_PREFIX)).map((a) => a.name);
-    if (openai.baseUrl || openai.apiKey || openaiUsers.length) {
+    if (openai.baseUrl || openai.apiKey || openaiUsers.length || defaultProvider === "openai") {
       const usedBy = openaiUsers.length ? `; used by ${openaiUsers.join(", ")}` : "";
       try {
         // The provider's own checks, so doctor never calls "ok" what a run would refuse.

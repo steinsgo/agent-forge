@@ -329,6 +329,28 @@ describe("doctor", () => {
     expect(await main(["doctor"], testIo(dir))).toBe(1);
   });
 
+  it("knows the default provider from FORGE_PROVIDER: no key needed, its agent CLI required", async () => {
+    await main(["init"], testIo(dir));
+    type Check = { name: string; status: string; detail: string };
+    const doctor = async (env: Record<string, string>) => {
+      const io = { ...testIo(dir), env };
+      const code = await main(["doctor", "--json"], io);
+      const checks = JSON.parse(io.stdout.join("\n")) as Check[];
+      return { code, check: (name: string) => checks.find((c) => c.name === name) };
+    };
+    const echo = await doctor({ FORGE_PROVIDER: "echo" });
+    expect(echo.code).toBe(0);
+    expect(echo.check("provider")).toMatchObject({ status: "ok", detail: expect.stringContaining("FORGE_PROVIDER=echo") });
+    expect(echo.check("credentials")).toMatchObject({ status: "ok", detail: expect.stringContaining("not needed") });
+    const missingCli = await doctor({ FORGE_PROVIDER: "gemini", FORGE_GEMINI_BIN: join(dir, "no-such-gemini") });
+    expect(missingCli.code).toBe(1);
+    expect(missingCli.check("gemini")).toMatchObject({ status: "fail", detail: expect.stringContaining("the default provider (FORGE_PROVIDER)") });
+    const bad = await doctor({ FORGE_PROVIDER: "claud-code" });
+    expect(bad.code).toBe(1);
+    expect(bad.check("provider")).toMatchObject({ status: "fail", detail: expect.stringMatching(/FORGE_PROVIDER must be one of/) });
+    expect(bad.check("credentials")?.status).toBe("warn");
+  });
+
   it("lists eval suites and fails on a broken one", async () => {
     const { mkdir, writeFile } = await import("node:fs/promises");
     await main(["init"], testIo(dir));
