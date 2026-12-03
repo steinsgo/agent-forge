@@ -192,8 +192,8 @@ platform prefix (`codex:`, `us.anthropic.`) or a variant suffix (date, `@version
 `gpt-5` / `gpt-5.2`. Unlisted models (those, `gemini-3-pro`, `codex:default` —
 Codex does not say which model it used, so an agent with plain `model: codex`
 has no price) stay at $0 with a one-time warning: USD budgets do not limit them; use token budgets
-(`forge budget set --max-tokens …`), name the model after the colon, or register
-a price with `registerPricing`. Subscription plans are billed differently from
+(`forge budget set --max-tokens …`), name the model after the colon, or add
+its price to `.forge/pricing.json` (see [PROVIDERS.md](PROVIDERS.md#prices-for-other-models)). Subscription plans are billed differently from
 list prices. A CLI run
 that fails (turn limit, error result, timeout, abort) is still booked with
 whatever the CLI reported before failing — e.g. Claude Code's error result

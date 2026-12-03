@@ -6,7 +6,8 @@ import type { ParseArgsConfig } from "node:util";
 import { loadAgentDefinitions } from "../agents/definitions.js";
 import type { ForgeEvent } from "../core/events.js";
 import { totalInputTokens } from "../core/types.js";
-import { formatUsd, listPricing } from "../pricing/models.js";
+import { loadPricingFile } from "../pricing/file.js";
+import { formatUsd, listPricing, registerPricing } from "../pricing/models.js";
 import { ensureWorkspace, findWorkspaceRoot, workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
 import { listRuns, readTrace, type RunSummary } from "../tracing/recorder.js";
 import { formatDuration, formatTokens, style, table, truncate, type Io } from "./format.js";
@@ -124,8 +125,13 @@ export const initCommand: Command = {
 
 export const modelsCommand: Command = {
   usage: "models",
-  summary: "List known models and prices (USD per million tokens)",
+  summary: "List known models and prices (USD per million tokens), including .forge/pricing.json",
+  help: "Add prices for other models (OpenRouter, Azure, self-hosted, fine-tunes) to .forge/pricing.json; see docs/PROVIDERS.md.",
   async run(args, io) {
+    const paths = resolvePaths(args, io);
+    const custom = await loadPricingFile(join(paths.forgeDir, "pricing.json"));
+    for (const m of custom.models) registerPricing(m);
+    for (const e of custom.errors) io.err(`warning: ${e}`);
     const rows = listPricing();
     if (args.values["json"]) {
       printJson(io, rows);
@@ -136,7 +142,7 @@ export const modelsCommand: Command = {
         ["model", "vendor", "input", "output", "cache read", "cache write 5m", "context"],
         rows.map((p) => [
           p.id,
-          p.vendor ?? "anthropic",
+          p.custom ? "custom" : (p.vendor ?? "anthropic"),
           `$${p.inputPerMTok}`,
           `$${p.outputPerMTok}`,
           `$${p.cacheReadPerMTok}`,

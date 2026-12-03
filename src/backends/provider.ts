@@ -300,7 +300,7 @@ export class CliAgentProvider implements ModelProvider {
       this.noticed.add(responseModel);
       this.opts.onNotice?.(
         `${backend.label} reports tokens but no cost, and "${responseModel}" has no price registered: its runs are recorded as $0. ` +
-          `USD budgets do not limit it; use token budgets or registerPricing().`,
+          `USD budgets do not limit it; add its price to .forge/pricing.json or use token budgets.`,
       );
     }
     const content = out.text ? [text(out.text)] : [];

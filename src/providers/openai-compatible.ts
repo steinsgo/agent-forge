@@ -1,6 +1,7 @@
 import { ForgeError, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
 import type { ContentBlock, Message, ModelRequest, ModelResponse, StopReason, Usage } from "../core/types.js";
+import { getPricing } from "../pricing/models.js";
 import { estimateBlockTokens, estimatePrompt } from "../tokens/estimate.js";
 import type { CompleteOptions, ModelProvider } from "./provider.js";
 
@@ -31,6 +32,8 @@ export interface OpenAICompatibleOptions {
   headers?: Record<string, string>;
   /** Injected for tests. */
   fetch?: typeof fetch;
+  /** Told once per model that has no price (its calls are recorded as $0). */
+  onNotice?: (message: string) => void;
 }
 
 /** Model ids routed here: `openai:<model>` (the prefix is stripped before sending). */
@@ -125,6 +128,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
   readonly name: string;
   readonly baseUrl: string;
   private readonly opts: OpenAICompatibleOptions;
+  private readonly noticed = new Set<string>();
 
   constructor(opts: OpenAICompatibleOptions = {}) {
     const base = (opts.baseUrl ?? "https://api.openai.com/v1").replace(/\/+$/, "");
@@ -180,6 +184,13 @@ export class OpenAICompatibleProvider implements ModelProvider {
         throw new ForgeError("provider_error", `${this.name}: response is not JSON: ${text.slice(0, 200)}`);
       }
       out = this.readJson(json, req);
+    }
+    if (!getPricing(out.model) && !this.noticed.has(out.model)) {
+      this.noticed.add(out.model);
+      this.opts.onNotice?.(
+        `${this.name}: "${out.model}" has no price in forge's table or .forge/pricing.json, so its calls are recorded as $0 ` +
+          `and USD budgets do not limit them. Add its price to .forge/pricing.json (0 for a free local model) or use token budgets.`,
+      );
     }
     return { ...out, latencyMs: Date.now() - started };
   }

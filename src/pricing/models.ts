@@ -35,6 +35,8 @@ export interface ModelPricing {
   };
   /** false: the model takes no `effort` parameter (Claude Haiku 4.5); requests leave it out. */
   effort?: false;
+  /** Registered from the workspace's `.forge/pricing.json`, not forge's own table. */
+  custom?: true;
   /** A published price change: these prices apply up to (excluding) this ISO date… */
   until?: string;
   /** …and these from that date on. */

@@ -20,6 +20,8 @@ import { TraceMeter } from "./orchestration/meter.js";
 import { AnthropicProvider, hasAnthropicCredentials } from "./providers/anthropic.js";
 import type { ModelProvider } from "./providers/provider.js";
 import { EchoProvider } from "./providers/scripted.js";
+import { loadPricingFile } from "./pricing/file.js";
+import { registerPricing } from "./pricing/models.js";
 import { OpenAICompatibleProvider, openAIOptionsFromEnv, type OpenAICompatibleOptions } from "./providers/openai-compatible.js";
 import { openWorkspaceSkills, SkillRegistry, skillsPlugin } from "./skills/index.js";
 import { ensureWorkspace, findWorkspaceRoot, workspacePaths, type WorkspacePaths } from "./storage/workspace.js";
@@ -119,6 +121,8 @@ export interface ForgeRunResult extends RunResult {
 export class Forge {
   readonly agents = new Map<string, AgentDefinition>();
   readonly definitionErrors: { file: string; message: string }[] = [];
+  /** Problems in .forge/pricing.json (its valid entries are still used). */
+  readonly pricingErrors: string[] = [];
   /** MCP servers from .forge/mcp.json (or .mcp.json); started on first use. */
   mcpServers: McpServerConfig[] = [];
   mcpWarnings: string[] = [];
@@ -162,6 +166,10 @@ export class Forge {
       }
     }
 
+    // Prices for models forge's table does not know (process-wide, like registerPricing).
+    const pricing = await loadPricingFile(join(paths.forgeDir, "pricing.json"));
+    for (const m of pricing.models) registerPricing(m);
+
     const skills = await openWorkspaceSkills(paths.root, {
       ...(opts.bundledSkills === false ? { bundled: false } : {}),
       ...(opts.userSkills === false ? { user: false } : {}),
@@ -196,7 +204,8 @@ export class Forge {
     const cliDefault = isBackendId(opts.provider) ? opts.provider : undefined;
     const env = opts.cliEnv ?? process.env;
     const openaiOptions = opts.openai ?? openAIOptionsFromEnv(env);
-    const makeOpenAI = (): ModelProvider => new OpenAICompatibleProvider(openaiOptions);
+    const makeOpenAI = (): ModelProvider =>
+      new OpenAICompatibleProvider({ onNotice: (message) => bus.emit({ type: "log", level: "warn", message }), ...openaiOptions });
     const base = cliDefault
       ? makeCli(cliDefault)
       : opts.provider === "openai"
@@ -223,6 +232,7 @@ export class Forge {
     });
 
     const forge = new Forge(paths, bus, runtime, skills, memory, ledger, budget, recorder);
+    forge.pricingErrors.push(...pricing.errors);
     const loaded = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
     for (const a of loaded.agents) forge.agents.set(a.name, a);
     forge.definitionErrors.push(...loaded.errors);

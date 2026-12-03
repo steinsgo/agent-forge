@@ -38,7 +38,8 @@ src/
                  Ollama, vLLM…; `openai:<model>` ids, OPENAI_BASE_URL/API_KEY);
                  ScriptedProvider/EchoProvider + PromptCacheSimulator (offline)
   tokens/        CJK-aware estimator with per-segment breakdown; TokenCounter
-  pricing/       per-model USD/MTok table (input/output/cache read/5m+1h writes)
+  pricing/       per-model USD/MTok table (input/output/cache read/5m+1h writes);
+                 workspace extras from .forge/pricing.json (file.ts)
   storage/       .forge/ workspace layout, JSONL helpers
   tracing/       TraceRecorder (traces/<id>.jsonl, runs.jsonl), OTLP export
   skills/        SKILL.md parse/validate (agentskills.io rules), registry,
@@ -87,7 +88,7 @@ docs/            ROADMAP, ARCHITECTURE, SKILLS, WORKFLOWS, EVALS, PROVIDERS, BAC
   use `ScriptedProvider` and temp dirs. Fixtures live in `__fixtures__/`
   (excluded from the build).
 - Runtime state lives in `.forge/` (agents/, skills/, workflows/, evals/, budgets.json,
-  mcp.json are config; ledger/runs/traces/memory/checkpoints/eval-runs are runtime data).
+  mcp.json, pricing.json are config; ledger/runs/traces/memory/checkpoints/eval-runs are runtime data).
 - Token numbers are estimates unless they come from the provider's usage or
   `AnthropicTokenCounter`; label estimates. Never use tiktoken for Claude counts.
 - Default model id `claude-opus-5-5`; model ids/prices live only in

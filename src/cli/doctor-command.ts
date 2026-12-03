@@ -8,6 +8,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { fileMcpTrustStore, mcpConfigDigest, parseMcpConfigText } from "../mcp/index.js";
 import { hasAnthropicCredentials } from "../providers/anthropic.js";
 import { OPENAI_PREFIX, openAIOptionsFromEnv } from "../providers/openai-compatible.js";
+import { loadPricingFile } from "../pricing/file.js";
 import { openWorkspaceSkills, validateSkill } from "../skills/index.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { style } from "./format.js";
@@ -64,6 +65,10 @@ export const doctorCommand: Command = {
       if (b.installed) add(b.id, "ok", `${b.detail} (login not checked)${usedBy}`);
       else add(b.id, wanted.has(b.id) ? "fail" : "warn", `${b.detail}${usedBy}`);
     }
+
+    const pricing = await loadPricingFile(join(paths.forgeDir, "pricing.json"));
+    if (pricing.errors.length) add("pricing", "fail", pricing.errors.join("; "));
+    else if (pricing.models.length) add("pricing", "ok", `.forge/pricing.json: ${pricing.models.length} model price(s) (${pricing.models.map((m) => m.id).join(", ")})`);
 
     // OpenAI-compatible API (OpenAI, Ollama, vLLM, …): only reported when configured or used.
     const openai = openAIOptionsFromEnv(io.env);

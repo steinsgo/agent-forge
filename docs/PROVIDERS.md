@@ -63,6 +63,38 @@ forge chat --provider openai --model meta-llama/llama-3.3-70b-instruct
 - `forge doctor` shows the configured base URL and whether a key is set
   (it does not contact the server).
 
+## Prices for other models
+
+forge prices every call from its own table (`forge models`): Anthropic, OpenAI
+and Google list prices. A model it does not know — an OpenRouter or Azure
+deployment, a self-hosted or fine-tuned model — is recorded as $0 with a
+one-time warning, and USD budgets cannot limit it. Give it a price in
+`.forge/pricing.json` (USD per million tokens; commit it with the workspace):
+
+```json
+{
+  "models": [
+    { "id": "meta-llama/llama-3.3-70b-instruct", "inputPerMTok": 0.12, "outputPerMTok": 0.3 },
+    { "id": "my-azure-gpt", "inputPerMTok": 2, "outputPerMTok": 8, "cacheReadPerMTok": 0.5 },
+    { "id": "qwen3:8b", "label": "Qwen3 8B (local)", "inputPerMTok": 0, "outputPerMTok": 0 }
+  ]
+}
+```
+
+- `cacheReadPerMTok` and `cacheWritePerMTok` default to the input price;
+  `cacheWrite1hPerMTok` defaults to `cacheWritePerMTok`. Optional: `label`,
+  `contextWindow`, `maxOutputTokens`. Unknown fields are errors (a typo must not
+  silently price a model at $0).
+- Ids match like built-in ones, including dated or versioned variants
+  (`my-model-20260101`, `…@2026-11`). An entry with a built-in id replaces
+  that model's price (e.g. a negotiated rate).
+- A price of 0 marks a model as free on purpose (a local model) and silences
+  the warning.
+- Loaded when a workspace opens (`forge run`, `chat`, `workflow`, `eval`,
+  `dashboard --allow-runs`) and shown by `forge models` (vendor `custom`);
+  `forge doctor` reports errors in the file. Costs already in the ledger are
+  not recomputed. In code: `registerPricing({ … })`.
+
 In code:
 
 ```ts

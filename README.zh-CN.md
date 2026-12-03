@@ -9,7 +9,7 @@
 | **节省 token 的上下文工程** | 超大工具输出首尾截断、对缓存友好的重复结果去重、超过阈值时批量清理旧工具结果、在安全切点做 LLM/抽取式摘要、稳定前缀 + 尾部断点的 prompt cache 布局；也支持 Anthropic 服务端 context editing（`--context server`）。 |
 | **多 agent 协作编排** | 主管 + `delegate`（子 agent 在隔离上下文里工作，只返回结论）、handoff、流水线、并行扇出/汇总、评审-改进循环、DAG 工作流（代码或 YAML，带断点续跑）。一个任务一条 trace。 |
 | **记忆** | 分作用域（global / project / agent）的持久记忆，去重合并，BM25 召回（含英文轻量词干化与中日韩双字切分），`remember` / `recall` / `forget` 工具，按预算自动注入。 |
-| **预算与成本台账** | 每次模型调用按标价计费并落盘；run / trace / agent / global 多级限额，支持按日/按月窗口、预警与硬性熔断。 |
+| **预算与成本台账** | 每次模型调用按标价计费并落盘（内置 Anthropic、OpenAI、Google 价目；其它模型可写进 `.forge/pricing.json`）；run / trace / agent / global 多级限额，支持按日/按月窗口、预警与硬性熔断。 |
 | **可观测性** | 类型化事件流；trace 与运行索引落盘；`forge trace`、`forge context`；本地面板展示成本拆分、运行瀑布图、上下文构成图和评测结果。 |
 | **跨厂商调度** | 任意 agent 都可以交给 Claude Code、Codex CLI 或 Gemini CLI 执行（`model: codex`、`--provider claude-code`），用它们各自的登录态，不需要 API key；也可以跑在任何 OpenAI 兼容 API 上：OpenAI、Ollama、vLLM、LM Studio、OpenRouter（`--provider openai`、`model: openai:<模型>`）。同一个工作流可以混用多家；skill、预算、账本、trace 照常工作。见 [docs/BACKENDS.md](docs/BACKENDS.md) 和 [docs/PROVIDERS.md](docs/PROVIDERS.md)。 |
 | **评测（Evals）** | 用 YAML 写测试任务和检查项（包含/正则/调用了哪些工具/成本、token、轮数上限/LLM 评审）；`forge eval run` 保存每个用例的通过率、成本和 token，`forge eval compare` 逐用例对比换模型、改 skill 或换上下文预设前后的变化。见 [docs/EVALS.md](docs/EVALS.md)。 |
@@ -112,7 +112,7 @@ forge workflow run second-opinion "把 --quiet 改名为 --silent" --access work
 - CLI agent **默认只读**；`--access workspace-write` 允许改文件，`--access full` 会关掉厂商的全部安全限制（只建议在一次性容器里用）。agent 定义里的 `access` 只能调低权限。
 - 每个 CLI 只会拿到自己厂商的凭据环境变量（Codex 看不到 `ANTHROPIC_API_KEY`）。命令路径只能用 `FORGE_CODEX_BIN` 等环境变量覆盖，仓库里的文件改不了。
 - Claude Code 和 Codex 的 agent 还能通过每次运行临时启动的本地 MCP 服务器（**工具桥**）调用该 agent 的 forge 工具：skill、`remember`/`recall`、`delegate`、工作区 MCP 工具；每次调用都像普通工具调用一样记进 trace（已用 Claude Code 实测）。
-- 限制：Gemini CLI 暂时没有工具桥（skill 以 `SKILL.md` 路径的形式交给它自己读）；Codex 和 Gemini 不报告费用：已知模型按 forge 价目表（OpenAI/Google 官方标价，`forge models`）计价，未知模型记为 $0，请用 token 预算。
+- 限制：Gemini CLI 暂时没有工具桥（skill 以 `SKILL.md` 路径的形式交给它自己读）；Codex 和 Gemini 不报告费用：已知模型按 forge 价目表（OpenAI/Google 官方标价，`forge models`）计价，未知模型记为 $0（可在 `.forge/pricing.json` 里补价格，或用 token 预算）。
 - 验证情况：Claude Code 已真实跑通；**Codex CLI 和 Gemini CLI 还没有在已登录的 CLI 上跑过成功路径**（构建环境没有 OpenAI/Google 登录），只核对了 `--help`、真实的未登录失败输出和公开的事件格式。
 
 权限映射、环境变量、成本口径等细节见 [docs/BACKENDS.md](docs/BACKENDS.md)。

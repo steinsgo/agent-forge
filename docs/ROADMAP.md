@@ -225,6 +225,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       incomplete or misplaced saved runs are skipped; a hint for old `.gitignore`s;
       Ctrl-C aborts, saves and exits 130; docs use current models
 
+- [x] 72. Prices for other models in `.forge/pricing.json` (OpenRouter, Azure, self-hosted,
+      fine-tunes; validated, variants match, 0 = free on purpose); `forge models` lists them,
+      `forge doctor` checks the file, and unpriced OpenAI-compatible models warn once
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers
