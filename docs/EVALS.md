@@ -18,6 +18,26 @@ forge eval show support [run-id]                   # one run with every failed c
 
 `forge init --template team` adds an example suite (`.forge/evals/team-smoke.yaml`).
 
+## From real runs
+
+The best cases come from what people actually ask. Turn a recorded run into a
+case with:
+
+```bash
+forge eval add regressions --from-trace latest      # or a trace id from forge runs
+forge eval add regressions --from-trace trace_0mx… --id refund-window
+```
+
+The case gets the run's task (and its agent, when it differs from the suite's),
+plus limits that the recorded run met with room to spare: `maxCostUsd` at 1.5×
+its cost (whole trace, two significant digits, rounded up) and `maxTurns` two
+above its turns. A comment above the case records the trace, cost, tools and
+the start of the answer, with a TODO: add the checks that make an answer
+right (`contains`, `judge`, …). The suite file is created when missing; in an
+existing file the case is appended and the rest — comments included — is left
+as it was. `latest` is the newest run someone started (not a judge's grading
+run).
+
 ## Suite files
 
 One YAML file per suite in `.forge/evals/` (commit them; results go to

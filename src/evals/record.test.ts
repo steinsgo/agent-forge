@@ -1,0 +1,94 @@
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { main } from "../cli/main.js";
+import type { Io } from "../cli/format.js";
+import { addRecordedCase, caseIdFor, startingChecks, type RecordedRun } from "./record.js";
+import { parseEvalSuite } from "./suite.js";
+
+let dir: string;
+beforeEach(async () => {
+  dir = await realpath(await mkdtemp(join(tmpdir(), "forge-record-")));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+function testIo(): Io & { stdout: string[]; stderr: string[] } {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  return { out: (s) => stdout.push(s), err: (s) => stderr.push(s), cwd: dir, env: {}, color: false, stdout, stderr };
+}
+
+const run = (o: Partial<RecordedRun> = {}): RecordedRun => ({ task: "What does this repo do?", agent: "assistant", traceId: "trace_1", startedAt: "2026-12-04T01:02:03.000Z", status: "ok", costUsd: 0.0123, turns: 3, output: "It is an agent\nplatform.", tools: ["read_file", "Read"], ...o });
+
+describe("recording runs as eval cases", () => {
+  it("derives case ids and starting limits", () => {
+    expect(caseIdFor("What does this repo do?", [])).toBe("what-does-this-repo-do");
+    expect(caseIdFor("What does this repo do?", ["what-does-this-repo-do", "what-does-this-repo-do-2"])).toBe("what-does-this-repo-do-3");
+    expect(caseIdFor("日本語だけ", [])).toBe("case");
+    expect(caseIdFor("x".repeat(80), [])).toHaveLength(48);
+    expect(startingChecks({ costUsd: 0.0123, turns: 3 })).toEqual([{ maxCostUsd: 0.019 }, { maxTurns: 5 }]);
+    expect(startingChecks({ costUsd: 2, turns: 1 })).toEqual([{ maxCostUsd: 3 }, { maxTurns: 3 }]);
+    expect(startingChecks({ costUsd: 0.00012, turns: 0 })).toEqual([{ maxCostUsd: 0.00018 }, { maxTurns: 3 }]);
+    expect(startingChecks({ costUsd: 0, turns: 2 })).toEqual([{ maxTurns: 4 }]);
+  });
+
+  it("creates the suite file, then appends while keeping comments and formatting", async () => {
+    const evals = join(dir, "evals");
+    const first = await addRecordedCase(evals, "faq", run());
+    expect(first).toMatchObject({ id: "what-does-this-repo-do", created: true, expect: [{ maxCostUsd: 0.019 }, { maxTurns: 5 }] });
+    let text = await readFile(first.file, "utf8");
+    expect(text).toContain("# Recorded from trace trace_1 (assistant, 2026-12-04 01:02, ok, $0.0123, 3 turns, tools: read_file, Read)");
+    expect(text).toContain("# answer: It is an agent platform.");
+    expect(parseEvalSuite(text).cases[0]).toEqual({ id: "what-does-this-repo-do", task: "What does this repo do?", expect: [{ kind: "maxCostUsd", value: 0.019 }, { kind: "maxTurns", value: 5 }] });
+
+    await writeFile(first.file, text.replace("description:", "# my notes stay\ndescription:"));
+    const second = await addRecordedCase(evals, "faq", run({ agent: "researcher", turns: 1, costUsd: 0, output: "" }));
+    expect(second).toMatchObject({ id: "what-does-this-repo-do-2", created: false });
+    text = await readFile(first.file, "utf8");
+    expect(text).toContain("# my notes stay");
+    const suite = parseEvalSuite(text);
+    expect(suite.cases.map((c) => [c.id, c.agent ?? "(suite agent)"])).toEqual([["what-does-this-repo-do", "(suite agent)"], ["what-does-this-repo-do-2", "researcher"]]);
+
+    await expect(addRecordedCase(evals, "faq", run(), { id: "what-does-this-repo-do" })).rejects.toThrow(/already has a case "what-does-this-repo-do"/);
+    await expect(addRecordedCase(evals, "faq", run(), { id: "bad id" })).rejects.toThrow(/case id must match/);
+    await writeFile(join(evals, "other.yaml"), "name: something-else\ncases: [{id: a, task: b}]\n");
+    await expect(addRecordedCase(evals, "other", run())).rejects.toThrow(/defines suite "something-else", not "other"/);
+  });
+
+  it("forge eval add turns the latest run into a case that then passes", async () => {
+    const io = testIo();
+    expect(await main(["run", "--provider", "echo", "--json", "Summarize the README"], io)).toBe(0);
+    const add = testIo();
+    expect(await main(["eval", "add", "regressions", "--from-trace", "latest"], add)).toBe(0);
+    expect(add.stdout.join("\n")).toContain('created .forge/evals/regressions.yaml: case "summarize-the-readme" (Summarize the README)');
+    expect(add.stdout.join("\n")).toMatch(/checks: maxCostUsd [\d.]+, maxTurns 3 — add what a correct answer must contain/);
+    const runIt = testIo();
+    expect(await main(["eval", "run", "regressions", "--provider", "echo"], runIt)).toBe(0);
+    // "latest" skips the judge's runs and eval cases are runs too: the newest person-started run is used.
+    const again = testIo();
+    expect(await main(["eval", "add", "regressions", "--json"], again)).toBe(0);
+    expect((JSON.parse(again.stdout.join("\n")) as { id: string }).id).toBe("summarize-the-readme-2");
+
+    const bad = testIo();
+    expect(await main(["eval", "add", "regressions", "--from-trace", "trace_nope"], bad)).toBe(1);
+    expect(bad.stderr.join("\n")).toContain('no run with trace id "trace_nope"');
+    const noName = testIo();
+    expect(await main(["eval", "add"], noName)).toBe(1);
+    expect(noName.stderr.join("\n")).toContain("eval add needs a suite name");
+  });
+
+  it("an existing suite defined in a differently named file is updated in place", async () => {
+    await mkdir(join(dir, ".forge", "evals"), { recursive: true });
+    await writeFile(join(dir, ".forge", "evals", "support-cases.yml"), "# hand-written\nname: support\ncases:\n  - id: existing\n    task: hello\n");
+    expect(await main(["run", "--provider", "echo", "--json", "Where are the docs?"], testIo())).toBe(0);
+    const add = testIo();
+    expect(await main(["eval", "add", "support"], add)).toBe(0);
+    expect(add.stdout.join("\n")).toContain('updated .forge/evals/support-cases.yml: case "where-are-the-docs"');
+    const text = await readFile(join(dir, ".forge", "evals", "support-cases.yml"), "utf8");
+    expect(text.startsWith("# hand-written\nname: support")).toBe(true);
+    expect(parseEvalSuite(text).cases.map((c) => c.id)).toEqual(["existing", "where-are-the-docs"]);
+  });
+});

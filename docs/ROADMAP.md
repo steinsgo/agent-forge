@@ -233,6 +233,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       `--max-cost-increase` / `--max-token-increase` on `forge eval run` and `compare`
       (exit 1 when the cases both runs ran got more expensive than allowed)
 
+- [x] 74. `forge eval add <suite> --from-trace <id|latest>`: a recorded run becomes a case
+      (task, agent, starting cost/turn limits, a comment with trace, tools and answer);
+      the suite file is created or appended with its comments kept
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

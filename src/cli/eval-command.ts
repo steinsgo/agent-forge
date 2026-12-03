@@ -4,7 +4,9 @@ import { dirname, join, relative, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import { compareEvalRuns, evalGates, listEvalRuns, readEvalRun, readEvalRunFile, saveEvalRun, summarizeCases, type EvalComparison, type EvalGate, type EvalGateLimits } from "../evals/store.js";
 import { loadEvalSuites, type EvalSuite } from "../evals/suite.js";
-import { runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunOptions, type EvalRunRecord } from "../evals/runner.js";
+import { JUDGE_AGENT, runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunOptions, type EvalRunRecord } from "../evals/runner.js";
+import { addRecordedCase } from "../evals/record.js";
+import { listRuns, readTrace } from "../tracing/recorder.js";
 import { totalTokens } from "../evals/checks.js";
 import { evalRunsToJUnit } from "../evals/junit.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
@@ -105,7 +107,7 @@ async function gitignoreHint(forgeDir: string, io: Io): Promise<void> {
 
 export const evalCommand: Command = {
   usage:
-    'eval [list | run <suite> | history <suite> | show <suite> [run] | compare <suite> [base] [head]] [--case id] [--agent name] [--model id] [--judge-model id] [--context preset] [--provider …] [--access mode] [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec] [--label text] [--junit file] [--baseline run|file.json] [--max-cost-increase pct] [--max-token-increase pct] [--yes]',
+    'eval [list | run <suite> | history <suite> | show <suite> [run] | compare <suite> [base] [head] | add <suite> --from-trace <id|latest> [--id case]] [--case id] [--agent name] [--model id] [--judge-model id] [--context preset] [--provider …] [--access mode] [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec] [--label text] [--junit file] [--baseline run|file.json] [--max-cost-increase pct] [--max-token-increase pct] [--yes]',
   summary: "Run eval suites (.forge/evals/*.yaml): pass rate, cost and tokens per case; compare runs",
   help:
     "A suite is a list of tasks with checks (contains, notContains, equals, regex, toolCalled, toolNotCalled, maxCostUsd, maxTokens, maxTurns, maxSeconds, status, judge); see docs/EVALS.md.\n" +
@@ -116,6 +118,7 @@ export const evalCommand: Command = {
     "  Memory writes during a run go to a scratch copy of .forge/memory. Side-effecting tools need --yes, as in workflows.\n" +
     "  --junit report.xml also writes the result as JUnit XML for CI test reports.\n" +
     "history: saved runs, newest first. show: one run case by case (default: the latest). compare: two runs (default: the latest two); a run may be given as the path of a saved run file.\n" +
+    "add: turn a recorded run (forge runs) into a case of the suite — its task and agent, with cost and turn limits from the run; the file is created when missing.\n" +
     "Gates (run and compare): --max-cost-increase / --max-token-increase N fail when the cases both runs ran cost / use more than N% more than the baseline\n" +
     "  (run: --baseline <run id or file>, else the previous run; compare: the first run). Commit a saved run file as the baseline for CI.\n" +
     PROVIDER_HELP,
@@ -133,6 +136,8 @@ export const evalCommand: Command = {
     label: { type: "string" },
     junit: { type: "string" },
     baseline: { type: "string" },
+    "from-trace": { type: "string" },
+    id: { type: "string" },
     "max-cost-increase": { type: "string" },
     "max-token-increase": { type: "string" },
     limit: { type: "string" },
@@ -189,6 +194,46 @@ export const evalCommand: Command = {
         );
       }
       return errors.length ? 1 : 0;
+    }
+
+    if (action === "add") {
+      if (!name) throw new ValidationError("eval add needs a suite name (an existing suite, or a new one to create)");
+      const ref = typeof args.values["from-trace"] === "string" ? (args.values["from-trace"] as string).trim() : "latest";
+      const roots = await listRuns(paths, { rootOnly: true });
+      // "latest": the newest run a person started, not a judge's grading run.
+      const root = ref === "latest" ? roots.find((r) => r.agent !== JUDGE_AGENT) : roots.find((r) => r.traceId === ref);
+      if (!root) throw new ValidationError(ref === "latest" ? "no runs recorded yet (forge runs)" : `no run with trace id "${ref}" (see forge runs)`);
+      const inTrace = (await listRuns(paths)).filter((r) => r.traceId === root.traceId);
+      const tools = new Set<string>();
+      for (const e of await readTrace(paths, root.traceId)) {
+        if (e.type === "tool.result" && e.executed) tools.add(e.tool);
+        if (e.type === "log" && e.activity && !e.activity.bridged) tools.add(e.activity.tool);
+      }
+      const existing = suites.find((x) => x.name === name);
+      const id = typeof args.values["id"] === "string" ? (args.values["id"] as string).trim() : undefined;
+      const added = await addRecordedCase(
+        join(paths.forgeDir, "evals"),
+        name,
+        {
+          task: root.task,
+          agent: root.agent,
+          traceId: root.traceId,
+          startedAt: root.startedAt,
+          status: root.status,
+          costUsd: inTrace.reduce((n, r) => n + r.costUsd, 0),
+          turns: root.turns,
+          ...(root.output ? { output: root.output } : {}),
+          tools: [...tools],
+        },
+        { ...(id ? { id } : {}), ...(existing?.file ? { file: existing.file } : {}) },
+      );
+      if (json) printJson(io, added);
+      else {
+        io.out(`${added.created ? "created" : "updated"} ${relative(paths.root, added.file) || added.file}: case "${added.id}" (${truncate(root.task, 60)})`);
+        io.out(style(io, "gray", `checks: ${added.expect.map((e) => Object.entries(e).map(([k, v]) => `${k} ${String(v)}`).join("")).join(", ")} — add what a correct answer must contain, then: forge eval run ${name} --case ${added.id}`));
+        if (root.status !== "ok") io.err(style(io, "yellow", `note: the recorded run ended "${root.status}"; the case expects ok`));
+      }
+      return 0;
     }
 
     if (action === "history") {
@@ -268,7 +313,7 @@ export const evalCommand: Command = {
       return failed ? 1 : 0;
     }
 
-    if (action !== "run") throw new ValidationError(`unknown eval action "${action}" (list, run, history, show, compare)`);
+    if (action !== "run") throw new ValidationError(`unknown eval action "${action}" (list, run, history, show, compare, add)`);
     const suite = suiteNamed(name);
     if (rest.length > 0) throw new ValidationError(`unexpected argument "${rest[0]}" (use --case to pick cases)`);
     // Validate every flag before opening the workspace (which may start servers).
