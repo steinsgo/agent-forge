@@ -93,10 +93,14 @@ export class SkillRegistry {
         // `.forge/skills -> ../..` would turn the workspace (and projects beside it) into skills.
         const within = await realpath(root.within).catch(() => root.within as string);
         const inside = await mapLimit(dirs, 8, async (dir) => {
-          const real = await realpath(dir).catch(() => undefined);
-          if (real !== undefined && isInside(within, real)) return true;
-          errors.push({ dir, source: root.label, message: `resolves to ${real ?? "a missing directory"}, not inside ${within}: ${root.label} skills must live in the workspace (shared skills go in ~/.forge/skills)` });
-          return false;
+          // The folder and its SKILL.md (a symlinked SKILL.md would bring in any file outside).
+          for (const path of [dir, join(dir, SKILL_FILE)]) {
+            const real = await realpath(path).catch(() => undefined);
+            if (real !== undefined && isInside(within, real)) continue;
+            errors.push({ dir, source: root.label, message: `${path === dir ? "" : `${SKILL_FILE} `}resolves to ${real ?? "a missing path"}, not inside ${within}: ${root.label} skills must live in the workspace (shared skills go in ~/.forge/skills)` });
+            return false;
+          }
+          return true;
         });
         dirs = dirs.filter((_, i) => inside[i]);
       }

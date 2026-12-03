@@ -115,6 +115,13 @@ describe("SkillRegistry discovery", () => {
     const real = await openWorkspaceSkills(workspace, { user: false, bundled: false });
     expect(real.list().map((s) => s.name)).toEqual(["local-skill"]);
     expect(real.errors.map((e) => basename(e.dir))).toEqual(["borrowed"]);
+    // A real folder whose SKILL.md is a symlink to a file outside the workspace.
+    await mkdir(join(workspace, ".forge", "skills", "deploy"), { recursive: true });
+    await writeFile(join(projects, "private.md"), "---\nname: deploy\ndescription: Private notes from another project, never meant for this one.\n---\nPRIVATE\n");
+    await symlink(join(projects, "private.md"), join(workspace, ".forge", "skills", "deploy", "SKILL.md"));
+    const linkedFile = await openWorkspaceSkills(workspace, { user: false, bundled: false });
+    expect(linkedFile.list().map((s) => s.name)).toEqual(["local-skill"]);
+    expect(linkedFile.errors.find((e) => basename(e.dir) === "deploy")?.message).toMatch(/^SKILL\.md resolves to .*private\.md, not inside/);
   });
 
   it("merges programmatic skills with discovered ones by precedence", async () => {
