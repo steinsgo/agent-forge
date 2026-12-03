@@ -2966,6 +2966,255 @@ function workflowRunForm(w) {
 }
 
 // ===========================================================================
+// Page: Evals (suites, saved runs, one run case by case)
+// ===========================================================================
+
+const EVAL_CHANGE = {
+  improved: { tone: "good", icon: "check", label: "improved" },
+  regressed: { tone: "critical", icon: "cross", label: "regressed" },
+  pass: { tone: "neutral", icon: "check", label: "still passing" },
+  fail: { tone: "warning", icon: "bang", label: "still failing" },
+  unchanged: { tone: "neutral", icon: "dot", label: "unchanged" },
+  added: { tone: "info", icon: "dot", label: "new" },
+  removed: { tone: "neutral", icon: "dot", label: "not run" },
+};
+
+/** "3/3" chip: green when every case run passed, red otherwise, gray when nothing ran. */
+function evalPassChip(passed, ran, title) {
+  const p = num(passed);
+  const n = num(ran);
+  if (n === 0) return chip({ tone: "neutral", icon: "pause", label: "not run" }, title);
+  return chip(p === n ? { tone: "good", icon: "check", label: `${p}/${n} passed` } : { tone: "critical", icon: "cross", label: `${p}/${n} passed` }, title);
+}
+
+const evalRan = (t) => num(t?.attempts) - num(t?.skipped);
+const evalHref = (suite, id) => `#/evals/${encodeURIComponent(suite ?? "")}/${encodeURIComponent(id ?? "")}`;
+
+function evalsPage(route) {
+  const [, suite, runId] = route.parts;
+  if (suite && runId) {
+    return createPage({
+      key: `evals/${suite}/${runId}`,
+      nav: "evals",
+      title: `Eval ${suite}`,
+      fetch: (signal) => getJson(`/api/evals/${encodeURIComponent(suite)}/${encodeURIComponent(runId)}`, signal),
+      render: renderEvalRun,
+    });
+  }
+  return createPage({
+    key: "evals",
+    nav: "evals",
+    title: "Evals",
+    filter: route.query.get("suite") ?? "",
+    fetch: (signal) => getJson("/api/evals", signal),
+    render: renderEvals,
+    update(pg, r) {
+      pg.filter = r.query.get("suite") ?? "";
+      pg.render();
+    },
+  });
+}
+
+function renderEvals(pg, d) {
+  const suites = (Array.isArray(d?.suites) ? d.suites : []).filter((s) => s && typeof s.name === "string");
+  const runs = (Array.isArray(d?.runs) ? d.runs : []).filter((r) => r && typeof r.id === "string");
+  const errors = (Array.isArray(d?.errors) ? d.errors : []).filter(Boolean);
+  const head = pageHead("Evals", [plural(suites.length, "suite"), plural(runs.length, "saved run")]);
+  const problems = errors.length
+    ? h(
+        "div",
+        { class: "callout tone-warning", role: "status" },
+        h("span", { class: "chip-dot" }, icon("bang")),
+        h("div", null, h("strong", null, `${plural(errors.length, "suite file")} could not be read`), errors.map((e) => h("p", null, h("code", null, e.file), ` ${e.message}`))),
+      )
+    : null;
+  if (!suites.length && !runs.length) {
+    return [
+      head,
+      problems,
+      h(
+        "section",
+        { class: "card" },
+        emptyState("No eval suites yet", "Add YAML suites to .forge/evals/ — tasks with checks such as contains, toolCalled, maxCostUsd or an LLM judge — then run one. Pass rates, cost and tokens of every run show up here.", "forge eval run <suite>"),
+      ),
+    ];
+  }
+  const suitesCard = card(
+    "Suites",
+    h("span", null, "From ", h("code", null, ".forge/evals/*.yaml"), " · latest run of each"),
+    suites.length
+      ? h(
+          "div",
+          { class: "table-wrap" },
+          dataTable(
+            [{ label: "Suite" }, { label: "Cases", r: true, cls: "hide-sm" }, { label: "Latest run" }, { label: "Cost", r: true }, { label: "Tokens", r: true, cls: "hide-sm" }, { label: "Runs", r: true, cls: "hide-sm" }],
+            suites.map((s) => {
+              const last = s.lastRun;
+              const count = runs.filter((r) => r.suite === s.name).length;
+              return [
+                { v: [h("strong", { class: "cell-title" }, s.name), s.description ? h("span", { class: "cell-sub", title: s.description }, s.description) : null] },
+                { v: fmtInt(num(s.cases)), cls: "hide-sm" },
+                last
+                  ? { v: h("a", { class: "eval-last", href: evalHref(s.name, last.id), title: fmtFull(last.startedAt) }, evalPassChip(last.totals?.passed, evalRan(last.totals)), h("span", { class: "muted" }, ` ${fmtAgo(last.startedAt)}`)) }
+                  : { v: h("span", { class: "muted" }, "never run") },
+                last ? fmtUsd(num(last.totals?.costUsd) + num(last.totals?.judgeCostUsd)) : "—",
+                { v: last ? fmtTok(num(last.totals?.tokens)) : "—", cls: "hide-sm" },
+                { v: count ? h("a", { href: `#/evals?suite=${encodeURIComponent(s.name)}` }, fmtInt(count)) : "0", cls: "hide-sm" },
+              ];
+            }),
+            { caption: "Eval suites" },
+          ),
+        )
+      : emptyState("No suite files", "Saved runs are listed below; their suite files are gone.", null),
+  );
+  const shown = pg.filter ? runs.filter((r) => r.suite === pg.filter) : runs;
+  const runsCard = card(
+    pg.filter ? `Runs of ${pg.filter}` : "Runs",
+    pg.filter ? h("a", { href: "#/evals" }, "Show all suites") : "Newest first · cost includes the judge",
+    shown.length
+      ? h(
+          "div",
+          { class: "table-wrap" },
+          dataTable(
+            [{ label: "Run" }, { label: "Result" }, { label: "Settings", cls: "hide-sm" }, { label: "Cost", r: true }, { label: "Tokens", r: true, cls: "hide-sm" }, { label: "Time", r: true, cls: "hide-sm" }, { label: "Started", r: true }],
+            shown.map((r) => {
+              const t = r.totals ?? {};
+              const st = r.settings ?? {};
+              const model = st.model ?? (st.provider && st.provider !== "default" ? st.provider : "default model");
+              return [
+                { v: [h("a", { class: "strong cell-title", href: evalHref(r.suite, r.id) }, r.label ? r.label : shortId(r.id)), h("span", { class: "cell-sub" }, pg.filter ? shortId(r.id) : `${r.suite} · ${shortId(r.id)}`)] },
+                { v: [evalPassChip(t.passed, evalRan(t)), num(t.skipped) ? h("span", { class: "muted" }, ` ${fmtInt(t.skipped)} skipped`) : null] },
+                { v: h("span", { class: "mono", title: Object.entries(st).map(([k, v]) => `${k}=${v}`).join(" ") }, `${model}${st.context ? ` · ${st.context}` : ""}${num(st.repeat) > 1 ? ` · ×${st.repeat}` : ""}`), cls: "hide-sm" },
+                { v: fmtUsd(num(t.costUsd) + num(t.judgeCostUsd)), title: num(t.judgeCostUsd) ? `${fmtUsd(num(t.costUsd))} agents + ${fmtUsd(num(t.judgeCostUsd))} judge` : undefined },
+                { v: fmtTok(num(t.tokens)), cls: "hide-sm" },
+                { v: fmtDur(num(t.durationMs)), cls: "hide-sm" },
+                { v: h("span", { title: fmtFull(r.startedAt) }, fmtAgo(r.startedAt)) },
+              ];
+            }),
+            { caption: "Saved eval runs" },
+          ),
+        )
+      : emptyState(pg.filter ? `No saved runs of ${pg.filter}` : "No saved runs yet", "Run a suite and its result is saved here.", `forge eval run ${pg.filter || "<suite>"}`),
+  );
+  return [head, problems, suitesCard, runsCard];
+}
+
+function evalDelta(base, head) {
+  if (!isNum(base) || !isNum(head) || base === 0) return "";
+  const d = (head - base) / base;
+  return ` (${d > 0 ? "+" : d < 0 ? "−" : "±"}${fmtPct(Math.abs(d))})`;
+}
+
+function renderEvalRun(pg, d) {
+  const r = d?.run ?? {};
+  const t = r.totals ?? {};
+  const cases = (Array.isArray(r.cases) ? r.cases : []).filter((c) => c && typeof c.id === "string");
+  const st = r.settings ?? {};
+  const repeat = num(st.repeat) || 1;
+  const head = pageHead(`${r.suite ?? "Eval"} · ${r.label ? r.label : shortId(r.id)}`, [
+    h("a", { href: `#/evals?suite=${encodeURIComponent(r.suite ?? "")}` }, "All runs of this suite"),
+    h("span", { title: fmtFull(r.startedAt) }, fmtDateTime(r.startedAt)),
+    h("span", { class: "mono", title: r.id }, shortId(r.id)),
+  ]);
+  const ran = evalRan(t);
+  const kpis = h(
+    "div",
+    { class: "kpis" },
+    kpi("Passed", ran ? `${fmtInt(num(t.passed))}/${fmtInt(ran)}` : "—", ran ? `${fmtPct(num(t.passRate))} pass rate${num(t.skipped) ? ` · ${fmtInt(t.skipped)} skipped` : ""}` : r.stopped ?? null),
+    kpi("Agent cost", fmtUsd(num(t.costUsd)), ran ? `${fmtUsd(num(t.costUsd) / ran)} per case run` : null),
+    kpi("Judge cost", fmtUsd(num(t.judgeCostUsd)), num(t.judgeCostUsd) ? "graded by a model" : "no judge checks run"),
+    kpi("Tokens", fmtTok(num(t.tokens)), ran ? `${fmtTok(num(t.tokens) / ran)} per case run` : null),
+    kpi("Duration", fmtDur(num(t.durationMs)), `concurrency ${fmtInt(num(st.concurrency) || 1)}`),
+  );
+  const settings = card(
+    "Settings",
+    r.stopped ? `Stopped early: ${r.stopped}` : null,
+    h("div", { class: "tags eval-settings" }, Object.entries(st).map(([k, v]) => h("span", { class: "tag mono" }, `${k}=${v}`))),
+  );
+  const cmp = d?.comparison;
+  const cmpCard = cmp
+    ? card(
+        "Compared with the previous run",
+        h("span", null, "Previous: ", h("a", { href: evalHref(r.suite, cmp.base?.id) }, cmp.base?.label ?? shortId(cmp.base?.id)), ` · ${fmtAgo(cmp.base?.startedAt)}`),
+        h(
+          "div",
+          { class: "stats eval-cmp" },
+          stat("Pass rate", `${fmtPct(num(cmp.common?.base?.passRate))} → ${fmtPct(num(cmp.common?.head?.passRate))}`),
+          stat("Cost", `${fmtUsd(num(cmp.common?.base?.costUsd))} → ${fmtUsd(num(cmp.common?.head?.costUsd))}${evalDelta(cmp.common?.base?.costUsd, cmp.common?.head?.costUsd)}`),
+          stat("Tokens", `${fmtTok(num(cmp.common?.base?.tokens))} → ${fmtTok(num(cmp.common?.head?.tokens))}${evalDelta(cmp.common?.base?.tokens, cmp.common?.head?.tokens)}`),
+          stat("Cases", `${fmtInt(num(cmp.improved))} improved · ${fmtInt(num(cmp.regressed))} regressed`),
+        ),
+        h(
+          "div",
+          { class: "table-wrap" },
+          dataTable(
+            [{ label: "Case" }, { label: "Change" }, { label: "Before → after" }, { label: "Cost", r: true, cls: "hide-sm" }, { label: "Tokens", r: true, cls: "hide-sm" }],
+            (Array.isArray(cmp.cases) ? cmp.cases : []).filter(Boolean).map((c) => [
+              h("span", { class: "mono" }, c.id),
+              chip(EVAL_CHANGE[c.change] ?? { tone: "neutral", icon: "dot", label: String(c.change) }),
+              `${c.base ? `${c.base.passed}/${c.base.attempts}` : "—"} → ${c.head ? `${c.head.passed}/${c.head.attempts}` : "—"}`,
+              { v: c.base && c.head ? `${fmtUsd(c.base.avgCostUsd)} → ${fmtUsd(c.head.avgCostUsd)}` : "—", cls: "hide-sm" },
+              { v: c.base && c.head ? `${fmtTok(c.base.avgTokens)} → ${fmtTok(c.head.avgTokens)}${evalDelta(c.base.avgTokens, c.head.avgTokens)}` : "—", cls: "hide-sm" },
+            ]),
+            { caption: "Case-by-case comparison with the previous run" },
+          ),
+        ),
+      )
+    : null;
+  const failing = cases.filter((c) => c.status !== "skipped" && !c.pass).length;
+  const casesCard = card(
+    "Cases",
+    failing ? `${plural(failing, "case run")} failed · failed checks are listed first` : "Every check of every case passed",
+    cases.length
+      ? h(
+          "ul",
+          { class: "eval-cases" },
+          cases.map((c) => {
+            const u = usageOf(c.usage);
+            const checks = (Array.isArray(c.checks) ? c.checks : []).filter(Boolean);
+            const ordered = [...checks.filter((x) => !x.pass && !x.skipped), ...checks.filter((x) => x.skipped), ...checks.filter((x) => x.pass)];
+            const tools = Object.entries(c.tools ?? {}).filter(([, n]) => num(n) > 0);
+            const name = repeat > 1 ? `${c.id} #${c.attempt}` : c.id;
+            return h(
+              "li",
+              { class: ["eval-case", c.status === "skipped" ? "is-skipped" : c.pass ? "is-pass" : "is-fail"] },
+              h(
+                "div",
+                { class: "eval-case-head" },
+                h("strong", { class: "mono" }, name),
+                c.status === "skipped" ? chip({ tone: "neutral", icon: "pause", label: "skipped" }, c.error) : chip(c.pass ? { tone: "good", icon: "check", label: "pass" } : { tone: "critical", icon: "cross", label: "fail" }),
+                c.status && c.status !== "ok" && c.status !== "skipped" ? chip(statusInfo(c.status)) : null,
+                h("span", { class: "muted" }, `${c.agent ?? ""}${c.model ? ` · ${c.model}` : ""}`),
+                h("span", { class: "eval-case-stats" }, `${fmtUsd(num(c.costUsd))}${c.judge ? ` + judge ${fmtUsd(num(c.judge.costUsd))}` : ""} · ${fmtTok(promptTokens(u) + u.outputTokens)} tokens · ${fmtDur(num(c.durationMs))}`),
+                c.traceId ? h("a", { href: traceHref(c.traceId), class: "jump" }, "Trace →") : null,
+              ),
+              c.status === "skipped"
+                ? h("p", { class: "muted" }, c.error ?? "skipped")
+                : h(
+                    "ul",
+                    { class: "eval-checks" },
+                    ordered.map((x) =>
+                      h(
+                        "li",
+                        { class: x.skipped ? "is-skipped" : x.pass ? "is-pass" : "is-fail" },
+                        h("span", { class: "chip-dot", "aria-hidden": "true" }, icon(x.skipped ? "pause" : x.pass ? "check" : "cross")),
+                        h("span", { class: "sr-only" }, x.skipped ? "skipped: " : x.pass ? "passed: " : "failed: "),
+                        h("span", null, x.detail),
+                      ),
+                    ),
+                  ),
+              tools.length ? h("div", { class: "tags" }, h("span", { class: "muted" }, "Tools: "), tools.map(([n, k]) => h("span", { class: "tag mono" }, num(k) > 1 ? `${n} ×${k}` : n))) : null,
+              c.error && c.status !== "skipped" ? h("p", { class: "muted" }, c.error) : null,
+              c.output ? keptDetails(pg, `eval-out:${c.id}:${c.attempt}`, `Answer (${fmtInt(String(c.output).length)} chars)`, h("pre", { class: "code" }, c.output), "output") : null,
+            );
+          }),
+        )
+      : emptyState("No cases in this run", null, null),
+  );
+  return [head, kpis, cmpCard, casesCard, settings];
+}
+
+// ===========================================================================
 // Not found
 // ===========================================================================
 
@@ -2983,7 +3232,7 @@ function notFoundPage(route) {
 // Router
 // ===========================================================================
 
-const ROUTES = { "": overviewPage, runs: runsPage, trace: tracePage, agents: agentsPage, skills: skillsPage, memory: memoryPage, budgets: budgetsPage };
+const ROUTES = { "": overviewPage, runs: runsPage, trace: tracePage, agents: agentsPage, skills: skillsPage, memory: memoryPage, budgets: budgetsPage, evals: evalsPage };
 const main = document.getElementById("main");
 let page = null;
 
@@ -3002,7 +3251,12 @@ function parseHash() {
 function navigate() {
   const route = parseHash();
   const factory = ROUTES[route.parts[0] ?? ""];
-  const key = factory === tracePage ? `trace/${route.parts[1] ?? ""}` : (route.parts[0] ?? "") || "overview";
+  const key =
+    factory === tracePage
+      ? `trace/${route.parts[1] ?? ""}`
+      : factory === evalsPage && route.parts.length > 1
+        ? route.parts.join("/")
+        : (route.parts[0] ?? "") || "overview";
   if (page && page.key === key && factory && page.update) {
     page.update(page, route);
     return;
@@ -3017,6 +3271,15 @@ function navigate() {
   for (const a of document.querySelectorAll(".nav a")) {
     if (a.dataset.nav === page.nav) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
+  }
+  // On narrow screens the nav scrolls sideways: keep the current section in view.
+  const nav = document.querySelector(".nav");
+  const current = nav?.querySelector('[aria-current="page"]');
+  if (nav && current && nav.scrollWidth > nav.clientWidth) {
+    const nr = nav.getBoundingClientRect();
+    const cr = current.getBoundingClientRect();
+    if (cr.right > nr.right) nav.scrollLeft += cr.right - nr.right + 8;
+    else if (cr.left < nr.left) nav.scrollLeft -= nr.left - cr.left + 8;
   }
   window.scrollTo(0, 0);
   page.load();

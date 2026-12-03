@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -9,7 +9,9 @@ import { FileMemoryStore } from "../memory/index.js";
 import { ScriptedProvider } from "../providers/scripted.js";
 import { ensureWorkspace, workspacePaths } from "../storage/workspace.js";
 import { TraceRecorder } from "../tracing/recorder.js";
-import type { BudgetsResponse, MemoryResponse, OverviewResponse, RunsResponse, SkillsResponse, TraceResponse } from "./api-types.js";
+import { emptyUsage } from "../core/types.js";
+import { saveEvalRun, type EvalCaseResult, type EvalRunRecord } from "../evals/index.js";
+import type { BudgetsResponse, EvalRunResponse, EvalsResponse, MemoryResponse, OverviewResponse, RunsResponse, SkillsResponse, TraceResponse } from "./api-types.js";
 import { startDashboard, type DashboardHandle } from "./server.js";
 
 let dir: string;
@@ -253,5 +255,44 @@ describe("cost by backend", () => {
     expect(keys["Codex CLI"]).toBe(0.5);
     expect(keys["Claude Code"]).toBe(0.25);
     expect(keys["Anthropic API"]).toBeGreaterThan(0); // the scripted run recorded in beforeEach
+  });
+
+  it("lists eval suites and saved runs, and serves one run compared with the run before it", async () => {
+    const paths = workspacePaths(dir);
+    await mkdir(join(paths.forgeDir, "evals"), { recursive: true });
+    await writeFile(join(paths.forgeDir, "evals", "faq.yaml"), "name: faq\ndescription: FAQ answers\ncases:\n  - {id: refund, task: refund window?}\n  - {id: hours, task: opening hours?}\n");
+    await writeFile(join(paths.forgeDir, "evals", "broken.yaml"), "name: broken\n");
+    const result = (id: string, pass: boolean, costUsd: number): EvalCaseResult => ({ id, attempt: 1, agent: "assistant", status: "ok", pass, checks: [{ kind: "contains", pass, detail: pass ? 'contains "x": found' : 'contains "x": missing "x"' }], output: "answer", costUsd, usage: { ...emptyUsage(), inputTokens: 100 }, turns: 1, modelCalls: 1, durationMs: 20, tools: { read_file: 1 }, traceId: `trace_${id}` });
+    const run = (id: string, startedAt: string, cases: EvalCaseResult[], label?: string): EvalRunRecord => ({
+      version: 1,
+      id,
+      suite: "faq",
+      ...(label ? { label } : {}),
+      startedAt,
+      finishedAt: startedAt,
+      settings: { agent: "assistant", repeat: 1 },
+      cases,
+      totals: { attempts: cases.length, passed: cases.filter((c) => c.pass).length, failed: cases.filter((c) => !c.pass).length, skipped: 0, passRate: cases.filter((c) => c.pass).length / cases.length, costUsd: 0.03, judgeCostUsd: 0.01, usage: emptyUsage(), tokens: 200, durationMs: 40 },
+    });
+    await saveEvalRun(paths.forgeDir, run("eval_0001", "2026-12-01T00:00:00.000Z", [result("refund", false, 0.02), result("hours", true, 0.01)], "before"));
+    await saveEvalRun(paths.forgeDir, run("eval_0002", "2026-12-02T00:00:00.000Z", [result("refund", true, 0.01), result("hours", true, 0.01)]));
+    dash = await startDashboard({ root: dir, port: 0 });
+
+    const evals = await get<EvalsResponse>("/api/evals");
+    expect(evals.suites).toEqual([{ name: "faq", description: "FAQ answers", cases: 2, lastRun: expect.objectContaining({ id: "eval_0002" }) }]);
+    expect(evals.runs.map((r) => r.id)).toEqual(["eval_0002", "eval_0001"]);
+    expect(evals.errors).toEqual([{ file: join(".forge", "evals", "broken.yaml"), message: expect.stringMatching(/"cases" must be a non-empty list/) }]);
+
+    const latest = await get<EvalRunResponse>("/api/evals/faq/eval_0002");
+    expect(latest.run.cases.map((c) => [c.id, c.pass])).toEqual([["refund", true], ["hours", true]]);
+    expect(latest.comparison).toMatchObject({ base: { id: "eval_0001", label: "before" }, head: { id: "eval_0002" }, improved: 1, regressed: 0 });
+    expect(latest.comparison?.cases.map((c) => c.change)).toEqual(["improved", "pass"]);
+    // The first run has nothing before it.
+    expect((await get<EvalRunResponse>("/api/evals/faq/eval_0001")).comparison).toBeUndefined();
+
+    for (const [path, status] of [["/api/evals/faq/eval_9999", 404], ["/api/evals/faq/..%2Fx", 404], ["/api/evals/..%2F..%2Fx/eval_0001", 404], ["/api/evals/faq", 404], ["/api/evals/faq/eval_0001/x", 404], ["/api/evals/faq/%E0%A4%A", 400]] as const) {
+      const res = await fetch((dash as DashboardHandle).url + path);
+      expect(res.status, path).toBe(status);
+    }
   });
 });

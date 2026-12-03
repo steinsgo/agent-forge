@@ -1,6 +1,7 @@
 // Builds a realistic agent-forge workspace from real (offline, scripted) runs: delegation,
-// a compacted long session, a workflow, memory and budgets. Usage: npx tsx scripts/demo-workspace.mts <dir>
-import { cp, mkdir, rm } from "node:fs/promises";
+// a compacted long session, a workflow, memory, budgets and two eval runs.
+// Usage: npx tsx scripts/demo-workspace.mts <dir>
+import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { main } from "../src/cli/main.ts";
@@ -8,7 +9,10 @@ import {
   Forge,
   ScriptedProvider,
   defineTool,
+  parseEvalSuite,
   requireString,
+  runEvalSuite,
+  saveEvalRun,
   syntheticSource,
   type ScriptedReply,
 } from "../src/index.ts";
@@ -51,4 +55,39 @@ await main(["run", "--provider", "echo", "--json", "What does this repository do
 await main(["run", "--provider", "echo", "--json", "List the main modules"], quiet);
 await main(["workflow", "run", "report", "How are budgets enforced?", "--provider", "echo", "--json"], quiet);
 await main(["memory", "add", "Budgets are enforced before every model call", "--scope", "project", "--kind", "fact"], quiet);
+// 4) an eval suite run twice: a baseline that misses two answers, then a run that gets them
+const faq = [
+  "name: faq",
+  "description: Support answers from the FAQ stay correct and cheap",
+  "cases:",
+  "  - id: refund-window",
+  "    task: How many days do customers have to ask for a refund?",
+  "    expect: [{ contains: 30 days }, { notContains: 60 days }, { maxCostUsd: 0.05 }]",
+  "  - id: opening-hours",
+  "    task: When is the support desk open?",
+  "    expect: [{ regex: '9(:00)? ?(am)?.{1,6}5(:00)? ?(pm)?', flags: i }]",
+  "  - id: escalation",
+  "    task: A customer is angry that their refund is late. What do we do?",
+  "    expect: [{ judge: Apologizes and gives a concrete next step }]",
+  "  - id: shipping",
+  "    task: Do we ship to Canada?",
+  "    expect: [{ contains: Canada }, { maxTurns: 2 }]",
+  "",
+].join("\n");
+await writeFile(join(dir, ".forge", "evals", "faq.yaml"), faq);
+const suite = parseEvalSuite(faq);
+for (const [label, fixed] of [["baseline", false], ["faq skill", true]] as const) {
+  const brain = new ScriptedProvider((req): string => {
+    const user = req.messages.findLast((m) => m.role === "user")?.content.map((b) => (b.type === "text" ? b.text : "")).join("") ?? "";
+    if (req.system.some((b) => b.text.includes("You grade one answer"))) return user.includes("sorry") ? "PASS\nApologizes and offers to escalate to billing today." : "FAIL\nNo apology and no next step.";
+    if (user.includes("refund?")) return fixed ? "Customers have 30 days to ask for a refund." : "Customers have 60 days to ask for a refund.";
+    if (user.includes("open")) return "The support desk is open 9am-5pm, Monday to Friday.";
+    if (user.includes("angry")) return fixed ? "We're sorry for the delay — escalate the ticket to billing and reply within 24 hours." : "Refunds take time.";
+    return "Yes, we ship to Canada and the US.";
+  });
+  const f = await Forge.open({ root: dir, provider: brain, userSkills: false });
+  const record = await runEvalSuite(f, suite, { label, settings: { provider: "scripted", context: "balanced" } });
+  await saveEvalRun(join(dir, ".forge"), record);
+  await f.close();
+}
 console.log("workspace ready:", dir);

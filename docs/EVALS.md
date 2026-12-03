@@ -146,6 +146,14 @@ are averages per attempt, so runs with different repeat counts still compare.
 The totals line covers only the cases both runs ran. `forge eval run` prints
 the same line against the suite's previous run when it finishes.
 
+## Dashboard
+
+`forge dashboard` has an **Evals** page: every suite with its latest result,
+and the saved runs (newest first, filter by suite). A run's page shows the
+pass rate, agent and judge cost, tokens and time, the comparison with the
+suite's run before it, and every case with its checks (failed ones first),
+the tools it used, its answer and a link to its trace.
+
 ## Results on disk
 
 `.forge/eval-runs/<suite>/<eval id>.json` holds the settings (agent, model,

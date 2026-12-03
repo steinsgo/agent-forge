@@ -13,7 +13,7 @@ TypeScript package with a library, a `forge` CLI and a local dashboard.
 | **Multi-agent orchestration** | Supervisor + `delegate` (workers in isolated contexts), handoffs, pipelines, parallel fan-out, evaluator loops, DAG workflows in code or YAML with checkpoints/resume. One trace per job. |
 | **Memory** | Scoped persistent memory (global / project / agent), dedupe-merge, BM25 recall with stemming and CJK bigrams, `remember` / `recall` / `forget` tools, budgeted auto-injection, optional automatic extraction after each run (`memory: auto`). |
 | **Budgets & cost ledger** | Every model call priced at list price and recorded; run / trace / agent / global limits with day/month windows, warnings and hard stops. |
-| **Observability** | Typed event stream; traces and run index on disk; `forge trace`; dashboard with cost breakdowns, run waterfalls and context-composition charts. |
+| **Observability** | Typed event stream; traces and run index on disk; `forge trace`; dashboard with cost breakdowns, run waterfalls, context-composition charts and eval results. |
 | **Cross-vendor dispatch** | Run any agent through Claude Code, Codex CLI or Gemini CLI (`model: codex`, `--provider claude-code`) with their own logins — no API key. One workflow can mix vendors; skills, budgets, ledger and traces stay the same. See [docs/BACKENDS.md](docs/BACKENDS.md). |
 | **Evals** | YAML suites of tasks with checks (contains, regex, tools called, cost/token/turn limits, LLM judge); `forge eval run` saves pass rate, cost and tokens per case, `forge eval compare` shows what a model, skill or context change did. See [docs/EVALS.md](docs/EVALS.md). |
 | **Offline-first** | `ScriptedProvider` + prompt-cache simulator: tests, demos and benchmarks need no API key. |

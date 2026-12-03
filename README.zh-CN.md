@@ -10,7 +10,7 @@
 | **多 agent 协作编排** | 主管 + `delegate`（子 agent 在隔离上下文里工作，只返回结论）、handoff、流水线、并行扇出/汇总、评审-改进循环、DAG 工作流（代码或 YAML，带断点续跑）。一个任务一条 trace。 |
 | **记忆** | 分作用域（global / project / agent）的持久记忆，去重合并，BM25 召回（含英文轻量词干化与中日韩双字切分），`remember` / `recall` / `forget` 工具，按预算自动注入。 |
 | **预算与成本台账** | 每次模型调用按标价计费并落盘；run / trace / agent / global 多级限额，支持按日/按月窗口、预警与硬性熔断。 |
-| **可观测性** | 类型化事件流；trace 与运行索引落盘；`forge trace`、`forge context`；本地面板展示成本拆分、运行瀑布图、上下文构成图。 |
+| **可观测性** | 类型化事件流；trace 与运行索引落盘；`forge trace`、`forge context`；本地面板展示成本拆分、运行瀑布图、上下文构成图和评测结果。 |
 | **跨厂商调度** | 任意 agent 都可以交给 Claude Code、Codex CLI 或 Gemini CLI 执行（`model: codex`、`--provider claude-code`），用它们各自的登录态，不需要 API key。同一个工作流可以混用多家；skill、预算、账本、trace 照常工作。见 [docs/BACKENDS.md](docs/BACKENDS.md)。 |
 | **评测（Evals）** | 用 YAML 写测试任务和检查项（包含/正则/调用了哪些工具/成本、token、轮数上限/LLM 评审）；`forge eval run` 保存每个用例的通过率、成本和 token，`forge eval compare` 逐用例对比换模型、改 skill 或换上下文预设前后的变化。见 [docs/EVALS.md](docs/EVALS.md)。 |
 | **离线优先** | `ScriptedProvider` + prompt cache 模拟器：测试、演示、基准测试都不需要 API key。 |

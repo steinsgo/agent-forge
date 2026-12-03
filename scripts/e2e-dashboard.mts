@@ -3,7 +3,7 @@
 import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { startDashboard, listRuns, workspacePaths } from "../src/index.ts";
+import { startDashboard, listEvalRuns, listRuns, workspacePaths } from "../src/index.ts";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -17,6 +17,8 @@ const dash = await startDashboard({ root: ws, port: 0, pollMs: 200 });
 const runs = await listRuns(workspacePaths(ws));
 const delegated = runs.find((r) => r.agent === "lead") ?? runs[0];
 const compacted = runs.find((r) => r.agent === "explorer") ?? runs[0];
+const latestEval = (await listEvalRuns(join(ws, ".forge")))[0];
+const problems: string[] = [];
 const pages: [string, string][] = [
   ["overview", "#/"],
   ["runs", "#/runs"],
@@ -25,10 +27,12 @@ const pages: [string, string][] = [
   ["skills", "#/skills"],
   ["memory", "#/memory"],
   ["budgets", "#/budgets"],
+  ["evals", "#/evals"],
+  ...(latestEval ? ([["eval-run", `#/evals/${latestEval.suite}/${latestEval.id}`]] as [string, string][]) : []),
 ];
+if (!latestEval) problems.push("the workspace has no saved eval run to show");
 
 const browser = await chromium.launch();
-const problems: string[] = [];
 for (const [vpName, viewport] of [["desktop", { width: 1280, height: 800 }], ["mobile", { width: 390, height: 844 }]] as const) {
   const page = await browser.newPage({ viewport, deviceScaleFactor: 1 });
   page.on("console", (msg: { type(): string; text(): string }) => {

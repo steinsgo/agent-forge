@@ -13,6 +13,7 @@ import { errorMessage, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
+import { compareEvalRuns, listEvalRuns, loadEvalSuites, readEvalRun } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
 import { listTraces, listRuns, readTrace } from "../tracing/recorder.js";
 import { FileMemoryStore, type MemoryStore } from "../memory/index.js";
@@ -21,6 +22,8 @@ import { openWorkspaceSkills, SkillRegistry, skillTokenReport, validateSkill } f
 import { workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
 import type {
   BudgetsResponse,
+  EvalRunResponse,
+  EvalsResponse,
   MemoryResponse,
   OverviewResponse,
   RunRow,
@@ -125,6 +128,30 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
         recentRuns: runs.filter((r) => !r.parentRunId).slice(0, 10) as RunRow[],
         budgets: status,
       };
+    },
+    async evals(): Promise<EvalsResponse> {
+      const { suites, errors } = await loadEvalSuites(join(paths.forgeDir, "evals"));
+      const runs = await listEvalRuns(paths.forgeDir);
+      return {
+        suites: suites.map((s) => ({
+          name: s.name,
+          ...(s.description ? { description: s.description } : {}),
+          cases: s.cases.length,
+          ...(s.agent ? { agent: s.agent } : {}),
+          lastRun: runs.find((r) => r.suite === s.name) ?? null,
+        })),
+        runs: runs.slice(0, 200),
+        errors: errors.map((e) => ({ file: relative(paths.root, e.file) || e.file, message: e.message })),
+      };
+    },
+    async evalRun(suite: string, id: string): Promise<EvalRunResponse | undefined> {
+      const run = await readEvalRun(paths.forgeDir, suite, id);
+      if (!run) return undefined;
+      const all = await listEvalRuns(paths.forgeDir, suite);
+      const at = all.findIndex((r) => r.id === id);
+      const before = at >= 0 ? all[at + 1] : undefined;
+      const prev = before ? await readEvalRun(paths.forgeDir, suite, before.id) : undefined;
+      return { run, ...(prev ? { comparison: compareEvalRuns(prev, run) } : {}) };
     },
     async runs(limit: number): Promise<RunRow[]> {
       return (await listRuns(paths, { limit })) as RunRow[];
@@ -381,6 +408,19 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
         const id = decodeURIComponent(p.slice("/api/traces/".length));
         if (!/^[A-Za-z0-9_.-]+$/.test(id)) return sendJson(res, 400, { error: "invalid trace id" });
         return sendJson(res, 200, await api.trace(id));
+      }
+      if (p === "/api/evals") return sendJson(res, 200, await api.evals());
+      if (p.startsWith("/api/evals/")) {
+        const parts = p.slice("/api/evals/".length).split("/");
+        if (parts.length !== 2) return sendJson(res, 404, { error: "not found" });
+        let suite: string, id: string;
+        try {
+          [suite, id] = parts.map(decodeURIComponent) as [string, string];
+        } catch {
+          return sendJson(res, 400, { error: "invalid eval run" });
+        }
+        const found = await api.evalRun(suite, id);
+        return found ? sendJson(res, 200, found) : sendJson(res, 404, { error: `no saved eval run ${suite}/${id}` });
       }
       if (p === "/api/skills") return sendJson(res, 200, await api.skills());
       if (p === "/api/memory") {

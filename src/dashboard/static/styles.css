@@ -2752,3 +2752,128 @@ kbd {
 .flow-run .form-msg {
   flex: 1 1 220px;
 }
+
+/* ---------------------------------------------------------------- evals */
+
+.eval-last {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.eval-cmp {
+  margin-bottom: 12px;
+}
+
+.eval-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.eval-cases {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.eval-case {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--tone, var(--neutral));
+  border-radius: 8px;
+  background: var(--surface);
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.eval-case.is-pass {
+  --tone: var(--good);
+}
+
+.eval-case.is-fail {
+  --tone: var(--critical);
+}
+
+.eval-case.is-skipped {
+  --tone: var(--neutral);
+}
+
+.eval-case-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.eval-case-head .mono {
+  overflow-wrap: anywhere;
+}
+
+.eval-case-stats {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.eval-case > p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.eval-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 13px;
+}
+
+.eval-checks li {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+}
+
+.eval-checks li > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.eval-checks .chip-dot {
+  margin-top: 2px;
+}
+
+.eval-checks li.is-pass {
+  --tone: var(--good);
+  color: var(--ink-2);
+}
+
+.eval-checks li.is-fail {
+  --tone: var(--critical);
+}
+
+.eval-checks li.is-skipped {
+  --tone: var(--neutral);
+  color: var(--ink-2);
+}
+
+@media (max-width: 640px) {
+  .eval-case-stats {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+}
+
+.eval-cmp .stat-v {
+  white-space: normal;
+}

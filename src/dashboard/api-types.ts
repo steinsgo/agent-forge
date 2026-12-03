@@ -7,6 +7,7 @@
  */
 import type { ForgeEvent } from "../core/events.js";
 import type { Usage } from "../core/types.js";
+import type { EvalComparison, EvalRunRecord, EvalRunSummary } from "../evals/index.js";
 
 export interface UsageRow {
   /** Group key: agent name, model id, `YYYY-MM-DD`, trace id… */
@@ -177,4 +178,18 @@ export interface StartWorkflowRequest {
 export interface StartRunResponse {
   traceId: string;
   status: "started";
+}
+
+/** GET /api/evals — suites in .forge/evals and saved runs (newest first, at most 200). */
+export interface EvalsResponse {
+  suites: { name: string; description?: string; cases: number; agent?: string; lastRun: EvalRunSummary | null }[];
+  runs: EvalRunSummary[];
+  /** Suite files that failed to parse (paths relative to the workspace). */
+  errors: { file: string; message: string }[];
+}
+
+/** GET /api/evals/:suite/:runId — one saved run, compared with the suite's run before it. */
+export interface EvalRunResponse {
+  run: EvalRunRecord;
+  comparison?: EvalComparison;
 }

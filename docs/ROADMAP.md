@@ -198,6 +198,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       `--max-cost`, `--model`/`--context` overrides, memory writes go to a scratch copy,
       results in `.forge/eval-runs/`, case-by-case comparison; docs/EVALS.md, team template suite
 
+- [x] 67. Dashboard Evals page: suites with their latest result, saved runs (filter by
+      suite), a run's cases with checks (failed first), tools, answer and trace link, and
+      the comparison with the previous run; `/api/evals`, `/api/evals/:suite/:run`; the demo
+      workspace gains two eval runs and the Chromium e2e check covers both pages
+
 ## Later / ideas
 
 - OpenAI-compatible provider adapter
