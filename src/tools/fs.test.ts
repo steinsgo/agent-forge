@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventBus } from "../core/events.js";
 import { normalizeToolOutput, type Tool, type ToolContext } from "../core/tool.js";
-import { fsTools, resolveInside } from "./index.js";
+import { fsTools, isSecretPath, repoMapTool, resolveInside } from "./index.js";
 
 let root: string;
 let outside: string;
@@ -106,5 +106,44 @@ describe("symlink hardening (review findings)", () => {
     expect((await call(tools, "read_file", { path: "alias.ts" })).content).toContain("too large");
     const tools2 = fsTools({ root });
     expect((await call(tools2, "read_file", { path: "alias.ts" })).content).toContain("export const a = 1;");
+  });
+});
+
+describe("secrets files", () => {
+  it("knows .env, keys, credential files and credential stores, case-insensitively, and not their look-alikes", () => {
+    for (const p of [".env", ".env.local", "app/.env.production", ".ENV", ".envrc", "deploy/server.key", "certs/site.PEM", "id_rsa", ".ssh/config", ".git/config", "./.git/HEAD", "a\\.aws\\credentials", ".npmrc", ".git-credentials", "keys/store.p12"]) {
+      expect(isSecretPath(p), p).toBe(true);
+    }
+    for (const p of [".env.example", ".env.sample", "src/env.ts", "id_rsa.pub", ".github/workflows/ci.yml", ".gitignore", "docs/keys.md", ".forge/workflows/report.yaml", "environment.md"]) {
+      expect(isSecretPath(p), p).toBe(false);
+    }
+  });
+
+  it("read_file, search_text and repo_map never read them, by name or through a symlink", async () => {
+    await mkdir(join(root, ".git"), { recursive: true });
+    await writeFile(join(root, ".env"), "API_TOKEN=dotenv-secret\n");
+    await writeFile(join(root, ".env.example"), "API_TOKEN=\n");
+    await writeFile(join(root, ".git", "config"), "url = https://user:git-secret@example.com/repo\n");
+    await writeFile(join(root, "src", "server.key"), "-----BEGIN PRIVATE KEY----- key-secret\n");
+    await symlink(join(root, ".env"), join(root, "notes.txt"));
+    const tools = fsTools({ root });
+    const refusal = async (name: string, input: Record<string, unknown>) => {
+      const err = await call(tools, name, input).then(
+        () => undefined,
+        (e: unknown) => e as Error,
+      );
+      expect(err?.message, JSON.stringify(input)).toContain("looks like a secrets file");
+      expect(err?.message).not.toMatch(/dotenv-secret|git-secret|key-secret/);
+    };
+    for (const path of [".env", "./.env", "notes.txt", ".git/config", "src/server.key"]) await refusal("read_file", { path });
+    expect((await call(tools, "read_file", { path: ".env.example" })).content).toContain("API_TOKEN=");
+    // search_text: not inside a credential store, and secrets files met on the way are skipped (and counted).
+    await refusal("search_text", { pattern: "secret", path: ".git" });
+    const all = await call(tools, "search_text", { pattern: "secret" });
+    expect(all.content).not.toMatch(/dotenv-secret|git-secret|key-secret/);
+    expect(all.content).toContain("1 secrets file(s) not searched");
+    // repo_map of .git lists names at most, never contents.
+    const map = normalizeToolOutput(await repoMapTool({ root }).run({ path: ".git" }, ctx));
+    expect(map.content).not.toContain("git-secret");
   });
 });

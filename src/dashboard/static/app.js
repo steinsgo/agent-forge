@@ -2795,7 +2795,7 @@ function renderBudgets(pg, d) {
   const status = (Array.isArray(d?.status) ? d.status : []).filter(Boolean);
   const head = pageHead("Budgets", status.length ? `${status.filter((s) => s.state === "exceeded").length} exceeded · ${status.filter((s) => s.state === "warn").length} warning · ${status.filter((s) => s.state === "ok").length} ok` : null);
   if (typeof d?.error === "string") {
-    return [head, h("section", { class: "card" }, emptyState("budgets.json did not load — no limits apply", d.error, "forge budget show"))];
+    return [head, h("section", { class: "card" }, emptyState("budgets.json did not load — runs are refused until it is fixed", d.error, "forge budget show"))];
   }
   if (!limits.length && !status.length) {
     return [head, h("section", { class: "card" }, emptyState("No budgets configured", "Add limits (max USD or tokens per run, trace, agent or globally, optionally per day or month) and usage shows up here live."))];

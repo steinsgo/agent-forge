@@ -128,7 +128,7 @@ export interface MemoryResponse {
 export interface BudgetsResponse {
   limits: { id?: string; scope: string; agent?: string; maxUsd?: number; maxTokens?: number; window?: string; warnAt?: number }[];
   status: BudgetRow[];
-  /** budgets.json could not be loaded: no limits apply until it is fixed. */
+  /** budgets.json could not be loaded: runs are refused until it is fixed. */
   error?: string;
 }
 

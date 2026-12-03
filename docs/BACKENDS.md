@@ -102,11 +102,20 @@ Things to know:
   environment (container, CI runner).
 - `nativeTools: false` in an agent definition goes further for Claude Code:
   `--tools ""`, none of its own tools (no Bash, no Read). The agent then acts
-  only through forge's bridged tools — `read_file`, `list_files`,
-  `search_text` (read-only, size-capped, confined to the workspace) and
-  whatever else it lists (`repo_map`, skills, memory, MCP tools); `write_file`
-  and `run_command` stay unavailable. Like `access:`, it can only take
-  abilities away. Codex and Gemini CLI have no such switch and keep their tools.
+  only through the forge tools its definition lists in `tools:` — for reading,
+  `read_file`, `list_files` and `search_text` (read-only, size-capped, confined
+  to the workspace), plus e.g. `repo_map`, skills, memory and MCP tools;
+  `write_file` and `run_command` are never bridged. Without a `tools:` list it
+  has no tools at all. Codex and Gemini CLI have no such switch and keep their tools.
+- What `nativeTools: false` does **not** keep: forge's tools run inside forge,
+  so Claude Code's permission rules (your deny rules for `Read`, managed
+  policies) do not apply to them. They refuse paths outside the workspace and
+  well-known secrets files — `.env` (not `.env.example`), private keys
+  (`*.pem`, `*.key`, `id_rsa`, …), credential files (`.npmrc`, `.netrc`,
+  `.git-credentials`, …) and anything under `.git/`, `.ssh/`, `.aws/` and
+  similar — in every run, API runs included. A deny rule of your own for any
+  other path is not enforced for them; keep such files out of the workspace
+  or keep Claude Code's tools for that agent.
 - Gemini CLI may refuse to run in a folder it does not trust. forge does not
   pass `--skip-trust` for you; trust the folder in Gemini CLI, or opt in with
   `FORGE_GEMINI_ARGS=--skip-trust`.
@@ -242,7 +251,8 @@ Same workspace, same day, Claude Code haiku, before → after:
 
 The "before" failure was Claude Code refusing its own `Read` of
 `.forge/workflows/report.yaml` in read-only mode in this (managed) environment;
-forge's `read_file` read it. A first attempt that also took the critic's tools
+forge's `read_file` read it — the flip side noted above: forge's tools do not
+follow Claude Code's permission rules. A first attempt that also took the critic's tools
 away entirely cost $0.0089, but the critic could then only flag claims as
 "unverified" and the report hedged; the template's critic therefore checks the
 claims that matter with forge's `search_text`/`read_file` — in API runs too.

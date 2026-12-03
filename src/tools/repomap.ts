@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { Bm25Index } from "../core/bm25.js";
 import { defineTool, optionalNumber, optionalString, type Tool } from "../core/tool.js";
 import { estimateTokens } from "../tokens/estimate.js";
-import { DEFAULT_IGNORE, resolveInside, walk } from "./fs.js";
+import { DEFAULT_IGNORE, isSecretPath, resolveInside, walk } from "./fs.js";
 
 export interface RepoMapOptions {
   root: string;
@@ -91,7 +91,8 @@ export function repoMapTool(opts: RepoMapOptions): Tool {
         if (++scanned > maxFiles) break;
         const full = resolve(base, e.path);
         let symbols: string[] = [];
-        if (SYMBOL_RULES.some((r) => r.ext.test(e.path))) {
+        // Names only for secrets files (a path under .git/ when mapping it): their contents are never read.
+        if (!isSecretPath(e.path) && SYMBOL_RULES.some((r) => r.ext.test(e.path))) {
           const size = (await stat(full).catch(() => undefined))?.size ?? 0;
           if (size <= maxFileBytes && bytesRead + size <= maxTotalBytes) {
             bytesRead += size;

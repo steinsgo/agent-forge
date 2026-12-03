@@ -64,8 +64,10 @@ process. Limits are checked before each call, so calls already running in
 parallel can overshoot by one call each.
 
 **The dashboard's first page says `budgets.json did not load` / lists a configuration problem**
-The file is invalid, so **no limits apply** until it is fixed. The message
-names the field (`limits[0].maxUsd must be a positive number`).
+The file is invalid, so runs are **refused** until it is fixed (`forge run`,
+`chat`, workflows, evals and the dashboard's run buttons fail with the error):
+a typo never lifts your limits. The message names the field
+(`limits[0].maxUsd must be a positive number`).
 
 ## Tools and permissions
 
@@ -82,10 +84,18 @@ content. Read it, then `forge mcp trust`; editing the file asks again.
 CLI agents run under their vendor's permission system — by default
 read-only, where nobody is there to answer a prompt, so anything that would
 prompt is refused (your own Claude Code settings and managed policies apply).
-For read-only work, `nativeTools: false` in the agent definition makes the
-agent read through forge's workspace-confined `read_file`/`search_text`
-instead (and costs about half, see [BACKENDS.md](BACKENDS.md)); for edits, raise
-the ceiling with `--access workspace-write`.
+For read-only work, `nativeTools: false` with `tools: [read_file, list_files,
+search_text]` in the agent definition makes the agent read through forge's
+workspace-confined tools instead (and costs about half, see
+[BACKENDS.md](BACKENDS.md)) — note that your Claude Code permission rules do not
+apply to forge's tools; for edits, raise the ceiling with `--access workspace-write`.
+
+**`.env looks like a secrets file (.env, private keys, credentials, .git/): forge's file tools do not read it, …`**
+forge's `read_file`/`search_text` never read `.env` files (`.env.example` is
+fine), private keys, credential files or anything under `.git/`, `.ssh/`,
+`.aws/` and similar — in any run, so their contents reach neither a model nor a
+trace. Put the value the task needs in another file (secrets themselves belong
+in the environment).
 
 ## Skills
 

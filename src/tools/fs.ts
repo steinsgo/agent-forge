@@ -22,6 +22,44 @@ export interface FsToolOptions {
 
 export const DEFAULT_IGNORE = ["node_modules", ".git", "dist", ".forge", "coverage", ".next", "__pycache__", ".venv"];
 
+/** Credential stores and VCS internals: no file under these directories is read. */
+const SECRET_DIRS = new Set([".git", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker"]);
+/** Credential files by name (public keys such as `id_rsa.pub` are not among them). */
+const SECRET_FILES = new Set([".envrc", ".npmrc", ".pypirc", ".netrc", "_netrc", ".git-credentials", ".pgpass", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]);
+const SECRET_EXTENSION = /\.(?:pem|key|p12|pfx|jks|keystore)$/;
+const ENV_FILE = /^\.env(?:\..+)?$/;
+const ENV_TEMPLATE = /^\.env\.(?:example|sample|template|dist)$/;
+
+/**
+ * Whether a workspace-relative path names a well-known secrets file: `.env`
+ * files (not `.env.example`), private keys, credential files, or anything in
+ * `.git/`, `.ssh/`, `.aws/` and similar. The file tools never read these, so
+ * their contents reach neither a model nor a trace — whatever the agent CLI's
+ * own permission rules (forge's tools run in forge, see BACKENDS.md).
+ */
+export function isSecretPath(relPath: string): boolean {
+  const parts = relPath
+    .split(/[\\/]+/)
+    .filter((p) => p && p !== ".")
+    .map((p) => p.toLowerCase());
+  const name = parts.at(-1);
+  if (!name) return false;
+  if (parts.some((p) => SECRET_DIRS.has(p))) return true;
+  if (SECRET_FILES.has(name)) return true;
+  if (ENV_FILE.test(name) && !ENV_TEMPLATE.test(name)) return true;
+  return SECRET_EXTENSION.test(name);
+}
+
+/** Refuse a secrets path, by the name given and by what it resolves to (a symlink to `.env`). */
+async function assertNotSecret(root: string, userPath: string, full: string): Promise<void> {
+  const real = relative(await realpath(resolve(root)), full);
+  if (isSecretPath(userPath) || isSecretPath(real)) {
+    throw new ToolInputError(
+      `${userPath} looks like a secrets file (.env, private keys, credentials, .git/): forge's file tools do not read it, so it never reaches the model or a trace. If the task needs a value from it, put that value in another file.`,
+    );
+  }
+}
+
 function assertInside(base: string, candidate: string, userPath: string): void {
   const rel = relative(base, candidate);
   if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new ToolInputError(`path escapes the workspace: ${userPath}`);
@@ -121,6 +159,7 @@ export function readFileTool(opts: FsToolOptions): Tool {
       const start = optionalNumber(input, "start_line") ?? 1;
       const end = optionalNumber(input, "end_line");
       const full = await resolveInside(opts.root, path);
+      await assertNotSecret(opts.root, path, full);
       const s = await stat(full);
       if (s.isDirectory()) return { content: `${path} is a directory; use list_files`, isError: true };
       if (s.size > maxFileBytes) {
@@ -202,10 +241,17 @@ export function searchTextTool(opts: FsToolOptions): Tool {
         throw new ToolInputError(`invalid regular expression: ${(err as Error).message}`);
       }
       const base = await realpath(resolve(opts.root));
-      const dir = await resolveInside(opts.root, optionalString(input, "path") ?? ".");
+      const where = optionalString(input, "path") ?? ".";
+      const dir = await resolveInside(opts.root, where);
+      await assertNotSecret(opts.root, where, dir);
       const hits: string[] = [];
+      let secrets = 0;
       outer: for await (const e of walk(dir, base, ignore, 12)) {
         if (e.isDir || (suffix && !e.path.endsWith(suffix))) continue;
+        if (isSecretPath(e.path)) {
+          secrets++;
+          continue;
+        }
         const full = join(base, e.path);
         const s = await stat(full);
         if (s.size > 1_000_000) continue;
@@ -222,7 +268,8 @@ export function searchTextTool(opts: FsToolOptions): Tool {
           }
         }
       }
-      return hits.length ? hits.join("\n") : "No matches.";
+      const skipped = secrets ? `\n(${secrets} secrets file(s) not searched: keys, .env and credentials are never read)` : "";
+      return (hits.length ? hits.join("\n") : "No matches.") + skipped;
     },
   );
 }

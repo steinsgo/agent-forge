@@ -186,7 +186,8 @@ against a logged-in CLI** — details and the access-mode mapping in
 
 ## Safety defaults
 
-- File tools stay inside the workspace (symlinks cannot lead out). `write_file` and
+- File tools stay inside the workspace (symlinks cannot lead out) and never read
+  secrets files (`.env`, private keys, credential files, `.git/`, `.ssh/`, …). `write_file` and
   `run_command` are denied unless approved — an interactive prompt (parallel calls
   ask one at a time) or `--yes`; workflows and the dashboard never approve them.
 - `run_command` runs one program without a shell, with a timeout, an output cap and
