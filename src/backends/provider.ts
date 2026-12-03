@@ -149,7 +149,11 @@ export class CliAgentProvider implements ModelProvider {
     const model = this.resolveModel(req.model);
     const ceiling = this.opts.access ?? "read-only";
     const requested = req.metadata?.["access"];
-    const access = isAccessMode(requested) ? minAccess(ceiling, requested) : ceiling;
+    // Calls not made on behalf of an agent (memory extraction, context
+    // summaries) only need to read: their prompt is a transcript, which can
+    // carry injected text, so they never run at the user's full ceiling.
+    const base = req.metadata?.["agent"] ? ceiling : minAccess(ceiling, "read-only");
+    const access = isAccessMode(requested) ? minAccess(base, requested) : base;
 
     // Resume only when this request is exactly the conversation the session
     // holds plus one new user message; anything else (compaction, edits,

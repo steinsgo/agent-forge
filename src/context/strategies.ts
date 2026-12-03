@@ -449,7 +449,7 @@ export function llmSummarizer(opts: LlmSummarizerOptions): TranscriptSummarizer 
       system: [{ text: opts.systemPrompt ?? SUMMARY_SYSTEM_PROMPT, label: "compactor" }],
       messages: [userMessage(`Summarize this transcript of earlier turns:\n\n<transcript>\n${transcript}\n</transcript>`)],
       maxTokens: opts.maxTokens ?? 1024,
-      metadata: { purpose: "context-compaction" },
+      metadata: { purpose: "context-compaction", access: "read-only" },
       ...(ctx?.signal ? { signal: ctx.signal } : {}),
     });
     const summary = textOf(res.content).trim();

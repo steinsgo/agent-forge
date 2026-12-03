@@ -66,6 +66,8 @@ export async function extractMemories(run: RunInfo, outcome: RunOutcome, opts: M
     system: [{ text: EXTRACTION_SYSTEM_PROMPT, label: "memory-extraction" }],
     messages: [{ role: "user", content: [{ type: "text", text: conversationText(run.task, outcome.messages) }] }],
     maxTokens: 1024,
+    // Reads a transcript and writes nothing: a CLI backend runs it read-only.
+    metadata: { purpose: "memory-extraction", access: "read-only" },
     ...(run.signal ? { signal: run.signal } : {}),
   });
   run.events.child({ agent: `${run.agent}:memory` }).emit({

@@ -304,3 +304,16 @@ describe("detectBackends", () => {
     expect(status[0]?.detail).toContain("not found");
   });
 });
+
+describe("access of calls without an agent", () => {
+  it("caps internal calls (memory extraction, summaries) at read-only, whatever the ceiling", async () => {
+    const p = provider("claude-code", { access: "full" });
+    const asAgent = JSON.parse(textOf((await p.complete(req({ model: "claude-code", metadata: { agent: "keeper", runId: "r" } }))).content)) as Echo;
+    expect(asAgent.args).toContain("--dangerously-skip-permissions");
+    const internal = JSON.parse(textOf((await p.complete(req({ model: "claude-code", metadata: { purpose: "memory-extraction" } }))).content)) as Echo;
+    expect(internal.args).not.toContain("--dangerously-skip-permissions");
+    expect(internal.args).toContain("dontAsk");
+    const bare = JSON.parse(textOf((await p.complete(req({ model: "claude-code" }))).content)) as Echo;
+    expect(bare.args).toContain("dontAsk");
+  });
+});
