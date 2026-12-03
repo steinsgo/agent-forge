@@ -60,6 +60,8 @@ describe("dashboard server", () => {
 
     const skills = await get<SkillsResponse>("/api/skills");
     expect(skills.skills.some((s) => s.name === "code-review")).toBe(true);
+    // Usage over the last 30 days of traces (the scripted run loaded no skill).
+    expect(skills.usage).toEqual({ days: 30, traces: 1, skills: {} });
     expect(skills.totals.eagerBaseline).toBeGreaterThan(skills.totals.progressiveBaseline);
 
     const mem = await get<MemoryResponse>("/api/memory?q=weekly%20report%20channel");

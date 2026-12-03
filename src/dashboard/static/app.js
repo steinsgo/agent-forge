@@ -2546,6 +2546,21 @@ function renderSkills(pg, d) {
       h("span", { class: "lvl-label" }, `L${l} est.`),
       ibar(num(s[`l${l}`]), maxL[l - 1], fmtTok(num(s[`l${l}`])), { small: true, title: `${fmtInt(num(s[`l${l}`]))} est. tokens` }),
     );
+  const usage = d?.usage && typeof d.usage === "object" ? d.usage : null;
+  const usedOf = (name) => (usage?.skills && typeof usage.skills === "object" ? usage.skills[name] : undefined);
+  const usedCell = (sk) => {
+    const u = usedOf(sk.name);
+    if (!usage) return h("td", { class: "c-used" }, h("span", { class: "muted small" }, "—"));
+    if (!u) return h("td", { class: "c-used" }, h("span", { class: sk.enabled ? "used-never" : "muted small", title: sk.enabled ? "Never loaded, but its index line is in every prompt" : undefined }, "never"));
+    const files = num(u.resourceReads);
+    return h(
+      "td",
+      { class: "c-used" },
+      h("span", { class: "used-count" }, `${fmtInt(num(u.loads))}×`, files ? h("span", { class: "muted" }, ` +${fmtInt(files)} file${files === 1 ? "" : "s"}`) : null),
+      h("span", { class: "muted small", title: fmtFull(u.lastUsed) }, ` · ${fmtAgo(u.lastUsed)}`),
+    );
+  };
+  const neverUsed = usage ? skills.filter((sk) => sk.enabled && !usedOf(sk.name)) : [];
   const rows = [...skills]
     .sort((a, b) => Number(b.enabled) - Number(a.enabled) || String(a.name).localeCompare(String(b.name)))
     .map((s) => {
@@ -2557,6 +2572,7 @@ function renderSkills(pg, d) {
         h("td", { class: "c-skill" }, h("div", { class: "skill-name" }, s.name), s.description ? h("div", { class: "skill-desc", title: s.description }, s.description) : null),
         h("td", { class: "c-src" }, h("span", { class: "tag mono", title: s.source }, s.source)),
         h("td", { class: "c-status" }, s.enabled ? chip({ tone: "good", icon: "check", label: "enabled" }) : chip({ tone: "neutral", icon: "pause", label: "disabled" })),
+        usedCell(s),
         lvl(s, 1),
         lvl(s, 2),
         lvl(s, 3),
@@ -2597,6 +2613,7 @@ function renderSkills(pg, d) {
         ["Skill", "c-skill"],
         ["Source", "c-src"],
         ["Status", "c-status"],
+        [usage ? `Used (${fmtInt(num(usage.days))}d)` : "Used", "c-used"],
         ["L1 (est.)", "c-l1"],
         ["L2 (est.)", "c-l2"],
         ["L3 (est.)", "c-l3"],
@@ -2605,7 +2622,15 @@ function renderSkills(pg, d) {
       ].map(([l, c]) => h("th", { scope: "col", class: c }, l)),
     ),
   );
-  const table = card("Catalog", "Inline bars compare each level across skills", h("div", { class: "table-wrap" }, h("table", { class: "data skills-table" }, h("caption", { class: "sr-only" }, "Skills"), thead, h("tbody", null, rows))));
+  const neverTokens = neverUsed.reduce((n, sk) => n + num(sk.l1), 0);
+  const catalogSub = [
+    "Inline bars compare each level across skills",
+    usage ? `Used = loads in the traces of the last ${fmtInt(num(usage.days))} days (${plural(num(usage.traces), "trace")})` : null,
+    usage && num(usage.traces) > 0 && neverUsed.length ? `${plural(neverUsed.length, "enabled skill")} never loaded: ~${fmtTok(neverTokens)} index tokens in every prompt (forge skills disable <name>)` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const table = card("Catalog", catalogSub, h("div", { class: "table-wrap" }, h("table", { class: "data skills-table" }, h("caption", { class: "sr-only" }, "Skills"), thead, h("tbody", null, rows))));
   const errs = errors.length
     ? card(
         `${errors.length} skill${errors.length === 1 ? "" : "s"} failed to load`,

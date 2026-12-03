@@ -92,6 +92,8 @@ export interface SkillsResponse {
   }[];
   totals: { progressiveBaseline: number; eagerBaseline: number; savingsPct: number };
   errors: { path: string; message: string }[];
+  /** Loads per skill in the traces of the last `days` days (skills never loaded are absent). */
+  usage: { days: number; traces: number; skills: Record<string, { loads: number; resourceReads: number; lastUsed: string }> };
 }
 
 /** GET /api/memory?q=&scope=&limit= */

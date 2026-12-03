@@ -15,6 +15,7 @@ import {
   validateSkill,
   validateSkillDir,
 } from "../skills/index.js";
+import { skillUsage } from "../tracing/skill-usage.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { formatTokens, style, table, truncate } from "./format.js";
 
@@ -39,12 +40,13 @@ Describe what the result should look like. Move long reference material into
 `;
 
 export const skillsCommand: Command = {
-  usage: "skills [list|show <name>|validate [dir]|new <name>|add <path|git-url>|remove <name>|enable <name>|disable <name>]",
+  usage: "skills [list|usage [--days N]|show <name>|validate [dir]|new <name>|add <path|git-url>|remove <name>|enable <name>|disable <name>]",
   summary: "Manage skills and see their token cost per disclosure level",
   help:
     "Skills are discovered from .forge/skills (project), ~/.forge/skills (user) and the bundled skills/ directory.\n" +
-    "L1 = index line always in the prompt, L2 = SKILL.md body (loaded on demand), L3 = resource files.",
-  options: { description: { type: "string" }, all: { type: "boolean" }, only: { type: "string" }, force: { type: "boolean" } },
+    "L1 = index line always in the prompt, L2 = SKILL.md body (loaded on demand), L3 = resource files.\n" +
+    "usage: how often each skill was loaded in the traces of the last --days (default 30), and which enabled skills were never loaded (their index lines cost tokens on every model call).",
+  options: { description: { type: "string" }, all: { type: "boolean" }, only: { type: "string" }, force: { type: "boolean" }, days: { type: "string" } },
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const [action = "list", name] = args.positionals;
@@ -126,6 +128,41 @@ export const skillsCommand: Command = {
       if (args.values["json"]) printJson(io, rows);
       else io.out(rows.length ? table(["skill", "level", "code", "message"], rows) : "✓ all skills valid");
       return errors > 0 ? 1 : 0;
+    }
+
+    if (action === "usage") {
+      const days = args.values["days"] === undefined ? 30 : Number(args.values["days"]);
+      if (!Number.isFinite(days) || days <= 0) throw new ValidationError("--days must be a positive number");
+      const usage = await skillUsage(paths, { days });
+      const byName = new Map(usage.skills.map((u) => [u.skill, u]));
+      const report = skillTokenReport(registry);
+      // Enabled skills nobody loaded: their index lines are paid for on every model call.
+      const unused = report.rows.filter((r) => r.enabled && !byName.has(r.name));
+      if (args.values["json"]) {
+        printJson(io, { ...usage, unused: unused.map((r) => ({ skill: r.name, l1: r.l1 })) });
+        return 0;
+      }
+      if (usage.traces === 0) {
+        io.out(`No traces in the last ${days} days: run some agents first (forge run, forge chat, forge eval run).`);
+        return 0;
+      }
+      const rows = [
+        ...usage.skills.map((u) => {
+          const r = report.rows.find((x) => x.name === u.skill);
+          return [u.skill, r ? (r.enabled ? "yes" : style(io, "gray", "no")) : style(io, "gray", "removed"), r ? formatTokens(r.l1) : "—", String(u.loads), String(u.resourceReads), formatTokens(u.tokens), String(u.traces), u.lastUsed.slice(0, 16).replace("T", " ")];
+        }),
+        ...unused.map((r) => [r.name, "yes", formatTokens(r.l1), style(io, "yellow", "0"), "0", "0", "0", style(io, "gray", "never")]),
+      ];
+      io.out(table(["skill", "enabled", "L1 index", "loads", "files read", "tokens loaded", "traces", "last used"], rows));
+      const cost = unused.reduce((n, r) => n + r.l1, 0);
+      io.out(`\n${usage.traces} trace(s) in the last ${days} days.`);
+      if (unused.length) {
+        io.out(
+          `${unused.length} enabled skill(s) were never loaded; their index lines add ~${formatTokens(cost)} tokens (est.) to every model call. ` +
+            `Disable the ones you do not need: forge skills disable ${unused[0]?.name ?? "<name>"}`,
+        );
+      }
+      return 0;
     }
 
     if (action !== "list") throw new ValidationError(`unknown skills action "${action}"`);

@@ -75,7 +75,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge eval list\|run\|history\|show\|compare\|add` | eval suites in `.forge/evals/*.yaml`: pass rate, cost and tokens per case, run-to-run comparison; `--model a,b --context x,y` compares models/presets side by side (`--repeat`, `--max-cost`, `--label`; for CI `--junit`, `--baseline` with `--max-cost-increase` / `--max-token-increase` gates); `add --from-trace latest` turns a real run into a case |
 | `forge agents` | agent definitions in `.forge/agents/*.md` |
 | `forge runs` / `forge trace <id\|latest>` | runs and their event timelines |
-| `forge skills list\|show\|validate\|new\|enable\|disable` | manage skills and see their token cost |
+| `forge skills list\|usage\|show\|validate\|new\|enable\|disable` | manage skills, see their token cost and which ones agents actually load |
 | `forge memory list\|search\|add\|forget\|compact` | inspect and edit agent memory |
 | `forge ledger [--by agent\|model\|day\|trace\|run\|hour]` | cost, tokens, cache hit rate and cache savings |
 | `forge budget [show\|set\|rm]` | budget policy and current usage |

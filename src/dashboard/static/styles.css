@@ -2119,6 +2119,7 @@ details.output > summary:hover {
     grid-template-areas:
       "skill skill status"
       "src src src"
+      "used used used"
       "l1 l2 l3"
       "res issues issues";
     gap: 8px 12px;
@@ -2145,6 +2146,9 @@ details.output > summary:hover {
   }
   .skills-table .c-src .tag {
     display: inline-block;
+  }
+  .skills-table .c-used {
+    grid-area: used;
   }
   .skills-table .c-l1 {
     grid-area: l1;
@@ -2888,4 +2892,15 @@ kbd {
 .eval-run-msg {
   font-size: 12.5px;
   color: var(--ink-2);
+}
+
+.skills-table .c-used {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.used-never {
+  color: var(--ink-2);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
 }

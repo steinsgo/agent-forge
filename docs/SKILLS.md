@@ -121,3 +121,28 @@ const agent = defineAgent({
 `include`/`exclude` (globs), `preload` (bodies to put in the system prompt up
 front), `maxIndexTokens` (keep only the most task-relevant index lines and add a
 `search_skills` hint).
+
+## Which skills are actually used
+
+Every enabled skill puts its one-line index entry (L1) into every prompt, used
+or not. `forge skills usage [--days 30]` reads the `skill.load` events of the
+traces written in that window and lists, per skill, how often its body was
+loaded, how many of its files were read, the tokens that put into prompts, in
+how many traces and when it was last used. Enabled skills that were never
+loaded come last, with the index tokens they cost on every model call:
+
+```
+$ forge skills usage
+skill              enabled  L1 index  loads  files read  tokens loaded  traces  last used
+pdf                yes            38      2           1            240       2  2026-12-03 00:00
+commit-message     yes            31      1           0             60       1  2026-12-02 00:00
+never-used         yes            27      0           0              0       0  never
+
+3 trace(s) in the last 30 days.
+1 enabled skill(s) were never loaded; their index lines add ~27 tokens (est.) to every model call. ...
+```
+
+The dashboard's Skills page shows the same in a "Used (30d)" column. Loads by
+the auto-preload count, as do loads through the tool bridge from CLI agents;
+a CLI agent reading a `SKILL.md` with its own file tools is not seen.
+

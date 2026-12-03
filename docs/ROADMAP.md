@@ -257,6 +257,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       vLLM; `FORGE_OPENAI_*` env so Codex keeps its own endpoint; tool-call fragments without
       or reusing an index; backoff/abort; doctor uses the provider's checks; clearer errors
 
+- [x] 79. `forge skills usage [--days N]`: loads, files read, tokens and last use per skill
+      from recent traces, and the enabled skills never loaded (their index lines cost tokens on
+      every call); the dashboard's Skills page gets a "Used (30d)" column
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

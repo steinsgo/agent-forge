@@ -55,6 +55,17 @@ await main(["run", "--provider", "echo", "--json", "What does this repository do
 await main(["run", "--provider", "echo", "--json", "List the main modules"], quiet);
 await main(["workflow", "run", "report", "How are budgets enforced?", "--provider", "echo", "--json"], quiet);
 await main(["memory", "add", "Budgets are enforced before every model call", "--scope", "project", "--kind", "fact"], quiet);
+// 3b) an agent that loads a skill before answering (skill usage on the Skills page)
+let step = 0;
+const skilled = new ScriptedProvider((): string | ScriptedReply => {
+  step++;
+  if (step === 1) return { content: [{ type: "tool_use", id: "s1", name: "load_skill", input: { name: "research-report" } }] };
+  return "Report outline: question, findings with sources, open questions.";
+});
+const forgeSkilled = await Forge.open({ root: dir, provider: skilled, userSkills: false });
+await forgeSkilled.run("assistant", "Outline a research report on our budget enforcement");
+await forgeSkilled.close();
+
 // 4) an eval suite run twice: a baseline that misses two answers, then a run that gets them
 const faq = [
   "name: faq",

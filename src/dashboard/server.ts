@@ -16,6 +16,7 @@ import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file
 import { compareEvalRuns, listEvalRuns, loadEvalSuites, readEvalRun, runEvalSuite, saveEvalRun, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
 import { listTraces, listRuns, readTrace } from "../tracing/recorder.js";
+import { skillUsage } from "../tracing/skill-usage.js";
 import { FileMemoryStore, type MemoryStore } from "../memory/index.js";
 import { fileMcpTrustStore, mcpConfigDigest, parseMcpConfigText } from "../mcp/index.js";
 import { openWorkspaceSkills, SkillRegistry, skillTokenReport, validateSkill } from "../skills/index.js";
@@ -181,6 +182,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
       const reg = await skillRegistry();
       const all = reg.list({ includeDisabled: true });
       const report = skillTokenReport(reg);
+      const used = await skillUsage(paths, { days: 30 });
       return {
         skills: all.map((s) => {
           const row = report.rows.find((r) => r.name === s.name);
@@ -198,6 +200,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
         }),
         totals: report.totals,
         errors: reg.errors.map((e) => ({ path: e.dir, message: e.message })),
+        usage: { days: used.days, traces: used.traces, skills: Object.fromEntries(used.skills.map((u) => [u.skill, { loads: u.loads, resourceReads: u.resourceReads, lastUsed: u.lastUsed }])) },
       };
     },
     async memory(q: string, scope: string | undefined, limit: number): Promise<MemoryResponse> {
