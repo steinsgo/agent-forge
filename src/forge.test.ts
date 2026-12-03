@@ -114,6 +114,27 @@ describe("Forge (all modules wired together)", () => {
   });
 });
 
+describe("Forges sharing one bus", () => {
+  it("record each call once, and keep recording until the last of them closes", async () => {
+    const { EventBus } = await import("./core/events.js");
+    const bus = new EventBus();
+    const opts = { root: dir, bus, provider: new ScriptedProvider(["one", "two", "three"]), userSkills: false, bundledSkills: false } as const;
+    const a = await Forge.open(opts);
+    const b = await Forge.open(opts);
+    const ledger = new CostLedger(join(dir, ".forge", "ledger.jsonl"));
+    await b.run(b.agent(), "first");
+    expect(await ledger.read()).toHaveLength(1);
+    expect(await listRuns(a.paths)).toHaveLength(1);
+    await a.close();
+    await b.run(b.agent(), "second");
+    expect(await ledger.read()).toHaveLength(2);
+    await b.close();
+    // Nobody holds the bus any more: nothing is recorded.
+    bus.emit({ type: "model.response", model: "claude-haiku-4-5", turn: 1, usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }, costUsd: 0, stopReason: "end_turn", latencyMs: 1 });
+    expect(await ledger.read()).toHaveLength(2);
+  });
+});
+
 describe("Forge + MCP", () => {
   it("gives agents MCP tools from .forge/mcp.json and closes servers", async () => {
     const fake = join(process.cwd(), "src", "mcp", "__fixtures__", "fake-server.mjs");

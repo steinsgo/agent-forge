@@ -138,6 +138,7 @@ export class Forge {
   readonly pricingErrors: string[] = [];
   private pricingToken: number | undefined;
   private unwatchBudget: (() => void) | undefined;
+  private releaseRecording: (() => void) | undefined;
   private closed = false;
   /** Agents get no skills (ForgeOptions.skills === false). */
   private skillsMode: "on" | "off" | "preload" = "on";
@@ -171,8 +172,10 @@ export class Forge {
     if (record) await ensureWorkspace(paths);
     const bus = opts.bus ?? new EventBus();
 
-    const recorder = record ? new TraceRecorder(paths).attach(bus) : undefined;
-    const ledger = record ? new CostLedger(paths.ledgerFile).attach(bus) : undefined;
+    // One recorder and ledger per bus and workspace: Forges sharing a bus must not record each call twice.
+    const recording = record ? holdRecording(bus, paths) : undefined;
+    const recorder = recording?.recorder;
+    const ledger = recording?.ledger;
 
     let budget: BudgetGuard | undefined;
     let unwatchBudget: (() => void) | undefined;
@@ -262,6 +265,7 @@ export class Forge {
       forge.pricingErrors.push(...pricing.errors);
       forge.pricingToken = pricingToken;
       forge.unwatchBudget = unwatchBudget;
+      forge.releaseRecording = recording?.release;
       forge.skillsMode = opts.skills === false ? "off" : opts.skills === "preload" ? "preload" : "on";
       const loaded = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
       for (const a of loaded.agents) forge.agents.set(a.name, a);
@@ -293,8 +297,7 @@ export class Forge {
       // Forges still open, its listeners would keep recording.
       if (pricingToken !== undefined) clearWorkspacePricing(pricingToken);
       releaseBudget(budget, unwatchBudget);
-      recorder?.detach();
-      ledger?.detach();
+      recording?.release();
       throw err;
     }
   }
@@ -452,14 +455,47 @@ export class Forge {
 
   async close(): Promise<void> {
     this.closed = true;
-    this.recorder?.detach();
-    this.ledger?.detach();
+    this.releaseRecording?.();
+    this.releaseRecording = undefined;
     if (this.pricingToken !== undefined) clearWorkspacePricing(this.pricingToken);
     this.pricingToken = undefined;
     releaseBudget(this.budget, this.unwatchBudget);
     this.unwatchBudget = undefined;
     await this.mcpManager?.close();
   }
+}
+
+/** The trace recorder and cost ledger on each bus, per ledger file, with how many Forges hold them. */
+const recordings = new WeakMap<EventBus, Map<string, { recorder: TraceRecorder; ledger: CostLedger; holders: number }>>();
+
+/** This bus's recorder and ledger for the workspace (made on first use); `release` detaches them with the last holder. */
+function holdRecording(bus: EventBus, paths: WorkspacePaths): { recorder: TraceRecorder; ledger: CostLedger; release: () => void } {
+  let byFile = recordings.get(bus);
+  if (!byFile) {
+    byFile = new Map();
+    recordings.set(bus, byFile);
+  }
+  const files = byFile;
+  let held = files.get(paths.ledgerFile);
+  if (!held) {
+    held = { recorder: new TraceRecorder(paths).attach(bus), ledger: new CostLedger(paths.ledgerFile).attach(bus), holders: 0 };
+    files.set(paths.ledgerFile, held);
+  }
+  const entry = held;
+  entry.holders++;
+  let released = false;
+  return {
+    recorder: entry.recorder,
+    ledger: entry.ledger,
+    release: () => {
+      if (released) return;
+      released = true;
+      if (--entry.holders > 0) return;
+      entry.recorder.detach();
+      entry.ledger.detach();
+      files.delete(paths.ledgerFile);
+    },
+  };
 }
 
 /** Budget guards Forge.open made: they stop following the ledger once no Forge holds them. */
