@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { loadAgentDefinitions } from "../agents/definitions.js";
 import { BACKENDS, detectBackends, parseBackendModel, type BackendId } from "../backends/index.js";
 import { loadBudgetPolicy } from "../budget/index.js";
@@ -10,7 +10,8 @@ import { hasAnthropicCredentials } from "../providers/anthropic.js";
 import { isOpenAIHost, OPENAI_PREFIX, OpenAICompatibleProvider, openAIOptionsFromEnv } from "../providers/openai-compatible.js";
 import { loadPricingFile } from "../pricing/file.js";
 import { loadEvalSuites } from "../evals/suite.js";
-import { openWorkspaceSkills, validateSkill } from "../skills/index.js";
+import { loadWorkflowFiles } from "../orchestration/workflow-file.js";
+import { openWorkspaceSkills, skillLoadErrorText, validateSkill } from "../skills/index.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { parseProviderFlags } from "./provider-flags.js";
 import { style } from "./format.js";
@@ -23,11 +24,17 @@ export interface DoctorCheck {
 
 export const doctorCommand: Command = {
   usage: "doctor",
-  summary: "Check Node, credentials, workspace, agents, skills, budgets, agent CLIs and MCP trust",
+  summary: "Check Node, credentials, workspace, agents, skills, budgets, workflows, evals, prices, agent CLIs and MCP trust",
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const checks: DoctorCheck[] = [];
     const add = (name: string, status: DoctorCheck["status"], detail: string) => checks.push({ name, status, detail });
+    // A path in the workspace as `.forge/…`; a file that did not load named once, in front of its message.
+    const short = (p: string) => {
+      const rel = relative(paths.root, p);
+      return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : p;
+    };
+    const fileError = (file: string, message: string) => `${short(file)}: ${message.split(` (${file})`).join("").split(`${file}: `).join("").split(file).join(short(file))}`;
 
     const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
     add("node", major > 22 || (major === 22 && minor >= 6) ? "ok" : "fail", `v${process.versions.node} (need >= 22.6)`);
@@ -53,14 +60,14 @@ export const doctorCommand: Command = {
     add("workspace", existsSync(paths.forgeDir) ? "ok" : "warn", existsSync(paths.forgeDir) ? paths.forgeDir : `no .forge/ under ${paths.root} — run forge init`);
 
     const defs = await loadAgentDefinitions(join(paths.forgeDir, "agents"));
-    if (defs.errors.length) add("agents", "fail", defs.errors.map((e) => `${e.file}: ${e.message}`).join("; "));
+    if (defs.errors.length) add("agents", "fail", defs.errors.map((e) => fileError(e.file, e.message)).join("; "));
     else add("agents", defs.agents.length ? "ok" : "warn", defs.agents.length ? defs.agents.map((a) => a.name).join(", ") : "none defined (built-in assistant is used)");
 
     try {
       const skills = await openWorkspaceSkills(paths.root);
       const list = skills.list({ includeDisabled: true });
       const errors = list.flatMap((s) => validateSkill(s).filter((i) => i.level === "error").map((i) => `${s.name}: ${i.message}`));
-      errors.push(...skills.errors.map((e) => `${e.dir}: ${e.message}`));
+      errors.push(...skills.errors.map((e) => `${short(e.dir)}: ${skillLoadErrorText(e)}`));
       add("skills", errors.length ? "fail" : "ok", errors.length ? errors.join("; ") : `${list.length} skills (${skills.list().length} enabled)`);
     } catch (err) {
       add("skills", "fail", errorMessage(err));
@@ -85,8 +92,12 @@ export const doctorCommand: Command = {
       else add(b.id, wanted.has(b.id) ? "fail" : "warn", `${b.detail}${usedBy}`);
     }
 
+    const workflows = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
+    if (workflows.errors.length) add("workflows", "fail", workflows.errors.map((e) => fileError(e.file, e.message)).join("; "));
+    else if (workflows.workflows.length) add("workflows", "ok", workflows.workflows.map((w) => `${w.name} (${w.nodes.length} node${w.nodes.length === 1 ? "" : "s"})`).join(", "));
+
     const evals = await loadEvalSuites(join(paths.forgeDir, "evals"));
-    if (evals.errors.length) add("evals", "fail", evals.errors.map((e) => `${relative(paths.root, e.file) || e.file}: ${e.message}`).join("; "));
+    if (evals.errors.length) add("evals", "fail", evals.errors.map((e) => fileError(e.file, e.message)).join("; "));
     else if (evals.suites.length) add("evals", "ok", evals.suites.map((x) => `${x.name} (${x.cases.length} case${x.cases.length === 1 ? "" : "s"})`).join(", "));
 
     const pricing = await loadPricingFile(join(paths.forgeDir, "pricing.json"));

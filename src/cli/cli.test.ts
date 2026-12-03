@@ -404,6 +404,32 @@ describe("doctor", () => {
     expect(await main(["doctor"], testIo(dir))).toBe(1);
   });
 
+  it("names each config file that did not load once, by its path in the workspace, workflows included", async () => {
+    await main(["init"], testIo(dir));
+    const forge = join(dir, ".forge");
+    await writeFile(join(forge, "agents", "bad.md"), "no frontmatter\n");
+    await mkdir(join(forge, "skills", "broken"), { recursive: true });
+    await writeFile(join(forge, "skills", "broken", "SKILL.md"), "no front matter\n");
+    await mkdir(join(forge, "workflows"), { recursive: true });
+    await writeFile(join(forge, "workflows", "w.yaml"), "name: w\nnodes: 5\n");
+    await mkdir(join(forge, "evals"), { recursive: true });
+    await writeFile(join(forge, "evals", "typo.yaml"), "name: typo\ncases:\n  - id: a\n    task: t\n    expect: [{ contians: x }]\n");
+    const io = testIo(dir);
+    expect(await main(["doctor", "--json"], io)).toBe(1);
+    const checks = JSON.parse(io.stdout.join("\n")) as { name: string; status: string; detail: string }[];
+    const detail = (name: string) => checks.find((c) => c.name === name);
+    expect(detail("agents")).toEqual({ name: "agents", status: "fail", detail: `${join(".forge", "agents", "bad.md")}: agent definition must start with YAML frontmatter between --- lines` });
+    expect(detail("skills")?.detail).toBe(`${join(".forge", "skills", "broken")}: SKILL.md: missing YAML frontmatter (SKILL.md must start with a '---' line, then name and description, then '---')`);
+    expect(detail("workflows")).toEqual({ name: "workflows", status: "fail", detail: `${join(".forge", "workflows", "w.yaml")}: workflow: "nodes" must be a non-empty list` });
+    expect(detail("evals")?.detail).toMatch(/^\.forge\/evals\/typo\.yaml: eval suite: cases\[0\]\.expect\[0\] needs exactly one of /);
+    for (const c of checks.filter((x) => ["agents", "skills", "workflows", "evals"].includes(x.name))) expect(c.detail, c.name).not.toContain(dir);
+    // Fixed workflows are listed.
+    await writeFile(join(forge, "workflows", "w.yaml"), "name: w\nnodes:\n  - id: a\n    agent: assistant\n");
+    const again = testIo(dir);
+    await main(["doctor", "--json"], again);
+    expect((JSON.parse(again.stdout.join("\n")) as { name: string; status: string; detail: string }[]).find((c) => c.name === "workflows")).toEqual({ name: "workflows", status: "ok", detail: "w (1 node)" });
+  });
+
   it("knows the default provider from FORGE_PROVIDER: no key needed, its agent CLI required", async () => {
     await main(["init"], testIo(dir));
     type Check = { name: string; status: string; detail: string };
