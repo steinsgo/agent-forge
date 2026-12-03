@@ -459,6 +459,14 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       pids (processes now carry their start time); status lines claimed kills after the command had
       exited; processes left running died at their next write. Clipped output keeps the true tail,
       UTF-8 is decoded across reads, and call ids the ledger cannot carry are replaced
+- [x] 117. Fix the thirteenth review: with personal skills in ~/.forge the home folder was the
+      workspace of every project below it (the new hints said `--root ~`); a run's simulated total
+      took in helper calls, so a real run showed "sim"; a real call with no price ($0) made mixed
+      runs read "all simulated" — now decided by calls; doctor builds agents (unknown tools,
+      delegates, MCP without config); simulated-vs-real comparisons are labelled and eval add takes
+      no cost limit from a simulated run; path shortening only rewrites real path prefixes. Not
+      done: the dashboard's trace/eval pages, OTLP run spans and JUnit do not mark simulated cost;
+      eval runs saved before 113 show plain costs
 
 ## Later / ideas
 
