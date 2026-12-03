@@ -11,6 +11,7 @@
 | **记忆** | 分作用域（global / project / agent）的持久记忆，去重合并，BM25 召回（含英文轻量词干化与中日韩双字切分），`remember` / `recall` / `forget` 工具，按预算自动注入。 |
 | **预算与成本台账** | 每次模型调用按标价计费并落盘；run / trace / agent / global 多级限额，支持按日/按月窗口、预警与硬性熔断。 |
 | **可观测性** | 类型化事件流；trace 与运行索引落盘；`forge trace`、`forge context`；本地面板展示成本拆分、运行瀑布图、上下文构成图。 |
+| **跨厂商调度** | 任意 agent 都可以交给 Claude Code、Codex CLI 或 Gemini CLI 执行（`model: codex`、`--provider claude-code`），用它们各自的登录态，不需要 API key。同一个工作流可以混用多家；skill、预算、账本、trace 照常工作。见 [docs/BACKENDS.md](docs/BACKENDS.md)。 |
 | **离线优先** | `ScriptedProvider` + prompt cache 模拟器：测试、演示、基准测试都不需要 API key。 |
 | **MCP** | 读取 `.forge/mcp.json`（或项目 `.mcp.json`）里的 stdio MCP 服务器，agent 定义里写 `mcp: [服务器名]` 即可使用其工具。服务器只在用到它的 agent 运行时才启动；子进程环境会去掉 `*KEY*`/`*TOKEN*` 等凭据变量，需要的密钥请在配置的 `env` 里显式写 `"${GITHUB_TOKEN}"`。`.mcp.json` 等同于代码：配置首次使用前需要信任（`forge run`/`chat` 会列出命令并询问，或审阅后运行 `forge mcp trust`），信任记录保存在仓库之外，按文件内容生效，改动后会重新询问。 |
 
@@ -40,6 +41,7 @@ forge init --template team              # 生成 .forge/：agent 团队、report
 forge doctor                            # 检查 Node、凭据、配置
 export ANTHROPIC_API_KEY=...            # 没有 key 时可加 --provider echo 离线试用
 forge run "总结这个仓库的架构"
+forge run "…" --provider claude-code    # 或 codex / gemini：用本机已安装的 agent CLI，不需要 API key
 forge chat                              # 多轮对话
 forge workflow run report "认证是怎么实现的？"
 forge runs && forge trace latest        # 发生了什么、花了多少钱
@@ -51,7 +53,7 @@ forge dashboard                         # http://127.0.0.1:4317
 
 | 命令 | 作用 |
 |------|------|
-| `forge run "<任务>"` | 运行 agent（`--agent`、`--model`、`--context off\|light\|balanced\|aggressive\|server`、`--budget-usd`、`--timeout`、`--cache-ttl 1h`、`--allow-write [--yes]`、`--json`） |
+| `forge run "<任务>"` | 运行 agent（`--agent`、`--model`、`--context off\|light\|balanced\|aggressive\|server`、`--budget-usd`、`--timeout`、`--cache-ttl 1h`、`--allow-write [--yes]`、`--json`；`--provider anthropic\|echo\|claude-code\|codex\|gemini`、`--access read-only\|workspace-write\|full` 用于 agent CLI） |
 | `forge chat` | 交互式会话（`/new`、`/cost`、`/exit`），整段对话在一条 trace 里 |
 | `forge workflow list\|show\|run` | YAML 工作流；失败后 `--resume` 复用已成功的节点 |
 | `forge skills list\|show\|validate\|new\|add\|remove\|enable\|disable` | 技能管理与 token 成本 |
@@ -82,18 +84,47 @@ maxTurns: 15
 内置文件工具被限制在工作区内（防 `..` 和符号链接逃逸）并限制输出大小；`write_file`
 需要显式开启，CLI 中每次写入都会请求确认。
 
+## 跨厂商 agent（Claude Code、Codex CLI、Gemini CLI）
+
+agent 可以不调用模型 API，而是交给厂商自己的 agent CLI 去执行。在 agent 定义的 `model`
+里写后端名即可，或者用 `--provider` 把某个 CLI 设为默认：
+
+```markdown
+---
+name: implementer
+model: codex                  # 也可以写 codex:<模型>、claude-code[:模型]、gemini[:模型]
+access: workspace-write       # 只能把用户用 --access 授予的权限调低，不能调高
+---
+你只实现被要求的那一处改动……
+```
+
+```bash
+forge init --template cross-vendor      # implementer（Codex）+ reviewer（Gemini）+ verifier（Claude Code）
+forge doctor                            # 查看本机装了哪些 agent CLI
+forge workflow run second-opinion "把 --quiet 改名为 --silent" --access workspace-write
+```
+
+- 一次 CLI 运行算作一次模型调用，所以流水线、并行、`delegate`、YAML 工作流都不用改；token（以及 CLI 报告的费用）照常进账本。
+- CLI agent **默认只读**；`--access workspace-write` 允许改文件，`--access full` 会关掉厂商的全部安全限制（只建议在一次性容器里用）。agent 定义里的 `access` 只能调低权限。
+- 每个 CLI 只会拿到自己厂商的凭据环境变量（Codex 看不到 `ANTHROPIC_API_KEY`）。命令路径只能用 `FORGE_CODEX_BIN` 等环境变量覆盖，仓库里的文件改不了。
+- 限制：CLI agent 用的是它自带的工具，调用不了 forge 的工具（skill 以 `SKILL.md` 路径的形式交给它自己读）；Codex 和 Gemini 不报告费用，记为 $0，请用 token 预算。
+- 验证情况：Claude Code 已真实跑通；**Codex CLI 和 Gemini CLI 还没有在已登录的 CLI 上跑过成功路径**（构建环境没有 OpenAI/Google 登录），只核对了 `--help`、真实的未登录失败输出和公开的事件格式。
+
+权限映射、环境变量、成本口径等细节见 [docs/BACKENDS.md](docs/BACKENDS.md)。
+
 ## 安全默认值
 
 - 文件工具只能访问工作区（符号链接也逃不出去）；`write_file` 和 `run_command` 默认拒绝，需要交互确认（并行调用逐个询问）或 `--yes`；工作流和面板从不自动批准。
 - `run_command` 不经过 shell，带超时和输出上限，子进程拿不到凭据类环境变量。
 - 仓库里的 MCP 配置必须先被信任（`forge mcp trust` 或运行时的询问，会完整列出命令、参数、工作目录和 env）才会启动；服务器只拿到白名单环境变量，密钥只有在配置里显式传入时才会给它。
+- 通过厂商 CLI（Claude Code、Codex、Gemini）运行的 agent 默认只读，除非你传 `--access`；agent 定义只能调低、不能调高。在这些 CLI 内部生效的是厂商自己的权限系统，而不是 forge 的工具防护。
 - 以上都不是沙箱：子进程以你的身份运行，在 Linux 上还能通过 `/proc` 读到 forge 进程启动时的环境变量。不可信的代码请放进容器里运行。
 - 面板只监听 127.0.0.1；从面板发起运行需要 `--allow-runs` 和每次启动生成的 token。`forge doctor` 会检查凭据、预算和 MCP 信任状态。
 - 密钥只从环境变量读取，不会写进 trace、账本或日志。详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model)。
 
 ## 现状与如实说明
 
-v0.1，一夜之间完成。上面列出的功能均已实现，并有离线测试覆盖（约 450 个测试，语句覆盖率约 92%）；
+v0.1，一夜之间完成。上面列出的功能均已实现，并有离线测试覆盖（约 510 个测试）；
 能用真实对象验证的都验证过：anthropics/skills 的 20 个公开 skill、官方 MCP 服务器
 `server-filesystem` 与 `server-everything`、Chromium 里的每个面板页面、`npm pack` 后全局安装的 CLI。
 **尚未在真实 Claude API 上验证**——构建环境没有 API key。包括请求映射、流式、工具循环、缓存字段、
@@ -102,6 +133,6 @@ v0.1，一夜之间完成。上面列出的功能均已实现，并有离线测�
 本地计算的 token 数是启发式估算。后续计划见 `docs/ROADMAP.md`，本次夜间工作总结见
 `docs/NIGHTLY_REPORT.md`。
 
-更多文档：`docs/ARCHITECTURE.md`（架构）、`docs/SKILLS.md`（技能编写）、
+更多文档：`docs/BACKENDS.md`（跨厂商调度）、`docs/ARCHITECTURE.md`（架构）、`docs/SKILLS.md`（技能编写）、
 `docs/WORKFLOWS.md`（多 agent 编排）、`docs/BENCHMARKS.md`（基准数据）、
 `docs/RESEARCH.md`（各家 agent 的长处与本项目的对应实现）。

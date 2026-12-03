@@ -1,5 +1,5 @@
 import { cliAgentEnv } from "../core/env.js";
-import { ForgeError } from "../core/errors.js";
+import { ForgeError, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
 import { text, type ModelRequest, type ModelResponse } from "../core/types.js";
 import { getPricing } from "../pricing/models.js";
@@ -23,6 +23,9 @@ export const DEFAULT_CLI_TIMEOUT_MS = 30 * 60_000;
 /** User-chosen extra variable names forwarded to agent CLIs (comma separated). */
 export const ENV_PASSTHROUGH_VAR = "FORGE_CLI_ENV_PASSTHROUGH";
 
+/** What a model id handed to a CLI may look like; in particular it cannot start with "-". */
+const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$/;
+
 export function isBackendId(v: unknown): v is BackendId {
   return typeof v === "string" && (BACKEND_IDS as readonly string[]).includes(v);
 }
@@ -41,7 +44,10 @@ export function parseBackendModel(model: string): { backend: BackendId; model?: 
 
 export interface CliAgentActivity extends CliActivity {
   backend: BackendId;
+  /** From the request's metadata, so the activity can be filed under its run. */
   agent?: string;
+  runId?: string;
+  traceId?: string;
 }
 
 export interface CliAgentProviderOptions {
@@ -91,10 +97,16 @@ export class CliAgentProvider implements ModelProvider {
   /** The `--model` value for a request model, or undefined for the CLI's default. */
   resolveModel(requested: string): string | undefined {
     const parsed = parseBackendModel(requested);
-    if (parsed) return parsed.backend === this.backend.id ? parsed.model : undefined;
     // An unqualified id from another vendor (e.g. the workspace default
     // claude-opus-5-5 reaching Codex) must not be forced onto this CLI.
-    return this.backend.acceptsModel(requested) ? requested : undefined;
+    const model = parsed ? (parsed.backend === this.backend.id ? parsed.model : undefined) : this.backend.acceptsModel(requested) ? requested : undefined;
+    // Model ids come from agent definitions (repository content) and end up on
+    // the CLI's command line: one shaped like a flag (`gemini:--yolo`) must
+    // never be read as one and lift the access the user granted.
+    if (model !== undefined && !MODEL_ID_RE.test(model)) {
+      throw new ValidationError(`invalid model id "${model}" for ${this.backend.label}: use letters, digits and . _ : / @ [ ] - (not starting with "-")`);
+    }
+    return model;
   }
 
   async complete(req: ModelRequest, opts?: CompleteOptions): Promise<ModelResponse> {
@@ -119,10 +131,14 @@ export class CliAgentProvider implements ModelProvider {
     const passthrough = (env[ENV_PASSTHROUGH_VAR] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 
     const parser = backend.createParser();
-    const agent = req.metadata?.["agent"];
+    const who: { agent?: string; runId?: string; traceId?: string } = {};
+    for (const key of ["agent", "runId", "traceId"] as const) {
+      const v = req.metadata?.[key];
+      if (v) who[key] = v;
+    }
     const sink = {
       text: (delta: string) => opts?.onText?.(delta),
-      activity: (a: CliActivity) => this.opts.onActivity?.({ ...a, backend: backend.id, ...(agent ? { agent } : {}) }),
+      activity: (a: CliActivity) => this.opts.onActivity?.({ ...a, backend: backend.id, ...who }),
     };
 
     const started = Date.now();
@@ -155,7 +171,7 @@ export class CliAgentProvider implements ModelProvider {
 
     const out = parser.finish({ code: proc.code, stderrTail: proc.stderrTail });
     if (!out.ok) {
-      const hint = /auth|login|credential|api[ _-]?key|unauthorized|401/i.test(out.error ?? "") ? ` (${backend.setupHint})` : "";
+      const hint = /auth|login|credential|api[ _-]?key|unauthorized|401/i.test(out.error ?? "") ? ` — ${backend.loginHint}` : "";
       throw new ForgeError("backend_failed", `${backend.label} failed: ${out.error ?? "unknown error"}${hint}`);
     }
     const responseModel = `${backend.id}:${out.model ?? model ?? "default"}`;

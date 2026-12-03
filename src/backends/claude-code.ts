@@ -19,6 +19,7 @@ export const claudeCodeBackend: CliBackend = {
   envPrefixes: ["ANTHROPIC_", "CLAUDE_"],
   versionArgs: ["--version"],
   setupHint: "install Claude Code (npm i -g @anthropic-ai/claude-code) and log in with `claude`, or set ANTHROPIC_API_KEY",
+  loginHint: "log in by running `claude` once, or set ANTHROPIC_API_KEY",
 
   acceptsModel(model) {
     return /^claude-/.test(model) || ["fable", "opus", "sonnet", "haiku"].includes(model);
@@ -35,7 +36,9 @@ export const claudeCodeBackend: CliBackend = {
     // Appended, not replaced: the agent keeps Claude Code's own tool guidance.
     let stdin = input.prompt;
     if (input.system) {
-      if (Buffer.byteLength(input.system) <= MAX_ARG_BYTES) args.push("--append-system-prompt", input.system);
+      // Instructions are repository content: text shaped like a flag goes to
+      // stdin too, so it can never be parsed as one.
+      if (Buffer.byteLength(input.system) <= MAX_ARG_BYTES && !input.system.startsWith("-")) args.push("--append-system-prompt", input.system);
       else stdin = `<instructions>\n${input.system}\n</instructions>\n\n${input.prompt}`;
     }
 

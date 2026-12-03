@@ -102,6 +102,8 @@ export interface CliBackend {
   readonly versionArgs: readonly string[];
   /** How to install / log in, shown when the CLI is missing or unauthenticated. */
   readonly setupHint: string;
+  /** How to authenticate the CLI, shown when a run fails for lack of a login. */
+  readonly loginHint: string;
   /** True when an unprefixed model id plausibly belongs to this vendor. */
   acceptsModel(model: string): boolean;
   invocation(input: CliRunInput): CliInvocation;

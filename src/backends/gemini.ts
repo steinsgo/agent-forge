@@ -31,6 +31,7 @@ export const geminiBackend: CliBackend = {
   envPrefixes: ["GEMINI_", "GOOGLE_", "CLOUDSDK_"],
   versionArgs: ["--version"],
   setupHint: "install the Gemini CLI (npm i -g @google/gemini-cli) and log in with `gemini`, or set GEMINI_API_KEY",
+  loginHint: "log in by running `gemini` once, or set GEMINI_API_KEY",
 
   acceptsModel(model) {
     return /^gemini-/.test(model);

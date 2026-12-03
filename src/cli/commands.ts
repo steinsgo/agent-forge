@@ -70,9 +70,11 @@ export function templatesDir(): string {
 }
 
 export const initCommand: Command = {
-  usage: "init [--force] [--template team]",
+  usage: "init [--force] [--template team|cross-vendor]",
   summary: "Create .forge/ (agents, skills, budgets) in the current directory",
-  help: "--template team adds a lead/researcher/critic/writer team and a `report` workflow.",
+  help:
+    "--template team adds a lead/researcher/critic/writer team and a `report` workflow.\n" +
+    "--template cross-vendor adds agents that run in Codex CLI, Gemini CLI and Claude Code, and a `second-opinion` workflow (one implements, the other two check).",
   options: { force: { type: "boolean" }, template: { type: "string" } },
   async run(args, io) {
     const root = typeof args.values["root"] === "string" ? (args.values["root"] as string) : io.cwd;
@@ -108,6 +110,10 @@ export const initCommand: Command = {
     for (const f of created) io.out(`  created ${f.slice(paths.root.length + 1)}`);
     io.out(`\nNext: forge run "summarize this project"   (needs ANTHROPIC_API_KEY, or add --provider echo)`);
     if (template === "team") io.out(`      forge workflow run report "How is this project structured?"`);
+    if (template === "cross-vendor") {
+      io.out(`      forge doctor   (shows which agent CLIs are installed)`);
+      io.out(`      forge workflow run second-opinion "<change to make>" --access workspace-write   (add --provider claude-code if you have no API key)`);
+    }
     return 0;
   },
 };

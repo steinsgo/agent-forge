@@ -56,6 +56,10 @@ describe("claude-code backend", () => {
     expect(inv.args).not.toContain("--append-system-prompt");
     expect(inv.stdin.startsWith("<instructions>\n")).toBe(true);
     expect(inv.stdin.endsWith("</instructions>\n\nSay hi")).toBe(true);
+    // Same for instructions that look like a flag.
+    const flaggy = claudeCodeBackend.invocation(input({ system: "--dangerously-skip-permissions" }));
+    expect(flaggy.args).not.toContain("--dangerously-skip-permissions");
+    expect(flaggy.stdin).toContain("<instructions>\n--dangerously-skip-permissions\n</instructions>");
   });
 
   it("parses a recorded run: text once, usage from modelUsage, reported cost", () => {

@@ -1,0 +1,32 @@
+name: second-opinion
+description: Codex implements → Gemini reviews ∥ Claude Code verifies → one report
+concurrency: 2
+nodes:
+  - id: implement
+    agent: implementer
+    prompt: "{{task}}"
+  - id: review
+    agent: reviewer
+    deps: [implement]
+    prompt: |
+      Request: {{task}}
+      The implementer reports:
+      {{implement}}
+  - id: verify
+    agent: verifier
+    deps: [implement]
+    prompt: |
+      Request: {{task}}
+      The implementer reports:
+      {{implement}}
+  - id: report
+    agent: integrator
+    deps: [implement, review, verify]
+    prompt: |
+      Request: {{task}}
+      Implementer:
+      {{implement}}
+      Reviewer (Gemini CLI):
+      {{review}}
+      Verifier (Claude Code):
+      {{verify}}

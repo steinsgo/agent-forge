@@ -157,7 +157,16 @@ export class Forge {
         ...(opts.cliEnv ? { env: opts.cliEnv } : {}),
         ...(opts.cliTimeoutMs !== undefined ? { timeoutMs: opts.cliTimeoutMs } : {}),
         skills: () => skills.list().map((s) => ({ name: s.name, file: s.file })),
-        onActivity: (a) => bus.emit({ type: "log", level: "info", message: `${a.agent ? `${a.agent} ` : ""}[${a.backend}] ${a.tool}${a.detail ? `: ${a.detail}` : ""}` }),
+        // Stamped with the run's ids so the activity lands in that run's trace.
+        onActivity: (a) =>
+          bus.emit({
+            type: "log",
+            level: "info",
+            message: `${a.agent ? `${a.agent} ` : ""}[${a.backend}] ${a.tool}${a.detail ? `: ${a.detail}` : ""}`,
+            ...(a.traceId ? { traceId: a.traceId } : {}),
+            ...(a.runId ? { runId: a.runId } : {}),
+            ...(a.agent ? { agent: a.agent } : {}),
+          }),
         onNotice: (message) => bus.emit({ type: "log", level: "warn", message }),
       });
     const cliDefault = isBackendId(opts.provider) ? opts.provider : undefined;

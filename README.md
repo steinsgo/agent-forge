@@ -14,6 +14,7 @@ TypeScript package with a library, a `forge` CLI and a local dashboard.
 | **Memory** | Scoped persistent memory (global / project / agent), dedupe-merge, BM25 recall with stemming and CJK bigrams, `remember` / `recall` / `forget` tools, budgeted auto-injection, optional automatic extraction after each run (`memory: auto`). |
 | **Budgets & cost ledger** | Every model call priced at list price and recorded; run / trace / agent / global limits with day/month windows, warnings and hard stops. |
 | **Observability** | Typed event stream; traces and run index on disk; `forge trace`; dashboard with cost breakdowns, run waterfalls and context-composition charts. |
+| **Cross-vendor dispatch** | Run any agent through Claude Code, Codex CLI or Gemini CLI (`model: codex`, `--provider claude-code`) with their own logins — no API key. One workflow can mix vendors; skills, budgets, ledger and traces stay the same. See [docs/BACKENDS.md](docs/BACKENDS.md). |
 | **Offline-first** | `ScriptedProvider` + prompt-cache simulator: tests, demos and benchmarks need no API key. |
 
 ## Measured token savings
@@ -52,6 +53,7 @@ forge init --template team              # .forge/ with agents, a workflow and bu
 forge doctor                            # checks Node, credentials, config
 export ANTHROPIC_API_KEY=...            # without a key: add --provider echo (offline)
 forge run "Summarize the architecture of this repository"
+forge run "…" --provider claude-code    # or codex / gemini: use an installed agent CLI, no API key
 forge chat                              # multi-turn session
 forge workflow run report "How is authentication implemented?"
 forge runs && forge trace latest        # what happened, what it cost
@@ -62,8 +64,8 @@ forge dashboard                         # http://127.0.0.1:4317
 
 | Command | What it does |
 |---------|--------------|
-| `forge init [--template team]` | create `.forge/` (agents, budgets, gitignore for runtime data) |
-| `forge run "<task>"` | run an agent (`--agent`, `--model`, `--context off\|light\|balanced\|aggressive\|server`, `--budget-usd`, `--timeout`, `--cache-ttl 1h`, `--allow-write`, `--allow-exec`, `--yes`, `--json`) |
+| `forge init [--template team\|cross-vendor]` | create `.forge/` (agents, budgets, gitignore for runtime data) |
+| `forge run "<task>"` | run an agent (`--agent`, `--model`, `--context off\|light\|balanced\|aggressive\|server`, `--budget-usd`, `--timeout`, `--cache-ttl 1h`, `--allow-write`, `--allow-exec`, `--yes`, `--json`; `--provider anthropic\|echo\|claude-code\|codex\|gemini`, `--access read-only\|workspace-write\|full` for agent CLIs) |
 | `forge chat` | interactive session in one trace (`/new`, `/cost`, `/exit`) |
 | `forge workflow list\|show\|run` | declarative YAML workflows (`--resume` after a failure) |
 | `forge agents` | agent definitions in `.forge/agents/*.md` |
@@ -125,6 +127,38 @@ a config starts only once you trust it: `forge run`/`chat` show its commands and
 outside the repo (`~/.config/agent-forge/trusted-mcp.json`, or `$FORGE_HOME`) for the
 exact file content — editing the file asks again; the dashboard never prompts.
 
+## Cross-vendor agents (Claude Code, Codex CLI, Gemini CLI)
+
+An agent can run inside a vendor's own agent CLI instead of calling a model API.
+Name the backend in the agent's `model` — or make a CLI the default with
+`--provider`:
+
+```markdown
+---
+name: implementer
+model: codex                  # or codex:<model>, claude-code[:model], gemini[:model]
+access: workspace-write       # can only lower what the user granted with --access
+---
+You implement exactly the change you are asked for…
+```
+
+```bash
+forge init --template cross-vendor      # implementer (Codex) + reviewer (Gemini) + verifier (Claude Code)
+forge doctor                            # which agent CLIs are installed
+forge workflow run second-opinion "Rename --quiet to --silent" --access workspace-write
+```
+
+Each CLI run counts as one model call, so pipelines, parallel fan-out,
+`delegate` and YAML workflows work unchanged, and tokens (plus cost, where the
+CLI reports it) go to the ledger. CLI agents are **read-only by default**;
+`--access workspace-write` lets them edit files, `--access full` removes the
+vendor's safeguards entirely. Each CLI receives only its own vendor's
+credentials from your environment. Limits: a CLI agent uses its own tools, not
+forge's (skills are handed over as `SKILL.md` paths), and Codex/Gemini do not
+report cost. Verified live with Claude Code; **Codex and Gemini are untested
+against a logged-in CLI** — details and the access-mode mapping in
+[docs/BACKENDS.md](docs/BACKENDS.md).
+
 ## Safety defaults
 
 - File tools stay inside the workspace (symlinks cannot lead out). `write_file` and
@@ -135,6 +169,9 @@ exact file content — editing the file asks again; the dashboard never prompts.
 - MCP servers from a repository's config start only after you trust that exact config
   (`forge mcp trust` or the prompt, which shows every command, argument, cwd and env
   entry) and get an allowlisted environment: keys only if the config passes them.
+- Agents run through a vendor CLI (Claude Code, Codex, Gemini) are read-only unless
+  you pass `--access`; an agent definition can lower that, never raise it. Inside
+  such a CLI the vendor's permission system applies, not forge's tool guards.
 - None of this is a sandbox: child processes run as you, and on Linux can read the
   forge process's initial environment via `/proc`. Use a container for untrusted code.
 - The dashboard listens on 127.0.0.1; starting runs from it needs `--allow-runs` and a
@@ -160,7 +197,7 @@ Lower-level building blocks (`AgentRuntime`, `skillsPlugin`, `memoryPlugin`,
 ## Status and honesty notes
 
 v0.1, built in one night. Everything listed is implemented and covered by
-offline tests (≈450 tests, ~92% statement coverage), and checked against real
+offline tests (≈510 tests), and checked against real
 things where possible: the 20 public anthropics/skills skills, the official MCP
 `server-filesystem` and `server-everything` servers, every dashboard page in
 Chromium, and an `npm pack` → global install of the CLI.
@@ -170,6 +207,10 @@ key. That covers request mapping, streaming, tool use, cache fields,
 `count_tokens`, the server-side refusal fallback (on by default; disable with
 `refusalFallback: false`), server-side context editing (`--context server`) and
 the 1h cache TTL. Run `npx tsx examples/live-smoke.ts` with a key to check them.
+**Cross-vendor dispatch** was added afterwards: Claude Code is verified live;
+the Codex CLI and Gemini CLI adapters are checked against `--help`, real
+not-logged-in failures and the published event schemas, but no successful run
+has been exercised yet (no OpenAI/Google login in the build environment).
 Token numbers computed locally are heuristic estimates. See `docs/ROADMAP.md`
 for what is next and `docs/NIGHTLY_REPORT.md` for the build log.
 

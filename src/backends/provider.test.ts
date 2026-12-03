@@ -165,7 +165,7 @@ describe("CliAgentProvider", () => {
     expect(echo.env).not.toContain("ANTHROPIC_API_KEY");
     expect(echo.env).not.toContain("GITHUB_TOKEN");
 
-    expect(activity).toEqual([{ tool: "command_execution", detail: "ls -la", backend: "codex", agent: "reviewer" }]);
+    expect(activity).toEqual([{ tool: "command_execution", detail: "ls -la", backend: "codex", agent: "reviewer", runId: "r1" }]);
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain("no price registered");
     await p.complete(req({ model: "codex:gpt-5.2-codex" }));
@@ -218,6 +218,15 @@ describe("CliAgentProvider", () => {
     expect(codex.resolveModel("claude-opus-5-5")).toBeUndefined();
     expect(codex.resolveModel("gemini:gemini-3-pro")).toBeUndefined();
     expect(provider("claude-code").resolveModel("claude-opus-5-5")).toBe("claude-opus-5-5");
+    expect(provider("claude-code").resolveModel("claude-code:claude-opus-5-5[1m]")).toBe("claude-opus-5-5[1m]");
+  });
+
+  it("refuses model ids shaped like command-line flags", async () => {
+    // From an agent definition, `gemini:--yolo` would otherwise lift the access the user granted.
+    expect(() => provider("gemini").resolveModel("gemini:--yolo")).toThrow(/invalid model id "--yolo"/);
+    expect(() => provider("codex").resolveModel("codex:-s danger-full-access")).toThrow(/invalid model id/);
+    expect(() => provider("codex").resolveModel("gpt-5 --dangerously-bypass")).toThrow(/invalid model id/);
+    await expect(provider("gemini").complete(req({ model: "gemini:--yolo" }))).rejects.toThrow(/invalid model id/);
   });
 
   it("honours the command, extra-args and passthrough environment overrides", async () => {
@@ -239,7 +248,7 @@ describe("CliAgentProvider", () => {
     });
     const failed = provider("codex").complete(req({ messages: [{ role: "user", content: [text("FAKE:fail")] }] }));
     await expect(failed).rejects.toBeInstanceOf(ForgeError);
-    await expect(failed).rejects.toMatchObject({ code: "backend_failed", message: expect.stringMatching(/not logged in.*codex login/s) });
+    await expect(failed).rejects.toMatchObject({ code: "backend_failed", message: expect.stringMatching(/not logged in.* — run `codex login`/s) });
 
     const hang = req({ messages: [{ role: "user", content: [text("FAKE:hang")] }] });
     await expect(provider("codex", { timeoutMs: 300 }).complete(hang)).rejects.toMatchObject({ code: "backend_timeout" });

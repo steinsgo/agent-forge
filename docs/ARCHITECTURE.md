@@ -42,7 +42,8 @@ two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
    plugins ────┘   │   └──── policies    │  └─ Dashboard SSE (live view)       │
  skills, memory    │   context, budget   └─────────────────────────────────────┘
                    ▼
-            ModelProvider (Anthropic | Scripted | Echo)
+            ModelProvider (Anthropic | Scripted | Echo | agent CLIs via RouterProvider:
+                           claude-code, codex, gemini — one headless run per call)
 
  orchestration/ builds on AgentRuntime: pipeline, parallel, supervisor+delegate,
  handoffs, evaluator loop, DAG Workflow — all share one traceId per job.
@@ -60,6 +61,7 @@ two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
 | `budget/` | cost ledger, budget policies, `BudgetGuard` |
 | `agents/` | `AgentSpec`, `AgentRuntime`, Markdown agent definitions |
 | `orchestration/` | multi-agent patterns and the DAG workflow engine |
+| `backends/` | vendor agent CLIs (Claude Code, Codex CLI, Gemini CLI) as providers: per-CLI invocation + stream parser, `CliAgentProvider`, `RouterProvider`, access modes — see [BACKENDS.md](BACKENDS.md) |
 | `tools/` | workspace-confined file tools (symlink-safe), `repo_map` (files + top-level symbols within a token budget) and `run_command` |
 | `mcp/` | stdio MCP client, `.forge/mcp.json` / `.mcp.json` config, MCP tools as an agent plugin, trust store for configs |
 | `dashboard/` | local HTTP server (JSON API + SSE + opt-in control plane) and zero-build UI |
@@ -125,6 +127,14 @@ Statuses: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted`.
   `Forge` checks a trust store outside the workspace (path + sha256 of content;
   `forge mcp trust`, or the CLI prompt / `--yes`). Edited configs ask again;
   untrusted ones leave the run going without MCP tools and log a warning.
+- **Vendor CLI agents** (`backends/`) are started without a shell, in the
+  workspace, with the base allowlist plus their own vendor's variables only.
+  What they may do is an access mode mapped onto the vendor's permission flags;
+  the mode the user grants (`--access`, default `read-only`) is a ceiling and an
+  agent definition can only lower it. Executable paths and extra arguments come
+  from the forge process's environment (`FORGE_*_BIN`, `FORGE_*_ARGS`), never
+  from workspace files. forge's tool guards do not reach inside the CLI: there
+  the vendor's sandbox and the user's own CLI settings decide.
 - **Not a sandbox.** Environment scrubbing keeps keys out of child processes'
   environment variables, nothing more: a child runs as your user, can read
   what you can read and, on Linux, the forge process's initial environment via

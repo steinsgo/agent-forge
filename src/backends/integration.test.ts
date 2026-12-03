@@ -7,6 +7,7 @@ import type { Io } from "../cli/format.js";
 import { main } from "../cli/main.js";
 import type { ForgeEvent } from "../core/events.js";
 import { Forge } from "../forge.js";
+import { readTrace } from "../tracing/recorder.js";
 
 const FAKE = fileURLToPath(new URL("./__fixtures__/fake-cli.mjs", import.meta.url));
 /** Every vendor CLI resolves to the offline stand-in; no real CLI or network is touched. */
@@ -71,6 +72,10 @@ describe("cross-vendor dispatch through Forge", () => {
       expect(logs).toContain("coder [codex] command_execution: ls -la");
       expect(logs.some((m) => m.includes("no price registered"))).toBe(true);
 
+      // The CLI's tool calls are part of the run's trace.
+      const traced = await readTrace(forge.paths, r.traceId);
+      expect(traced.some((e) => e.type === "log" && e.message.includes("[codex] command_execution"))).toBe(true);
+
       // Tokens are recorded even though the model has no price.
       const entries = await forge.ledger?.read();
       expect(entries).toHaveLength(1);
@@ -115,7 +120,7 @@ describe("cross-vendor dispatch through Forge", () => {
     try {
       const r = await forge.run("reviewer", "FAKE:fail");
       expect(r.status).toBe("error");
-      expect(r.error).toMatch(/^Gemini CLI failed: .*fatal: not logged in.*npm i -g @google\/gemini-cli/);
+      expect(r.error).toMatch(/^Gemini CLI failed: .*fatal: not logged in.* — log in by running `gemini` once/);
     } finally {
       await forge.close();
     }
@@ -135,6 +140,28 @@ describe("cross-vendor dispatch through the CLI", () => {
     expect(code.stdin).toContain("Implement: echo: add a health check");
     expect((JSON.parse(out.nodes["review"]?.output ?? "{}") as Echo).args).toContain("stream-json");
     expect((JSON.parse(out.nodes["audit"]?.output ?? "{}") as Echo).args).toContain("--no-session-persistence");
+  });
+
+  it("init --template cross-vendor gives a workflow that runs across the three CLIs", async () => {
+    const fresh = await mkdtemp(join(tmpdir(), "forge-xvendor-tpl-"));
+    try {
+      const init = testIo();
+      expect(await main(["init", "--template", "cross-vendor", "--root", fresh], init)).toBe(0);
+      expect(init.stdout.join("\n")).toContain("created .forge/workflows/second-opinion.yaml");
+      const run = testIo();
+      expect(await main(["workflow", "run", "second-opinion", "rename foo to bar", "--provider", "echo", "--access", "workspace-write", "--json", "--root", fresh], run)).toBe(0);
+      const out = JSON.parse(run.stdout.join("\n")) as { status: string; output: string; nodes: Record<string, { status: string; output: string }> };
+      expect(out.status).toBe("ok");
+      const impl = JSON.parse(out.nodes["implement"]?.output ?? "{}") as Echo;
+      expect(impl.args[impl.args.indexOf("-s") + 1]).toBe("workspace-write");
+      // Both checkers are read-only whatever the user granted.
+      const review = JSON.parse(out.nodes["review"]?.output ?? "{}") as Echo;
+      expect(review.args[review.args.indexOf("--approval-mode") + 1]).toBe("default");
+      expect((JSON.parse(out.nodes["verify"]?.output ?? "{}") as Echo).args).toContain("dontAsk");
+      expect(out.output.startsWith("echo: Request: rename foo to bar")).toBe(true);
+    } finally {
+      await rm(fresh, { recursive: true, force: true });
+    }
   });
 
   it("run --provider codex --access … reaches the CLI; bad flag values are rejected", async () => {

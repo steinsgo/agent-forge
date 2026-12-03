@@ -148,6 +148,22 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       type-ahead never answers a trust prompt, symlink text is checked where the link
       will live, credential URLs parsed like a browser, credentials flagged in args too
 
+- [x] 55. Cross-vendor dispatch (`src/backends/`): agents run through Claude Code, Codex
+      CLI or Gemini CLI — `model: codex[:model]` per agent or `--provider claude-code`
+      as the default; one headless run = one model call, so every orchestration
+      pattern, the ledger, budgets and traces work unchanged. `--access` ceiling
+      (read-only default; definitions can only lower it), per-vendor credential
+      filtering, `forge doctor` checks, `init --template cross-vendor`, docs/BACKENDS.md.
+      Claude Code verified live; Codex/Gemini success paths are not (see Blocked)
+- [ ] 56. MCP bridge for CLI agents: serve forge's tools (skills, memory, delegate,
+      workspace MCP servers) over a local MCP server and register it with each CLI
+      run, so CLI agents can load skills and remember things through forge
+- [ ] 57. Record usage and cost of failed CLI runs (today a failed run records none)
+- [ ] 58. Price table entries for common OpenAI and Google models, so Codex/Gemini
+      runs count against USD budgets (they are recorded as $0 today)
+- [ ] 59. Resume vendor sessions in `forge chat` (`claude --resume`, `codex exec resume`)
+      instead of replaying the transcript each turn
+
 ## Later / ideas
 
 - OpenAI-compatible provider adapter
@@ -155,6 +171,13 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - Embedding-based memory recall (lexical BM25 misses paraphrases with no shared words)
 
 ## Blocked
+
+- Live verification of the Codex CLI and Gemini CLI backends: the build environment
+  has no OpenAI or Google login. Flags are checked against `--help` (codex-cli
+  0.173.0, gemini-cli 0.72.0) and the not-logged-in failure path was run for real;
+  a successful run — event parsing, usage numbers, what each access mode actually
+  permits — still needs someone with a login: `forge run "say hi" --provider codex`
+  and `--provider gemini`, then compare with docs/BACKENDS.md.
 
 - Live Anthropic API verification: no `ANTHROPIC_API_KEY` in the nightly build
   environment. `examples/live-smoke.ts` is ready (prints SKIPPED without a key);

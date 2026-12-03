@@ -27,6 +27,7 @@ export const codexBackend: CliBackend = {
   envPrefixes: ["OPENAI_", "CODEX_", "AZURE_OPENAI_"],
   versionArgs: ["--version"],
   setupHint: "install the Codex CLI (npm i -g @openai/codex) and run `codex login`, or set CODEX_API_KEY",
+  loginHint: "run `codex login`, or set CODEX_API_KEY",
 
   acceptsModel(model) {
     return /^(gpt-|o\d|codex)/.test(model);

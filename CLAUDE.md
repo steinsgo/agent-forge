@@ -3,7 +3,8 @@
 Agent operations platform that combines the strongest ideas from today's agent
 stacks (Claude Code skills & subagents, OpenAI Agents SDK handoffs, LangGraph
 graphs, Letta/MemGPT + Mem0 memory, OpenHands/SWE-agent condensers, LiteLLM-style
-budgets, Langfuse-style traces, MCP tools) in one small, dependency-light
+budgets, Langfuse-style traces, MCP tools, cross-vendor dispatch to Claude Code /
+Codex CLI / Gemini CLI) in one small, dependency-light
 TypeScript library, CLI (`forge`) and local dashboard.
 
 ## Commands
@@ -50,6 +51,10 @@ src/
                  Workflow (DAG) + YAML workflows + checkpoints
   mcp/           stdio MCP client, config (.forge/mcp.json / .mcp.json), plugin,
                  trust store (configs start only once trusted; keyed by path + sha256)
+  backends/      vendor agent CLIs as providers: claude-code, codex, gemini adapters
+                 (invocation + stream parser), CliAgentProvider (one headless run =
+                 one model call), RouterProvider (route by `codex:model` ids),
+                 access modes (user-granted ceiling), detectBackends
   tools/         workspace-confined file tools (symlink-safe)
   dashboard/     server (JSON API, SSE, control plane with CSRF token + Host
                  allowlist) and zero-build UI in static/ (vanilla JS)
@@ -60,9 +65,10 @@ src/
 bench/run.ts     writes docs/BENCHMARKS.md
 examples/        research-team (offline multi-agent), live-smoke
 templates/team/  `forge init --template team` (agents + report workflow)
+templates/cross-vendor/  `forge init --template cross-vendor` (second-opinion workflow)
 skills/          bundled example skills
 scripts/         demo workspace + dashboard e2e, asset copy for build
-docs/            ROADMAP, ARCHITECTURE, SKILLS, WORKFLOWS, BENCHMARKS, RESEARCH,
+docs/            ROADMAP, ARCHITECTURE, SKILLS, WORKFLOWS, BACKENDS, BENCHMARKS, RESEARCH,
                  NIGHTLY_REPORT
 ```
 
@@ -87,6 +93,10 @@ docs/            ROADMAP, ARCHITECTURE, SKILLS, WORKFLOWS, BENCHMARKS, RESEARCH,
   carried into a new run.
 - Secrets come from the environment (`ANTHROPIC_API_KEY`); never write them to
   disk, logs, traces or commits.
+- Vendor CLI backends: access is a ceiling the user grants (`--access`,
+  `cliAccess`); repository content (agent definitions) may only lower it. Command
+  paths/args come from `FORGE_*_BIN` / `FORGE_*_ARGS` env only, never from repo
+  files. Backend tests use `src/backends/__fixtures__/fake-cli.mjs`, never a real CLI.
 - Runtime deps: `@anthropic-ai/sdk`, `yaml` only.
 
 ## Workflow
