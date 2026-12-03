@@ -358,6 +358,21 @@ describe("calls an offline provider made up", () => {
     const json = io();
     expect(await main(["run", "--provider", "echo", "--json", "again"], json)).toBe(0);
     expect(JSON.parse(json.lines.join("\n"))).toMatchObject({ modelCalls: 1, simulatedCalls: 1 });
+    // The run index and the listings mark it; so does an OTLP export.
+    const { listRuns } = await import("../tracing/recorder.js");
+    const { workspacePaths } = await import("../storage/workspace.js");
+    const runs = await listRuns(workspacePaths(dir));
+    expect(runs.map((r) => r.simulatedCostUsd === r.costUsd && r.costUsd > 0)).toEqual([true, true]);
+    const listed = io();
+    expect(await main(["runs"], listed)).toBe(0);
+    expect(listed.lines.join("\n")).toMatch(/\$[0-9.]+ sim /);
+    expect(listed.lines.join("\n")).toContain("sim: cost simulated by an offline provider (--provider echo), not spent");
+    const exported = io();
+    expect(await main(["export", "latest"], exported)).toBe(0);
+    const spans = (JSON.parse(exported.lines.join("\n")) as { resourceSpans: { scopeSpans: { spans: { name: string; attributes: { key: string; value: { boolValue?: boolean } }[] }[] }[] }[] }).resourceSpans
+      .flatMap((r) => r.scopeSpans.flatMap((x) => x.spans))
+      .filter((sp) => sp.name.startsWith("chat "));
+    expect(spans.map((sp) => sp.attributes.find((a) => a.key === "forge.simulated")?.value.boolValue)).toEqual([true]);
     // A real call (another process, written by hand here) is not simulated.
     const file = join(dir, ".forge", "ledger.jsonl");
     await appendFile(file, `${JSON.stringify({ ts: new Date().toISOString(), agent: "assistant", model: "claude-haiku-4-5", usage: usage(1000, 100), costUsd: 0.5, latencyMs: 9, turn: 1, stopReason: "end_turn", simulated: "yes" })}\n`);
@@ -377,6 +392,8 @@ describe("calls an offline provider made up", () => {
     try {
       const o = (await (await fetch(`${dash.url}/api/overview`)).json()) as { byBackend: { key: string; calls: number; costUsd: number }[] };
       expect(Object.fromEntries(o.byBackend.map((r) => [r.key, r.calls]))).toEqual({ "Anthropic API": 1, "offline (simulated)": 2 });
+      const listedRuns = (await (await fetch(`${dash.url}/api/runs`)).json()) as { costUsd: number; simulatedCostUsd?: number }[];
+      expect(listedRuns.every((r) => r.simulatedCostUsd === r.costUsd)).toBe(true);
     } finally {
       await dash.close();
     }

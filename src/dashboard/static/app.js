@@ -1070,6 +1070,20 @@ function budgetsCard(budgets) {
 }
 
 /** Spend per backend (model API vs vendor agent CLIs) — only when it says more than the model table. */
+/** A run's cost, marked when an offline provider (echo, scripted) made all or part of it up: simulated, not spent. */
+function runCost(r) {
+  const cost = num(r.costUsd);
+  const sim = num(r.simulatedCostUsd);
+  if (!sim) return fmtUsd(cost);
+  const all = sim >= cost - 1e-9;
+  return h(
+    "span",
+    { title: all ? "Simulated by an offline provider (--provider echo): nothing was spent" : `Includes ${fmtUsd(sim)} simulated by an offline provider: not spent` },
+    fmtUsd(cost),
+    h("span", { class: "muted" }, all ? " sim" : " ~sim"),
+  );
+}
+
 function backendCard(rows) {
   const list = Array.isArray(rows) ? rows.filter((r) => r && typeof r.key === "string") : [];
   const cli = list.some((r) => /CLI$|^Claude Code$|^offline \(simulated\)$/.test(r.key));
@@ -1122,7 +1136,7 @@ function recentRunsCard(runs) {
                 "a",
                 { class: "run-item", href: traceHref(r.traceId, r.runId) },
                 h("span", { class: "ri-main" }, h("span", { class: "ri-agent" }, r.parentRunId ? `↳ ${r.agent}` : r.agent), h("span", { class: "ri-task" }, r.task)),
-                h("span", { class: "ri-cost" }, fmtUsd(num(r.costUsd))),
+                h("span", { class: "ri-cost" }, runCost(r)),
                 h("span", { class: "ri-meta" }, chip(statusInfo(r.status)), h("span", null, `${r.model ?? ""} · ${fmtTok(promptTokens(u) + u.outputTokens)} tokens · ${fmtDur(r.durationMs)}`)),
                 h("span", { class: "ri-ago", title: fmtFull(r.startedAt) }, fmtAgo(r.startedAt)),
               ),
@@ -1512,7 +1526,7 @@ function runRow(run, depth, dim) {
     h("td", { class: "c-task" }, h("span", { class: "clip", title: run.task }, run.task)),
     h("td", { class: "c-model mono" }, run.model),
     h("td", { class: "c-tokens r", title: `${fmtInt(promptTokens(u))} in (${fmtInt(u.cacheReadTokens)} cache read) · ${fmtInt(u.outputTokens)} out` }, `${fmtTok(promptTokens(u))} / ${fmtTok(u.outputTokens)}`),
-    h("td", { class: "c-cost r" }, fmtUsd(num(run.costUsd))),
+    h("td", { class: "c-cost r" }, runCost(run)),
     h("td", { class: "c-turns r" }, fmtInt(num(run.turns))),
     h("td", { class: "c-dur r" }, fmtDur(run.durationMs)),
     h("td", { class: "c-started r", title: fmtFull(run.startedAt) }, fmtAgo(run.startedAt)),

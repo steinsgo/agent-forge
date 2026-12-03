@@ -153,6 +153,8 @@ export function traceToOtlp(traceId: string, events: readonly ForgeEvent[], opts
             ...attr("forge.usage.cache_read_tokens", e.usage.cacheReadTokens),
             ...attr("forge.usage.cache_write_tokens", e.usage.cacheWriteTokens),
             ...attr("forge.cost_usd", e.costUsd),
+            // Made up by an offline provider (echo, scripted): its usage and cost are simulated, not spent.
+            ...(e.simulated ? attr("forge.simulated", true) : []),
             ...attr("forge.turn", e.turn),
             ...(start && start.type === "model.request" ? attr("forge.est_input_tokens", start.estInputTokens) : []),
           ],

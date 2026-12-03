@@ -221,12 +221,14 @@ export const runsCommand: Command = {
           statusText(io, r.status),
           String(r.turns),
           formatTokens(totalInputTokens(r.usage) + r.usage.outputTokens),
-          formatUsd(r.costUsd),
+          // "sim": made up by an offline provider (echo, scripted), not spent; "~": partly.
+          `${formatUsd(r.costUsd)}${r.simulatedCostUsd ? (r.simulatedCostUsd >= r.costUsd - 1e-9 ? " sim" : " ~sim") : ""}`,
           formatDuration(r.durationMs),
           truncate(r.task, 48),
         ]),
       ),
     );
+    if (runs.some((r) => r.simulatedCostUsd)) io.out(style(io, "gray", "sim: cost simulated by an offline provider (--provider echo), not spent; ~sim: partly"));
     return 0;
   },
 };

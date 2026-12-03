@@ -34,6 +34,8 @@ export interface RunRow {
   error?: string;
   usage: Usage;
   costUsd: number;
+  /** The part of costUsd an offline provider (echo, scripted) made up: simulated, not spent. */
+  simulatedCostUsd?: number;
   turns: number;
   durationMs: number;
   startedAt: string;

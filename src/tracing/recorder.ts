@@ -24,6 +24,8 @@ export interface RunSummary {
   endedAt: string;
   /** Messages of an earlier conversation the run continued (0: it started one; absent in runs recorded before 2026-12-04). */
   history?: number;
+  /** The part of `costUsd` an offline provider (echo, scripted) made up: simulated, not spent. */
+  simulatedCostUsd?: number;
 }
 
 /**
@@ -33,6 +35,8 @@ export interface RunSummary {
  */
 export class TraceRecorder {
   private readonly starts = new Map<string, { task: string; model: string; ts: string; history?: number }>();
+  /** Simulated cost so far per run (calls an offline provider made up). */
+  private readonly simulated = new Map<string, number>();
   private unsubscribe: (() => void) | undefined;
 
   constructor(private readonly paths: WorkspacePaths) {}
@@ -52,11 +56,15 @@ export class TraceRecorder {
     const traceId = event.traceId ?? event.runId;
     if (!traceId) return; // context-free events (e.g. global logs) are not traced
     appendJsonlSync(traceFile(this.paths, traceId), event);
-    if (event.type === "run.start" && event.runId) {
+    if (event.type === "model.response" && event.simulated && event.runId) {
+      this.simulated.set(event.runId, (this.simulated.get(event.runId) ?? 0) + event.costUsd);
+    } else if (event.type === "run.start" && event.runId) {
       this.starts.set(event.runId, { task: event.task, model: event.model, ts: event.ts, ...(event.history !== undefined ? { history: event.history } : {}) });
     } else if (event.type === "run.end" && event.runId) {
       const start = this.starts.get(event.runId);
       this.starts.delete(event.runId);
+      const simulated = this.simulated.get(event.runId);
+      this.simulated.delete(event.runId);
       const summary: RunSummary = {
         runId: event.runId,
         traceId,
@@ -75,6 +83,7 @@ export class TraceRecorder {
       if (start?.history !== undefined) summary.history = start.history;
       if (event.output !== undefined) summary.output = truncate(event.output, 2000);
       if (event.error !== undefined) summary.error = event.error;
+      if (simulated) summary.simulatedCostUsd = Math.min(simulated, event.costUsd);
       appendJsonlSync(this.paths.runsFile, summary);
     }
   }
