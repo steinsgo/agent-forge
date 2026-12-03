@@ -154,6 +154,22 @@ details, the first 4,000 characters of the answer, usage, cost, turns, tools,
 trace id, judge cost) and the totals. `listEvalRuns`, `readEvalRun`,
 `compareEvalRuns` and `runEvalSuite` are exported from the library.
 
+## What has been verified
+
+- Offline tests cover suite parsing, every check kind, the judge (verdict
+  parsing, its own trace and cost, skipped after a failed check), repeat,
+  concurrency, the cost cap, memory isolation, saved runs, comparison and the
+  CLI (including a Claude Code stand-in whose `Read` counts for `toolCalled`).
+- Live, 2026-12-04, Claude Code 2.1.335 with haiku and no API key:
+  `forge init --template team`, then
+  `forge eval run team-smoke --provider claude-code --model claude-code:haiku --judge-model claude-code:haiku`
+  → 3/3 passed, $0.0086 for the agents + $0.0027 for the judge, 26 s. The
+  researcher's `Read` and `Bash` calls were recorded as its tools, the judge's
+  PASS came with its reason, and a second run plus `forge eval compare` showed
+  per-case cost and token changes (−16% cost, same results).
+- Not verified live: the Anthropic API path (no key in the build
+  environment) and the Codex / Gemini CLI paths (no logins).
+
 ## Limits
 
 - Cases share the workspace: an agent allowed to write files (`--yes`) changes
