@@ -473,9 +473,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       refused); the process tree was built in quadratic time; a CLI backend that had already exited
       was reported timed out or aborted when the timeout or abort came while its output drained;
       clipped output could split an emoji into a lone surrogate; `maxOutputChars: 0` kept everything
-      (a 1.2 GB output crashed forge); trailing blank lines hid the real end of clipped output.
-      Not done (low): a busy event loop can still report a command that exited right at the
-      deadline as killed; forge keeps reading (one CPU core) a chatty background process the command
+      (a 1.2 GB output crashed forge); trailing blank lines hid the real end of clipped output; a
+      command that exited by itself right at the deadline while forge was busy was reported killed
+      (fixed on Linux, where a finished but unreaped process can be told apart).
+      Not done (low): forge keeps reading (one CPU core) a chatty background process the command
       left running; double-forked / `setsid` processes escape the tree (by design); start-time
       identity has 10 ms granularity, and macOS/BSD `ps` gives no start time at all
 
@@ -492,7 +493,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - Embedding-based memory recall (lexical BM25 misses paraphrases with no shared words)
 - run_command leftovers from the fourteenth review (see 118): stop reading a background process's
   output once the call returned (pause or close without killing it on its next write), tell a
-  clean exit at the deadline from a kill, and a start-time check on macOS/BSD (`ps -o lstart`)
+  clean exit at the deadline from a kill outside Linux, and a start-time check on macOS/BSD
+  (`ps -o lstart`)
 
 ## Blocked
 
