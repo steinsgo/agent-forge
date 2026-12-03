@@ -54,10 +54,11 @@
 | 96 补测试覆盖最低的用户路径（顺带修了 4 个缺陷） | 按覆盖率找出用户最常走、却没有测试的路径并补上，过程中发现并修复：远程 MCP 服务器重启或会话过期（HTTP 404）后，它的工具在 forge 重启前一直不可用——按 MCP 规范改为自动开新会话并重发一次（并发请求共用一次续会话）；`forge skills new` 不带 `--description`（默认描述里有 “: ”）或描述里有 “ #”、引号时，生成的 SKILL.md 无法解析或描述被截断；`--limit` 写错时 `forge memory list` / `forge runs` 显示“还没有记录”；Claude 4.5+ 的 `model_context_window_exceeded` 停止原因被当成正常结束（被截断的工具调用可能被执行）。另补了工作流失败后 `--resume`（核对账本确认已完成节点不重复付费）、面板请求校验与 `/api/agents`、MCP HTTP 客户端握手/分页/中止/SSE 的测试。整体覆盖率：语句 93.5% → 94.4%，分支 85.8% → 86.9%，函数 93.9% → 94.9%。 |
 | 97 第十一轮审查修复 | 6 个问题加 1 个早已存在的问题全部修复，详见“验证结果”。最严重的：仓库可以提交一个指向工作区根目录的技能目录（`.forge/skills/x -> ../..`），于是 `read_skill_resource` 能把 `.env` 和私钥交给模型、写进 trace——现在技能发现拒绝这种链接，技能资源也永远不包含密钥类文件。另外 `forge ledger --since 7d` 支持“多久以前”。 |
 | 98 用环境变量设默认 provider | 新增 `FORGE_PROVIDER`：没有 API key、平时用 Claude Code 登录的人 `export FORGE_PROVIDER=claude-code` 一次即可，不必每条命令都加 `--provider`（显式的 `--provider` 仍然优先；只读用户自己的环境变量，仓库内容改不了）。`forge doctor` 会显示它、不再为用不到的 Anthropic key 报警，并在它对应的 CLI 没装或没登录时直接判失败。另用真实 Claude Code 2.1.335（haiku，$0.0012）实测了密钥文件拒读：`nativeTools: false` 的 agent 被要求读 `.env`，forge 的 `read_file` 拒绝，agent 如实说明读不了，trace 里没有这个 token。 |
+| 99 导出与面板性能 | `forge export`（OpenTelemetry）以前把每次模型调用都标成 anthropic，经 Codex、Gemini CLI 或 OpenAI 兼容 API 的调用在观测工具里会被算到错误的厂商名下——改为按模型判断（无法判断时不写，而不是写错）。面板缓存已解析的账本，只读新追加的部分：10 万次调用（29 MB）的账本上，首页从 809 ms 降到 408 ms，预算页从 521 ms 降到 138 ms（实测）。另补了 stdio MCP 客户端、工作流文件校验信息与 `retries:` 的测试。 |
 
 ### 验证结果
 
-- **测试**：66 个测试文件、684 个测试全部通过；覆盖率（`npm run coverage`）语句 94.4%、分支 86.9%、函数 94.9%、行 97.0%。每个提交前都跑了类型检查和全部测试，但有**两次**因为命令写法（管道吞掉了退出码）没拦住失败而推送了红色提交：一次约 30 秒（测试失败），一次约 1 分钟（`cac84bf`，类型检查失败，CI 显示 failure），都随即修复。第二次之后改用一个只有在 `npm run check` 自身退出码为 0 时才提交的脚本。除 `cac84bf` 外，GitHub Actions 在已完成的提交上全部 success。
+- **测试**：66 个测试文件、694 个测试全部通过；覆盖率（`npm run coverage`）语句 94.4%、分支 86.9%、函数 94.9%、行 97.0%。每个提交前都跑了类型检查和全部测试，但有**两次**因为命令写法（管道吞掉了退出码）没拦住失败而推送了红色提交：一次约 30 秒（测试失败），一次约 1 分钟（`cac84bf`，类型检查失败，CI 显示 failure），都随即修复。第二次之后改用一个只有在 `npm run check` 自身退出码为 0 时才提交的脚本。除 `cac84bf` 外，GitHub Actions 在已完成的提交上全部 success。
 - **用真实 Claude Code 2.1.335 实测**（不需要 API key），总花费约 $0.56（含后来的安装包复验与密钥拒读实测）：
   - 工具桥：agent 调 `mcp__forge__remember` 写入 forge 记忆；`mcp__forge__load_skill` 加载 skill；`mcp__forge__delegate` 把任务委派给另一个 Claude Code agent（嵌套的第二个 CLI 进程读文件后回答正确）——都出现在同一个 trace 里。
   - 会话续接：第二轮确实带 `--resume` 运行，并从会话里答对了第一轮的数字。

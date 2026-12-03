@@ -368,6 +368,12 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       agent with `nativeTools: false` asked to read `.env` was refused by forge's `read_file`,
       said so, and the token is in no trace
 
+- [x] 99. `forge export` names each model call's real provider (Codex → openai, Gemini CLI →
+      gcp.gemini, …; left out when unknown) instead of "anthropic" for all; the dashboard keeps
+      the parsed ledger and reads only appended bytes (100,000 calls: overview 809 → 408 ms,
+      budgets 521 → 138 ms); tests for the stdio MCP client (scripted server), workflow-file
+      validation messages and `retries:`
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers
