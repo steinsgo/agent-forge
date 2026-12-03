@@ -5,7 +5,7 @@ import type { BudgetMetric, EventBus } from "../core/events.js";
 import type { BudgetGate, BudgetScope } from "../core/plugin.js";
 import { emptyUsage, totalInputTokens } from "../core/types.js";
 import { costOf } from "../pricing/models.js";
-import { parseLedgerEntry, type LedgerEntry } from "./ledger.js";
+import { ledgerLine, type LedgerEntry } from "./ledger.js";
 import {
   DEFAULT_WARN_AT,
   validateBudgetPolicy,
@@ -78,6 +78,8 @@ interface LedgerFollow {
   rest: Buffer;
   skip: Set<string>;
   discarding: boolean;
+  /** The last line had no newline yet but was complete: counted already, its newline is skipped when it comes. */
+  tailTaken?: boolean;
 }
 
 /** Start over at the beginning of the (new or rewritten) file. */
@@ -86,6 +88,7 @@ function restart(f: LedgerFollow): void {
   f.head = Buffer.alloc(0);
   f.rest = Buffer.alloc(0);
   f.discarding = false;
+  f.tailTaken = false;
 }
 
 /** Whether the open file still starts with the bytes read from it, and is not shorter than what was read. */
@@ -275,10 +278,13 @@ export class BudgetGuard implements BudgetGate {
         this.consume(f, chunk.subarray(0, bytesRead), collect);
       }
     } catch {
-      // No ledger yet (or unreadable for now): the first check opens it.
+      // No ledger yet (or unreadable for now): the first check opens it and reads it from the start,
+      // so nothing read so far is counted.
       if (f.fd !== undefined) closeSync(f.fd);
-      Object.assign(f, { fd: undefined, id: undefined, offset: 0, head: Buffer.alloc(0), rest: Buffer.alloc(0), discarding: false });
+      Object.assign(f, { fd: undefined, id: undefined, offset: 0, head: Buffer.alloc(0), rest: Buffer.alloc(0), discarding: false, tailTaken: false });
+      pending.clear();
     }
+    if (f.fd !== undefined) this.countTail(f, collect);
     if (generation !== this.followGeneration) {
       // stopFollowing() or another followLedger() came while reading: this follow is abandoned.
       if (f.fd !== undefined) closeSync(f.fd);
@@ -356,6 +362,7 @@ export class BudgetGuard implements BudgetGate {
       done += got;
       this.consume(f, chunk.subarray(0, got));
     }
+    this.countTail(f, (agent, key, amount) => this.addWindowed(agent, key, amount));
     return true;
   }
 
@@ -371,6 +378,10 @@ export class BudgetGuard implements BudgetGate {
   /** Count the complete lines of `data` (after any partial line kept from before); keep a trailing partial line. */
   private countLines(f: LedgerFollow, input: Buffer, add: SpendSink): void {
     let data = input;
+    if (f.tailTaken) {
+      f.tailTaken = false;
+      if (data[0] === 0x0a) data = data.subarray(1);
+    }
     if (f.discarding) {
       // The rest of an over-long line: drop it up to its end.
       const nl = data.indexOf(0x0a);
@@ -390,22 +401,31 @@ export class BudgetGuard implements BudgetGate {
     if (end < 0) return;
     const now = this.now();
     const current = WINDOWS.map((window) => [window, budgetWindowKey(window, now)] as const);
-    for (const line of buf.subarray(0, end).toString("utf8").split("\n")) {
-      if (!line.trim()) continue;
-      let raw: unknown;
-      try {
-        raw = JSON.parse(line);
-      } catch {
-        continue;
-      }
-      const entry = parseLedgerEntry(raw);
-      if (!entry || (entry.writer !== undefined && f.skip.has(entry.writer))) continue;
-      const at = new Date(Date.parse(entry.ts));
-      const amount = amountOf(entry);
-      for (const [window, key] of current) {
-        if (budgetWindowKey(window, at) === key) add(entry.agent, key, amount);
-      }
+    for (const line of buf.subarray(0, end).toString("utf8").split("\n")) this.countEntry(f, ledgerLine(line), current, add);
+  }
+
+  /** One parsed ledger line: its spend in the windows it falls in (lines of skipped writers are counted live). */
+  private countEntry(f: LedgerFollow, entry: LedgerEntry | undefined, current: readonly (readonly [BudgetWindow, string])[], add: SpendSink): void {
+    if (!entry || (entry.writer !== undefined && f.skip.has(entry.writer))) return;
+    const at = new Date(Date.parse(entry.ts));
+    const amount = amountOf(entry);
+    for (const [window, key] of current) {
+      if (budgetWindowKey(window, at) === key) add(entry.agent, key, amount);
     }
+  }
+
+  /**
+   * A last line without its newline yet counts when it is complete, as in CostLedger.read (a prefix of a
+   * JSON object never parses); forge's writer puts a newline in front of what it appends next.
+   */
+  private countTail(f: LedgerFollow, add: SpendSink): void {
+    if (f.rest.length === 0 || f.discarding) return;
+    const entry = ledgerLine(f.rest.toString("utf8"));
+    if (!entry) return;
+    const now = this.now();
+    this.countEntry(f, entry, WINDOWS.map((window) => [window, budgetWindowKey(window, now)] as const), add);
+    f.rest = Buffer.alloc(0);
+    f.tailTaken = true;
   }
 
   /** Stop tracking spend and stop emitting events. Accumulated spend is kept. */

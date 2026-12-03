@@ -191,6 +191,28 @@ describe("LedgerSnapshot", () => {
     expect(await ids()).toEqual([]);
   });
 
+  it("reads one at a time (overlapping reads used to read the same bytes twice) and parses like CostLedger.read", async () => {
+    const file = join(dir, "ledger.jsonl");
+    await writeFile(file, Array.from({ length: 50 }, (_, i) => lineOf(`r${i}`)).join(""));
+    const snap = new LedgerSnapshot(file);
+    const [a, b] = await Promise.all([snap.read(), snap.read()]);
+    expect([a.length, b.length]).toEqual([50, 50]);
+    await appendFile(file, Array.from({ length: 10 }, (_, i) => lineOf(`n${i}`)).join(""));
+    const [c, d, e] = await Promise.all([snap.read(), snap.read(), snap.read()]);
+    expect([c.length, d.length, e.length]).toEqual([60, 60, 60]);
+    expect(c.map((x) => x.runId)).toEqual((await new CostLedger(file).read()).map((x) => x.runId));
+    // A BOM before the first line, and a last line with no newline yet: counted, and once only
+    // when forge's writer later puts the missing newline in front of its next line.
+    const bom = join(dir, "bom.jsonl");
+    await writeFile(bom, `\uFEFF${lineOf("b1")}${lineOf("b2").trimEnd()}`);
+    const snapBom = new LedgerSnapshot(bom);
+    expect((await snapBom.read()).map((x) => x.runId)).toEqual(["b1", "b2"]);
+    const { appendJsonlSync } = await import("../storage/jsonl.js");
+    appendJsonlSync(bom, entry({ runId: "b3" }));
+    expect((await snapBom.read()).map((x) => x.runId)).toEqual(["b1", "b2", "b3"]);
+    expect((await new CostLedger(bom).read()).map((x) => x.runId)).toEqual(["b1", "b2", "b3"]);
+  });
+
   it("matches CostLedger.read on a real ledger", async () => {
     const file = join(dir, "ledger.jsonl");
     const bus = new EventBus();

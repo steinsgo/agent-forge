@@ -140,18 +140,28 @@ export class LedgerSnapshot {
   private head = Buffer.alloc(0);
   private rest = Buffer.alloc(0);
   private discarding = false;
+  /** The last line had no newline yet but was complete: it is counted, and its newline skipped when it comes. */
+  private tailTaken = false;
   private entries: LedgerEntry[] = [];
+  /** Reads run one after another: two at once would read the same bytes twice. */
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(readonly file: string) {}
 
-  /** Every valid entry, in file order (do not modify the array). */
-  async read(): Promise<readonly LedgerEntry[]> {
+  /** Every valid entry, in file order — the same entries as CostLedger.read (a copy, the caller's to keep). */
+  read(): Promise<LedgerEntry[]> {
+    const run = this.queue.then(() => this.readNow());
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async readNow(): Promise<LedgerEntry[]> {
     let st;
     try {
       st = await stat(this.file);
     } catch {
       this.reset(undefined);
-      return this.entries;
+      return [];
     }
     const id = `${st.dev}:${st.ino}`;
     const fh = await open(this.file, "r");
@@ -171,7 +181,17 @@ export class LedgerSnapshot {
     } finally {
       await fh.close();
     }
-    return this.entries;
+    // A last line without its newline yet counts when it is complete (a prefix of a JSON object never
+    // parses): forge's writer puts a newline in front of what it appends next, which is then skipped.
+    if (this.rest.length > 0 && !this.discarding) {
+      const tail = ledgerLine(this.rest.toString("utf8"));
+      if (tail) {
+        this.entries.push(tail);
+        this.rest = Buffer.alloc(0);
+        this.tailTaken = true;
+      }
+    }
+    return this.entries.slice();
   }
 
   private reset(id: string | undefined): void {
@@ -180,6 +200,7 @@ export class LedgerSnapshot {
     this.head = Buffer.alloc(0);
     this.rest = Buffer.alloc(0);
     this.discarding = false;
+    this.tailTaken = false;
     this.entries = [];
   }
 
@@ -192,6 +213,10 @@ export class LedgerSnapshot {
 
   private consume(input: Buffer): void {
     let data = input;
+    if (this.tailTaken) {
+      this.tailTaken = false;
+      if (data[0] === 0x0a) data = data.subarray(1);
+    }
     if (this.discarding) {
       const nl = data.indexOf(0x0a);
       if (nl < 0) return;
@@ -207,14 +232,20 @@ export class LedgerSnapshot {
     }
     if (end < 0) return;
     for (const line of buf.subarray(0, end).toString("utf8").split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const entry = parseLedgerEntry(JSON.parse(line));
-        if (entry) this.entries.push(entry);
-      } catch {
-        // not JSON: skipped, as readJsonl does
-      }
+      const entry = ledgerLine(line);
+      if (entry) this.entries.push(entry);
     }
+  }
+}
+
+/** One ledger line as readJsonl reads it (trimmed: a BOM or CR is not part of the JSON), or undefined. */
+export function ledgerLine(line: string): LedgerEntry | undefined {
+  const text = line.trim();
+  if (!text) return undefined;
+  try {
+    return parseLedgerEntry(JSON.parse(text));
+  } catch {
+    return undefined; // not JSON: skipped, as readJsonl does
   }
 }
 

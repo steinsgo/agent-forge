@@ -479,6 +479,22 @@ describe("seventh review (guard ownership and follower API)", () => {
     expect(used(late)).toBe(0);
   });
 
+  it("counts a ledger like CostLedger.read: a BOM, and a complete last line without a newline (once)", async () => {
+    const file = join(dir, "ledger.jsonl");
+    await writeFile(file, `\uFEFF${tokens(10, { writer: "other" })}${tokens(20, { writer: "other" }).trimEnd()}`);
+    const guard = await new BudgetGuard(policy).followLedger(file);
+    expect(used(guard)).toBe(30);
+    // forge's writer repairs the torn end with a newline before its line: 20 is not counted again.
+    const { appendJsonlSync } = await import("../storage/jsonl.js");
+    appendJsonlSync(file, JSON.parse(tokens(5, { writer: "other" })));
+    expect(used(guard)).toBe(35);
+    // The same when the unterminated line arrives between two checks.
+    await appendFile(file, tokens(100, { writer: "other" }).trimEnd());
+    expect(used(guard)).toBe(135);
+    appendJsonlSync(file, JSON.parse(tokens(1, { writer: "other" })));
+    expect(used(guard)).toBe(136);
+  });
+
   it("attach() does not drop a bus that watch() handles still hold", () => {
     const a = new EventBus();
     const c = new EventBus();
