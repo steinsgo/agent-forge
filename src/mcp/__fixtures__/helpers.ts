@@ -12,6 +12,11 @@ export function fakeServer(name = "fake", env: Record<string, string> = {}): Mcp
   return { name, command: process.execPath, args: [FAKE_SERVER], env };
 }
 
+/** The scripted server (see scripted-server.mjs): each method answered from `script`. */
+export function scriptedServer(name: string, script: Record<string, unknown>): McpStdioServerConfig {
+  return { name, command: process.execPath, args: [fileURLToPath(new URL("./scripted-server.mjs", import.meta.url))], env: { SCRIPTED_MCP: JSON.stringify(script) } };
+}
+
 /** A command that cannot be spawned. */
 export function badServer(name = "bad"): McpStdioServerConfig {
   return { name, command: "/nonexistent/agent-forge-mcp-server", args: [] };

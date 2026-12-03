@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { badServer, fakeServer, isAlive } from "./__fixtures__/helpers.js";
+import { badServer, fakeServer, isAlive, scriptedServer } from "./__fixtures__/helpers.js";
 import { McpStdioClient, type McpClientOptions } from "./client.js";
 import { McpConnectionError, McpError, McpRpcError, McpTimeoutError } from "./errors.js";
 import { MCP_PROTOCOL_VERSION } from "./jsonrpc.js";
@@ -265,5 +265,62 @@ describe("McpStdioClient.close", () => {
     await immortal.connect();
     await immortal.close();
     expect(immortal.exitInfo).toEqual({ code: null, signal: "SIGKILL" });
+  });
+});
+
+describe("McpStdioClient against a scripted server", () => {
+  const logged = () => {
+    const logs: string[] = [];
+    return { logs, opts: { onLog: (level: McpLogLevel, message: string) => logs.push(`${level}: ${message}`) } };
+  };
+
+  it("lists tools across pages, skips unusable entries with a warning, and stops on a repeated cursor", async () => {
+    const { logs, opts } = logged();
+    const client = track(
+      scriptedServer("paged", {
+        "tools/list": [
+          { result: { tools: [{ name: "a", inputSchema: { type: "object" } }], nextCursor: "p2" } },
+          { result: { tools: [{ name: "" }, 42, { name: "b" }, { name: "c", title: "C", description: "d", inputSchema: "nope", outputSchema: { type: "object" }, annotations: { readOnlyHint: true } }], nextCursor: "p2" } },
+        ],
+      }),
+      opts,
+    );
+    await client.connect();
+    const tools = await client.listTools();
+    expect(tools.map((t) => t.name)).toEqual(["a", "b", "c"]);
+    expect(tools[1]?.inputSchema).toEqual({ type: "object", properties: {} });
+    expect(tools[2]).toMatchObject({ title: "C", description: "d", outputSchema: { type: "object" }, annotations: { readOnlyHint: true } });
+    expect(logs.filter((l) => l.startsWith("warn: ignoring a tools/list entry without a valid name"))).toHaveLength(2);
+    expect(logs).toContain('warn: tool "b" has no valid inputSchema; using an empty object schema');
+    expect(logs).toContain('warn: tools/list returned a repeated cursor "p2"; stopping pagination');
+  });
+
+  it("treats a server without tools/list as having none, and names broken results", async () => {
+    const none = track(scriptedServer("resources-only", {}));
+    await none.connect();
+    expect(await none.listTools()).toEqual([]);
+    const broken = track(scriptedServer("broken", { "tools/list": { result: { tools: "nope" } }, "tools/call": { result: 7 } }));
+    await broken.connect();
+    await expect(broken.listTools()).rejects.toThrow(/sent an invalid tools\/list result/);
+    await expect(broken.callTool("x")).rejects.toThrow(/sent an invalid tools\/call result for "x"/);
+  });
+
+  it("checks the handshake: an initialize result that is not an object or has no version fails; server info is kept or named", async () => {
+    await expect(track(scriptedServer("not-object", { initialize: { result: "hello" } })).connect()).rejects.toThrow(/sent an invalid initialize result \(not an object\)/);
+    await expect(track(scriptedServer("no-version", { initialize: { result: { capabilities: {} } } })).connect()).rejects.toThrow(/without protocolVersion/);
+    const titled = track(scriptedServer("titled", { initialize: { result: { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: {}, serverInfo: { name: "srv", version: "2", title: "Server Two" } } } }));
+    await titled.connect();
+    expect(titled.serverInfo).toEqual({ name: "srv", version: "2", title: "Server Two" });
+    const anonymous = track(scriptedServer("anonymous", { initialize: { result: { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: {} } } }));
+    await anonymous.connect();
+    expect(anonymous.serverInfo).toEqual({ name: "anonymous", version: "" });
+  });
+
+  it("ignores lines that are not JSON-RPC and keeps waiting for the answer", async () => {
+    const { logs, opts } = logged();
+    const client = track(scriptedServer("noisy", { "tools/list": [{ raw: "not json at all" }] }), { ...opts, requestTimeoutMs: 300 });
+    await client.connect();
+    await expect(client.listTools()).rejects.toThrow(/timed out/);
+    expect(logs.some((l) => /ignoring|invalid|not JSON/i.test(l))).toBe(true);
   });
 });
