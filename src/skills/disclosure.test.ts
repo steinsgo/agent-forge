@@ -145,6 +145,20 @@ describe("readSkillResource (L3)", () => {
     await expect(readSkillResource(noDir, "a.md")).rejects.toThrow(/no directory/);
   });
 
+  it("never lists or reads secrets files: by name, or through a symlink inside the skill", async () => {
+    const skillDir = await writeSkill(dir, "ops", { files: { "guide.md": "how to deploy", ".env": "API_TOKEN=s1", "deploy/server.key": "-----BEGIN PRIVATE KEY----- s2", "prod.tfstate": "{\"secret\": \"s3\"}" } });
+    await writeFile(join(skillDir, "deploy", "notes.env.txt"), "fine");
+    await symlink(join(skillDir, "deploy", "server.key"), join(skillDir, "key-copy.md"));
+    const loaded = await loadSkillDir(skillDir);
+    expect(loaded.resources).toEqual(["deploy/notes.env.txt", "guide.md"]);
+    // A stale or hand-built list does not help: the reader checks the name and where it leads.
+    for (const rel of ["deploy/server.key", "prod.tfstate", "key-copy.md"]) {
+      const tampered: Skill = { ...loaded, resources: [rel] };
+      await expect(readSkillResource(tampered, rel)).rejects.toThrow(/looks like a secrets file/);
+    }
+    expect(await readSkillResource(loaded, "guide.md")).toBe("how to deploy");
+  });
+
   it("truncates large files on a character boundary with a notice", async () => {
     const content = `${"a".repeat(9)}é${"b".repeat(100)}`; // é is 2 bytes at offsets 9-10
     const skill = await loadSkillDir(await writeSkill(dir, "big", { files: { "big.md": content } }));

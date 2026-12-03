@@ -1,7 +1,8 @@
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import { Bm25Index } from "../core/bm25.js";
 import { errorMessage } from "../core/errors.js";
+import { isSecretPath } from "../core/secrets.js";
 import { estimateTokens } from "../tokens/estimate.js";
 import { decodeUtf8Prefix, isInside, looksBinary, readHead } from "./files.js";
 import { SkillResourceError, compareSkillNames, skillIndexLine, type Skill } from "./types.js";
@@ -127,6 +128,10 @@ export async function readSkillResource(
     const [realBase, realFile] = await Promise.all([realpath(base), realpath(abs)]);
     if (!isInside(realBase, realFile)) {
       throw new SkillResourceError(`resource "${rel}" resolves outside the skill directory`);
+    }
+    // By its name and by where it leads (notes.txt -> .env): secrets never reach the model or a trace.
+    if (isSecretPath(rel) || isSecretPath(relative(realBase, realFile))) {
+      throw new SkillResourceError(`resource "${rel}" looks like a secrets file (.env, private keys, credentials): skill resources do not include it`);
     }
     if (!(await stat(realFile)).isFile()) throw new SkillResourceError(`resource "${rel}" is not a file`);
     real = realFile;

@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventBus } from "../core/events.js";
 import { normalizeToolOutput, type Tool, type ToolContext } from "../core/tool.js";
-import { fsTools, isSecretPath, repoMapTool, resolveInside } from "./index.js";
+import { isSecretPath } from "../core/secrets.js";
+import { fsTools, repoMapTool, resolveInside } from "./index.js";
 
 let root: string;
 let outside: string;
@@ -111,10 +112,12 @@ describe("symlink hardening (review findings)", () => {
 
 describe("secrets files", () => {
   it("knows .env, keys, credential files and credential stores, case-insensitively, and not their look-alikes", () => {
-    for (const p of [".env", ".env.local", "app/.env.production", ".ENV", ".envrc", "deploy/server.key", "certs/site.PEM", "id_rsa", ".ssh/config", ".git/config", "./.git/HEAD", "a\\.aws\\credentials", ".npmrc", ".git-credentials", "keys/store.p12"]) {
+    for (const p of [".env", ".env.local", "app/.env.production", ".ENV", ".envrc", "deploy/server.key", "certs/site.PEM", "id_rsa", ".ssh/config", ".git/config", "./.git/HEAD", "a\\.aws\\credentials", ".npmrc", ".git-credentials", "keys/store.p12",
+      // Sixth review: names the first list missed.
+      ".env~", ".env-prod", "id_ed25519_sk", "id_ecdsa_sk", "keys/putty.ppk", ".dev.vars", "infra/prod.tfstate", "infra/prod.tfstate.backup", "terraform.tfvars", ".yarnrc.yml", ".cargo/credentials.toml", ".config/gh/hosts.yml", ".config/gcloud/application_default_credentials.json", "credentials.json", ".claude/settings.local.json"]) {
       expect(isSecretPath(p), p).toBe(true);
     }
-    for (const p of [".env.example", ".env.sample", "src/env.ts", "id_rsa.pub", ".github/workflows/ci.yml", ".gitignore", "docs/keys.md", ".forge/workflows/report.yaml", "environment.md"]) {
+    for (const p of [".env.example", ".env.sample", "src/env.ts", "id_rsa.pub", ".github/workflows/ci.yml", ".gitignore", "docs/keys.md", ".forge/workflows/report.yaml", "environment.md", ".env-example", "id_ed25519_sk.pub", "variables.tf", "hosts.yml", ".config/nvim/init.lua", ".claude/settings.json", "monkey.ts"]) {
       expect(isSecretPath(p), p).toBe(false);
     }
   });

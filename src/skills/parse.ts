@@ -1,8 +1,9 @@
 import type { Dirent } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { parseDocument, type YAMLError } from "yaml";
 import { errorMessage } from "../core/errors.js";
+import { isSecretPath } from "../core/secrets.js";
 import { estimateTokens } from "../tokens/estimate.js";
 import { decodeUtf8Prefix, isErrno, isInside, isRecord, looksBinary, mapLimit, oneLine, readHead } from "./files.js";
 import { SKILL_FILE, SKILL_MAX_RESOURCES, SkillParseError, skillIndexLine, type Skill } from "./types.js";
@@ -160,8 +161,9 @@ const L3_SAMPLE_BYTES = 1 << 20;
  * the top-level SKILL.md, recursively, skipping dotfiles/dot-directories,
  * node_modules and __pycache__; capped at `SKILL_MAX_RESOURCES`. Symlinked
  * files are listed only when they resolve inside the skill directory;
- * symlinked directories are not followed. `l3` sums the token estimates of the
- * text files.
+ * symlinked directories are not followed. Secrets files (`isSecretPath`, by
+ * name and by where a symlink leads) are never resources. `l3` sums the token
+ * estimates of the text files.
  */
 export async function scanSkillResources(dir: string): Promise<{ resources: string[]; l3: number }> {
   const root = resolve(dir);
@@ -175,12 +177,15 @@ export async function scanSkillResources(dir: string): Promise<{ resources: stri
       if (entry.name.startsWith(".") || SKIP_NAMES.has(entry.name)) continue;
       if (!rel && entry.name === SKILL_FILE) continue;
       const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (isSecretPath(childRel)) continue;
       if (entry.isDirectory()) {
         if (depth < MAX_RESOURCE_DEPTH) await walk(childRel, depth + 1);
       } else if (entry.isFile()) {
         files.push(childRel);
-      } else if (entry.isSymbolicLink() && (await isFileInside(realRoot, join(root, childRel)))) {
-        files.push(childRel);
+      } else if (entry.isSymbolicLink()) {
+        // Listed only when it resolves to a file inside the skill that is not a secrets file (notes.txt -> .env).
+        const real = await realFileInside(realRoot, join(root, childRel));
+        if (real !== undefined && !isSecretPath(relative(realRoot, real))) files.push(childRel);
       }
     }
   };
@@ -190,12 +195,13 @@ export async function scanSkillResources(dir: string): Promise<{ resources: stri
   return { resources: files, l3: tokens.reduce((a, b) => a + b, 0) };
 }
 
-async function isFileInside(realRoot: string, path: string): Promise<boolean> {
+/** The real path of `path` when it is a file inside `realRoot`; undefined otherwise. */
+async function realFileInside(realRoot: string, path: string): Promise<string | undefined> {
   try {
     const real = await realpath(path);
-    return isInside(realRoot, real) && (await stat(real)).isFile();
+    return isInside(realRoot, real) && (await stat(real)).isFile() ? real : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 

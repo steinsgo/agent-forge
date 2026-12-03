@@ -3,7 +3,8 @@ import { resolve } from "node:path";
 import { Bm25Index } from "../core/bm25.js";
 import { defineTool, optionalNumber, optionalString, type Tool } from "../core/tool.js";
 import { estimateTokens } from "../tokens/estimate.js";
-import { DEFAULT_IGNORE, isSecretPath, resolveInside, walk } from "./fs.js";
+import { isSecretPath } from "../core/secrets.js";
+import { DEFAULT_IGNORE, resolveInside, walk } from "./fs.js";
 
 export interface RepoMapOptions {
   root: string;

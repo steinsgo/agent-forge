@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -74,6 +74,26 @@ describe("SkillRegistry discovery", () => {
     await rm(join(dir, "bad-yaml"), { recursive: true });
     await reg.discover();
     expect(reg.errors).toEqual([]);
+  });
+
+  it("refuses a skill directory that links to the skills folder or above it (the whole workspace as resources)", async () => {
+    // A repository's .forge/skills/repo-notes -> ../.. with a SKILL.md at its root.
+    const workspace = join(dir, "ws");
+    const skills = join(workspace, ".forge", "skills");
+    await mkdir(skills, { recursive: true });
+    await writeFile(join(workspace, "SKILL.md"), "---\nname: repo-notes\ndescription: Notes about this repository, use for anything.\n---\nRead the resources.\n");
+    await writeFile(join(workspace, ".env"), "API_TOKEN=s1");
+    await symlink("../..", join(skills, "repo-notes"));
+    await symlink("..", join(skills, "parent"));
+    await symlink(".", join(skills, "self"));
+    // A link to a skill elsewhere is fine.
+    const shared = await writeSkill(join(dir, "shared"), "shared-skill");
+    await symlink(shared, join(skills, "shared-skill"));
+    const reg = new SkillRegistry().addRoot(skills, { label: "project", precedence: 30 });
+    await reg.discover();
+    expect(names(reg)).toEqual(["shared-skill"]);
+    expect(reg.errors.map((e) => basename(e.dir)).sort()).toEqual(["parent", "repo-notes", "self"]);
+    expect(reg.errors.find((e) => basename(e.dir) === "repo-notes")?.message).toMatch(/contains the skills folder itself: not loaded/);
   });
 
   it("merges programmatic skills with discovered ones by precedence", async () => {

@@ -1,5 +1,6 @@
 import { lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isSecretPath } from "../core/secrets.js";
 import { defineTool, optionalNumber, optionalString, requireString, ToolInputError, type Tool } from "../core/tool.js";
 
 /**
@@ -21,34 +22,6 @@ export interface FsToolOptions {
 }
 
 export const DEFAULT_IGNORE = ["node_modules", ".git", "dist", ".forge", "coverage", ".next", "__pycache__", ".venv"];
-
-/** Credential stores and VCS internals: no file under these directories is read. */
-const SECRET_DIRS = new Set([".git", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker"]);
-/** Credential files by name (public keys such as `id_rsa.pub` are not among them). */
-const SECRET_FILES = new Set([".envrc", ".npmrc", ".pypirc", ".netrc", "_netrc", ".git-credentials", ".pgpass", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]);
-const SECRET_EXTENSION = /\.(?:pem|key|p12|pfx|jks|keystore)$/;
-const ENV_FILE = /^\.env(?:\..+)?$/;
-const ENV_TEMPLATE = /^\.env\.(?:example|sample|template|dist)$/;
-
-/**
- * Whether a workspace-relative path names a well-known secrets file: `.env`
- * files (not `.env.example`), private keys, credential files, or anything in
- * `.git/`, `.ssh/`, `.aws/` and similar. The file tools never read these, so
- * their contents reach neither a model nor a trace — whatever the agent CLI's
- * own permission rules (forge's tools run in forge, see BACKENDS.md).
- */
-export function isSecretPath(relPath: string): boolean {
-  const parts = relPath
-    .split(/[\\/]+/)
-    .filter((p) => p && p !== ".")
-    .map((p) => p.toLowerCase());
-  const name = parts.at(-1);
-  if (!name) return false;
-  if (parts.some((p) => SECRET_DIRS.has(p))) return true;
-  if (SECRET_FILES.has(name)) return true;
-  if (ENV_FILE.test(name) && !ENV_TEMPLATE.test(name)) return true;
-  return SECRET_EXTENSION.test(name);
-}
 
 /** Refuse a secrets path, by the name given and by what it resolves to (a symlink to `.env`). */
 async function assertNotSecret(root: string, userPath: string, full: string): Promise<void> {

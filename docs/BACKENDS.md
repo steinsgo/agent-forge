@@ -102,20 +102,28 @@ Things to know:
   environment (container, CI runner).
 - `nativeTools: false` in an agent definition goes further for Claude Code:
   `--tools ""`, none of its own tools (no Bash, no Read). The agent then acts
-  only through the forge tools its definition lists in `tools:` — for reading,
-  `read_file`, `list_files` and `search_text` (read-only, size-capped, confined
-  to the workspace), plus e.g. `repo_map`, skills, memory and MCP tools;
-  `write_file` and `run_command` are never bridged. Without a `tools:` list it
-  has no tools at all. Codex and Gemini CLI have no such switch and keep their tools.
+  only through forge's bridged tools: the file tools its definition lists in
+  `tools:` — for reading, `read_file`, `list_files`, `search_text` and
+  `repo_map` (read-only, size-capped, confined to the workspace) — plus the
+  tools its other fields bring: skills (`skills:`, on by default:
+  `load_skill`, `read_skill_resource`, `search_skills`), memory (`memory:`),
+  MCP servers (`mcp:`) and delegation (`delegates:`). `write_file` and
+  `run_command` are never bridged. Without a `tools:` list it cannot read
+  workspace files. Codex and Gemini CLI have no such switch and keep their tools.
 - What `nativeTools: false` does **not** keep: forge's tools run inside forge,
   so Claude Code's permission rules (your deny rules for `Read`, managed
-  policies) do not apply to them. They refuse paths outside the workspace and
-  well-known secrets files — `.env` (not `.env.example`), private keys
-  (`*.pem`, `*.key`, `id_rsa`, …), credential files (`.npmrc`, `.netrc`,
-  `.git-credentials`, …) and anything under `.git/`, `.ssh/`, `.aws/` and
-  similar — in every run, API runs included. A deny rule of your own for any
-  other path is not enforced for them; keep such files out of the workspace
-  or keep Claude Code's tools for that agent.
+  policies) do not apply to them. forge's own readers — the file tools,
+  `repo_map` and skill resources — refuse paths outside the workspace and a
+  deny list of well-known secrets files in every run, API runs included:
+  `.env` files (not `.env.example`), private keys (`*.pem`, `*.key`, `*.ppk`,
+  `id_rsa`, `id_ed25519_sk`, …), credential files (`.npmrc`, `.yarnrc.yml`,
+  `.netrc`, `.git-credentials`, `credentials.json`, `.dev.vars`, …), Terraform
+  state and variables, and anything under `.git/`, `.ssh/`, `.aws/` and
+  similar (`isSecretPath`). A skill folder that links to the workspace (or
+  above it) is not loaded. This is a list of common names, not a guarantee: a
+  deny rule of your own for any other path is not enforced for these tools, so
+  keep such files out of the workspace, or keep Claude Code's tools for that
+  agent.
 - Gemini CLI may refuse to run in a folder it does not trust. forge does not
   pass `--skip-trust` for you; trust the folder in Gemini CLI, or opt in with
   `FORGE_GEMINI_ARGS=--skip-trust`.

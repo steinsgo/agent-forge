@@ -1,11 +1,11 @@
 import type { Dirent } from "node:fs";
-import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ValidationError, errorMessage } from "../core/errors.js";
 import { workspacePaths } from "../storage/workspace.js";
-import { isErrno, isRecord, mapLimit } from "./files.js";
+import { isErrno, isInside, isRecord, mapLimit } from "./files.js";
 import { loadSkillDir } from "./parse.js";
 import { SKILL_FILE, compareSkillNames, type Skill } from "./types.js";
 
@@ -218,6 +218,7 @@ function expandHome(dir: string): string {
 
 async function findSkillDirs(root: string, maxDepth: number, onError: (dir: string, err: unknown) => void): Promise<string[]> {
   const out: string[] = [];
+  const realRoot = await realpath(root).catch(() => resolve(root));
   const walk = async (dir: string, depth: number): Promise<void> => {
     let entries: Dirent[];
     try {
@@ -232,6 +233,15 @@ async function findSkillDirs(root: string, maxDepth: number, onError: (dir: stri
       if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
       const full = join(dir, entry.name);
       if (!(await isDirectory(entry, full))) continue;
+      if (entry.isSymbolicLink()) {
+        // A link to the skills folder or above it (`repo-notes -> ../..`) would make the whole
+        // workspace one skill's "resources": refused.
+        const real = await realpath(full).catch(() => undefined);
+        if (real === undefined || real === realRoot || isInside(real, realRoot)) {
+          onError(full, new Error(`${entry.name} links to ${real ?? "a missing directory"}, which contains the skills folder itself: not loaded`));
+          continue;
+        }
+      }
       if (await isFile(join(full, SKILL_FILE))) out.push(full);
       else if (depth < maxDepth) await walk(full, depth + 1);
     }
