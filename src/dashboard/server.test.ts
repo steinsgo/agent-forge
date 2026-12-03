@@ -167,6 +167,46 @@ describe("control plane", () => {
     expect(wfs.workflows.map((w) => w.name)).toEqual(["two"]);
     expect(wfs.runsEnabled).toBe(true);
   });
+
+  it("refuses malformed requests with 400s, and guards workflow starts like run starts", async () => {
+    const { mkdir: mk, writeFile: wf } = await import("node:fs/promises");
+    await mk(join(dir, ".forge", "workflows"), { recursive: true });
+    await wf(join(dir, ".forge", "workflows", "one.yaml"), "name: one\nnodes:\n  - id: a\n    agent: assistant\n");
+    dash = await startDashboard({ root: dir, port: 0, runs: { provider: "echo" } });
+    const runCount = async () => ((await (await fetch(`${dash!.url}/api/runs?limit=abc`)).json()) as unknown[]).length;
+    const before = await runCount();
+    const token = { "x-forge-token": dash.token };
+    const raw = (path: string, body: string) => fetch(`${dash!.url}${path}`, { method: "POST", headers: { "content-type": "application/json", ...token }, body });
+    const error = async (r: Response) => ({ status: r.status, error: ((await r.json()) as { error: string }).error });
+    expect(await error(await raw("/api/runs", "{not json"))).toEqual({ status: 400, error: "body must be JSON" });
+    expect(await error(await raw("/api/runs", "[1, 2]"))).toEqual({ status: 400, error: "body must be a JSON object" });
+    expect(await error(await raw("/api/runs", "null"))).toEqual({ status: 400, error: "body must be a JSON object" });
+    expect((await error(await post(`${dash.url}/api/runs`, { task: "x", context: "maximum" }, token))).error).toMatch(/invalid context/);
+    expect((await post(`${dash.url}/api/runs`, { task: "x".repeat(20_001) }, token)).status).toBe(400);
+    const big = await raw("/api/runs", JSON.stringify({ task: "x", pad: "y".repeat(70 * 1024) })).catch(() => undefined);
+    if (big) expect(big.status).toBe(400); // or the connection is cut while the body is still arriving
+    // Workflow starts: same token/origin checks, and a task is required.
+    expect((await post(`${dash.url}/api/workflows/one/runs`, { task: "x" })).status).toBe(403);
+    expect((await post(`${dash.url}/api/workflows/one/runs`, { task: "x" }, { ...token, origin: "http://evil.example" })).status).toBe(403);
+    expect((await error(await post(`${dash.url}/api/workflows/one/runs`, { task: "  " }, token))).error).toMatch(/task must be a non-empty string/);
+    expect((await post(`${dash.url}/api/nothing-here`, {}, token)).status).toBe(404);
+    // Nothing was started by any of these (and a bad ?limit falls back to the default).
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await runCount()).toBe(before);
+  });
+
+  it("lists defined agents (and the built-in assistant) with the files that did not load", async () => {
+    const { mkdir: mk, writeFile: wf } = await import("node:fs/promises");
+    await mk(join(dir, ".forge", "agents"), { recursive: true });
+    await wf(join(dir, ".forge", "agents", "reviewer.md"), "---\nname: reviewer\ndescription: Reviews diffs\nmodel: claude-haiku-4-5\ntools: [read_file]\n---\nReview.\n");
+    await wf(join(dir, ".forge", "agents", "broken.md"), "---\nname: Bad Name!\n---\nx\n");
+    dash = await startDashboard({ root: dir, port: 0 });
+    const r = (await (await fetch(`${dash.url}/api/agents`)).json()) as { agents: { name: string; model?: string; tools: string[] }[]; errors: { file: string }[] };
+    expect(r.agents.map((a) => a.name)).toEqual(["assistant", "reviewer"]);
+    expect(r.agents[1]).toMatchObject({ model: "claude-haiku-4-5", tools: ["read_file"] });
+    expect(r.errors.map((e) => e.file)).toEqual([expect.stringContaining("broken.md")]);
+    expect((await fetch(`${dash.url}/static/constructor`)).status).toBe(404);
+  });
 });
 
 describe("configuration problems", () => {
