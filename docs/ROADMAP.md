@@ -350,6 +350,16 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       workflow failure + `--resume`, dashboard request validation and `/api/agents`, the MCP
       HTTP client's handshake/paging/abort/SSE edge cases (functions 59% → 86%)
 
+- [x] 97. Fix the sixth review (6 findings + 1 pre-existing): a skill folder linked to the
+      workspace (`.forge/skills/x -> ../..`) let `read_skill_resource` return `.env` and keys —
+      skill discovery refuses such links and resources never include secrets files; the deny
+      list gained the names it missed (FIDO SSH keys, `.ppk`, Terraform state, `.dev.vars`,
+      `.yarnrc.yml`, …); the ledger follower lost or skipped spend on delete-and-recreate,
+      copytruncate and rename rotation and crashed on a huge ledger — it now holds the file
+      open and reads in chunks from the start; the dashboard and chat use prices added to
+      pricing.json from their next run/turn; a bus watched by two Forges stays counted until
+      both close; `forge ledger --since 7d`
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

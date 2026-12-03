@@ -124,11 +124,14 @@ Statuses: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted`.
 - **File tools** resolve every model-supplied path inside the workspace: the
   nearest existing ancestor is canonicalized (symlinks cannot lead outside),
   dangling symlinks are refused, directory walks never follow symlinks, and
-  outputs are size-capped. Well-known secrets files (`.env` but not
-  `.env.example`, private keys, credential files, anything under `.git/`,
-  `.ssh/`, `.aws/` …) are never read, by name or through a symlink
-  (`isSecretPath`), so their contents reach neither a model nor a trace. Bridged
-  to a CLI agent (`nativeTools: false`) these tools run in forge: the CLI's own
+  outputs are size-capped. Every reader that hands file contents to a model —
+  these tools, `repo_map` and skill resources — refuses a deny list of
+  well-known secrets files (`.env` but not `.env.example`, private keys,
+  credential files, Terraform state, anything under `.git/`, `.ssh/`, `.aws/`
+  …), by name and through symlinks (`isSecretPath` in `core/secrets.ts`); a
+  skill folder that links to the folder it was found in or above it is not
+  loaded. It is a list of common names, not a guarantee. Bridged to a CLI
+  agent (`nativeTools: false`) these tools run in forge: the CLI's own
   permission rules do not apply to them.
 - **Side-effecting tools** (`write_file`, `run_command`) go through an approval
   gate installed by `Forge` for every agent. Default: deny. The CLI approves
