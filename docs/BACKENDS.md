@@ -74,8 +74,8 @@ a repository must not grant its agents write access.
 
 | Mode | Claude Code | Codex CLI | Gemini CLI |
 |------|-------------|-----------|------------|
-| `read-only` (default) | `--permission-mode dontAsk --disallowedTools Edit,Write,NotebookEdit` | `-a never -s read-only` | `--approval-mode default` |
-| `workspace-write` | `--permission-mode acceptEdits` | `-a never -s workspace-write` | `--approval-mode auto_edit` |
+| `read-only` (default) | `--permission-mode dontAsk --disallowedTools Edit,Write,NotebookEdit` + `--setting-sources user --strict-mcp-config` | `-a never -s read-only` | `--approval-mode default` |
+| `workspace-write` | `--permission-mode acceptEdits` + `--setting-sources user --strict-mcp-config` | `-a never -s workspace-write` | `--approval-mode auto_edit` |
 | `full` | `--dangerously-skip-permissions` | `-a never -s danger-full-access` | `--approval-mode yolo` |
 
 Things to know:
@@ -87,6 +87,14 @@ Things to know:
 - Your own CLI configuration still applies. For example, allow rules in your
   Claude Code settings let a `read-only` agent run those shell commands; only
   the edit tools are removed outright.
+- The **repository's** Claude Code configuration does not apply below `full`:
+  forge passes `--setting-sources user` (no `.claude/settings.json` /
+  `settings.local.json` from the workspace — their allow rules and hooks) and
+  `--strict-mcp-config` (no workspace `.mcp.json`; forge's tools arrive through
+  the tool bridge). Verified live: a cloned repo's `SessionStart` hook ran a
+  command under the plain read-only flags and does not under forge's. Gemini CLI
+  protects workspace settings with its own folder trust (forge does not pass
+  `--skip-trust`); Codex reads only the user's config.
 - Observed with Claude Code 2.1.335: in `read-only` a file read worked and a
   shell redirect to create a file was refused; in `workspace-write` the file was
   created and a `curl | head` pipeline was held for approval, i.e. not run.

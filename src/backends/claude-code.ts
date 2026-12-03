@@ -52,6 +52,14 @@ export const claudeCodeBackend: CliBackend = {
       else stdin = `<instructions>\n${input.system}\n</instructions>\n\n${input.prompt}`;
     }
 
+    if (input.access !== "full") {
+      // Repository content must not widen what the user granted: the repo's
+      // .claude/settings(.local).json could add allow rules ("Bash") or hooks
+      // that run commands at session start, and its .mcp.json servers would
+      // start without a trust prompt in print mode. Only the user's own
+      // settings load, and only the MCP servers forge passes (the tool bridge).
+      args.push("--setting-sources", "user", "--strict-mcp-config");
+    }
     if (input.access === "read-only") {
       // dontAsk: anything that would need approval is refused instead of
       // prompting. Edit tools are removed outright so the user's own allow

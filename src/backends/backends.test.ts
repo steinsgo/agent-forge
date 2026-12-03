@@ -32,6 +32,17 @@ describe("access modes", () => {
 });
 
 describe("claude-code backend", () => {
+  it("ignores the repository's Claude Code settings and MCP servers below full access", () => {
+    const base = { system: "", prompt: "x", cwd: "/w" } as const;
+    for (const access of ["read-only", "workspace-write"] as const) {
+      const args = claudeCodeBackend.invocation({ ...base, access }).args;
+      expect(args[args.indexOf("--setting-sources") + 1]).toBe("user");
+      expect(args).toContain("--strict-mcp-config");
+    }
+    const full = claudeCodeBackend.invocation({ ...base, access: "full" }).args;
+    expect(full).not.toContain("--setting-sources");
+  });
+
   it("builds a print-mode invocation with the prompt on stdin", () => {
     const inv = claudeCodeBackend.invocation(input({ model: "sonnet", effort: "high" }));
     expect(inv.stdin).toBe("Say hi");

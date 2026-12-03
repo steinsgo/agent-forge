@@ -188,6 +188,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 64. Tool-bridge prompt fixes found in live runs: with `load_skill` bridged the SKILL.md
       paths are no longer listed too (the agent read each skill twice), and bridged tools
       are listed with their arguments (agents guessed `skill_name`/`fact` and failed once)
+- [ ] 65. Fix findings of the cross-vendor review (7 issues): repo Claude Code settings/hooks
+      under read-only, access of internal calls, process-group timeouts, Claude Code spend
+      before the result event, sibling-model pricing, in-flight bridge calls, resume forks
 
 ## Later / ideas
 
