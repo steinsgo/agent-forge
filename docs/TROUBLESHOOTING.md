@@ -36,6 +36,25 @@ Check `FORGE_OPENAI_BASE_URL` (it wins over `OPENAI_BASE_URL`) and
 server. (A slow local model: the request timeout is the `timeoutMs` option of
 `OpenAICompatibleProvider` in code; there is no environment variable for it.)
 
+**`warning: response hit max_tokens; output may be truncated`**
+The reply reached the output limit of the call. Ask for less at a time, or
+raise the agent's `maxTokens`. A tool call cut off this way is not run; the
+agent is told to retry with a smaller input.
+
+**`warning: the conversation filled the model's context window; output may be truncated — …`**
+Different from the one above: the whole conversation (history, tool results
+and the reply) reached the model's context window, so a larger `maxTokens`
+does not help. Shorten the conversation: a stronger context policy
+(`--context aggressive`, or `server` for API-side clearing) compacts old tool
+results, and in `forge chat` `/new` starts over. A cut-off tool call is not run.
+
+**A remote MCP server restarted while forge was running**
+Nothing to do: when the server answers HTTP 404 for forge's session (it
+restarted, or expired the session), forge starts a new session and sends the
+request once more, as the MCP spec requires. The trace notes it
+(`[mcp:<name>] the server ended the session (HTTP 404); starting a new one`);
+only if the new session cannot be started does the tool call fail.
+
 ## Costs and budgets
 
 **`warning: no price for model "…" (not in forge's table or .forge/pricing.json): its calls are recorded as $0 …`**
