@@ -28,7 +28,10 @@ export interface ContextTraceReport {
 /** Collapse detailed segment keys into groups users recognise. */
 export function segmentGroup(key: string): string {
   if (key === "tools") return "tool definitions";
-  if (key.startsWith("system:skills")) return key === "system:skills-eager" ? "skills (inlined)" : "skills index";
+  if (key === "system:skills-eager") return "skills (inlined)";
+  // preloadSkills: chosen bodies, on purpose — not the index.
+  if (key === "system:skills-preload") return "skills (preloaded)";
+  if (key.startsWith("system:skills")) return "skills index";
   if (key === "system:memory") return "memory";
   if (key.startsWith("system:")) return "system prompt";
   if (key === "history:tool_result") return "tool results";
