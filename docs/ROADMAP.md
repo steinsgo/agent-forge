@@ -453,6 +453,12 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       carry `forge.simulated`. `forge ledger` says "1 of these calls … was"
 - [x] 115. `forge eval list`, `eval history` and the variant table mark simulated run costs
       ("sim" / "~sim", legend under the table; JSON unchanged)
+- [x] 116. Fix the twelfth review (run_command, call ids): a run aborted before the command
+      started still ran it; a SIGTERM-ignoring descendant was never SIGKILLed once the call
+      returned; the tree kill needed `ps` (now /proc on Linux); the SIGKILL phase could hit reused
+      pids (processes now carry their start time); status lines claimed kills after the command had
+      exited; processes left running died at their next write. Clipped output keeps the true tail,
+      UTF-8 is decoded across reads, and call ids the ledger cannot carry are replaced
 
 ## Later / ideas
 
