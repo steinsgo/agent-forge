@@ -152,16 +152,28 @@ export class McpHttpClient {
 
   /** Send a request once connected; resolves with its raw `result`. */
   async request(method: string, params?: Record<string, unknown>, opts: McpRequestOptions = {}): Promise<unknown> {
-    if (this.stateValue === "connecting") await (this.renewing ?? this.connectPromise);
+    if (this.stateValue === "connecting") await this.untilAborted(this.renewing ?? this.connectPromise, method, opts.signal);
     if (this.stateValue !== "connected") throw this.closedError(method);
     try {
       return await this.exchange(method, params, opts);
     } catch (err) {
       if (!(err instanceof SessionEndedError)) throw err;
-      await this.renewSession(err.session);
+      await this.untilAborted(this.renewSession(err.session), method, opts.signal);
       if (this.stateValue !== "connected") throw this.closedError(method);
       return this.exchange(method, params, opts);
     }
+  }
+
+  /** Wait for a step other requests share (a new session), but not past the caller's abort. */
+  private untilAborted(step: Promise<void> | undefined, method: string, signal: AbortSignal | undefined): Promise<void> {
+    if (!step) return Promise.resolve();
+    if (!signal) return step;
+    if (signal.aborted) return Promise.reject(this.abortError(method));
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => reject(this.abortError(method));
+      signal.addEventListener("abort", onAbort, { once: true });
+      step.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+    });
   }
 
   /** The server ended session `ended`: start a new one (once, however many requests saw it end). */

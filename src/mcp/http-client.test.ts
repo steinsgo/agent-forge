@@ -242,6 +242,28 @@ describe("McpHttpClient sessions", () => {
     expect(srv.seen.at(-1)).toMatchObject({ method: "DELETE", headers: { "mcp-session-id": "sess-2" } });
   });
 
+  it("a caller that aborts while a new session is being started stops waiting at once", async () => {
+    let hang = false;
+    const srv = await sessionServer(
+      (msg, res) => json(res, ok(msg, { content: [] })),
+      (msg, res, session) => {
+        if (hang) return; // the restarted server never answers initialize
+        json(res.setHeader("mcp-session-id", session), ok(msg, { protocolVersion: "2025-06-18", capabilities: {} }));
+      },
+    );
+    const client = new McpHttpClient({ name: "s", transport: "http", url: srv.url }, { requestTimeoutMs: 5000 });
+    cleanup.push(() => client.close());
+    await client.connect();
+    srv.restart();
+    hang = true;
+    const ac = new AbortController();
+    const started = Date.now();
+    const pending = client.callTool("a", {}, { signal: ac.signal });
+    setTimeout(() => ac.abort(), 100);
+    await expect(pending).rejects.toThrow(/was aborted/);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
   it("a server that cannot start a new session fails the request and closes the client", async () => {
     let down = false;
     const srv = await sessionServer(
