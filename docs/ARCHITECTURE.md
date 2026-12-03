@@ -148,6 +148,13 @@ Statuses: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted`.
 - **`run_command`** runs one program without a shell, in the workspace, with a
   timeout and output cap, and with credential-like environment variables
   (`*KEY*`, `*TOKEN*`, `*SECRET*`, …) removed from the child environment.
+  On timeout or abort the program and everything it started get SIGTERM, then
+  SIGKILL a second later — also if forge exits first. The tree is found through
+  `/proc` on Linux (each process checked by its start time, so a reused pid is
+  left alone) and `ps` elsewhere; on Windows only the program itself is stopped,
+  and double-forked or `setsid` daemons escape the tree. Clipped output keeps its
+  first 60% and its real end (trailing blank lines do not count), never splitting
+  a character.
 - **MCP servers** are spawned only when an agent that uses them runs (opening a
   workspace, `forge mcp list`, `forge workflow show` never execute configured
   commands) and get an allowlisted environment (PATH, HOME, locale, temp dirs,
