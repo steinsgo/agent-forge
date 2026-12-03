@@ -105,9 +105,11 @@ forge eval run <suite> [--case id]... [--agent name] [--model id] [--judge-model
 - `--case` (repeatable) runs only those cases.
 - `--agent` replaces the suite's default agent; cases that name their own agent keep it.
 - `--model` replaces the model of each case's top-level agent (delegated
-  sub-agents keep theirs). With a CLI: `--model claude-code:haiku`.
+  sub-agents keep theirs). With a CLI: `--model claude-code:haiku`. A comma-separated
+  list runs one variant per model (see below).
 - `--context` picks the context preset, so you can measure what a preset saves
-  on your own tasks (`--label aggressive`, then `forge eval compare`).
+  on your own tasks; a list (`--context off,aggressive`) runs one variant per preset.
+  Context presets apply to API-backed agents; a CLI agent manages its own context.
 - `--max-cost 0.50` stops *starting* cases once agent + judge spend reaches
   the cap; cases already running finish (with `--concurrency N`, up to N − 1
   may still be in flight). Skipped cases are listed and the run exits 1.
@@ -129,6 +131,28 @@ of the same run remembered). In the library: `snapshotMemory()` and
 
 **Exit codes.** `run` exits 0 only when every case passed and none was
 skipped, so it can gate CI. `compare` exits 1 when a case regressed.
+
+## Several models or context presets in one command
+
+`--model` and `--context` take comma-separated lists. The suite runs once per
+combination, each run is saved on its own (labelled with its model and
+preset, after `--label` if you gave one), and a side-by-side table names the
+cheapest variant among those with the best pass rate:
+
+```
+$ forge eval run support --model claude-haiku-4-5,claude-sonnet-4-6 --context off,aggressive
+variant                                 passed  cost     tokens  time  run
+claude-haiku-4-5 · context off          4/4     $0.0058    8.9k  9.1s  eval_0mx7p6…
+claude-haiku-4-5 · context aggressive   4/4     $0.0051    7.2k  8.7s  eval_0mx7p6…
+claude-sonnet-4-6 · context off         4/4      $0.013    8.9k  7.4s  eval_0mx7p6…
+claude-sonnet-4-6 · context aggressive  4/4      $0.011    7.1k  7.0s  eval_0mx7p6…
+best: claude-haiku-4-5 · context aggressive — 100% passed at $0.0051 (−61% cost vs claude-sonnet-4-6 · context off)
+```
+
+(Illustrative numbers.) Every variant starts from the same memory snapshot.
+`--max-cost` covers the whole command: variants that start after the cap is
+reached have all their cases skipped. `--junit` writes one report with a
+`<testsuite>` per variant; `--json` prints `{ runs: [...] }`.
 
 ## In CI
 

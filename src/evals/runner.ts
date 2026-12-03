@@ -84,6 +84,8 @@ export interface EvalRunOptions {
   concurrency?: number;
   /** Stop starting cases once agent + judge spend reaches this many USD (cases already running finish). */
   maxCostUsd?: number;
+  /** Spend already counted against maxCostUsd, e.g. by earlier variants of the same command. */
+  spentUsd?: number;
   timeoutSeconds?: number;
   label?: string;
   /** Extra settings recorded with the run, e.g. provider and context preset. */
@@ -156,7 +158,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
 
   const startedAt = nowIso();
   const started = Date.now();
-  let spent = 0;
+  let spent = opts.spentUsd ?? 0;
   let stopped: string | undefined;
   const jobs: Job[] = cases.flatMap((c, index) => Array.from({ length: repeat }, (_, i) => ({ c, index, attempt: i + 1 })));
   const results: { job: Job; result: EvalCaseResult }[] = [];

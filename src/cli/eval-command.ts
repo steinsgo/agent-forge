@@ -5,7 +5,7 @@ import { compareEvalRuns, listEvalRuns, readEvalRun, saveEvalRun, summarizeCases
 import { loadEvalSuites, type EvalSuite } from "../evals/suite.js";
 import { runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunOptions, type EvalRunRecord } from "../evals/runner.js";
 import { totalTokens } from "../evals/checks.js";
-import { evalRunToJUnit } from "../evals/junit.js";
+import { evalRunsToJUnit } from "../evals/junit.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
@@ -83,6 +83,7 @@ export const evalCommand: Command = {
   help:
     "A suite is a list of tasks with checks (contains, notContains, equals, regex, toolCalled, toolNotCalled, maxCostUsd, maxTokens, maxTurns, maxSeconds, status, judge); see docs/EVALS.md.\n" +
     "run: runs every case (or --case id, repeatable) and saves the result to .forge/eval-runs/<suite>/; exits 1 unless every case passed.\n" +
+    "  --model a,b and/or --context x,y run the suite once per combination and print them side by side (cheapest at the best pass rate first named).\n" +
     "  --model replaces the top-level agent's model, --context picks the context preset, --label names the run for later comparison.\n" +
     "  --repeat N runs each case N times; --max-cost stops starting cases once agent + judge spend reaches the cap.\n" +
     "  Memory writes during a run go to a scratch copy of .forge/memory. Side-effecting tools need --yes, as in workflows.\n" +
@@ -224,12 +225,22 @@ export const evalCommand: Command = {
     if (rest.length > 0) throw new ValidationError(`unexpected argument "${rest[0]}" (use --case to pick cases)`);
     // Validate every flag before opening the workspace (which may start servers).
     const flags = parseProviderFlags(args.values);
-    const context = (args.values["context"] as string | undefined) ?? "balanced";
-    if (!PRESETS.includes(context)) throw new ValidationError(`--context must be one of ${PRESETS.join(", ")}`);
+    /** `--model a,b` / `--context x,y`: comma-separated variants (model ids and presets never contain commas). */
+    const list = (flag: string): string[] | undefined => {
+      const v = args.values[flag];
+      if (v === undefined) return undefined;
+      if (typeof v !== "string" || !v.trim()) throw new ValidationError(`--${flag} needs a value`);
+      const items = v.split(",").map((x) => x.trim());
+      if (items.some((x) => !x)) throw new ValidationError(`--${flag}: empty entry in "${v}"`);
+      return [...new Set(items)];
+    };
+    const contexts = list("context") ?? ["balanced"];
+    for (const c of contexts) if (!PRESETS.includes(c)) throw new ValidationError(`--context must be one of ${PRESETS.join(", ")} (got "${c}")`);
+    const models = list("model");
     const runOpts: EvalRunOptions = {};
     const caseIds = args.values["case"] as string[] | undefined;
     if (caseIds?.length) runOpts.cases = caseIds;
-    for (const [flag, key] of [["agent", "agent"], ["model", "model"], ["judge-model", "judgeModel"], ["label", "label"]] as const) {
+    for (const [flag, key] of [["agent", "agent"], ["judge-model", "judgeModel"], ["label", "label"]] as const) {
       const v = args.values[flag];
       if (v === undefined) continue;
       if (typeof v !== "string" || !v.trim()) throw new ValidationError(`--${flag} needs a value`);
@@ -243,51 +254,104 @@ export const evalCommand: Command = {
     if (maxCost !== undefined) runOpts.maxCostUsd = maxCost;
     const timeout = positiveNum(args.values["timeout"], "timeout");
     if (timeout !== undefined) runOpts.timeoutSeconds = timeout;
-    runOpts.settings = { context, provider: flags.provider ?? "default", ...(flags.cliAccess ? { access: flags.cliAccess } : {}) };
     const junit = args.values["junit"];
     if (junit !== undefined && (typeof junit !== "string" || !junit.trim())) throw new ValidationError("--junit needs a file path");
 
+    // One run per (model, context) combination; a single one is the plain case.
+    const variants = (models ?? [undefined]).flatMap((model) => contexts.map((context) => ({ model, context })));
+    const matrix = variants.length > 1;
+    const variantName = (v: { model: string | undefined; context: string }) =>
+      [models && models.length > 1 ? v.model : undefined, contexts.length > 1 ? `context ${v.context}` : undefined].filter(Boolean).join(" · ");
     const previous = (await listEvalRuns(paths.forgeDir, suite.name))[0];
-    const memory = await snapshotMemory(join(paths.forgeDir, "memory"));
-    try {
-      const opts: ForgeOptions = { root: paths.root, context: context as ContextPreset, ...flags, cliEnv: io.env, memoryDir: memory.dir };
-      // Unattended like workflows: side-effecting tools need --yes, otherwise they are denied.
-      if (args.values["yes"]) opts.approve = cliApprover({ yes: true, err: io.err });
-      opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), err: io.err });
-      const forge = await Forge.open(opts);
-      let record: EvalRunRecord;
+    const repeatShown = runOpts.repeat ?? suite.repeat ?? 1;
+    const done: { name: string; record: EvalRunRecord; file: string }[] = [];
+    let spent = 0;
+    for (const v of variants) {
+      const name = variantName(v);
+      const label = matrix ? [runOpts.label, name].filter(Boolean).join(" · ") : runOpts.label;
+      // Every variant starts from the same memory: writes go to a fresh scratch copy.
+      const memory = await snapshotMemory(join(paths.forgeDir, "memory"));
       try {
-        const repeatShown = runOpts.repeat ?? suite.repeat ?? 1;
-        if (!json) io.err(style(io, "gray", `${suite.name}: ${(runOpts.cases?.length ?? suite.cases.length) * repeatShown} case run(s)…`));
-        record = await runEvalSuite(forge, suite, { ...runOpts, ...(json ? {} : { onCaseEnd: (r) => io.err(caseLine(io, r, repeatShown)) }) });
+        const opts: ForgeOptions = { root: paths.root, context: v.context as ContextPreset, ...flags, cliEnv: io.env, memoryDir: memory.dir };
+        // Unattended like workflows: side-effecting tools need --yes, otherwise they are denied.
+        if (args.values["yes"]) opts.approve = cliApprover({ yes: true, err: io.err });
+        opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), err: io.err });
+        const forge = await Forge.open(opts);
+        let record: EvalRunRecord;
+        try {
+          if (!json) io.err(style(io, "gray", `${suite.name}${name ? ` · ${name}` : ""}: ${(runOpts.cases?.length ?? suite.cases.length) * repeatShown} case run(s)…`));
+          record = await runEvalSuite(forge, suite, {
+            ...runOpts,
+            ...(label ? { label } : {}),
+            ...(v.model ? { model: v.model } : {}),
+            spentUsd: spent,
+            settings: { context: v.context, provider: flags.provider ?? "default", ...(flags.cliAccess ? { access: flags.cliAccess } : {}) },
+            ...(json ? {} : { onCaseEnd: (r: EvalCaseResult) => io.err(caseLine(io, r, repeatShown)) }),
+          });
+        } finally {
+          await forge.close();
+        }
+        spent += record.totals.costUsd + record.totals.judgeCostUsd;
+        done.push({ name, record, file: await saveEvalRun(paths.forgeDir, record) });
       } finally {
-        await forge.close();
+        await memory.cleanup();
       }
-      const file = await saveEvalRun(paths.forgeDir, record);
-      const junitFile = typeof junit === "string" ? resolve(io.cwd, junit) : undefined;
-      if (junitFile) {
-        await mkdir(dirname(junitFile), { recursive: true });
-        await writeFile(junitFile, evalRunToJUnit(record), "utf8");
-      }
-      const cmp = previous ? await readEvalRun(paths.forgeDir, suite.name, previous.id) : undefined;
-      if (json) {
-        printJson(io, { ...record, file, ...(junitFile ? { junit: junitFile } : {}), ...(cmp ? { comparison: compareEvalRuns(cmp, record) } : {}) });
-      } else {
-        const byCase = summarizeCases(record.cases);
-        io.out(
-          table(
-            ["case", "result", "cost", "tokens", "time"],
-            byCase.map((c) => [c.id, passCell(io, c.passed, c.attempts), formatUsd(c.avgCostUsd), formatTokens(c.avgTokens), formatDuration(c.avgDurationMs)]),
-          ),
-        );
-        io.out(summaryLine(io, record));
-        if (cmp) io.out(`vs ${runRef(cmp)}: ${comparisonLine(compareEvalRuns(cmp, record))}`);
-        io.out(style(io, "gray", `saved ${relative(paths.root, file)} · details: forge eval show ${suite.name} ${record.id}`));
-        if (junitFile) io.out(style(io, "gray", `JUnit XML: ${relative(io.cwd, junitFile) || junitFile}`));
-      }
-      return record.totals.passed === record.totals.attempts ? 0 : 1;
-    } finally {
-      await memory.cleanup();
     }
+
+    const junitFile = typeof junit === "string" ? resolve(io.cwd, junit) : undefined;
+    if (junitFile) {
+      await mkdir(dirname(junitFile), { recursive: true });
+      await writeFile(junitFile, evalRunsToJUnit(done.map((d) => d.record)), "utf8");
+    }
+    const allPassed = done.every((d) => d.record.totals.passed === d.record.totals.attempts);
+
+    if (matrix) {
+      if (json) {
+        printJson(io, { runs: done.map((d) => ({ variant: d.name, ...d.record, file: d.file })), ...(junitFile ? { junit: junitFile } : {}) });
+        return allPassed ? 0 : 1;
+      }
+      const total = (r: EvalRunRecord) => r.totals.costUsd + r.totals.judgeCostUsd;
+      io.out(
+        table(
+          ["variant", "passed", "cost", "tokens", "time", "run"],
+          done.map((d) => {
+            const t = d.record.totals;
+            const ran = t.attempts - t.skipped;
+            return [d.name, `${t.passed}/${ran}${t.skipped ? ` (+${t.skipped} skipped)` : ""}`, formatUsd(total(d.record)), formatTokens(t.tokens), formatDuration(t.durationMs), d.record.id];
+          }),
+        ),
+      );
+      // The cheapest variant among those with the best pass rate.
+      const ran = done.filter((d) => d.record.totals.attempts > d.record.totals.skipped);
+      const bestRate = Math.max(...ran.map((d) => d.record.totals.passRate));
+      const best = ran.filter((d) => d.record.totals.passRate === bestRate).sort((a, b) => total(a.record) - total(b.record))[0];
+      const priciest = [...ran].sort((a, b) => total(b.record) - total(a.record))[0];
+      if (best) {
+        const vs = priciest && priciest !== best && total(priciest.record) > 0 ? ` (${delta(total(priciest.record), total(best.record))} cost vs ${priciest.name})` : "";
+        io.out(`best: ${best.name} — ${rate(bestRate)} passed at ${formatUsd(total(best.record))}${vs}`);
+      }
+      io.out(style(io, "gray", `saved ${done.length} runs in ${relative(paths.root, join(paths.forgeDir, "eval-runs", suite.name))} · compare two: forge eval compare ${suite.name} <run> <run>`));
+      if (junitFile) io.out(style(io, "gray", `JUnit XML: ${relative(io.cwd, junitFile) || junitFile}`));
+      return allPassed ? 0 : 1;
+    }
+
+    const { record, file } = done[0] as { record: EvalRunRecord; file: string };
+    const cmp = previous ? await readEvalRun(paths.forgeDir, suite.name, previous.id) : undefined;
+    if (json) {
+      printJson(io, { ...record, file, ...(junitFile ? { junit: junitFile } : {}), ...(cmp ? { comparison: compareEvalRuns(cmp, record) } : {}) });
+    } else {
+      const byCase = summarizeCases(record.cases);
+      io.out(
+        table(
+          ["case", "result", "cost", "tokens", "time"],
+          byCase.map((c) => [c.id, passCell(io, c.passed, c.attempts), formatUsd(c.avgCostUsd), formatTokens(c.avgTokens), formatDuration(c.avgDurationMs)]),
+        ),
+      );
+      io.out(summaryLine(io, record));
+      if (cmp) io.out(`vs ${runRef(cmp)}: ${comparisonLine(compareEvalRuns(cmp, record))}`);
+      io.out(style(io, "gray", `saved ${relative(paths.root, file)} · details: forge eval show ${suite.name} ${record.id}`));
+      if (junitFile) io.out(style(io, "gray", `JUnit XML: ${relative(io.cwd, junitFile) || junitFile}`));
+    }
+    return allPassed ? 0 : 1;
   },
 };

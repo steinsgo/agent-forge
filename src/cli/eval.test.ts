@@ -161,6 +161,44 @@ describe("forge eval", () => {
     expect(r.settings).toMatchObject({ provider: "claude-code" });
   });
 
+  it("runs one variant per model and context preset and names the cheapest at the best pass rate", async () => {
+    await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
+    const io = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--model", "claude-haiku-4-5,claude-opus-5-5", "--context", "off,aggressive", "--label", "sweep"], io)).toBe(0);
+    const out = io.stdout.join("\n");
+    for (const v of ["claude-haiku-4-5 · context off", "claude-haiku-4-5 · context aggressive", "claude-opus-5-5 · context off", "claude-opus-5-5 · context aggressive"]) expect(out).toMatch(new RegExp(`${v}\\s+2/2\\s+\\$`));
+    expect(out).toMatch(/best: claude-haiku-4-5 · context (off|aggressive) — 100% passed at \$[\d.]+ \(−\d+% cost vs claude-opus-5-5 · context (off|aggressive)\)/);
+    expect(io.stderr.join("\n")).toContain("smoke · claude-opus-5-5 · context aggressive: 2 case run(s)…");
+    const history = testIo();
+    await main(["eval", "history", "smoke", "--json"], history);
+    const runs = JSON.parse(history.stdout.join("\n")) as { label: string; settings: Record<string, unknown> }[];
+    expect(runs.map((r) => r.label).sort()).toEqual(["sweep · claude-haiku-4-5 · context aggressive", "sweep · claude-haiku-4-5 · context off", "sweep · claude-opus-5-5 · context aggressive", "sweep · claude-opus-5-5 · context off"]);
+    expect(runs.find((r) => r.label === "sweep · claude-opus-5-5 · context off")?.settings).toMatchObject({ model: "claude-opus-5-5", context: "off" });
+
+    // One JUnit report with a testsuite per variant; JSON lists every run.
+    const j = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--context", "light,balanced", "--json", "--junit", "out/r.xml"], j)).toBe(0);
+    const parsed = JSON.parse(j.stdout.join("\n")) as { runs: { variant: string; file: string }[]; junit: string };
+    expect(parsed.runs.map((r) => r.variant)).toEqual(["context light", "context balanced"]);
+    const xml = await readFile(join(dir, "out", "r.xml"), "utf8");
+    expect(xml).toContain('<testsuites name="forge eval" tests="4" failures="0" errors="0" skipped="0"');
+    expect(xml).toContain('<testsuite name="smoke (context light)"');
+    expect(xml).toContain('<testsuite name="smoke (context balanced)"');
+  });
+
+  it("counts earlier variants against --max-cost and rejects empty list entries", async () => {
+    await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
+    const io = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--model", "claude-haiku-4-5,claude-opus-5-5", "--max-cost", "0.000001"], io)).toBe(1);
+    expect(io.stdout.join("\n")).toMatch(/claude-opus-5-5\s+0\/0 \(\+2 skipped\)/);
+    expect(io.stderr.join("\n")).toContain("skipped: cost cap of $0.000001 reached");
+    const bad = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--context", "off,"], bad)).toBe(1);
+    expect(bad.stderr.join("\n")).toContain('--context: empty entry in "off,"');
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--context", "off,huge"], bad)).toBe(1);
+    expect(bad.stderr.join("\n")).toContain('(got "huge")');
+  });
+
   it("init --template team adds the example eval suite", async () => {
     const io = testIo();
     expect(await main(["init", "--template", "team"], io)).toBe(0);

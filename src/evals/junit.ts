@@ -43,22 +43,44 @@ function testcase(suite: string, c: EvalCaseResult, repeat: boolean): string {
  * cases skipped by the cost cap as <skipped>, the answer in <system-out>.
  */
 export function evalRunToJUnit(r: EvalRunRecord): string {
-  const t = r.totals;
-  const repeat = r.cases.some((c) => c.attempt > 1);
+  return evalRunsToJUnit([r]);
+}
+
+interface Counts {
+  tests: number;
+  failures: number;
+  errors: number;
+  skipped: number;
+  ms: number;
+}
+
+const countsOf = (r: EvalRunRecord): Counts => {
   const errors = r.cases.filter((c) => c.status === "error" && !c.pass).length;
-  const failures = t.failed - errors;
-  const counts = `tests="${t.attempts}" failures="${failures}" errors="${errors}" skipped="${t.skipped}" time="${secs(t.durationMs)}"`;
-  const props = Object.entries({ ...r.settings, ...(r.label ? { label: r.label } : {}), evalRun: r.id, costUsd: (t.costUsd + t.judgeCostUsd).toFixed(6), tokens: t.tokens });
-  return [
-    `<?xml version="1.0" encoding="UTF-8"?>`,
-    `<testsuites name="forge eval" ${counts}>`,
-    `  <testsuite name="${esc(r.suite)}" ${counts} timestamp="${esc(r.startedAt)}">`,
-    `    <properties>`,
-    ...props.map(([k, v]) => `      <property name="${esc(k)}" value="${esc(String(v))}"/>`),
-    `    </properties>`,
-    ...r.cases.map((c) => testcase(r.suite, c, repeat)),
-    `  </testsuite>`,
-    `</testsuites>`,
-    "",
-  ].join("\n");
+  return { tests: r.totals.attempts, failures: r.totals.failed - errors, errors, skipped: r.totals.skipped, ms: r.totals.durationMs };
+};
+const attrs = (c: Counts) => `tests="${c.tests}" failures="${c.failures}" errors="${c.errors}" skipped="${c.skipped}" time="${secs(c.ms)}"`;
+
+/**
+ * Several runs (e.g. one per model of `forge eval run --model a,b`) as one
+ * report: a <testsuite> per run, named `<suite> (<label>)` when there are
+ * several.
+ */
+export function evalRunsToJUnit(runs: readonly EvalRunRecord[]): string {
+  const all = runs.map(countsOf);
+  const sum = all.reduce((a, c) => ({ tests: a.tests + c.tests, failures: a.failures + c.failures, errors: a.errors + c.errors, skipped: a.skipped + c.skipped, ms: a.ms + c.ms }), { tests: 0, failures: 0, errors: 0, skipped: 0, ms: 0 });
+  const suites = runs.flatMap((r, i) => {
+    const t = r.totals;
+    const name = runs.length > 1 ? `${r.suite} (${r.label ?? r.id})` : r.suite;
+    const repeat = r.cases.some((c) => c.attempt > 1);
+    const props = Object.entries({ ...r.settings, ...(r.label ? { label: r.label } : {}), evalRun: r.id, costUsd: (t.costUsd + t.judgeCostUsd).toFixed(6), tokens: t.tokens });
+    return [
+      `  <testsuite name="${esc(name)}" ${attrs(all[i] as Counts)} timestamp="${esc(r.startedAt)}">`,
+      `    <properties>`,
+      ...props.map(([k, v]) => `      <property name="${esc(k)}" value="${esc(String(v))}"/>`),
+      `    </properties>`,
+      ...r.cases.map((c) => testcase(name, c, repeat)),
+      `  </testsuite>`,
+    ];
+  });
+  return [`<?xml version="1.0" encoding="UTF-8"?>`, `<testsuites name="forge eval" ${attrs(sum)}>`, ...suites, `</testsuites>`, ""].join("\n");
 }

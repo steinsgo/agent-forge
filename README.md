@@ -71,7 +71,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge run "<task>"` | run an agent (`--agent`, `--model`, `--context off\|light\|balanced\|aggressive\|server`, `--budget-usd`, `--timeout`, `--cache-ttl 1h`, `--allow-write`, `--allow-exec`, `--yes`, `--json`; `--provider anthropic\|echo\|claude-code\|codex\|gemini`, `--access read-only\|workspace-write\|full` for agent CLIs) |
 | `forge chat` | interactive session in one trace (`/new`, `/cost`, `/exit`) |
 | `forge workflow list\|show\|run` | declarative YAML workflows (`--resume` after a failure) |
-| `forge eval list\|run\|history\|show\|compare` | eval suites in `.forge/evals/*.yaml`: pass rate, cost and tokens per case, run-to-run comparison (`--model`, `--context`, `--repeat`, `--max-cost`, `--label`, `--junit` for CI) |
+| `forge eval list\|run\|history\|show\|compare` | eval suites in `.forge/evals/*.yaml`: pass rate, cost and tokens per case, run-to-run comparison; `--model a,b --context x,y` compares models/presets side by side (`--repeat`, `--max-cost`, `--label`, `--junit` for CI) |
 | `forge agents` | agent definitions in `.forge/agents/*.md` |
 | `forge runs` / `forge trace <id\|latest>` | runs and their event timelines |
 | `forge skills list\|show\|validate\|new\|enable\|disable` | manage skills and see their token cost |

@@ -207,6 +207,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       errors, skipped, answer/cost/trace in system-out; XML-invalid characters replaced,
       checked with a real XML parser); docs/EVALS.md gains a GitHub Actions example
 
+- [x] 69. `forge eval run --model a,b --context x,y`: one saved run per combination, a
+      side-by-side table and the cheapest variant at the best pass rate; `--max-cost`
+      spans all variants, `--junit` gets a testsuite per variant
+
 ## Later / ideas
 
 - OpenAI-compatible provider adapter
