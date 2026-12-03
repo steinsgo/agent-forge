@@ -320,6 +320,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 91. Calls without a price are marked in the ledger: `forge ledger` says the totals are
       incomplete and by which models, the dashboard lists them among its problems
 
+- [x] 92. Packed-tarball walkthrough again (init → doctor → live eval through Claude Code →
+      JUnit → eval add → ledger): passes; it ran into the account's usage limit first, which
+      showed that a run whose cases all failed before the model answered became the default
+      baseline (any cost "up from $0") — such runs are no longer baselines
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

@@ -290,8 +290,9 @@ when the cases both runs ran cost / use more than N% more than the baseline
 model actually used — an override, the agent definition's or the workspace
 default; runs saved before 2026-12-04 recorded only overrides and are not
 compared on it — judge model, context preset, provider, access, skills mode) that ran
-every case this run ran — a quick `--case a` run or a run with another model is
-never the yardstick; if no such run ran them all, the newest with the same
+every case this run ran — a quick `--case a` run, a run with another model or a
+run whose cases all failed before the model answered (an outage, a CLI at its
+usage limit: $0 says nothing about cost) is never the yardstick; if no such run ran them all, the newest with the same
 settings. With no run of the same settings and no `--baseline`, the command
 refuses to start. Cases the baseline did not run are not compared, and the
 output names them (`not compared (not run there): c`, `over 2 of 3 cases`), so

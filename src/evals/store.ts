@@ -237,11 +237,23 @@ export function ranCaseIds(run: Pick<EvalRunRecord, "cases">): string[] {
 }
 
 /**
+ * Ids of the cases a run measured: at least one attempt that ended ok or used
+ * tokens. A case that failed before the model answered (an outage, a CLI that
+ * was not logged in or hit its usage limit) cost $0 and says nothing about cost.
+ */
+export function measuredCaseIds(run: Pick<EvalRunRecord, "cases">): string[] {
+  const ids = new Set<string>();
+  for (const c of run.cases) if (c.status !== "skipped" && (c.status === "ok" || totalTokens(c.usage) > 0)) ids.add(c.id);
+  return [...ids];
+}
+
+/**
  * The run a new run is compared with when no baseline is named: the newest of
- * `earlier` (newest first, as listEvalRuns returns them) that ran every one of
- * `caseIds`; failing that, the newest at all (the comparison then shows the
- * cases it lacks as "added"). A quick `--case a` run is never silently the
- * yardstick for the whole suite. `sameSettings` (for cost/token gates) only
+ * `earlier` (newest first, as listEvalRuns returns them) that measured every
+ * one of `caseIds`; failing that, the newest that measured any (the comparison
+ * then shows the cases it lacks as "added"). A quick `--case a` run is never
+ * silently the yardstick for the whole suite, nor a run that measured nothing
+ * (every case failed before the model answered: any cost would look "up from $0"). `sameSettings` (for cost/token gates) only
  * considers runs with the same agent, model, judge model, context preset,
  * provider, access and skills mode.
  */
@@ -256,8 +268,9 @@ export async function pickBaseline(
     if (s.suite !== head.suite || (opts.sameSettings && settingsDiff(s.settings, head.settings).length > 0)) continue;
     const run = await readEvalRun(forgeDir, s.suite, s.id);
     if (!run) continue;
-    const ran = new Set(ranCaseIds(run));
-    if (head.caseIds.every((id) => ran.has(id))) return run;
+    const measured = new Set(measuredCaseIds(run));
+    if (measured.size === 0) continue;
+    if (head.caseIds.every((id) => measured.has(id))) return run;
     partial ??= run;
   }
   return partial;

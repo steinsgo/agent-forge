@@ -396,6 +396,26 @@ describe("forge eval", () => {
     expect(text.stdout.join("\n")).toContain("gate cost unknown (no price for mystery-model-m1: add it to .forge/pricing.json): FAIL");
   });
 
+  it("a run in which every case failed before the model answered (an outage) is never the baseline", async () => {
+    await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
+    const good = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--json"], good)).toBe(0);
+    const goodRun = JSON.parse(good.stdout.join("\n")) as EvalRunRecord & { file: string };
+    // As a CLI at its usage limit leaves it: every case an error, no tokens, $0.
+    const outage: EvalRunRecord = {
+      ...goodRun,
+      id: "eval_outage",
+      startedAt: new Date(Date.parse(goodRun.startedAt) + 60_000).toISOString(),
+      cases: goodRun.cases.map((c) => ({ ...c, status: "error", pass: false, error: "Claude Code failed: You've hit your limit", costUsd: 0, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } })),
+    };
+    const { file: _f, ...record } = outage as EvalRunRecord & { file?: string };
+    await writeFile(join(dir, ".forge", "eval-runs", "smoke", "eval_outage.json"), JSON.stringify(record));
+    const gated = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--max-cost-increase", "50"], gated)).toBe(0);
+    expect(gated.stdout.join("\n")).toContain(`vs ${goodRun.id}`);
+    expect(gated.stdout.join("\n")).toMatch(/gate cost .*: ok/);
+  });
+
   it("a variant whose model has no price is never 'the cheapest', and its cost shows as unknown", async () => {
     await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
     const io = testIo();
