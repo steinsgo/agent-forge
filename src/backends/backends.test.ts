@@ -32,6 +32,56 @@ describe("access modes", () => {
   });
 });
 
+describe("claude-code stream shapes", () => {
+  const line = (o: unknown) => JSON.stringify(o);
+  const delta = (t: string, parent: string | null = null) => line({ type: "stream_event", parent_tool_use_id: parent, event: { type: "content_block_delta", delta: { type: "text_delta", text: t } } });
+  const start = (id: string, parent: string | null = null) => line({ type: "stream_event", parent_tool_use_id: parent, event: { type: "message_start", message: { id } } });
+  const assistant = (id: string, content: unknown[], parent: string | null = null) => line({ type: "assistant", parent_tool_use_id: parent, message: { id, content, usage: { input_tokens: 10, output_tokens: 5 } } });
+
+  it("streams several messages as one answer: separated, never repeated, sub-agent text kept out", () => {
+    const stream = [
+      line({ type: "system", subtype: "init", model: "claude-haiku-5-5" }),
+      start("m1"),
+      delta("Let me check."),
+      assistant("m1", [{ type: "text", text: "Let me check." }, { type: "tool_use", name: "Read", input: { file_path: "/work/src/a.ts" } }]),
+      // A sub-agent (Task tool) talks on the side: activity, not answer.
+      start("s1", "toolu_1"),
+      delta("sub-agent musing", "toolu_1"),
+      assistant("s1", [{ type: "text", text: "sub-agent musing" }, { type: "tool_use", name: "Grep", input: { pattern: "x" } }], "toolu_1"),
+      start("m2"),
+      delta("Done: "),
+      delta("a.ts exports add()."),
+      assistant("m2", [{ type: "text", text: "Done: a.ts exports add()." }]),
+      // Without partial messages the text arrives only with the message.
+      assistant("m3", [{ type: "text", text: "Also: no tests." }]),
+      line({ type: "result", subtype: "success", is_error: false, result: "Done: a.ts exports add().\n\nAlso: no tests.", session_id: "sess-from-result", num_turns: 3, total_cost_usd: 0.002, usage: { input_tokens: 30, output_tokens: 15 } }),
+      "not json at all",
+    ].join("\n");
+    const { out, text, activity } = replay(claudeCodeBackend, stream);
+    expect(text).toBe("Let me check.\n\nDone: a.ts exports add().\n\nAlso: no tests.");
+    expect(text).not.toContain("sub-agent");
+    expect(activity.map((a) => a.tool)).toEqual(["Read", "Grep"]);
+    expect(out).toMatchObject({ ok: true, toolCalls: 2, sessionId: "sess-from-result", turns: 3, costUsd: 0.002 });
+  });
+
+  it("names why a run failed: the CLI's errors, its result text, or the subtype", () => {
+    const fail = (r: Record<string, unknown>) => replay(claudeCodeBackend, line({ type: "result", ...r })).out;
+    expect(fail({ subtype: "error_during_execution", is_error: true, errors: ["API Error: 529 overloaded", 7] })).toMatchObject({ ok: false, error: "API Error: 529 overloaded" });
+    expect(fail({ subtype: "success", is_error: true, result: "You've hit your 5-hour limit" })).toMatchObject({ ok: false, error: "You've hit your 5-hour limit" });
+    expect(fail({ subtype: "error_max_turns" })).toMatchObject({ ok: false, error: "claude ended with error_max_turns" });
+  });
+
+  it("reads `auth status` defensively", () => {
+    const parse = claudeCodeBackend.loginStatus?.parse;
+    if (!parse) throw new Error("no login check");
+    expect(parse('{"loggedIn": true, "authMethod": "oauth_token", "email": "x@example.com"}')).toEqual({ loggedIn: true, method: "oauth_token" });
+    expect(parse('{"loggedIn": false}')).toEqual({ loggedIn: false });
+    expect(parse('{"loggedIn": "yes"}')).toBeUndefined();
+    expect(parse('{"loggedIn": true, "authMethod": "a b c <script>"}')).toEqual({ loggedIn: true });
+    expect(parse("Usage: claude auth …")).toBeUndefined();
+  });
+});
+
 describe("claude-code backend", () => {
   it("keeps the usage of messages seen before a run dies without a result (timeout, abort, crash)", () => {
     const msg = (id: string, usage: Record<string, number>, content: unknown[] = [{ type: "text", text: "…" }]) =>
