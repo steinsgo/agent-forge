@@ -251,6 +251,56 @@ describe("forge eval", () => {
     expect(rec.stopped).toBe("aborted");
   });
 
+  it("gates cost and tokens against a committed baseline file in run and compare", async () => {
+    await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
+    // Gates need something to compare with: refused before anything runs.
+    const early = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--max-cost-increase", "10"], early)).toBe(1);
+    expect(early.stderr.join("\n")).toContain("the cost/token gates need a baseline");
+    expect(await readdir(join(dir, ".forge"))).not.toContain("eval-runs");
+
+    const first = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--json"], first)).toBe(0);
+    const saved = JSON.parse(first.stdout.join("\n")) as EvalRunRecord & { file: string };
+    await mkdir(join(dir, "baselines"));
+    const base = JSON.parse(await readFile(saved.file, "utf8")) as EvalRunRecord;
+    await writeFile(join(dir, "baselines", "smoke.json"), JSON.stringify(base));
+    // A cheaper baseline: the same run now costs twice as much per case.
+    await writeFile(join(dir, "baselines", "cheap.json"), JSON.stringify({ ...base, cases: base.cases.map((c) => ({ ...c, costUsd: c.costUsd / 2 })) }));
+
+    const same = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--baseline", "baselines/smoke.json", "--max-cost-increase", "0", "--max-token-increase", "0"], same)).toBe(0);
+    expect(same.stdout.join("\n")).toMatch(/vs eval_\w+ \(baseline\): pass 100% → 100%/);
+    expect(same.stdout.join("\n")).toMatch(/gate cost \$[\d.]+ → \$[\d.]+ \(±0(\.0)?%, at most \+0%\): ok/);
+    expect(same.stdout.join("\n")).toMatch(/gate tokens [\d.k]+ → [\d.k]+ \(±0(\.0)?%, at most \+0%\): ok/);
+
+    const dearer = testIo();
+    expect(await main(["eval", "run", "smoke", "--provider", "echo", "--baseline", "baselines/cheap.json", "--max-cost-increase", "10%", "--json"], dearer)).toBe(1);
+    const r = JSON.parse(dearer.stdout.join("\n")) as { gates: { metric: string; ok: boolean; changePct: number }[] };
+    expect(r.gates).toEqual([expect.objectContaining({ metric: "cost", ok: false })]);
+    expect(r.gates[0]?.changePct).toBeCloseTo(100, 5);
+
+    const cmp = testIo();
+    expect(await main(["eval", "compare", "smoke", "baselines/cheap.json", saved.id, "--max-cost-increase", "150"], cmp)).toBe(0);
+    expect(cmp.stdout.join("\n")).toMatch(/gate cost .*\(\+100%, at most \+150%\): ok/);
+    const cmp2 = testIo();
+    expect(await main(["eval", "compare", "smoke", "baselines/cheap.json", saved.id, "--max-cost-increase", "50"], cmp2)).toBe(1);
+    expect(cmp2.stdout.join("\n")).toMatch(/gate cost .*\(\+100%, at most \+50%\): FAIL/);
+
+    // Wrong baselines are refused before running.
+    await writeFile(join(dir, ".forge", "evals", "other.yaml"), "name: other\ncases: [{id: a, task: b}]\n");
+    for (const [argv, msg] of [
+      [["eval", "run", "other", "--provider", "echo", "--baseline", "baselines/smoke.json"], /baselines\/smoke\.json is a run of suite "smoke", not "other"/],
+      [["eval", "run", "smoke", "--provider", "echo", "--baseline", "baselines/none.json"], /baselines\/none\.json is not a saved eval run/],
+      [["eval", "run", "smoke", "--provider", "echo", "--baseline", "baselines/smoke.json", "--context", "off,light"], /take a single variant/],
+      [["eval", "compare", "smoke", "baselines/smoke.json", "--max-token-increase", "lots"], /--max-token-increase must be a percentage/],
+    ] as [string[], RegExp][]) {
+      const io = testIo();
+      expect(await main(argv, io), argv.join(" ")).toBe(1);
+      expect(io.stderr.join("\n"), argv.join(" ")).toMatch(msg);
+    }
+  });
+
   it("init --template team adds the example eval suite", async () => {
     const io = testIo();
     expect(await main(["init", "--template", "team"], io)).toBe(0);

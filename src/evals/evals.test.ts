@@ -9,7 +9,7 @@ import type { ModelRequest } from "../core/types.js";
 import { emptyUsage } from "../core/types.js";
 import { evaluateCheck, judgePrompt, parseJudgeReply, type EvalObservation } from "./checks.js";
 import { JUDGE_AGENT, runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunRecord } from "./runner.js";
-import { compareEvalRuns, listEvalRuns, readEvalRun, saveEvalRun, summarizeCases } from "./store.js";
+import { compareEvalRuns, evalGates, listEvalRuns, readEvalRun, saveEvalRun, summarizeCases } from "./store.js";
 import { loadEvalSuites, parseCheck, parseEvalSuite, type EvalSuite } from "./suite.js";
 
 let dir: string;
@@ -412,6 +412,22 @@ describe("saved runs", () => {
     expect(cmp.common.head.costUsd).toBeCloseTo(0.005 + 0.01 + 0.01 + 0.01 + 0.01, 10);
     expect(cmp.common.base.passRate).toBeCloseTo((1 + 0 + 1 + 0.5 + 0) / 5, 10);
     expect(cmp.common.head.passRate).toBeCloseTo((1 + 1 + 0 + 0.5 + 0) / 5, 10);
+  });
+});
+
+describe("evalGates", () => {
+  it("passes within the limit, fails above it, and fails with nothing in common or from zero", () => {
+    const base = record("eval_1", "t1", [["a", true, 0.01], ["b", true, 0.01]]);
+    const dearer = record("eval_2", "t2", [["a", true, 0.011], ["b", true, 0.0115]]);
+    const gates = evalGates(compareEvalRuns(base, dearer), { maxCostIncreasePct: 10, maxTokenIncreasePct: 20 });
+    expect(gates.map((g) => [g.metric, g.ok])).toEqual([["cost", false], ["tokens", true]]);
+    for (const g of gates) expect(g.changePct).toBeCloseTo(12.5, 6);
+    expect(evalGates(compareEvalRuns(base, dearer), {})).toEqual([]);
+    const disjoint = evalGates(compareEvalRuns(base, record("eval_3", "t3", [["z", true, 0.001]])), { maxCostIncreasePct: 50 });
+    expect(disjoint).toEqual([expect.objectContaining({ ok: false })]);
+    const free = record("eval_4", "t4", [["a", true, 0]]);
+    expect(evalGates(compareEvalRuns(free, free), { maxCostIncreasePct: 0 })[0]).toMatchObject({ ok: true, changePct: null });
+    expect(evalGates(compareEvalRuns(free, record("eval_5", "t5", [["a", true, 0.001]])), { maxCostIncreasePct: 1000 })[0]).toMatchObject({ ok: false, changePct: null });
   });
 });
 

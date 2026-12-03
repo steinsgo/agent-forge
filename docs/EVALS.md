@@ -116,7 +116,8 @@ forge eval run <suite> [--case id]... [--agent name] [--model id] [--judge-model
                        [--context off|light|balanced|aggressive|server]
                        [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode]
                        [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec]
-                       [--label text] [--junit file] [--yes] [--json]
+                       [--label text] [--junit file] [--baseline run|file.json]
+                       [--max-cost-increase pct] [--max-token-increase pct] [--yes] [--json]
 ```
 
 - `--case` (repeatable) runs only those cases.
@@ -146,9 +147,10 @@ project. Cases of one run share that copy (a case may see what an earlier case
 of the same run remembered). In the library: `snapshotMemory()` and
 `Forge.open({ memoryDir })`.
 
-**Exit codes.** `run` exits 0 only when every case passed and none was
-skipped, so it can gate CI; 130 when interrupted. `compare` exits 1 when a case
-regressed, with or without `--json`.
+**Exit codes.** `run` exits 0 only when every case passed, none was skipped
+and every cost/token gate held, so it can gate CI; 130 when interrupted.
+`compare` exits 1 when a case regressed or a gate failed, with or without
+`--json`.
 
 **Ctrl-C.** The running cases are aborted (vendor CLIs and the processes they
 started are stopped), the remaining ones are skipped, and the run is still
@@ -211,8 +213,32 @@ jobs:
 ```
 
 `--max-cost` bounds what one CI run can spend. `.forge/eval-runs/` is not kept
-between CI jobs; upload it (as above) or commit chosen runs if you want
-`forge eval compare` against a baseline later.
+between CI jobs; upload it (as above), or commit a run you trust as the
+baseline and gate on it.
+
+### Cost and token gates
+
+A change can keep every case passing and still make the agent much more
+expensive (a longer prompt, a chattier skill, a costlier model). Gate on it:
+
+```bash
+# once, from a run you are happy with:
+cp .forge/eval-runs/support/eval_0mx7….json evals-baseline/support.json   # commit it
+
+# in CI:
+npx forge eval run support --baseline evals-baseline/support.json \
+  --max-cost-increase 10 --max-token-increase 15 --junit reports/evals.xml
+```
+
+`--max-cost-increase N` / `--max-token-increase N` fail the command (exit 1)
+when the cases both runs ran cost / use more than N% more than the baseline
+(per-attempt averages, so different `--repeat` counts compare). Without
+`--baseline` the suite's previous saved run is the baseline; with neither, the
+command refuses to start. A baseline from another suite, or a file that is not
+a saved run, is refused before anything runs. `forge eval compare <suite>
+<base> [head]` takes the same flags, and either run may be a file path. With no
+cases in common a gate fails (there is nothing to vouch for); from a $0
+baseline any cost is an increase. Gates take one variant (not `--model a,b`).
 
 ## Comparing runs
 

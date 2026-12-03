@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
-import { compareEvalRuns, listEvalRuns, readEvalRun, saveEvalRun, summarizeCases, type EvalComparison } from "../evals/store.js";
+import { compareEvalRuns, evalGates, listEvalRuns, readEvalRun, readEvalRunFile, saveEvalRun, summarizeCases, type EvalComparison, type EvalGate, type EvalGateLimits } from "../evals/store.js";
 import { loadEvalSuites, type EvalSuite } from "../evals/suite.js";
 import { runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunOptions, type EvalRunRecord } from "../evals/runner.js";
 import { totalTokens } from "../evals/checks.js";
@@ -77,6 +77,24 @@ function comparisonLine(cmp: EvalComparison): string {
 
 const runRef = (r: { id: string; label?: string }) => (r.label ? `${r.id} (${r.label})` : r.id);
 
+const signedPct = (x: number) => `${x > 0 ? "+" : x < 0 ? "−" : "±"}${Math.abs(x) < 10 ? Math.abs(x).toFixed(1) : Math.round(Math.abs(x))}%`;
+
+function gateLine(io: Io, g: EvalGate): string {
+  const what = g.metric === "cost" ? `cost ${formatUsd(g.base)} → ${formatUsd(g.head)}` : `tokens ${formatTokens(g.base)} → ${formatTokens(g.head)}`;
+  const change = g.changePct === null ? (g.head === 0 ? "±0%" : "up from 0") : signedPct(g.changePct);
+  const verdict = g.ok ? style(io, "green", "ok") : style(io, "red", "FAIL");
+  return `gate ${what} (${change}, at most +${g.limitPct}%): ${verdict}`;
+}
+
+/** A saved run named by id, or by the path of a run JSON file (e.g. a baseline committed to the repository). */
+async function loadRun(forgeDir: string, cwd: string, suite: string, ref: string): Promise<EvalRunRecord> {
+  const isFile = ref.endsWith(".json") || ref.includes("/") || ref.includes("\\");
+  const r = isFile ? await readEvalRunFile(resolve(cwd, ref)) : await readEvalRun(forgeDir, suite, ref);
+  if (!r) throw new ValidationError(isFile ? `${ref} is not a saved eval run` : `no saved run "${ref}" of "${suite}" (see forge eval history ${suite})`);
+  if (r.suite !== suite) throw new ValidationError(`${ref} is a run of suite "${r.suite}", not "${suite}"`);
+  return r;
+}
+
 /** Workspaces created before evals existed have a .forge/.gitignore that does not exclude saved runs. */
 async function gitignoreHint(forgeDir: string, io: Io): Promise<void> {
   const file = join(forgeDir, ".gitignore");
@@ -87,7 +105,7 @@ async function gitignoreHint(forgeDir: string, io: Io): Promise<void> {
 
 export const evalCommand: Command = {
   usage:
-    'eval [list | run <suite> | history <suite> | show <suite> [run] | compare <suite> [base] [head]] [--case id] [--agent name] [--model id] [--judge-model id] [--context preset] [--provider …] [--access mode] [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec] [--label text] [--junit file] [--yes]',
+    'eval [list | run <suite> | history <suite> | show <suite> [run] | compare <suite> [base] [head]] [--case id] [--agent name] [--model id] [--judge-model id] [--context preset] [--provider …] [--access mode] [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec] [--label text] [--junit file] [--baseline run|file.json] [--max-cost-increase pct] [--max-token-increase pct] [--yes]',
   summary: "Run eval suites (.forge/evals/*.yaml): pass rate, cost and tokens per case; compare runs",
   help:
     "A suite is a list of tasks with checks (contains, notContains, equals, regex, toolCalled, toolNotCalled, maxCostUsd, maxTokens, maxTurns, maxSeconds, status, judge); see docs/EVALS.md.\n" +
@@ -97,7 +115,9 @@ export const evalCommand: Command = {
     "  --repeat N runs each case N times; --max-cost stops starting cases once agent + judge spend reaches the cap.\n" +
     "  Memory writes during a run go to a scratch copy of .forge/memory. Side-effecting tools need --yes, as in workflows.\n" +
     "  --junit report.xml also writes the result as JUnit XML for CI test reports.\n" +
-    "history: saved runs, newest first. show: one run case by case (default: the latest). compare: two runs (default: the latest two).\n" +
+    "history: saved runs, newest first. show: one run case by case (default: the latest). compare: two runs (default: the latest two); a run may be given as the path of a saved run file.\n" +
+    "Gates (run and compare): --max-cost-increase / --max-token-increase N fail when the cases both runs ran cost / use more than N% more than the baseline\n" +
+    "  (run: --baseline <run id or file>, else the previous run; compare: the first run). Commit a saved run file as the baseline for CI.\n" +
     PROVIDER_HELP,
   options: {
     ...providerOptions,
@@ -112,6 +132,9 @@ export const evalCommand: Command = {
     timeout: { type: "string" },
     label: { type: "string" },
     junit: { type: "string" },
+    baseline: { type: "string" },
+    "max-cost-increase": { type: "string" },
+    "max-token-increase": { type: "string" },
     limit: { type: "string" },
     yes: { type: "boolean", short: "y" },
   },
@@ -119,6 +142,19 @@ export const evalCommand: Command = {
     const paths = resolvePaths(args, io);
     const json = Boolean(args.values["json"]);
     const [action = "list", name, ...rest] = args.positionals;
+    const pct = (flag: string): number | undefined => {
+      const v = args.values[flag];
+      if (v === undefined) return undefined;
+      const n = Number(String(v).replace(/%$/, ""));
+      if (!Number.isFinite(n) || n < 0) throw new ValidationError(`--${flag} must be a percentage (e.g. 10)`);
+      return n;
+    };
+    const limits: EvalGateLimits = {};
+    const costLimit = pct("max-cost-increase");
+    if (costLimit !== undefined) limits.maxCostIncreasePct = costLimit;
+    const tokenLimit = pct("max-token-increase");
+    if (tokenLimit !== undefined) limits.maxTokenIncreasePct = tokenLimit;
+    const gated = costLimit !== undefined || tokenLimit !== undefined;
     const { suites, errors } = await loadEvalSuites(join(paths.forgeDir, "evals"));
     for (const e of errors) io.err(`warning: ${relative(paths.root, e.file) || e.file}: ${e.message}`);
     const suiteNamed = (n: string | undefined): EvalSuite => {
@@ -203,13 +239,15 @@ export const evalCommand: Command = {
         io.out(summaryLine(io, r));
         return 0;
       }
-      // compare [base] [head]: defaults are the previous and the latest run.
-      const head = await load(rest[1], 0, "latest");
-      const base = await load(rest[0], rest[0] ? 0 : 1, "earlier");
+      // compare [base] [head]: defaults are the previous and the latest run; either may be a saved run file.
+      const head = rest[1] ? await loadRun(paths.forgeDir, io.cwd, suite, rest[1]) : await load(undefined, 0, "latest");
+      const base = rest[0] ? await loadRun(paths.forgeDir, io.cwd, suite, rest[0]) : await load(undefined, 1, "earlier");
       const cmp = compareEvalRuns(base, head);
+      const gates = evalGates(cmp, limits);
+      const failed = cmp.regressed > 0 || gates.some((g) => !g.ok);
       if (json) {
-        printJson(io, cmp);
-        return cmp.regressed > 0 ? 1 : 0;
+        printJson(io, { ...cmp, ...(gated ? { gates } : {}) });
+        return failed ? 1 : 0;
       }
       io.out(`${style(io, "bold", suite)}: ${runRef(base)} → ${runRef(head)}`);
       io.out(
@@ -226,7 +264,8 @@ export const evalCommand: Command = {
         ),
       );
       io.out(comparisonLine(cmp));
-      return cmp.regressed > 0 ? 1 : 0;
+      for (const g of gates) io.out(gateLine(io, g));
+      return failed ? 1 : 0;
     }
 
     if (action !== "run") throw new ValidationError(`unknown eval action "${action}" (list, run, history, show, compare)`);
@@ -265,6 +304,8 @@ export const evalCommand: Command = {
     if (timeout !== undefined) runOpts.timeoutSeconds = timeout;
     const junit = args.values["junit"];
     if (junit !== undefined && (typeof junit !== "string" || !junit.trim())) throw new ValidationError("--junit needs a file path");
+    const baselineRef = args.values["baseline"];
+    if (baselineRef !== undefined && (typeof baselineRef !== "string" || !baselineRef.trim())) throw new ValidationError("--baseline needs a run id or a saved run file");
 
     // One run per (model, context) combination; a single one is the plain case.
     const variants = (models ?? [undefined]).flatMap((model) => contexts.map((context) => ({ model, context })));
@@ -272,6 +313,14 @@ export const evalCommand: Command = {
     const variantName = (v: { model: string | undefined; context: string }) =>
       [models && models.length > 1 ? v.model : undefined, contexts.length > 1 ? `context ${v.context}` : undefined].filter(Boolean).join(" · ");
     const previous = (await listEvalRuns(paths.forgeDir, suite.name))[0];
+    if ((gated || baselineRef !== undefined) && matrix) {
+      throw new ValidationError("--baseline and the cost/token gates take a single variant; compare variants with forge eval compare");
+    }
+    // Loaded before anything runs: a wrong baseline should not cost a whole eval run.
+    const baseline = typeof baselineRef === "string" ? await loadRun(paths.forgeDir, io.cwd, suite.name, baselineRef.trim()) : undefined;
+    if (gated && !baseline && !previous) {
+      throw new ValidationError(`the cost/token gates need a baseline: --baseline <run id or file>, or an earlier saved run of "${suite.name}"`);
+    }
     const repeatShown = runOpts.repeat ?? suite.repeat ?? 1;
     const done: { name: string; record: EvalRunRecord; file: string }[] = [];
     let spent = 0;
@@ -363,9 +412,12 @@ export const evalCommand: Command = {
     }
 
     const { record, file } = done[0] as { record: EvalRunRecord; file: string };
-    const cmp = previous ? await readEvalRun(paths.forgeDir, suite.name, previous.id) : undefined;
+    const cmp = baseline ?? (previous ? await readEvalRun(paths.forgeDir, suite.name, previous.id) : undefined);
+    const comparison = cmp ? compareEvalRuns(cmp, record) : undefined;
+    const gates = comparison ? evalGates(comparison, limits) : [];
+    const gateFailed = gates.some((g) => !g.ok);
     if (json) {
-      printJson(io, { ...record, file, ...(junitFile ? { junit: junitFile } : {}), ...(cmp ? { comparison: compareEvalRuns(cmp, record) } : {}) });
+      printJson(io, { ...record, file, ...(junitFile ? { junit: junitFile } : {}), ...(comparison ? { comparison } : {}), ...(gated ? { gates } : {}) });
     } else {
       const byCase = summarizeCases(record.cases);
       io.out(
@@ -375,10 +427,11 @@ export const evalCommand: Command = {
         ),
       );
       io.out(summaryLine(io, record));
-      if (cmp) io.out(`vs ${runRef(cmp)}: ${comparisonLine(compareEvalRuns(cmp, record))}`);
+      if (cmp && comparison) io.out(`vs ${runRef(cmp)}${baseline ? " (baseline)" : ""}: ${comparisonLine(comparison)}`);
+      for (const g of gates) io.out(gateLine(io, g));
       io.out(style(io, "gray", `saved ${relative(paths.root, file)} · details: forge eval show ${suite.name} ${record.id}`));
       if (junitFile) io.out(style(io, "gray", `JUnit XML: ${relative(io.cwd, junitFile) || junitFile}`));
     }
-    return exitCode;
+    return exitCode === 0 && gateFailed ? 1 : exitCode;
   },
 };

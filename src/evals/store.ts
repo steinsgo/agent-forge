@@ -91,6 +91,11 @@ async function readJson(file: string): Promise<EvalRunRecord | undefined> {
   }
 }
 
+/** A saved run kept elsewhere (e.g. a baseline committed to the repository); undefined when it is not one. */
+export async function readEvalRunFile(file: string): Promise<EvalRunRecord | undefined> {
+  return readJson(file);
+}
+
 /** One saved run, or undefined (also for ids that are not eval run ids). */
 export async function readEvalRun(forgeDir: string, suite: string, id: string): Promise<EvalRunRecord | undefined> {
   if (!NAME_RE.test(suite) || !RUN_ID_RE.test(id)) return undefined;
@@ -187,4 +192,37 @@ export function compareEvalRuns(base: EvalRunRecord, head: EvalRunRecord): EvalC
     improved: cases.filter((c) => c.change === "improved").length,
     regressed: cases.filter((c) => c.change === "regressed").length,
   };
+}
+
+export interface EvalGateLimits {
+  /** Fail when the cost of the cases both runs ran rises by more than this many percent. */
+  maxCostIncreasePct?: number;
+  maxTokenIncreasePct?: number;
+}
+
+export interface EvalGate {
+  metric: "cost" | "tokens";
+  base: number;
+  head: number;
+  /** Percent change; null when the base is 0. */
+  changePct: number | null;
+  limitPct: number;
+  ok: boolean;
+}
+
+/**
+ * Cost and token gates over a comparison (cases both runs ran, per-attempt
+ * averages). Nothing in common fails every gate: there is nothing to vouch for.
+ */
+export function evalGates(cmp: EvalComparison, limits: EvalGateLimits): EvalGate[] {
+  const gates: EvalGate[] = [];
+  const add = (metric: EvalGate["metric"], base: number, head: number, limitPct: number | undefined) => {
+    if (limitPct === undefined) return;
+    const changePct = base > 0 ? ((head - base) / base) * 100 : null;
+    const ok = cmp.common.cases > 0 && (base > 0 ? head <= base * (1 + limitPct / 100) + 1e-12 : head === 0);
+    gates.push({ metric, base, head, changePct, limitPct, ok });
+  };
+  add("cost", cmp.common.base.costUsd, cmp.common.head.costUsd, limits.maxCostIncreasePct);
+  add("tokens", cmp.common.base.tokens, cmp.common.head.tokens, limits.maxTokenIncreasePct);
+  return gates;
 }

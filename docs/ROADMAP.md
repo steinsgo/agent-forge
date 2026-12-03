@@ -229,6 +229,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       fine-tunes; validated, variants match, 0 = free on purpose); `forge models` lists them,
       `forge doctor` checks the file, and unpriced OpenAI-compatible models warn once
 
+- [x] 73. Cost/token regression gates for CI: `--baseline <run id or committed file>`,
+      `--max-cost-increase` / `--max-token-increase` on `forge eval run` and `compare`
+      (exit 1 when the cases both runs ran got more expensive than allowed)
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers
