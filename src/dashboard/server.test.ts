@@ -403,7 +403,7 @@ describe("cost by backend", () => {
       totals: { attempts: cases.length, passed: cases.filter((c) => c.pass).length, failed: cases.filter((c) => !c.pass).length, skipped: 0, passRate: cases.filter((c) => c.pass).length / cases.length, costUsd: 0.03, judgeCostUsd: 0.01, usage: emptyUsage(), tokens: 200, durationMs: 40 },
     });
     await saveEvalRun(paths.forgeDir, run("eval_0001", "2026-12-01T00:00:00.000Z", [result("refund", false, 0.02), result("hours", true, 0.01)], "before"));
-    await saveEvalRun(paths.forgeDir, run("eval_0002", "2026-12-02T00:00:00.000Z", [result("refund", true, 0.01), result("hours", true, 0.01)]));
+    await saveEvalRun(paths.forgeDir, { ...run("eval_0002", "2026-12-02T00:00:00.000Z", [result("refund", true, 0.01), result("hours", true, 0.01)]), settings: { agent: "assistant", repeat: 1, context: "aggressive" } });
     dash = await startDashboard({ root: dir, port: 0 });
 
     const evals = await get<EvalsResponse>("/api/evals");
@@ -420,6 +420,8 @@ describe("cost by backend", () => {
     expect(latest.run.cases.map((c) => [c.id, c.pass])).toEqual([["refund", true], ["hours", true]]);
     expect(latest.comparison).toMatchObject({ base: { id: "eval_0001", label: "before" }, head: { id: "eval_0002" }, improved: 1, regressed: 0 });
     expect(latest.comparison?.cases.map((c) => c.change)).toEqual(["improved", "pass"]);
+    // As in the CLI: the page says the compared run was configured differently.
+    expect(latest.settingsDiff).toEqual(["context balanced → aggressive"]);
     // The first run has nothing before it.
     expect((await get<EvalRunResponse>("/api/evals/faq/eval_0001")).comparison).toBeUndefined();
 

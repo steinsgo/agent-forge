@@ -229,4 +229,6 @@ export interface StartEvalRunResponse {
 export interface EvalRunResponse {
   run: EvalRunRecord;
   comparison?: EvalComparison;
+  /** How the compared run was configured differently, e.g. `context balanced → aggressive` (absent when the same). */
+  settingsDiff?: string[];
 }

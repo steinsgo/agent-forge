@@ -3261,7 +3261,14 @@ function renderEvalRun(pg, d) {
   const cmpCard = cmp
     ? card(
         "Compared with an earlier run",
-        h("span", null, "Earlier run that ran these cases: ", h("a", { href: evalHref(r.suite, cmp.base?.id) }, cmp.base?.label ?? shortId(cmp.base?.id)), ` · ${fmtAgo(cmp.base?.startedAt)}`),
+        h(
+          "span",
+          null,
+          "Earlier run that ran these cases: ",
+          h("a", { href: evalHref(r.suite, cmp.base?.id) }, cmp.base?.label ?? shortId(cmp.base?.id)),
+          ` · ${fmtAgo(cmp.base?.startedAt)}`,
+          Array.isArray(d?.settingsDiff) && d.settingsDiff.length ? ` · configured differently: ${d.settingsDiff.map(String).join(", ")}` : "",
+        ),
         h(
           "div",
           { class: "stats eval-cmp" },

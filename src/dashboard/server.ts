@@ -14,7 +14,7 @@ import { errorMessage, ValidationError } from "../core/errors.js";
 import { newId, nowIso } from "../core/ids.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { compareEvalRuns, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, snapshotMemory } from "../evals/index.js";
+import { compareEvalRuns, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
 import { listTraces, listRuns, readTrace } from "../tracing/recorder.js";
 import { skillUsage } from "../tracing/skill-usage.js";
@@ -206,7 +206,8 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
       const at = all.findIndex((r) => r.id === id);
       // As in the CLI: the newest earlier run that ran the same cases (else the newest earlier one).
       const prev = at >= 0 ? await pickBaseline(paths.forgeDir, all.slice(at + 1), { suite, settings: run.settings, caseIds: ranCaseIds(run) }) : undefined;
-      return { run, ...(prev ? { comparison: compareEvalRuns(prev, run) } : {}) };
+      const differ = prev ? settingsDiff(prev.settings, run.settings) : [];
+      return { run, ...(prev ? { comparison: compareEvalRuns(prev, run) } : {}), ...(differ.length ? { settingsDiff: differ } : {}) };
     },
     async runs(limit: number): Promise<RunRow[]> {
       return (await listRuns(paths, { limit })) as RunRow[];
