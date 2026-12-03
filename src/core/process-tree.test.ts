@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { descendants, signalProcesses, type ProcessRef } from "./process-tree.js";
+import { descendants, killAfter, processRef, signalProcesses, type ProcessRef } from "./process-tree.js";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Running (a killed, unreaped process is a zombie: gone). */
@@ -44,6 +44,26 @@ describe("process tree", () => {
       expect(alive(g.pid)).toBe(false);
     } finally {
       child.kill("SIGKILL");
+    }
+  });
+
+  it.skipIf(process.platform !== "linux")("killAfter SIGKILLs a process that ignores SIGTERM, once the grace ends, and only if it is still the same one", async () => {
+    const stubborn = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
+    const a = spawn(process.execPath, ["-e", stubborn], { stdio: "ignore" });
+    const b = spawn(process.execPath, ["-e", stubborn], { stdio: "ignore" });
+    try {
+      await wait(200);
+      const ref = processRef(a.pid as number);
+      expect(ref.start).toMatch(/^\d+$/);
+      killAfter([ref], 50);
+      // b's ref names another start time: a pid reused by another process is left alone.
+      killAfter([{ pid: b.pid as number, start: "1" }], 50);
+      for (let i = 0; i < 40 && alive(a.pid as number); i++) await wait(50);
+      expect(alive(a.pid as number)).toBe(false);
+      expect(alive(b.pid as number)).toBe(true);
+    } finally {
+      a.kill("SIGKILL");
+      b.kill("SIGKILL");
     }
   });
 });
