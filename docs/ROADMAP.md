@@ -261,6 +261,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       from recent traces, and the enabled skills never loaded (their index lines cost tokens on
       every call); the dashboard's Skills page gets a "Used (30d)" column
 
+- [x] 80. `forge doctor` validates eval suites (a typo like `contians:` fails the check);
+      docs/ARCHITECTURE.md covers the evals module, the OpenAI-compatible provider,
+      pricing.json and eval-runs
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers

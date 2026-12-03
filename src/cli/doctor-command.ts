@@ -9,6 +9,7 @@ import { fileMcpTrustStore, mcpConfigDigest, parseMcpConfigText } from "../mcp/i
 import { hasAnthropicCredentials } from "../providers/anthropic.js";
 import { isOpenAIHost, OPENAI_PREFIX, OpenAICompatibleProvider, openAIOptionsFromEnv } from "../providers/openai-compatible.js";
 import { loadPricingFile } from "../pricing/file.js";
+import { loadEvalSuites } from "../evals/suite.js";
 import { openWorkspaceSkills, validateSkill } from "../skills/index.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { style } from "./format.js";
@@ -65,6 +66,10 @@ export const doctorCommand: Command = {
       if (b.installed) add(b.id, "ok", `${b.detail} (login not checked)${usedBy}`);
       else add(b.id, wanted.has(b.id) ? "fail" : "warn", `${b.detail}${usedBy}`);
     }
+
+    const evals = await loadEvalSuites(join(paths.forgeDir, "evals"));
+    if (evals.errors.length) add("evals", "fail", evals.errors.map((e) => `${relative(paths.root, e.file) || e.file}: ${e.message}`).join("; "));
+    else if (evals.suites.length) add("evals", "ok", evals.suites.map((x) => `${x.name} (${x.cases.length} case${x.cases.length === 1 ? "" : "s"})`).join(", "));
 
     const pricing = await loadPricingFile(join(paths.forgeDir, "pricing.json"));
     if (pricing.errors.length) add("pricing", "fail", pricing.errors.join("; "));

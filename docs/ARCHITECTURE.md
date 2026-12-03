@@ -42,25 +42,29 @@ two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
    plugins ────┘   │   └──── policies    │  └─ Dashboard SSE (live view)       │
  skills, memory    │   context, budget   └─────────────────────────────────────┘
                    ▼
-            ModelProvider (Anthropic | Scripted | Echo | agent CLIs via RouterProvider:
-                           claude-code, codex, gemini — one headless run per call)
+            ModelProvider (Anthropic | OpenAI-compatible | Scripted | Echo | agent CLIs
+                           via RouterProvider: claude-code, codex, gemini — one
+                           headless run per call; `openai:<model>` → Chat Completions)
 
  orchestration/ builds on AgentRuntime: pipeline, parallel, supervisor+delegate,
  handoffs, evaluator loop, DAG Workflow — all share one traceId per job.
+ evals/ drives Forge.run over YAML suites: one trace per case (evaltrace_…),
+ checks on the answer, the trace's tools and spend, an LLM judge in its own trace.
 ```
 
 | Directory | Responsibility |
 |-----------|----------------|
 | `core/` | types, ids, errors, EventBus, Tool, plugin interfaces, BM25, conversation validator, child-process env filters |
-| `providers/` | `ModelProvider`; Anthropic adapter; scripted/echo + cache simulator |
-| `tokens/`, `pricing/` | estimates with per-segment breakdown; price table and `costOf` |
-| `storage/`, `tracing/` | `.forge/` layout, JSONL helpers, trace + run index |
+| `providers/` | `ModelProvider`; Anthropic adapter; OpenAI-compatible adapter (Chat Completions over fetch, see [PROVIDERS.md](PROVIDERS.md)); scripted/echo + cache simulator |
+| `tokens/`, `pricing/` | estimates with per-segment breakdown; price table, `costOf`, `.forge/pricing.json` for other models |
+| `storage/`, `tracing/` | `.forge/` layout, JSONL helpers, trace + run index, OTLP export, skill usage from traces |
 | `skills/` | SKILL.md parsing/validation, registry, progressive disclosure tools |
 | `context/` | compaction strategies, `ContextManager`, cache planner, builder |
 | `memory/` | scoped persistent memory, BM25 recall, memory tools/plugin |
 | `budget/` | cost ledger, budget policies, `BudgetGuard` |
 | `agents/` | `AgentSpec`, `AgentRuntime`, Markdown agent definitions |
 | `orchestration/` | multi-agent patterns and the DAG workflow engine |
+| `evals/` | eval suites (YAML), checks incl. LLM judge, runner (repeat, concurrency, cost cap, memory snapshot), saved runs, comparison and cost gates, JUnit, recording runs as cases — see [EVALS.md](EVALS.md) |
 | `backends/` | vendor agent CLIs (Claude Code, Codex CLI, Gemini CLI) as providers: per-CLI invocation + stream parser, `CliAgentProvider`, `RouterProvider`, access modes — see [BACKENDS.md](BACKENDS.md) |
 | `tools/` | workspace-confined file tools (symlink-safe), `repo_map` (files + top-level symbols within a token budget) and `run_command` |
 | `mcp/` | stdio MCP client, `.forge/mcp.json` / `.mcp.json` config, MCP tools as an agent plugin, trust store for configs |
@@ -169,11 +173,14 @@ child spans per model call (`chat <model>`) and tool call (`execute_tool
   workflows/*.yaml   declarative workflows (commit these)
   mcp.json           MCP servers (commit if it contains no secrets)
   budgets.json       budget policy (commit this)
+  evals/*.yaml       eval suites (commit these)
+  pricing.json       prices for models forge's table does not know (commit this)
   checkpoints/       workflow resume state
   ledger.jsonl       one line per model call (runtime data)
   runs.jsonl         one summary per finished run
   traces/<id>.jsonl  every event of a trace
   memory/            memory operation log
+  eval-runs/<suite>/ one JSON file per eval run (runtime data)
 ```
 
 All files are append-only JSONL where possible; readers skip a torn last line.

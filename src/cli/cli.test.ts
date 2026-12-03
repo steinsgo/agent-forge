@@ -261,6 +261,24 @@ describe("doctor", () => {
     expect(await main(["doctor"], testIo(dir))).toBe(1);
   });
 
+  it("lists eval suites and fails on a broken one", async () => {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await main(["init"], testIo(dir));
+    const evalsCheck = async () => {
+      const io = testIo(dir);
+      const code = await main(["doctor", "--json"], io);
+      return { code, check: (JSON.parse(io.stdout.join("\n")) as { name: string; status: string; detail: string }[]).find((c) => c.name === "evals") };
+    };
+    expect((await evalsCheck()).check).toBeUndefined();
+    await mkdir(join(dir, ".forge", "evals"), { recursive: true });
+    await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), "name: smoke\ncases:\n  - {id: a, task: hi}\n  - {id: b, task: there}\n");
+    expect(await evalsCheck()).toEqual({ code: 0, check: { name: "evals", status: "ok", detail: "smoke (2 cases)" } });
+    await writeFile(join(dir, ".forge", "evals", "broken.yaml"), "name: broken\ncases:\n  - {id: a, task: hi, expect: [{contians: x}]}\n");
+    const broken = await evalsCheck();
+    expect(broken.code).toBe(1);
+    expect(broken.check).toMatchObject({ status: "fail", detail: expect.stringMatching(/^\.forge\/evals\/broken\.yaml: .*needs exactly one of/) });
+  });
+
   it("reports whether the MCP config is trusted", async () => {
     const { writeFile } = await import("node:fs/promises");
     const { vi } = await import("vitest");
