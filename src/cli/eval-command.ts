@@ -11,8 +11,8 @@ import { totalTokens } from "../evals/checks.js";
 import { evalRunsToJUnit } from "../evals/junit.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { formatUsd } from "../pricing/models.js";
-import { docPath, positiveInt, printJson, resolvePaths, type Command } from "./commands.js";
-import { formatDuration, formatPct, formatTokens, style, table, truncate, type Io } from "./format.js";
+import { docPath, initTeamHint, positiveInt, printJson, resolvePaths, type Command } from "./commands.js";
+import { formatDuration, formatPct, formatTokens, simulatedNote, style, table, truncate, type Io } from "./format.js";
 import { parseProviderFlags, PROVIDER_HELP, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings } from "./session.js";
 
@@ -53,7 +53,7 @@ function summaryLine(io: Io, r: EvalRunRecord): string {
   return [
     t.passed === ran && t.skipped === 0 ? style(io, "green", passed) : style(io, "red", passed),
     ...(t.skipped ? [style(io, "yellow", `${t.skipped} skipped${r.stopped ? ` (${r.stopped})` : ""}`)] : []),
-    `${formatUsd(t.costUsd)}${t.judgeCostUsd > 0 ? ` + judge ${formatUsd(t.judgeCostUsd)}` : ""}${r.settings.provider === "echo" ? " simulated (offline provider, not spent)" : ""}`,
+    `${formatUsd(t.costUsd)}${t.judgeCostUsd > 0 ? ` + judge ${formatUsd(t.judgeCostUsd)}` : ""}${simulatedNote({ simulatedCostUsd: t.simulatedCostUsd, costUsd: t.costUsd + t.judgeCostUsd })}`,
     ...(r.unpriced?.length ? [style(io, "yellow", `no price for ${r.unpriced.join(", ")}: costs incomplete`)] : []),
     `${formatTokens(t.tokens)} tokens`,
     formatDuration(t.durationMs),
@@ -184,7 +184,7 @@ export const evalCommand: Command = {
         // docs/ is not in the npm package: name the commands that make a first suite.
         io.out(
           "No eval suites yet. Turn a run into a test case: forge eval add <suite> --from-trace latest (writes .forge/evals/<suite>.yaml),\n" +
-            "or add an example suite to edit: forge init --template team (.forge/evals/team-smoke.yaml).",
+            `or add an example suite to edit: ${initTeamHint(paths, io)} (.forge/evals/team-smoke.yaml).`,
         );
       } else {
         io.out(
@@ -525,7 +525,9 @@ export const evalCommand: Command = {
         io.out(`best: ${best.name} — ${rate(bestRate)} passed (cost unknown: no price for ${best.record.unpriced?.join(", ")}; add it to .forge/pricing.json)`);
       } else if (best) {
         const vs = priciest && priciest !== best && total(priciest.record) > 0 ? ` (${delta(total(priciest.record), total(best.record))} cost vs ${priciest.name})` : "";
-        io.out(`best: ${best.name} — ${rate(bestRate)} passed at ${formatUsd(total(best.record))}${vs}`);
+        // Comparing simulated (offline) costs is the point of a dry run, but they are not spend.
+        const sim = simulatedNote({ simulatedCostUsd: best.record.totals.simulatedCostUsd, costUsd: total(best.record) });
+        io.out(`best: ${best.name} — ${rate(bestRate)} passed at ${formatUsd(total(best.record))}${sim}${vs}`);
       }
       io.out(style(io, "gray", `saved ${done.length} runs in ${relative(paths.root, join(paths.forgeDir, "eval-runs", suite.name))} · compare two: forge eval compare ${suite.name} <run> <run>`));
       if (junitFile) io.out(style(io, "gray", `JUnit XML: ${relative(io.cwd, junitFile) || junitFile}`));

@@ -25,6 +25,14 @@ afterEach(async () => {
 });
 
 describe("format", () => {
+  it("says how much of a cost an offline provider made up", async () => {
+    const { simulatedNote } = await import("./format.js");
+    const { formatUsd } = await import("../pricing/models.js");
+    expect(simulatedNote({ costUsd: 1 })).toBe("");
+    expect(simulatedNote({ simulatedCostUsd: 0.3, costUsd: 0.1 + 0.2 })).toBe(" simulated (offline provider, not spent)");
+    expect(simulatedNote({ simulatedCostUsd: 0.25, costUsd: 1 })).toBe(` (incl. ${formatUsd(0.25)} simulated, not spent)`);
+  });
+
   it("formats numbers and tables", () => {
     expect(formatTokens(950)).toBe("950");
     expect(formatTokens(12_345)).toBe("12k");
@@ -215,6 +223,32 @@ describe("docs for an installed package", () => {
   });
 });
 
+describe("a subfolder of a workspace", () => {
+  it("hints name the workspace's root, and init there says it makes a separate workspace", async () => {
+    await main(["init"], testIo(dir));
+    const sub = join(dir, "packages", "app");
+    await mkdir(sub, { recursive: true });
+    const evals = testIo(sub);
+    expect(await main(["eval", "list"], evals)).toBe(0);
+    expect(evals.stdout.join("\n")).toContain(`forge init --template team --root ${dir}`);
+    const workflows = testIo(sub);
+    await main(["workflow", "list"], workflows);
+    expect(workflows.stdout.join("\n")).toContain(`forge init --template team --root ${dir} adds one`);
+    // At the root: no --root needed.
+    const atRoot = testIo(dir);
+    await main(["eval", "list"], atRoot);
+    expect(atRoot.stdout.join("\n")).toContain("forge init --template team (.forge/evals/team-smoke.yaml)");
+    const init = testIo(sub);
+    expect(await main(["init", "--template", "team"], init)).toBe(0);
+    expect(init.stderr.join("\n")).toContain(`note: ${dir} is a forge workspace already; this creates a separate one in ${sub}`);
+    expect(init.stderr.join("\n")).toContain(`To add to that one instead: forge init --template team --root ${dir}`);
+    // Again in the same place: it is a workspace now, no note.
+    const again = testIo(sub);
+    await main(["init"], again);
+    expect(again.stderr).toEqual([]);
+  });
+});
+
 describe("skills validate and usage", () => {
   it("validates every skill of the workspace: rule issues, and folders that did not load by their short path", async () => {
     await main(["init"], testIo(dir));
@@ -242,6 +276,14 @@ describe("skills validate and usage", () => {
     const one = testIo(dir);
     expect(await main(["skills", "validate", join(".forge", "skills", "bad-skill")], one)).toBe(1);
     expect(one.stdout[0]).toBe('error name-format: name "Bad_Skill" must use only lowercase letters, digits and single hyphens (e.g. "pdf-forms")');
+    // One folder, given directly: its path in the workspace, and the same JSON shape.
+    const oneBroken = testIo(dir);
+    expect(await main(["skills", "validate", broken], oneBroken)).toBe(1);
+    expect(oneBroken.stdout.join("\n")).toContain(`error parse: ${join(broken, "SKILL.md")}: missing YAML frontmatter`);
+    expect(oneBroken.stdout.join("\n")).not.toContain(dir);
+    const oneJson = testIo(dir);
+    await main(["skills", "validate", broken, "--json"], oneJson);
+    expect(JSON.parse(oneJson.stdout.join("\n"))).toEqual([{ skill: broken, level: "error", code: "parse", message: expect.stringMatching(/^\.forge\/skills\/broken\/SKILL\.md: missing YAML frontmatter/) }]);
     // `skills list` names the folder that did not load once, with its reason.
     const list = testIo(dir);
     expect(await main(["skills", "list"], list)).toBe(0);
@@ -443,11 +485,32 @@ describe("doctor", () => {
     expect(detail("workflows")).toEqual({ name: "workflows", status: "fail", detail: `${join(".forge", "workflows", "w.yaml")}: workflow: "nodes" must be a non-empty list` });
     expect(detail("evals")?.detail).toMatch(/^\.forge\/evals\/typo\.yaml: eval suite: cases\[0\]\.expect\[0\] needs exactly one of /);
     for (const c of checks.filter((x) => ["agents", "skills", "workflows", "evals"].includes(x.name))) expect(c.detail, c.name).not.toContain(dir);
+    // A message naming another file (a suite name used twice) names it in the workspace too.
+    await writeFile(join(forge, "evals", "typo.yaml"), "name: dup\ncases:\n  - {id: a, task: t}\n");
+    await writeFile(join(forge, "evals", "z-dup.yaml"), "name: dup\ncases:\n  - {id: a, task: t}\n");
+    const dup = testIo(dir);
+    await main(["doctor", "--json"], dup);
+    const evalsDetail = (JSON.parse(dup.stdout.join("\n")) as { name: string; detail: string }[]).find((c) => c.name === "evals")?.detail ?? "";
+    expect(evalsDetail).toContain(join(".forge", "evals", "typo.yaml"));
+    expect(evalsDetail).not.toContain(dir);
     // Fixed workflows are listed.
     await writeFile(join(forge, "workflows", "w.yaml"), "name: w\nnodes:\n  - id: a\n    agent: assistant\n");
     const again = testIo(dir);
     await main(["doctor", "--json"], again);
     expect((JSON.parse(again.stdout.join("\n")) as { name: string; status: string; detail: string }[]).find((c) => c.name === "workflows")).toEqual({ name: "workflows", status: "ok", detail: "w (1 node)" });
+  });
+
+  it("fails workflows that parse but cannot run: an unknown agent, a dependency cycle", async () => {
+    await main(["init"], testIo(dir));
+    await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+    await writeFile(join(dir, ".forge", "workflows", "typo.yaml"), "name: typo\nnodes:\n  - id: a\n    agent: asistant\n");
+    await writeFile(join(dir, ".forge", "workflows", "cyc.yaml"), "name: cyc\nnodes:\n  - {id: a, agent: assistant, deps: [b]}\n  - {id: b, agent: assistant, deps: [a]}\n");
+    const io = testIo(dir);
+    expect(await main(["doctor", "--json"], io)).toBe(1);
+    const detail = (JSON.parse(io.stdout.join("\n")) as { name: string; status: string; detail: string }[]).find((c) => c.name === "workflows");
+    expect(detail?.status).toBe("fail");
+    expect(detail?.detail).toContain('typo: unknown agent "asistant" (agents: assistant)');
+    expect(detail?.detail).toContain("cyc: workflow cyc: dependency cycle detected");
   });
 
   it("knows the default provider from FORGE_PROVIDER: no key needed, its agent CLI required", async () => {

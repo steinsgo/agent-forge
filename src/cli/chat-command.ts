@@ -22,11 +22,11 @@ export async function chatLoop(
   spec: AgentSpec,
   reader: LineReader,
   io: ChatIo,
-): Promise<{ turns: number; costUsd: number; traceId: string; simulatedCalls?: number }> {
+): Promise<{ turns: number; costUsd: number; traceId: string; simulatedCostUsd?: number }> {
   const traceId = newId("trace");
   let history: Message[] = [];
   let costUsd = 0;
-  let simulatedCalls = 0;
+  let simulatedCostUsd = 0;
   let turns = 0;
   const write = io.write ?? ((s: string) => process.stdout.write(s));
   io.out(style(io, "gray", `chatting with ${spec.name} · /exit to quit · /new to reset · /cost for spend · trace ${traceId}`));
@@ -42,7 +42,7 @@ export async function chatLoop(
       continue;
     }
     if (text === "/cost") {
-      io.out(style(io, "gray", `${turns} turns · ${formatUsd(costUsd)}${simulatedNote({ simulatedCalls })} so far`));
+      io.out(style(io, "gray", `${turns} turns · ${formatUsd(costUsd)}${simulatedNote({ simulatedCostUsd, costUsd })} so far`));
       continue;
     }
     let streamed = false;
@@ -61,10 +61,10 @@ export async function chatLoop(
     if (r.status !== "ok") io.err(style(io, "red", `[${r.status}] ${r.error ?? ""}`));
     history = r.messages;
     costUsd += r.totalCostUsd;
-    simulatedCalls += r.simulatedCalls ?? 0;
+    simulatedCostUsd += r.simulatedCostUsd ?? 0;
     turns++;
   }
-  return { turns, costUsd, traceId, ...(simulatedCalls ? { simulatedCalls } : {}) };
+  return { turns, costUsd, traceId, ...(simulatedCostUsd ? { simulatedCostUsd } : {}) };
 }
 
 export const chatCommand: Command = {

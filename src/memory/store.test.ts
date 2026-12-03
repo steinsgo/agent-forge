@@ -304,4 +304,15 @@ describe("reproducible ids", () => {
     expect([a.record.id, b.record.id, again.record.id]).toEqual(["mem_fixed1", "mem_fixed2", "mem_fixed1"]);
     expect(a.record.createdAt).toBe("2026-12-01T00:00:00.000Z");
   });
+
+  it("refuses an id the generator gives twice instead of overwriting a memory (a sequence restarted in a new session)", async () => {
+    const session = (n = 0) => new FileMemoryStore(join(dir, "memory"), { newId: () => `mem_fixed${++n}` });
+    const first = session();
+    await first.add({ text: "We deploy on Fridays", scope: "project" });
+    await first.add({ text: "Refunds within 30 days", scope: "project" });
+    const second = session();
+    await expect(second.add({ text: "The staging DB is read-only", scope: "project" })).rejects.toThrow('memory id "mem_fixed1" is already used');
+    const texts = (await session().list()).map((m) => m.text).sort();
+    expect(texts).toEqual(["Refunds within 30 days", "We deploy on Fridays"]);
+  });
 });

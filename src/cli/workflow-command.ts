@@ -6,7 +6,7 @@ import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings } from "./session.js";
 import { formatUsd } from "../pricing/models.js";
-import { printJson, resolvePaths, type Command } from "./commands.js";
+import { initTeamHint, printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, simulatedNote, style, table, truncate } from "./format.js";
 
 export const workflowCommand: Command = {
@@ -24,7 +24,7 @@ export const workflowCommand: Command = {
 
     if (action === "list") {
       if (args.values["json"]) printJson(io, workflows);
-      else if (workflows.length === 0) io.out("No workflows yet. forge init --template team adds one to start from (.forge/workflows/report.yaml: research, critique, write).");
+      else if (workflows.length === 0) io.out(`No workflows yet. ${initTeamHint(paths, io)} adds one to start from (.forge/workflows/report.yaml: research, critique, write).`);
       else io.out(table(["name", "nodes", "description"], workflows.map((w) => [w.name, String(w.nodes.length), truncate(w.description ?? "", 60)])));
       return errors.length ? 1 : 0;
     }
@@ -61,7 +61,7 @@ export const workflowCommand: Command = {
       else if (r.checkpointError) io.err(`could not save progress (${r.checkpointError}); --resume will start over`);
       else io.err(`progress saved — rerun with --resume to skip the ${Object.values(r.nodes).filter((n) => n.status === "ok").length} finished node(s)`);
       if (args.values["json"]) {
-        printJson(io, { status: r.status, output: r.output, nodes: r.nodes, traceId: r.traceId, costUsd: r.totalCostUsd, modelCalls: r.modelCalls });
+        printJson(io, { status: r.status, output: r.output, nodes: r.nodes, traceId: r.traceId, costUsd: r.totalCostUsd, modelCalls: r.modelCalls, ...(r.simulatedCalls ? { simulatedCalls: r.simulatedCalls, simulatedCostUsd: r.simulatedCostUsd } : {}) });
       } else {
         io.out(r.output);
         io.err(
@@ -70,7 +70,7 @@ export const workflowCommand: Command = {
             Object.entries(r.nodes).map(([id, n]) => [id, n.status === "ok" ? style(io, "green", "ok") : n.status === "skipped" ? style(io, "gray", "skipped") : style(io, "red", "error"), String(n.attempts), formatDuration(n.durationMs)]),
           ),
         );
-        io.err(`${r.status} · ${r.modelCalls} model calls · ${formatUsd(r.totalCostUsd)}${simulatedNote(r)} · trace ${r.traceId}`);
+        io.err(`${r.status} · ${r.modelCalls} model calls · ${formatUsd(r.totalCostUsd)}${simulatedNote({ simulatedCostUsd: r.simulatedCostUsd, costUsd: r.totalCostUsd })} · trace ${r.traceId}`);
       }
       return r.status === "ok" ? 0 : 1;
     } finally {

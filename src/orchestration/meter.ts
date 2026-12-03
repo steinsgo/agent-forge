@@ -12,8 +12,9 @@ export class TraceMeter {
   calls = 0;
   /** Models called without a price (their cost is counted as 0, i.e. unknown). */
   readonly unpriced = new Set<string>();
-  /** Calls an offline provider made up (their usage and cost are simulated). */
+  /** Calls an offline provider made up (their usage and cost are simulated), and their cost. */
   simulated = 0;
+  simulatedCostUsd = 0;
   private readonly off: () => void;
 
   constructor(bus: EventBus, readonly traceId: string) {
@@ -23,12 +24,15 @@ export class TraceMeter {
       this.costUsd += e.costUsd;
       this.calls++;
       if (e.unpriced) this.unpriced.add(e.model);
-      if (e.simulated) this.simulated++;
+      if (e.simulated) {
+        this.simulated++;
+        this.simulatedCostUsd += e.costUsd;
+      }
     });
   }
 
-  stop(): { usage: Usage; costUsd: number; calls: number; unpriced: string[]; simulated: number } {
+  stop(): { usage: Usage; costUsd: number; calls: number; unpriced: string[]; simulated: number; simulatedCostUsd: number } {
     this.off();
-    return { usage: this.usage, costUsd: this.costUsd, calls: this.calls, unpriced: [...this.unpriced].sort(), simulated: this.simulated };
+    return { usage: this.usage, costUsd: this.costUsd, calls: this.calls, unpriced: [...this.unpriced].sort(), simulated: this.simulated, simulatedCostUsd: this.simulatedCostUsd };
   }
 }

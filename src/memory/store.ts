@@ -1,5 +1,6 @@
 import { Bm25Index, jaccard, tokenize } from "../core/bm25.js";
 import { newId } from "../core/ids.js";
+import { ValidationError } from "../core/errors.js";
 import {
   cleanSource,
   cloneRecord,
@@ -119,8 +120,11 @@ export abstract class BaseMemoryStore implements MemoryStore {
       return { record: cloneRecord(next), action: "updated" };
     }
 
+    const id = this.makeId();
+    // An injected generator that repeats itself (e.g. restarted in a later session) must not overwrite a memory.
+    if (this.records.has(id)) throw new ValidationError(`memory id "${id}" is already used: newId must give unique ids`);
     const record: MemoryRecord = {
-      id: this.makeId(),
+      id,
       scope,
       kind: kind ?? "note",
       text,

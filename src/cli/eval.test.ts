@@ -167,13 +167,39 @@ describe("forge eval", () => {
     expect(r.settings).toMatchObject({ provider: "claude-code" });
   });
 
+  it("calls only what an offline provider made up simulated: --provider echo still runs a CLI model for real", async () => {
+    await writeFile(join(dir, ".forge", "evals", "mix.yaml"), "name: mix\ncases:\n  - {id: hello, task: say hello, expect: [{judge: says hello}]}\n");
+    const env = { PATH: process.env["PATH"], FORGE_CLAUDE_CODE_BIN: FAKE };
+    const text = async (argv: string[]) => {
+      const io = testIo(env);
+      await main(["eval", "run", "mix", "--provider", "echo", ...argv], io);
+      return io.stdout.join("\n");
+    };
+    const json = async (argv: string[]) => {
+      const io = testIo(env);
+      await main(["eval", "run", "mix", "--provider", "echo", "--json", ...argv], io);
+      return JSON.parse(io.stdout.join("\n")) as EvalRunRecord;
+    };
+    // Agent and judge on Claude Code: real spend, nothing simulated.
+    expect(await text(["--model", "claude-code", "--judge-model", "claude-code"])).not.toContain("simulated");
+    expect((await json(["--model", "claude-code", "--judge-model", "claude-code"])).totals.simulatedCostUsd).toBeUndefined();
+    // Echo agent, Claude Code judge: only the agent's part is simulated.
+    const mixed = await json(["--judge-model", "claude-code"]);
+    expect(mixed.totals.judgeCostUsd).toBe(0.0123);
+    expect(mixed.totals.simulatedCostUsd).toBeCloseTo(mixed.totals.costUsd, 10);
+    expect(await text(["--judge-model", "claude-code"])).toMatch(/ \+ judge \$0\.012 \(incl\. \$[0-9.]+ simulated, not spent\)/);
+    // All echo: all simulated.
+    expect(await text([])).toMatch(/\$[0-9.]+ \+ judge \$[0-9.]+ simulated \(offline provider, not spent\)/);
+  });
+
   it("runs one variant per model and context preset and names the cheapest at the best pass rate", async () => {
     await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
     const io = testIo();
     expect(await main(["eval", "run", "smoke", "--provider", "echo", "--model", "claude-haiku-4-5,claude-opus-5-5", "--context", "off,aggressive", "--label", "sweep"], io)).toBe(0);
     const out = io.stdout.join("\n");
     for (const v of ["claude-haiku-4-5 · context off", "claude-haiku-4-5 · context aggressive", "claude-opus-5-5 · context off", "claude-opus-5-5 · context aggressive"]) expect(out).toMatch(new RegExp(`${v}\\s+2/2\\s+\\$`));
-    expect(out).toMatch(/best: claude-haiku-4-5 · context (off|aggressive) — 100% passed at \$[\d.]+ \(−\d+% cost vs claude-opus-5-5 · context (off|aggressive)\)/);
+    // Echo runs: the compared costs are simulated list prices, and say so.
+    expect(out).toMatch(/best: claude-haiku-4-5 · context (off|aggressive) — 100% passed at \$[\d.]+ simulated \(offline provider, not spent\) \(−\d+% cost vs claude-opus-5-5 · context (off|aggressive)\)/);
     expect(io.stderr.join("\n")).toContain("smoke · claude-opus-5-5 · context aggressive: 2 case run(s)…");
     const history = testIo();
     await main(["eval", "history", "smoke", "--json"], history);

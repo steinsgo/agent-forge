@@ -1,3 +1,4 @@
+import { formatUsd } from "../pricing/models.js";
 /** Terminal formatting helpers (no dependencies; respects NO_COLOR / non-TTY). */
 
 export interface Io {
@@ -74,8 +75,12 @@ export function table(headers: string[], rows: string[][]): string {
   return [fmt(headers), sep, ...rows.map(fmt)].join("\n");
 }
 
-/** After a cost: say when (some of) it was simulated by an offline provider (echo, scripted), not spent. */
-export function simulatedNote(r: { simulatedCalls?: number; modelCalls?: number }): string {
-  if (!r.simulatedCalls) return "";
-  return r.modelCalls === undefined || r.simulatedCalls >= r.modelCalls ? " simulated (offline provider, not spent)" : ` (${r.simulatedCalls} call(s) simulated)`;
+/**
+ * After a cost: say how much of it an offline provider (echo, scripted) made up — all of it, or the
+ * simulated part — measured from the calls themselves (an agent with its own `model:` still runs for real).
+ */
+export function simulatedNote(r: { simulatedCostUsd?: number; costUsd: number }): string {
+  if (!r.simulatedCostUsd) return "";
+  if (r.simulatedCostUsd >= r.costUsd - 1e-9) return " simulated (offline provider, not spent)";
+  return ` (incl. ${formatUsd(r.simulatedCostUsd)} simulated, not spent)`;
 }

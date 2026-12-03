@@ -21,7 +21,7 @@ import { skillUsage } from "../tracing/skill-usage.js";
 import { FileMemoryStore, type MemoryStore } from "../memory/index.js";
 import { fileMcpTrustStore, mcpConfigDigest, parseMcpConfigText } from "../mcp/index.js";
 import { openWorkspaceSkills, SkillRegistry, skillLoadErrorText, skillTokenReport, validateSkill } from "../skills/index.js";
-import { workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
+import { describeFileError, relativeToWorkspace, shortWorkspacePath, workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
 import type {
   BudgetRow,
   BudgetsResponse,
@@ -141,9 +141,8 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
   /** Every config file that did not load (fully): what `forge doctor` would flag, in one list. */
   async function problems(entries: readonly LedgerEntry[] = []): Promise<WorkspaceProblem[]> {
     const out: WorkspaceProblem[] = [];
-    const add = (area: WorkspaceProblem["area"], file: string, message: string) =>
-      // Loaders put the file path in front of the message; it is in `file` already.
-      out.push({ area, file: rel(file), message: message.startsWith(`${file}: `) ? message.slice(file.length + 2) : message });
+    // Loaders name the file in the message too; it is in `file` already (and relative to the workspace).
+    const add = (area: WorkspaceProblem["area"], file: string, message: string) => out.push({ area, ...describeFileError(paths.root, file, message) });
     for (const e of (await loadAgentDefinitions(join(paths.forgeDir, "agents"))).errors) add("agents", e.file, e.message);
     for (const e of (await loadWorkflowFiles(join(paths.forgeDir, "workflows"))).errors) add("workflows", e.file, e.message);
     for (const e of (await loadEvalSuites(join(paths.forgeDir, "evals"))).errors) add("evals", e.file, e.message);
@@ -205,7 +204,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
         })),
         runs: shown.slice(0, EVAL_RUNS_SHOWN),
         totalRuns: shown.length,
-        errors: errors.map((e) => ({ file: relative(paths.root, e.file) || e.file, message: e.message })),
+        errors: errors.map((e) => describeFileError(paths.root, e.file, e.message)),
       };
     },
     async evalRun(suite: string, id: string): Promise<EvalRunResponse | undefined> {
@@ -247,7 +246,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
           };
         }),
         totals: report.totals,
-        errors: reg.errors.map((e) => ({ path: e.dir, message: e.message })),
+        errors: reg.errors.map((e) => ({ path: shortWorkspacePath(paths.root, e.dir), message: relativeToWorkspace(paths.root, skillLoadErrorText(e)) })),
         usage: { days: used.days, traces: used.traces, skills: Object.fromEntries(used.skills.map((u) => [u.skill, { loads: u.loads, resourceReads: u.resourceReads, lastUsed: u.lastUsed }])) },
       };
     },
@@ -550,13 +549,13 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
         if (!agents.some((a) => a.name === "assistant")) {
           agents.unshift({ name: "assistant", description: "Built-in general-purpose assistant", tools: ["read_file", "list_files", "search_text", "repo_map"], skills: true, memory: true, mcp: false, delegates: [] });
         }
-        return sendJson(res, 200, { agents, errors: loaded.errors, runsEnabled, provider: providerName(), ...(await mcpStatus(paths)) });
+        return sendJson(res, 200, { agents, errors: loaded.errors.map((e) => describeFileError(paths.root, e.file, e.message)), runsEnabled, provider: providerName(), ...(await mcpStatus(paths)) });
       }
       if (p === "/api/workflows") {
         const loaded = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
         return sendJson(res, 200, {
           workflows: loaded.workflows.map((w) => ({ name: w.name, ...(w.description ? { description: w.description } : {}), nodes: w.nodes.map((n) => ({ id: n.id, agent: n.agent, deps: n.deps })) })),
-          errors: loaded.errors,
+          errors: loaded.errors.map((e) => describeFileError(paths.root, e.file, e.message)),
           runsEnabled,
         });
       }

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export const FORGE_DIR = ".forge";
 
@@ -56,4 +56,24 @@ export async function ensureWorkspace(paths: WorkspacePaths): Promise<WorkspaceP
   await mkdir(paths.memoryDir, { recursive: true });
   await mkdir(paths.skillsDir, { recursive: true });
   return paths;
+}
+
+/** `text` with the paths inside the workspace written relative to it (shorter, and no home directory in messages). */
+export function relativeToWorkspace(root: string, text: string): string {
+  return text.split(`${resolve(root)}${sep}`).join("");
+}
+
+/** A path relative to the workspace when it is inside it, else as it is. */
+export function shortWorkspacePath(root: string, path: string): string {
+  const rel = relative(resolve(root), path);
+  return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : path;
+}
+
+/**
+ * A config file that did not load, for people: the file by its path in the workspace, and the
+ * message without that path repeated (loaders put it in front, or in parentheses) or absolute.
+ */
+export function describeFileError(root: string, file: string, message: string): { file: string; message: string } {
+  const text = message.split(` (${file})`).join("").split(`${file}: `).join("");
+  return { file: shortWorkspacePath(root, file), message: relativeToWorkspace(root, text) };
 }

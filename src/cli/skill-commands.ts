@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { stringify } from "yaml";
 import { ValidationError } from "../core/errors.js";
 import {
@@ -18,6 +18,7 @@ import {
   validateSkillDir,
 } from "../skills/index.js";
 import { skillUsage } from "../tracing/skill-usage.js";
+import { relativeToWorkspace, shortWorkspacePath } from "../storage/workspace.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { formatTokens, style, table, truncate } from "./format.js";
 
@@ -88,10 +89,13 @@ export const skillsCommand: Command = {
     }
 
     if (action === "validate" && name) {
-      const { issues } = await validateSkillDir(resolve(io.cwd, name));
-      if (args.values["json"]) printJson(io, issues);
-      else if (issues.length === 0) io.out("✓ no issues");
-      else for (const i of issues) io.out(`${i.level === "error" ? style(io, "red", "error") : style(io, "yellow", "warning")} ${i.code}: ${i.message}`);
+      const dir = resolve(io.cwd, name);
+      const { skill, issues } = await validateSkillDir(dir);
+      // Paths in the workspace are shown relative to it; the JSON has the same shape as for all skills.
+      const shown = issues.map((i) => ({ skill: skill?.name ?? shortWorkspacePath(paths.root, dir), level: i.level, code: i.code, message: relativeToWorkspace(paths.root, i.message) }));
+      if (args.values["json"]) printJson(io, shown);
+      else if (shown.length === 0) io.out("✓ no issues");
+      else for (const i of shown) io.out(`${i.level === "error" ? style(io, "red", "error") : style(io, "yellow", "warning")} ${i.code}: ${i.message}`);
       return hasSkillErrors(issues) ? 1 : 0;
     }
 
@@ -119,7 +123,7 @@ export const skillsCommand: Command = {
         for (const i of validateSkill(s)) issues.push({ skill: s.name, level: i.level, code: i.code, message: i.message });
       }
       // A folder that did not load has no name yet: it is named by where it is.
-      for (const e of registry.errors) issues.push({ skill: shortDir(paths.root, e.dir), level: "error", code: "load", message: skillLoadErrorText(e) });
+      for (const e of registry.errors) issues.push({ skill: shortWorkspacePath(paths.root, e.dir), level: "error", code: "load", message: relativeToWorkspace(paths.root, skillLoadErrorText(e)) });
       if (args.values["json"]) printJson(io, issues);
       else io.out(issues.length ? table(["skill", "level", "code", "message"], issues.map((i) => [i.skill, i.level, i.code, truncate(i.message, 70)])) : "✓ all skills valid");
       return issues.some((i) => i.level === "error") ? 1 : 0;
@@ -184,13 +188,7 @@ export const skillsCommand: Command = {
     io.out(
       `\nProgressive loading puts ${formatTokens(t.progressiveBaseline)} tokens in every prompt vs ${formatTokens(t.eagerBaseline)} if all bodies were inlined (${t.savingsPct}% less, est.).`,
     );
-    for (const e of registry.errors) io.err(`${shortDir(paths.root, e.dir)}: ${skillLoadErrorText(e)}`);
+    for (const e of registry.errors) io.err(`${shortWorkspacePath(paths.root, e.dir)}: ${relativeToWorkspace(paths.root, skillLoadErrorText(e))}`);
     return 0;
   },
 };
-
-/** A folder relative to the workspace when it is inside it (a project skill), else as it is. */
-function shortDir(root: string, dir: string): string {
-  const rel = relative(root, dir);
-  return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : dir;
-}

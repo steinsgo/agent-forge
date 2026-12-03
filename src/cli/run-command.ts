@@ -125,7 +125,7 @@ export const runCommand: Command = {
         costUsd: result.totalCostUsd,
         usage: result.totalUsage,
         modelCalls: result.modelCalls,
-        ...(result.simulatedCalls ? { simulatedCalls: result.simulatedCalls } : {}),
+        ...(result.simulatedCalls ? { simulatedCalls: result.simulatedCalls, simulatedCostUsd: result.simulatedCostUsd } : {}),
       });
     } else {
       if (!streamed && result.output) io.out(result.output);
@@ -133,7 +133,7 @@ export const runCommand: Command = {
       const tokens = totalInputTokens(result.totalUsage) + result.totalUsage.outputTokens;
       const status = result.status === "ok" ? style(io, "green", "ok") : style(io, "red", result.status);
       io.err(
-        `\n${status} · ${result.turns} turns · ${result.modelCalls} model calls · ${formatTokens(tokens)} tokens · ${formatUsd(result.totalCostUsd)}${simulatedNote(result)} · ${formatDuration(result.durationMs)} · trace ${result.traceId}`,
+        `\n${status} · ${result.turns} turns · ${result.modelCalls} model calls · ${formatTokens(tokens)} tokens · ${formatUsd(result.totalCostUsd)}${simulatedNote({ simulatedCostUsd: result.simulatedCostUsd, costUsd: result.totalCostUsd })} · ${formatDuration(result.durationMs)} · trace ${result.traceId}`,
       );
       if (result.error) io.err(style(io, "red", result.error));
     }

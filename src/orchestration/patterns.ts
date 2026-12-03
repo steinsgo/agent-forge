@@ -17,8 +17,9 @@ export interface PatternTotals {
   totalCostUsd: number;
   totalUsage: Usage;
   modelCalls: number;
-  /** How many of those calls an offline provider made up (scripted, echo): their cost is simulated. */
+  /** How many of those calls an offline provider made up (scripted, echo), and their cost: simulated, not spent. */
   simulatedCalls?: number;
+  simulatedCostUsd?: number;
 }
 
 async function metered<T>(runtime: AgentRuntime, opts: PatternOptions, fn: (traceId: string) => Promise<T>): Promise<T & PatternTotals> {
@@ -27,7 +28,7 @@ async function metered<T>(runtime: AgentRuntime, opts: PatternOptions, fn: (trac
   try {
     const value = await fn(traceId);
     const t = meter.stop();
-    return { ...value, traceId, totalCostUsd: t.costUsd, totalUsage: t.usage, modelCalls: t.calls, ...(t.simulated ? { simulatedCalls: t.simulated } : {}) };
+    return { ...value, traceId, totalCostUsd: t.costUsd, totalUsage: t.usage, modelCalls: t.calls, ...(t.simulated ? { simulatedCalls: t.simulated, simulatedCostUsd: t.simulatedCostUsd } : {}) };
   } catch (err) {
     meter.stop();
     throw err;

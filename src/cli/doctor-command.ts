@@ -10,8 +10,9 @@ import { hasAnthropicCredentials } from "../providers/anthropic.js";
 import { isOpenAIHost, OPENAI_PREFIX, OpenAICompatibleProvider, openAIOptionsFromEnv } from "../providers/openai-compatible.js";
 import { loadPricingFile } from "../pricing/file.js";
 import { loadEvalSuites } from "../evals/suite.js";
-import { loadWorkflowFiles } from "../orchestration/workflow-file.js";
+import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { openWorkspaceSkills, skillLoadErrorText, validateSkill } from "../skills/index.js";
+import { describeFileError, relativeToWorkspace, shortWorkspacePath } from "../storage/workspace.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { parseProviderFlags } from "./provider-flags.js";
 import { style } from "./format.js";
@@ -29,12 +30,11 @@ export const doctorCommand: Command = {
     const paths = resolvePaths(args, io);
     const checks: DoctorCheck[] = [];
     const add = (name: string, status: DoctorCheck["status"], detail: string) => checks.push({ name, status, detail });
-    // A path in the workspace as `.forge/…`; a file that did not load named once, in front of its message.
-    const short = (p: string) => {
-      const rel = relative(paths.root, p);
-      return rel && !rel.startsWith("..") && !isAbsolute(rel) ? rel : p;
+    // A file that did not load: named once, by its path in the workspace, in front of its message.
+    const fileError = (file: string, message: string) => {
+      const d = describeFileError(paths.root, file, message);
+      return `${d.file}: ${d.message}`;
     };
-    const fileError = (file: string, message: string) => `${short(file)}: ${message.split(` (${file})`).join("").split(`${file}: `).join("").split(file).join(short(file))}`;
 
     const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
     add("node", major > 22 || (major === 22 && minor >= 6) ? "ok" : "fail", `v${process.versions.node} (need >= 22.6)`);
@@ -67,7 +67,7 @@ export const doctorCommand: Command = {
       const skills = await openWorkspaceSkills(paths.root);
       const list = skills.list({ includeDisabled: true });
       const errors = list.flatMap((s) => validateSkill(s).filter((i) => i.level === "error").map((i) => `${s.name}: ${i.message}`));
-      errors.push(...skills.errors.map((e) => `${short(e.dir)}: ${skillLoadErrorText(e)}`));
+      errors.push(...skills.errors.map((e) => `${shortWorkspacePath(paths.root, e.dir)}: ${relativeToWorkspace(paths.root, skillLoadErrorText(e))}`));
       add("skills", errors.length ? "fail" : "ok", errors.length ? errors.join("; ") : `${list.length} skills (${skills.list().length} enabled)`);
     } catch (err) {
       add("skills", "fail", errorMessage(err));
@@ -93,7 +93,21 @@ export const doctorCommand: Command = {
     }
 
     const workflows = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
-    if (workflows.errors.length) add("workflows", "fail", workflows.errors.map((e) => fileError(e.file, e.message)).join("; "));
+    // Parsed is not runnable: build each one as `workflow run` would (agents that exist, no cycles).
+    const agentNames = new Set([...defs.agents.map((a) => a.name), "assistant"]);
+    const unrunnable: string[] = [];
+    for (const w of workflows.workflows) {
+      try {
+        buildWorkflow(w, (name) => {
+          if (!agentNames.has(name)) throw new Error(`unknown agent "${name}" (agents: ${[...agentNames].sort().join(", ")})`);
+          return { name, instructions: "" };
+        });
+      } catch (err) {
+        unrunnable.push(`${w.name}: ${errorMessage(err)}`);
+      }
+    }
+    const workflowProblems = [...workflows.errors.map((e) => fileError(e.file, e.message)), ...unrunnable];
+    if (workflowProblems.length) add("workflows", "fail", workflowProblems.join("; "));
     else if (workflows.workflows.length) add("workflows", "ok", workflows.workflows.map((w) => `${w.name} (${w.nodes.length} node${w.nodes.length === 1 ? "" : "s"})`).join(", "));
 
     const evals = await loadEvalSuites(join(paths.forgeDir, "evals"));

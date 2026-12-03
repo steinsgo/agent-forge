@@ -76,6 +76,16 @@ eval-runs/
 *.state.json
 `;
 
+/** A path as a shell argument (quoted when it has spaces or quotes). */
+function shellArg(path: string): string {
+  return /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replace(/'/g, "'\\''")}'`;
+}
+
+/** `forge init --template team`, for this workspace (with --root when run from below its root). */
+export function initTeamHint(paths: WorkspacePaths, io: Io): string {
+  return `forge init --template team${resolve(io.cwd) === paths.root ? "" : ` --root ${shellArg(paths.root)}`}`;
+}
+
 export function templatesDir(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "templates");
 }
@@ -95,6 +105,14 @@ export const initCommand: Command = {
   options: { force: { type: "boolean" }, template: { type: "string" } },
   async run(args, io) {
     const root = typeof args.values["root"] === "string" ? (args.values["root"] as string) : io.cwd;
+    // Inside an existing workspace (a parent has .forge/): say so — this makes a separate one, with its own ledger and budgets.
+    const enclosing = findWorkspaceRoot(dirname(resolve(root)));
+    if (!existsSync(join(resolve(root), ".forge")) && existsSync(join(enclosing, ".forge"))) {
+      io.err(
+        `note: ${enclosing} is a forge workspace already; this creates a separate one in ${resolve(root)} (its own agents, ledger and budgets). ` +
+          `To add to that one instead: forge init${args.values["template"] ? ` --template ${String(args.values["template"])}` : ""} --root ${shellArg(enclosing)}`,
+      );
+    }
     const paths = await ensureWorkspace(workspacePaths(root));
     const force = Boolean(args.values["force"]);
     const created: string[] = [];

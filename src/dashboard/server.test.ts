@@ -278,6 +278,11 @@ describe("configuration problems", () => {
     expect(overview.problems.find((p) => p.area === "pricing")?.message).toBe("models[0] (x): unknown field(s) inputPerMtok");
     // The folder is shown next to the message: not repeated in it.
     expect(overview.problems.find((p) => p.area === "skills")?.message).toMatch(/^SKILL\.md: missing YAML frontmatter/);
+    // No absolute paths in any message (an agent file's name used to come back inside its own message).
+    for (const p of overview.problems) expect(p.message, p.area).not.toContain(dir);
+    expect(overview.problems.find((p) => p.area === "agents")?.message).toBe("agent definition must start with YAML frontmatter between --- lines");
+    const skills = await get<{ errors: { path: string; message: string }[] }>("/api/skills");
+    expect(skills.errors).toEqual([{ path: ".forge/skills/broken", message: expect.stringMatching(/^SKILL\.md: missing YAML frontmatter/) }]);
     expect(overview.budgets).toEqual([]);
     expect(overview.totals.runs).toBe(1); // the rest of the page still works
     const budgets = await get<BudgetsResponse>("/api/budgets");

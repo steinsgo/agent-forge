@@ -98,7 +98,7 @@ export class Workflow {
     return this.execute(runtime, task, traceId, events, opts).then(
       (r) => {
         const t = meter.stop();
-        return { ...r, traceId, totalCostUsd: t.costUsd, totalUsage: t.usage, modelCalls: t.calls, ...(t.simulated ? { simulatedCalls: t.simulated } : {}) };
+        return { ...r, traceId, totalCostUsd: t.costUsd, totalUsage: t.usage, modelCalls: t.calls, ...(t.simulated ? { simulatedCalls: t.simulated, simulatedCostUsd: t.simulatedCostUsd } : {}) };
       },
       (err: unknown) => {
         meter.stop();
