@@ -281,6 +281,21 @@ describe("review fixes (Forge)", () => {
     expect(off.labels).not.toContain("skills-index");
   });
 
+  it("an auto-preloaded skill stays for the rest of the conversation (follow-ups need not match it)", async () => {
+    const provider = new ScriptedProvider(["feat: retry", "feat: retry with backoff", "hello"]);
+    const forge = await Forge.open({ root: dir, provider, record: false, userSkills: false, skills: "preload" });
+    const spec = forge.agent("assistant");
+    const first = await forge.run(spec, "Write the commit message for this change: the HTTP client now retries failed requests.", { traceId: "trace_chat" });
+    await forge.run(spec, "Make it shorter please", { traceId: "trace_chat", history: first.messages });
+    // Same trace, but a fresh start (as after /new): decided again.
+    await forge.run(spec, "hi", { traceId: "trace_chat" });
+    await forge.close();
+    const preloaded = provider.calls.map((req) => req.system.find((b) => b.label === "skills-preload")?.text.match(/<skill name="([^"]+)"/)?.[1]);
+    expect(preloaded).toEqual(["commit-message", "commit-message", undefined]);
+    // The follow-up's system prompt is the first one's: the prompt cache keeps working.
+    expect(provider.calls[1]?.system).toEqual(provider.calls[0]?.system);
+  });
+
   it("budgetGuard shares one set of limits between Forges of a workspace (spend after either opened counts)", async () => {
     const spender = () => new ScriptedProvider(() => ({ content: "done", usage: { inputTokens: 1500, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } }));
     const agent = { name: "a", instructions: "x" };

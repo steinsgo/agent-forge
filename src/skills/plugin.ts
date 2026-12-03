@@ -38,6 +38,9 @@ export function skillsPlugin(registry: SkillRegistry, opts: SkillsPluginOptions 
   const filter = (s: Skill): boolean =>
     (!include || include.some((re) => re.test(s.name))) && !exclude.some((re) => re.test(s.name));
   const tracker = new SkillLoadTracker();
+  // Skills auto-preloaded in a conversation, by trace: a follow-up message ("make it shorter") keeps
+  // them, though it would not match on its own — and the system prompt stays the same across turns.
+  const conversationPreloads = new Map<string, string[]>();
   const tools =
     mode === "progressive"
       ? skillTools(registry, { filter, tracker, ...(opts.maxResourceBytes ? { maxResourceBytes: opts.maxResourceBytes } : {}) })
@@ -64,9 +67,19 @@ export function skillsPlugin(registry: SkillRegistry, opts: SkillsPluginOptions 
       const preload = [...(opts.preload ?? [])];
       if (opts.autoPreload) {
         const cfg = typeof opts.autoPreload === "object" ? opts.autoPreload : {};
+        const earlier = run.history ? (conversationPreloads.get(run.traceId) ?? []) : [];
+        const auto = [...earlier];
         const [top, second] = scoreSkills(run.task, skills, 2);
-        if (top && top.score >= (cfg.minScore ?? 1.5) && (!second || top.score >= (cfg.minRatio ?? 1.5) * second.score)) {
-          preload.push(top.skill.name);
+        if (top && top.score >= (cfg.minScore ?? 1.5) && (!second || top.score >= (cfg.minRatio ?? 1.5) * second.score) && !auto.includes(top.skill.name)) {
+          auto.push(top.skill.name);
+        }
+        preload.push(...auto);
+        conversationPreloads.delete(run.traceId);
+        if (auto.length) conversationPreloads.set(run.traceId, auto);
+        // Bounded: the oldest conversations are forgotten first.
+        for (const key of conversationPreloads.keys()) {
+          if (conversationPreloads.size <= 500) break;
+          conversationPreloads.delete(key);
         }
       }
       for (const name of preload) {

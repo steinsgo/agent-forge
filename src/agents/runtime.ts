@@ -130,6 +130,7 @@ export class AgentRuntime {
       ...(opts.parentRunId ? { parentRunId: opts.parentRunId } : {}),
       ...(opts.signal ? { signal: opts.signal } : {}),
       ...(this.budget ? { budget: this.budget } : {}),
+      ...(opts.history?.length ? { history: opts.history.length } : {}),
     };
     events.emit({ type: "run.start", task, model, ...(opts.history?.length ? { history: opts.history.length } : {}) });
 

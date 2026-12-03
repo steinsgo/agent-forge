@@ -19,6 +19,8 @@ export interface RunInfo {
   signal?: AbortSignal;
   /** The run's budget gate: helper model calls made for the run (memory extraction, compaction summaries) check it too. */
   budget?: BudgetGate;
+  /** Messages of an earlier conversation this run continues (a chat turn, a multi-turn eval case); absent when it starts one. */
+  history?: number;
 }
 
 export interface RunOutcome {

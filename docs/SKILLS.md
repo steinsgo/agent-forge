@@ -139,7 +139,10 @@ preloadSkills: auto   # or a list: [commit-message]
 `auto` puts the single skill that clearly matches the task (BM25 over name,
 description and tags: score ≥ 1.5 and ≥ 1.5× the runner-up) into the system
 prompt up front, as if it had been loaded; tasks no skill clearly covers
-preload nothing, and the index and `load_skill` stay for the rest. A list
+preload nothing, and the index and `load_skill` stay for the rest. In a
+conversation (`forge chat`, multi-turn eval cases) a preloaded skill stays for
+the following messages — "make it shorter" still gets the commit-message
+skill, and the system prompt (and its cache) stays the same. A list
 always preloads those skills (they must be among the agent's `skills`).
 Preloads count as loads in `forge skills usage`. `forge eval run <suite>
 --skills on,preload` measures whether preloading changes your results.
