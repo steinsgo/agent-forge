@@ -87,7 +87,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge runs` / `forge trace <id\|latest>` | runs and their event timelines |
 | `forge skills list\|usage\|show\|validate\|new\|enable\|disable` | manage skills, see their token cost and which ones agents actually load |
 | `forge memory list\|search\|add\|forget\|compact` | inspect and edit agent memory |
-| `forge ledger [--by agent\|model\|day\|trace\|run\|hour]` | cost, tokens, cache hit rate and cache savings |
+| `forge ledger [--by agent\|model\|day\|trace\|run\|hour] [--since 7d]` | cost, tokens, cache hit rate and cache savings (`--since`/`--until` take a date or a time ago: `30m`, `24h`, `7d`, `2w`) |
 | `forge budget [show\|set\|rm]` | budget policy and current usage |
 | `forge dashboard` | local web dashboard (binds 127.0.0.1) |
 | `forge bench [--quick]` | offline token-savings benchmark |

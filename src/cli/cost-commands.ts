@@ -8,7 +8,7 @@ import { printJson, resolvePaths, type Command } from "./commands.js";
 import { formatDuration, formatPct, formatTokens, style, table } from "./format.js";
 
 export const ledgerCommand: Command = {
-  usage: "ledger [--by agent|model|day|trace|run|hour] [--since date] [--agent name]",
+  usage: "ledger [--by agent|model|day|trace|run|hour] [--since 7d|date] [--until date] [--agent name] [--model id]",
   summary: "Cost, token and prompt-cache statistics from the ledger",
   options: { by: { type: "string" }, since: { type: "string" }, until: { type: "string" }, agent: { type: "string" }, model: { type: "string" } },
   async run(args, io) {

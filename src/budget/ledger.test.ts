@@ -105,6 +105,20 @@ describe("CostLedger", () => {
 
     await expect(ledger.read({ since: "last tuesday" })).rejects.toThrow(ValidationError);
     expect(() => filterLedger(entries, { until: new Date("nope") })).toThrow(/invalid until date/);
+    await expect(ledger.read({ since: "7 days" })).rejects.toThrow(/or a time ago such as 30m, 24h, 7d, 2w/);
+  });
+
+  it("takes a time ago for since/until: 30m, 24h, 7d, 2w", () => {
+    const at = (msAgo: number, runId: string) => entry({ ts: new Date(Date.now() - msAgo).toISOString(), runId });
+    const hour = 3_600_000;
+    const recent = [at(10 * 60_000, "10min"), at(5 * hour, "5h"), at(3 * 24 * hour, "3d"), at(10 * 24 * hour, "10d"), at(20 * 24 * hour, "20d")];
+    const ids = (f: Parameters<typeof filterLedger>[1]) => filterLedger(recent, f).map((e) => e.runId);
+    expect(ids({ since: "30m" })).toEqual(["10min"]);
+    expect(ids({ since: "24h" })).toEqual(["10min", "5h"]);
+    expect(ids({ since: "7D" })).toEqual(["10min", "5h", "3d"]);
+    expect(ids({ since: "2w" })).toEqual(["10min", "5h", "3d", "10d"]);
+    expect(ids({ since: "1.5h" })).toEqual(["10min"]);
+    expect(ids({ since: "2w", until: "7d" })).toEqual(["10d"]);
   });
 
   it("returns [] for a missing file and skips unusable lines", async () => {
