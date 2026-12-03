@@ -1,10 +1,11 @@
+import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cliAgentEnv } from "../core/env.js";
 import { ForgeError, ModelCallError, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
-import { text, type ModelRequest, type ModelResponse } from "../core/types.js";
+import { text, type Message, type ModelRequest, type ModelResponse } from "../core/types.js";
 import { getPricing } from "../pricing/models.js";
 import type { CompleteOptions, ModelProvider } from "../providers/provider.js";
 import { claudeCodeBackend } from "./claude-code.js";
@@ -93,6 +94,18 @@ export interface CliAgentProviderOptions {
    * backends that support it). See docs/BACKENDS.md.
    */
   toolBridge?: boolean;
+  /**
+   * Continue the CLI's own session across turns of one conversation (same
+   * trace and agent) instead of replaying the transcript — `forge chat` turns
+   * this on. Sessions are then kept on disk by the CLI. Backends without
+   * resume support replay as before.
+   */
+  resumeSessions?: boolean;
+}
+
+/** Fingerprint of a conversation, to tell whether a request continues the one a session holds. */
+function fingerprint(messages: readonly Message[]): string {
+  return createHash("sha256").update(JSON.stringify(messages)).digest("hex");
 }
 
 /**
@@ -107,6 +120,8 @@ export class CliAgentProvider implements ModelProvider {
   readonly backend: CliBackend;
   private readonly opts: CliAgentProviderOptions;
   private readonly noticed = new Set<string>();
+  /** `traceId:agent` → the CLI session holding that conversation, and the conversation it holds. */
+  private readonly sessions = new Map<string, { sessionId: string; holds: string }>();
 
   constructor(opts: CliAgentProviderOptions) {
     this.opts = opts;
@@ -136,6 +151,17 @@ export class CliAgentProvider implements ModelProvider {
     const requested = req.metadata?.["access"];
     const access = isAccessMode(requested) ? minAccess(ceiling, requested) : ceiling;
 
+    // Resume only when this request is exactly the conversation the session
+    // holds plus one new user message; anything else (compaction, edits,
+    // another conversation) replays the transcript into a fresh session.
+    const traceId = req.metadata?.["traceId"];
+    const agentName = req.metadata?.["agent"];
+    const key = this.opts.resumeSessions && backend.supportsResume && traceId && agentName ? `${traceId}:${agentName}` : undefined;
+    const prior = key ? this.sessions.get(key) : undefined;
+    const last = req.messages[req.messages.length - 1];
+    const resume = prior && last?.role === "user" && fingerprint(req.messages.slice(0, -1)) === prior.holds ? prior.sessionId : undefined;
+    const session = key ? { key, ...(resume ? { resume } : {}) } : undefined;
+
     const bridged = (req.tools ?? []).filter((t) => !CLI_NATIVE_TOOLS.has(t.name));
     const callTool = opts?.callTool;
     const useBridge = this.opts.toolBridge !== false && backend.supportsToolBridge && bridged.length > 0 && callTool !== undefined;
@@ -151,7 +177,11 @@ export class CliAgentProvider implements ModelProvider {
         });
         configDir = await mkdtemp(join(tmpdir(), "forge-bridge-"));
       }
-      return await this.run(req, opts, model, access, bridge && configDir ? { bridge, configDir, tools: bridged.map((t) => t.name) } : undefined);
+      return await this.run(req, opts, model, access, bridge && configDir ? { bridge, configDir, tools: bridged.map((t) => t.name) } : undefined, session);
+    } catch (err) {
+      // A failed turn leaves the session in an unknown state: the next turn replays.
+      if (key) this.sessions.delete(key);
+      throw err;
     } finally {
       await bridge?.close();
       if (configDir) await rm(configDir, { recursive: true, force: true });
@@ -164,10 +194,13 @@ export class CliAgentProvider implements ModelProvider {
     model: string | undefined,
     access: AccessMode,
     bridge: { bridge: McpToolServer; configDir: string; tools: string[] } | undefined,
+    session?: { key: string; resume?: string },
   ): Promise<ModelResponse> {
     const { backend } = this;
     const env = this.opts.env ?? process.env;
-    const prompt = renderCliPrompt(req, {
+    // A resumed session already holds the conversation: send only the new message.
+    const newest = req.messages.slice(-1);
+    const prompt = renderCliPrompt(session?.resume ? { ...req, messages: newest } : req, {
       label: backend.label,
       ...(this.opts.skills ? { skills: this.opts.skills() } : {}),
       ...(bridge ? { bridged: { server: TOOL_BRIDGE_NAME, tools: bridge.tools } } : {}),
@@ -180,6 +213,8 @@ export class CliAgentProvider implements ModelProvider {
       ...(model ? { model } : {}),
       ...(req.effort ? { effort: req.effort } : {}),
       ...(bridge ? { mcp: { name: TOOL_BRIDGE_NAME, url: bridge.bridge.url, token: bridge.bridge.token, configDir: bridge.configDir } } : {}),
+      ...(session ? { persistSession: true } : {}),
+      ...(session?.resume ? { resumeSession: session.resume } : {}),
     });
     for (const f of invocation.files ?? []) await writeFile(f.path, f.content, { mode: 0o600 });
     const extraArgs = (env[backend.argsEnv] ?? "").split(/\s+/).filter(Boolean);
@@ -244,11 +279,15 @@ export class CliAgentProvider implements ModelProvider {
           `USD budgets do not limit it; use token budgets or registerPricing().`,
       );
     }
+    const content = out.text ? [text(out.text)] : [];
+    if (session && out.sessionId) {
+      this.sessions.set(session.key, { sessionId: out.sessionId, holds: fingerprint([...req.messages, { role: "assistant", content }]) });
+    }
     return {
       id: out.sessionId ?? newId("cli"),
       model: responseModel,
       // An empty text block would make the conversation invalid for API-backed agents later in a handoff.
-      content: out.text ? [text(out.text)] : [],
+      content,
       stopReason: "end_turn",
       usage: out.usage,
       latencyMs,

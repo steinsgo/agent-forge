@@ -134,8 +134,14 @@ changes. The consequences:
   and with the bridge the agent can `remember`/`recall` itself. `memory: auto`
   extraction would cost a full CLI run per extraction — prefer an API model.
 - **Context management** inside the run is the CLI's own business; forge's
-  compaction applies to the conversation forge holds (e.g. `forge chat`, where
-  earlier turns are replayed to the CLI as a transcript).
+  compaction applies to the conversation forge holds. In `forge chat`, a
+  Claude Code agent **resumes its own session** each turn (`--resume <id>`, only
+  the new message is sent; verified live) as long as forge's history is exactly
+  the conversation that session holds; after a compaction, an edit or a failed
+  turn forge replays the transcript into a fresh session instead. Chat sessions
+  are therefore kept on disk by Claude Code (one-shot runs still use
+  `--no-session-persistence`). Codex and Gemini agents replay the transcript
+  every turn (resume not wired up yet).
 - **Activity**: the tool calls a CLI makes show up as log events
   (`coder [codex] command_execution: npm test`) in `forge run` output, the
   run's trace (`forge trace`) and the dashboard's live stream.

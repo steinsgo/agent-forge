@@ -58,6 +58,12 @@ export interface ForgeOptions {
    * and Codex). See docs/BACKENDS.md.
    */
   cliToolBridge?: boolean;
+  /**
+   * Continue a vendor CLI's own session across turns of one conversation (same
+   * trace and agent) instead of replaying the transcript; `forge chat` sets it.
+   * Claude Code only for now; the CLI then keeps the sessions on disk.
+   */
+  cliResumeSessions?: boolean;
   /** Context policy preset or custom policy (default "balanced"). */
   context?: ContextPreset | ContextPolicy;
   /** Budget policy; default loads .forge/budgets.json. `false` disables budgets. */
@@ -163,6 +169,7 @@ export class Forge {
         ...(opts.cliEnv ? { env: opts.cliEnv } : {}),
         ...(opts.cliTimeoutMs !== undefined ? { timeoutMs: opts.cliTimeoutMs } : {}),
         ...(opts.cliToolBridge !== undefined ? { toolBridge: opts.cliToolBridge } : {}),
+        ...(opts.cliResumeSessions ? { resumeSessions: true } : {}),
         skills: () => skills.list().map((s) => ({ name: s.name, file: s.file })),
         // Stamped with the run's ids so the activity lands in that run's trace.
         onActivity: (a) =>

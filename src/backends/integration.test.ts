@@ -304,3 +304,44 @@ describe("failed CLI runs are booked", () => {
     }
   });
 });
+
+describe("CLI session resume (chat)", () => {
+  it("continues the CLI's own session when the history is exactly the conversation it holds", async () => {
+    await writeFile(join(dir, ".forge", "agents", "pal.md"), "---\nname: pal\nmodel: claude-code\n---\nYou chat.\n");
+    const forge = await Forge.open({ root: dir, provider: "echo", userSkills: false, cliEnv, cliResumeSessions: true, record: false });
+    try {
+      const traceId = "trace_chat1";
+      const first = await forge.run("pal", "Remember 42", { traceId });
+      const e1 = JSON.parse(first.output) as Echo;
+      expect(e1.args).not.toContain("--resume");
+      expect(e1.args).not.toContain("--no-session-persistence"); // kept, so it can be resumed
+
+      const second = await forge.run("pal", "Which number?", { traceId, history: first.messages });
+      const e2 = JSON.parse(second.output) as Echo;
+      expect(e2.args[e2.args.indexOf("--resume") + 1]).toBe("session-fake");
+      expect(e2.stdin).toBe("Which number?"); // only the new message, no transcript
+
+      // An edited history (e.g. compaction) is not what the session holds: replay into a new session.
+      const edited = [first.messages[0]!, { role: "assistant" as const, content: [{ type: "text" as const, text: "(summary)" }] }];
+      const third = JSON.parse((await forge.run("pal", "And now?", { traceId, history: edited })).output) as Echo;
+      expect(third.args).not.toContain("--resume");
+      expect(third.stdin).toContain("Conversation so far:");
+    } finally {
+      await forge.close();
+    }
+  });
+
+  it("does not keep sessions for one-shot runs", async () => {
+    await writeFile(join(dir, ".forge", "agents", "pal.md"), "---\nname: pal\nmodel: claude-code\n---\nYou chat.\n");
+    const forge = await Forge.open({ root: dir, provider: "echo", userSkills: false, cliEnv, record: false });
+    try {
+      const first = await forge.run("pal", "Remember 42", { traceId: "trace_once" });
+      const again = JSON.parse((await forge.run("pal", "Which number?", { traceId: "trace_once", history: first.messages })).output) as Echo;
+      expect(again.args).toContain("--no-session-persistence");
+      expect(again.args).not.toContain("--resume");
+      expect(again.stdin).toContain("Conversation so far:");
+    } finally {
+      await forge.close();
+    }
+  });
+});

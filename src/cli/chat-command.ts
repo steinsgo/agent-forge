@@ -92,6 +92,8 @@ export const chatCommand: Command = {
     const opts: ForgeOptions = { root: paths.root, context: context as ContextPreset, ...flags, cliEnv: io.env };
     if (typeof args.values["model"] === "string") opts.defaultModel = args.values["model"] as string;
     opts.approve = approve;
+    // A CLI agent continues its own session between turns instead of re-reading the transcript.
+    opts.cliResumeSessions = true;
     opts.trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), reader, err: io.err, discardTypeAhead: !chatIo.input && Boolean(process.stdin.isTTY) });
     let forge: Forge | undefined;
     let summary: Awaited<ReturnType<typeof chatLoop>>;

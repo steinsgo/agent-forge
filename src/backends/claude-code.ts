@@ -26,12 +26,18 @@ export const claudeCodeBackend: CliBackend = {
     return /^claude-/.test(model) || ["fable", "opus", "sonnet", "haiku"].includes(model);
   },
   supportsToolBridge: true,
+  supportsResume: true,
 
   invocation(input: CliRunInput): CliInvocation {
     // stream-json needs --verbose in print mode. Sessions are not persisted:
     // forge keeps its own traces, and a worker run should not appear in the
     // user's `claude --resume` list.
-    const args = ["-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence"];
+    const args = ["-p", "--output-format", "stream-json", "--verbose"];
+    // Chat keeps the session so the next turn can resume it; other runs leave
+    // nothing behind. Session ids come from the CLI's own output, but they end
+    // up on its command line: accept only a plain id.
+    if (input.resumeSession && /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/.test(input.resumeSession)) args.push("--resume", input.resumeSession);
+    else if (!input.persistSession) args.push("--no-session-persistence");
     if (input.model) args.push("--model", input.model);
     if (input.effort) args.push("--effort", input.effort);
 

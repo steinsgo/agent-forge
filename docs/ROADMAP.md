@@ -168,8 +168,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       runs count against USD budgets (they are recorded as $0 today) — 18 OpenAI and
       10 Google models from the official pages (read 2026-12-03), long-context tiers,
       dated price changes, per-model cache-write multipliers (no premium for them)
-- [ ] 59. Resume vendor sessions in `forge chat` (`claude --resume`, `codex exec resume`)
-      instead of replaying the transcript each turn
+- [x] 59. Resume vendor sessions in `forge chat` (`claude --resume`, `codex exec resume`)
+      instead of replaying the transcript each turn — Claude Code done and verified
+      live (turn 2 ran with `--resume`, answered from the session); resumes only when
+      forge's history is exactly what the session holds, else replays. Codex/Gemini
+      still replay (Codex not installed here to verify `exec resume`)
 
 ## Later / ideas
 

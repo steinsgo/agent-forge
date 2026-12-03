@@ -40,6 +40,8 @@ export const geminiBackend: CliBackend = {
   // Gemini CLI reads MCP servers from settings files only; registering one
   // per run would mean writing to the user's or the workspace's settings.
   supportsToolBridge: false,
+  // Session resume is not wired up for this CLI yet: chat replays the transcript.
+  supportsResume: false,
 
   invocation(input: CliRunInput): CliInvocation {
     // Gemini CLI has no working-directory flag (the child's cwd is used) and no

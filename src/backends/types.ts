@@ -40,6 +40,10 @@ export interface CliRunInput {
   cwd: string;
   /** forge's tool bridge for this run, when the backend supports one (see CliToolBridge). */
   mcp?: CliToolBridge;
+  /** Keep the CLI's session on disk so a later turn can resume it (chat). */
+  persistSession?: boolean;
+  /** Continue this CLI session instead of starting a new one; `prompt` is then only the new message. */
+  resumeSession?: string;
 }
 
 /**
@@ -128,6 +132,8 @@ export interface CliBackend {
   acceptsModel(model: string): boolean;
   /** Whether `invocation()` can register a CliToolBridge with this CLI. */
   readonly supportsToolBridge: boolean;
+  /** Whether `invocation()` honours `persistSession` / `resumeSession`. */
+  readonly supportsResume: boolean;
   invocation(input: CliRunInput): CliInvocation;
   createParser(): CliStreamParser;
 }

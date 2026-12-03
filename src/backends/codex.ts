@@ -36,6 +36,8 @@ export const codexBackend: CliBackend = {
   // Registered through config overrides (streamable HTTP + bearer token from
   // an env var). Not yet exercised against a logged-in Codex CLI.
   supportsToolBridge: true,
+  // Session resume is not wired up for this CLI yet: chat replays the transcript.
+  supportsResume: false,
 
   invocation(input: CliRunInput): CliInvocation {
     // `-a never` is a top-level flag (it is rejected after `exec`): there is
