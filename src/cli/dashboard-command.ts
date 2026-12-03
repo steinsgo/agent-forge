@@ -18,7 +18,7 @@ export const dashboardCommand: Command = {
     }
     const port = Number(rawPort);
     const host = (args.values["host"] as string | undefined) ?? "127.0.0.1";
-    const flags = parseProviderFlags(args.values);
+    const flags = parseProviderFlags(args.values, io.env);
     const runs = args.values["allow-runs"] ? flags : undefined;
     if (!runs && (args.values["provider"] !== undefined || args.values["access"] !== undefined)) {
       io.err("warning: --provider and --access only matter with --allow-runs; without it the dashboard starts no runs");

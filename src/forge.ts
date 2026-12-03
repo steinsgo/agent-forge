@@ -486,7 +486,7 @@ class MissingCredentialsProvider implements ModelProvider {
   readonly name = "unconfigured";
   async complete(): Promise<never> {
     throw new ValidationError(
-      "No model provider configured: set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), run through an installed agent CLI (--provider claude-code, codex or gemini), or use the offline echo provider (--provider echo).",
+      "No model provider configured: set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), run through an installed agent CLI (--provider claude-code, codex or gemini; FORGE_PROVIDER=claude-code makes it the default), or use the offline echo provider (--provider echo).",
     );
   }
 }

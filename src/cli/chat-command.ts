@@ -82,7 +82,7 @@ export const chatCommand: Command = {
   async run(args, io) {
     const chatIo = io as ChatIo;
     const paths = resolvePaths(args, io);
-    const flags = parseProviderFlags(args.values);
+    const flags = parseProviderFlags(args.values, io.env);
     const context = (args.values["context"] as string | undefined) ?? "balanced";
     if (!PRESETS.includes(context)) throw new ValidationError(`--context must be one of ${PRESETS.join(", ")}`);
     const ttl = args.values["cache-ttl"];

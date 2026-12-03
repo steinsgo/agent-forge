@@ -237,6 +237,25 @@ describe("run command", () => {
     await main(["runs", "--json"], runs);
     expect(JSON.parse(runs.stdout.join("\n"))[0].task).toBe("ping pong");
   });
+
+  it("takes the default provider from FORGE_PROVIDER; an explicit --provider wins", async () => {
+    await main(["init"], testIo(dir));
+    const withEnv = (env: Record<string, string>) => ({ ...testIo(dir), env });
+    const io = withEnv({ FORGE_PROVIDER: "echo" });
+    expect(await main(["run", "--json", "from", "env"], io)).toBe(0);
+    expect(JSON.parse(io.stdout.join("\n"))).toMatchObject({ status: "ok", output: "echo: from env" });
+    const bad = withEnv({ FORGE_PROVIDER: "claud-code" });
+    expect(await main(["run", "x"], bad)).toBe(1);
+    expect(bad.stderr.join("\n")).toMatch(/FORGE_PROVIDER must be one of anthropic, .*claude-code/);
+    // The flag wins over a bad (or any) environment value.
+    const flag = withEnv({ FORGE_PROVIDER: "claud-code" });
+    expect(await main(["run", "--provider", "echo", "--json", "flag"], flag)).toBe(0);
+    // Eval runs record the provider they used.
+    await main(["eval", "add", "smoke", "--from-trace", "latest"], withEnv({}));
+    const ev = withEnv({ FORGE_PROVIDER: "echo" });
+    expect(await main(["eval", "run", "smoke", "--json"], ev)).toBeLessThanOrEqual(1);
+    expect(JSON.parse(ev.stdout.join("\n")).settings).toMatchObject({ provider: "echo" });
+  });
 });
 
 describe("more cli coverage", () => {

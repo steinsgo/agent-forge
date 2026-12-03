@@ -31,7 +31,7 @@ export const workflowCommand: Command = {
 
     const def = workflows.find((w) => w.name === name);
     if (!def) throw new ValidationError(`unknown workflow "${name ?? ""}"`);
-    const opts: ForgeOptions = { root: paths.root, ...parseProviderFlags(args.values), cliEnv: io.env };
+    const opts: ForgeOptions = { root: paths.root, ...parseProviderFlags(args.values, io.env), cliEnv: io.env };
     // Workflows run unattended: side-effecting tools need --yes, otherwise they are denied.
     if (args.values["yes"]) opts.approve = cliApprover({ yes: true, err: io.err });
     // Untrusted MCP configs start only with --yes (or after `forge mcp trust`).

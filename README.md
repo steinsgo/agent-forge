@@ -65,6 +65,7 @@ forge doctor                            # checks Node, credentials, config
 export ANTHROPIC_API_KEY=...            # without a key: add --provider echo (offline)
 forge run "Summarize the architecture of this repository"
 forge run "…" --provider claude-code    # or codex / gemini: use an installed agent CLI, no API key
+export FORGE_PROVIDER=claude-code       # …or make it the default for every command (--provider still wins)
 forge run "…" --provider openai --model qwen3:8b   # any OpenAI-compatible API (FORGE_OPENAI_BASE_URL, e.g. Ollama)
                                         # (verified: the whole team workflow runs this way)
 forge chat                              # multi-turn session

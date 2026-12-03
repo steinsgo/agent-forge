@@ -38,7 +38,7 @@ export const runCommand: Command = {
     const task = args.positionals.join(" ").trim();
     if (!task) throw new ValidationError('run needs a task, e.g. forge run "summarize README.md"');
     const paths = resolvePaths(args, io);
-    const flags = parseProviderFlags(args.values);
+    const flags = parseProviderFlags(args.values, io.env);
     const context = (args.values["context"] as string | undefined) ?? "balanced";
     if (!PRESETS.includes(context)) throw new ValidationError(`--context must be one of ${PRESETS.join(", ")}`);
     const json = Boolean(args.values["json"]);

@@ -356,7 +356,7 @@ export const evalCommand: Command = {
     const suite = suiteNamed(name);
     if (rest.length > 0) throw new ValidationError(`unexpected argument "${rest[0]}" (use --case to pick cases)`);
     // Validate every flag before opening the workspace (which may start servers).
-    const flags = parseProviderFlags(args.values);
+    const flags = parseProviderFlags(args.values, io.env);
     /** `--model a,b` / `--context x,y`: comma-separated variants (model ids and presets never contain commas). */
     const list = (flag: string): string[] | undefined => {
       const v = args.values[flag];

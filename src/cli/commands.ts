@@ -120,6 +120,7 @@ export const initCommand: Command = {
     io.out(`Initialized agent-forge workspace at ${paths.forgeDir}`);
     for (const f of created) io.out(`  created ${f.slice(paths.root.length + 1)}`);
     io.out(`\nNext: forge run "summarize this project"   (needs ANTHROPIC_API_KEY — or add --provider claude-code to use your Claude Code login, or --provider echo offline)`);
+    io.out(`      Using your Claude Code login every time? export FORGE_PROVIDER=claude-code`);
     if (template === "team") {
       io.out(`      forge workflow run report "How is this project structured?"`);
       io.out(`      forge eval run team-smoke   (checks the agents; edit .forge/evals/team-smoke.yaml for your project)`);

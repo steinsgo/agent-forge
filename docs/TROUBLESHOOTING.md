@@ -7,12 +7,14 @@ first page.
 
 ## Getting a model to answer
 
-**`No model provider configured: set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), run through an installed agent CLI (--provider claude-code, codex or gemini), or use the offline echo provider (--provider echo).`**
+**`No model provider configured: set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN), run through an installed agent CLI (--provider claude-code, codex or gemini; FORGE_PROVIDER=claude-code makes it the default), or use the offline echo provider (--provider echo).`**
 forge found no Anthropic credentials. Either export `ANTHROPIC_API_KEY`, or
 run through an agent CLI you are logged in to — `forge run "…" --provider
-claude-code` uses Claude Code's own login, no key needed — or use a local or
-other OpenAI-compatible API (`--provider openai`, see [PROVIDERS.md](PROVIDERS.md)).
-`--provider echo` answers offline with the prompt itself (for trying the CLI).
+claude-code` uses Claude Code's own login, no key needed; `export
+FORGE_PROVIDER=claude-code` makes that the default for every command (an
+explicit `--provider` still wins) — or use a local or other OpenAI-compatible
+API (`--provider openai`, see [PROVIDERS.md](PROVIDERS.md)). `--provider echo`
+answers offline with the prompt itself (for trying the CLI).
 
 **`Claude Code is not installed or not on PATH (looked for "claude"): install Claude Code (npm i -g @anthropic-ai/claude-code) and log in with claude, or set ANTHROPIC_API_KEY. Set FORGE_CLAUDE_CODE_BIN to use another path.`**
 The same message exists for Codex CLI (`FORGE_CODEX_BIN`) and Gemini CLI
