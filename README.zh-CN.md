@@ -108,7 +108,7 @@ forge workflow run second-opinion "把 --quiet 改名为 --silent" --access work
 - CLI agent **默认只读**；`--access workspace-write` 允许改文件，`--access full` 会关掉厂商的全部安全限制（只建议在一次性容器里用）。agent 定义里的 `access` 只能调低权限。
 - 每个 CLI 只会拿到自己厂商的凭据环境变量（Codex 看不到 `ANTHROPIC_API_KEY`）。命令路径只能用 `FORGE_CODEX_BIN` 等环境变量覆盖，仓库里的文件改不了。
 - Claude Code 和 Codex 的 agent 还能通过每次运行临时启动的本地 MCP 服务器（**工具桥**）调用该 agent 的 forge 工具：skill、`remember`/`recall`、`delegate`、工作区 MCP 工具；每次调用都像普通工具调用一样记进 trace（已用 Claude Code 实测）。
-- 限制：Gemini CLI 暂时没有工具桥（skill 以 `SKILL.md` 路径的形式交给它自己读）；Codex 和 Gemini 不报告费用，记为 $0，请用 token 预算。
+- 限制：Gemini CLI 暂时没有工具桥（skill 以 `SKILL.md` 路径的形式交给它自己读）；Codex 和 Gemini 不报告费用：已知模型按 forge 价目表（OpenAI/Google 官方标价，`forge models`）计价，未知模型记为 $0，请用 token 预算。
 - 验证情况：Claude Code 已真实跑通；**Codex CLI 和 Gemini CLI 还没有在已登录的 CLI 上跑过成功路径**（构建环境没有 OpenAI/Google 登录），只核对了 `--help`、真实的未登录失败输出和公开的事件格式。
 
 权限映射、环境变量、成本口径等细节见 [docs/BACKENDS.md](docs/BACKENDS.md)。

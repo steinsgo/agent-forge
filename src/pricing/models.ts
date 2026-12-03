@@ -1,15 +1,24 @@
 import type { Usage } from "../core/types.js";
 
 /**
- * Per-model list prices in USD per million tokens (Anthropic first-party API).
- * Source: Claude API reference, prices cached 2026-11-03. Cache writes are
- * 1.25x base input for the 5-minute TTL and 2x for the 1-hour TTL; cache reads
- * are model-specific (0.025x–0.1x). Update here only — nothing else in the
- * codebase hard-codes prices.
+ * Per-model list prices in USD per million tokens. Update here only — nothing
+ * else in the codebase hard-codes prices.
+ *
+ * - Anthropic (first-party API): Claude API reference, prices cached
+ *   2026-11-03. Cache writes are 1.25x base input for the 5-minute TTL and 2x
+ *   for the 1-hour TTL; cache reads are model-specific (0.025x–0.1x).
+ * - OpenAI and Google: read on the vendors' official pricing pages on
+ *   2026-12-03 (developers.openai.com/api/docs/pricing, Standard tier;
+ *   aistudio.google.com/docs/pricing, paid tier, text input). They are here so
+ *   agents run through Codex CLI / Gemini CLI count against USD budgets. Cache
+ *   reads use the "cached input" price; there is no cache-write premium, so
+ *   writes are billed as input. Context windows are not recorded for them (0).
  */
 export interface ModelPricing {
   id: string;
   label: string;
+  /** Who sells the model (default "anthropic"). */
+  vendor?: "anthropic" | "openai" | "google";
   inputPerMTok: number;
   outputPerMTok: number;
   cacheReadPerMTok: number;
@@ -24,6 +33,10 @@ export interface ModelPricing {
     outputPerMTok: number;
     cacheReadPerMTok: number;
   };
+  /** A published price change: these prices apply up to (excluding) this ISO date… */
+  until?: string;
+  /** …and these from that date on. */
+  then?: Pick<ModelPricing, "inputPerMTok" | "outputPerMTok" | "cacheReadPerMTok" | "cacheWrite5mPerMTok" | "cacheWrite1hPerMTok">;
 }
 
 function model(
@@ -48,6 +61,25 @@ function model(
   };
 }
 
+/** OpenAI / Google list price: cached-input reads, no cache-write premium (writes billed as input). */
+function vendorModel(
+  vendor: "openai" | "google",
+  id: string,
+  label: string,
+  input: number,
+  output: number,
+  cacheRead: number,
+  extra: Pick<ModelPricing, "longContext" | "until" | "then"> = {},
+): ModelPricing {
+  return { id, label, vendor, inputPerMTok: input, outputPerMTok: output, cacheReadPerMTok: cacheRead, cacheWrite5mPerMTok: input, cacheWrite1hPerMTok: input, contextWindow: 0, maxOutputTokens: 0, ...extra };
+}
+
+/** OpenAI's long-context tier: input over 272K tokens. */
+const openaiLong = (input: number, cacheRead: number, output: number) => ({ longContext: { thresholdTokens: 272_000, inputPerMTok: input, outputPerMTok: output, cacheReadPerMTok: cacheRead } });
+
+/** Prices Google announced for 2027-01-01 (Gemini 3.6/3.8 Flash). */
+const flash2027 = { until: "2027-01-01", then: { inputPerMTok: 1.5, outputPerMTok: 7.5, cacheReadPerMTok: 0.15, cacheWrite5mPerMTok: 1.5, cacheWrite1hPerMTok: 1.5 } };
+
 function round6(n: number): number {
   return Math.round(n * 1e6) / 1e6;
 }
@@ -71,6 +103,38 @@ const BUILTIN: ModelPricing[] = [
     longContext: { thresholdTokens: 100_000, inputPerMTok: 0.5, outputPerMTok: 2.5, cacheReadPerMTok: 0.05 },
   },
   model("claude-haiku-4-5", "Claude Haiku 4.5", 1, 5, 0.1, 200_000, 64_000),
+
+  // OpenAI (Standard tier; long context = more than 272K input tokens)
+  vendorModel("openai", "gpt-5", "GPT-5", 1.25, 10, 0.125),
+  vendorModel("openai", "gpt-5-mini", "GPT-5 mini", 0.25, 2, 0.025),
+  vendorModel("openai", "gpt-5.2", "GPT-5.2", 1.75, 14, 0.175),
+  vendorModel("openai", "gpt-5.3-codex", "GPT-5.3-Codex", 1.75, 14, 0.175),
+  vendorModel("openai", "gpt-5.4", "GPT-5.4", 2.5, 15, 0.25, openaiLong(5, 0.5, 22.5)),
+  vendorModel("openai", "gpt-5.4-mini", "GPT-5.4 mini", 0.75, 4.5, 0.075),
+  vendorModel("openai", "gpt-5.4-nano", "GPT-5.4 nano", 0.2, 1.25, 0.02),
+  vendorModel("openai", "gpt-5.5", "GPT-5.5", 5, 30, 0.5, openaiLong(10, 1, 45)),
+  vendorModel("openai", "gpt-5.6-sol", "GPT-5.6 Sol", 5, 30, 0.5, openaiLong(10, 1, 45)),
+  vendorModel("openai", "gpt-5.6-terra", "GPT-5.6 Terra", 2, 12, 0.2, openaiLong(4, 0.4, 18)),
+  vendorModel("openai", "gpt-5.6-luna", "GPT-5.6 Luna", 0.2, 1.2, 0.02, openaiLong(0.4, 0.04, 1.8)),
+  vendorModel("openai", "gpt-6-sol", "GPT-6 Sol", 2, 10, 0.2, openaiLong(4, 0.4, 15)),
+  vendorModel("openai", "gpt-6-astra", "GPT-6 Astra", 10, 50, 1, openaiLong(20, 2, 75)),
+  vendorModel("openai", "gpt-6-luna", "GPT-6 Luna", 0.1, 0.5, 0.01, openaiLong(0.2, 0.02, 0.75)),
+  vendorModel("openai", "gpt-6.1-sol", "GPT-6.1 Sol", 2, 10, 0.1, openaiLong(4, 0.2, 15)),
+  vendorModel("openai", "gpt-6.1-terra", "GPT-6.1 Terra", 1, 5, 0.05, openaiLong(2, 0.1, 7.5)),
+  vendorModel("openai", "gpt-6.2-sol", "GPT-6.2 Sol", 2, 10, 0.1, openaiLong(4, 0.2, 15)),
+  vendorModel("openai", "gpt-6.2-astra", "GPT-6.2 Astra", 8, 40, 0.4, openaiLong(16, 0.8, 60)),
+
+  // Google (paid tier, text input; output prices include thinking tokens)
+  vendorModel("google", "gemini-3.1-pro", "Gemini 3.1 Pro", 2, 12, 0.2, { longContext: { thresholdTokens: 200_000, inputPerMTok: 4, outputPerMTok: 18, cacheReadPerMTok: 0.4 } }),
+  vendorModel("google", "gemini-3-flash", "Gemini 3 Flash", 0.5, 3, 0.05),
+  vendorModel("google", "gemini-3.6-flash", "Gemini 3.6 Flash", 0.75, 3.75, 0.075, flash2027),
+  vendorModel("google", "gemini-3.8-flash", "Gemini 3.8 Flash", 0.75, 3.75, 0.075, flash2027),
+  vendorModel("google", "gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", 0.3, 2.5, 0.03),
+  vendorModel("google", "gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite", 0.25, 1.5, 0.025),
+  vendorModel("google", "gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", 0.1, 0.4, 0.01),
+  vendorModel("google", "gemini-4-carbon", "Gemini 4 Carbon", 4, 20, 0.2),
+  vendorModel("google", "gemini-4-neon", "Gemini 4 Neon", 3, 15, 0.15),
+  vendorModel("google", "gemini-4-hydrogen", "Gemini 4 Hydrogen", 1.5, 7.5, 0.075),
 ];
 
 export const DEFAULT_MODEL = "claude-opus-5-5";
@@ -91,14 +155,21 @@ export function listPricing(): ModelPricing[] {
  * as `anthropic.claude-opus-5-5`, `us.anthropic.claude-opus-5-5` or
  * `claude-opus-5-5@20260101` / `claude-opus-5-5-fast` by longest-id match.
  */
-export function getPricing(modelId: string): ModelPricing | undefined {
-  const exact = registry.get(modelId);
-  if (exact) return exact;
-  let best: ModelPricing | undefined;
-  for (const p of registry.values()) {
-    if (modelId.includes(p.id) && (!best || p.id.length > best.id.length)) best = p;
+export function getPricing(modelId: string, at: Date = new Date()): ModelPricing | undefined {
+  let best = registry.get(modelId);
+  if (!best) {
+    for (const p of registry.values()) {
+      if (modelId.includes(p.id) && (!best || p.id.length > best.id.length)) best = p;
+    }
   }
-  return best;
+  return best ? effective(best, at) : undefined;
+}
+
+/** Apply a published price change once its date has come. */
+function effective(p: ModelPricing, at: Date): ModelPricing {
+  if (!p.until || !p.then || at.getTime() < Date.parse(p.until)) return p;
+  const { until: _until, then, ...rest } = p;
+  return { ...rest, ...then };
 }
 
 export interface CostBreakdown {
@@ -123,13 +194,17 @@ export function costBreakdown(modelId: string, usage: Usage, opts: CostOptions =
   const inRate = long?.inputPerMTok ?? p.inputPerMTok;
   const outRate = long?.outputPerMTok ?? p.outputPerMTok;
   const readRate = long?.cacheReadPerMTok ?? p.cacheReadPerMTok;
-  // 1h writes cost 2x input, 5m writes 1.25x. Use the provider's split when present.
+  // Cache writes are a multiple of the input rate (long-context tier included):
+  // Anthropic 1.25x for 5m and 2x for 1h; vendors without a write premium 1x.
+  // Use the provider's 5m/1h split when present.
+  const m5 = p.inputPerMTok > 0 ? p.cacheWrite5mPerMTok / p.inputPerMTok : 1.25;
+  const m1h = p.inputPerMTok > 0 ? p.cacheWrite1hPerMTok / p.inputPerMTok : 2;
   const writes1h = opts.cacheTtl === "1h" ? usage.cacheWriteTokens : Math.min(usage.cacheWriteTokens, usage.cacheWrite1hTokens ?? 0);
   const writes5m = usage.cacheWriteTokens - writes1h;
   const input = (usage.inputTokens * inRate) / 1e6;
   const output = (usage.outputTokens * outRate) / 1e6;
   const cacheRead = (usage.cacheReadTokens * readRate) / 1e6;
-  const cacheWrite = (writes5m * inRate * 1.25 + writes1h * inRate * 2) / 1e6;
+  const cacheWrite = (writes5m * inRate * m5 + writes1h * inRate * m1h) / 1e6;
   return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite, priced: true };
 }
 

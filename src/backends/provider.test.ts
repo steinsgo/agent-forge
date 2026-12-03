@@ -147,18 +147,18 @@ describe("CliAgentProvider", () => {
       onActivity: (a) => activity.push(a),
       onNotice: (m) => notices.push(m),
     });
-    const res = await p.complete(req({ model: "codex:gpt-5.2-codex", effort: "medium", metadata: { runId: "r1", agent: "reviewer" } }), { onText: (d) => deltas.push(d) });
+    const res = await p.complete(req({ model: "codex:gpt-9-preview", effort: "medium", metadata: { runId: "r1", agent: "reviewer" } }), { onText: (d) => deltas.push(d) });
     const echo = JSON.parse(textOf(res.content)) as Echo;
 
     expect(res.stopReason).toBe("end_turn");
-    expect(res.model).toBe("codex:gpt-5.2-codex");
+    expect(res.model).toBe("codex:gpt-9-preview");
     expect(res.id).toBe("thread-fake");
     expect(res.usage).toMatchObject({ inputTokens: 200, cacheReadTokens: 1000, outputTokens: 50 });
     expect(res.costUsd).toBeUndefined();
     expect(deltas.join("")).toBe(textOf(res.content));
 
     expect(echo.cwd).toBe(dir);
-    expect(echo.args).toEqual(["-a", "never", "exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C", dir, "-m", "gpt-5.2-codex", "-c", 'model_reasoning_effort="medium"', "-"]);
+    expect(echo.args).toEqual(["-a", "never", "exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C", dir, "-m", "gpt-9-preview", "-c", 'model_reasoning_effort="medium"', "-"]);
     expect(echo.stdin).toContain("<instructions>\nYou review code.");
     expect(echo.stdin.endsWith("List the files")).toBe(true);
     expect(echo.env).toContain("OPENAI_API_KEY");
@@ -168,7 +168,7 @@ describe("CliAgentProvider", () => {
     expect(activity).toEqual([{ tool: "command_execution", detail: "ls -la", backend: "codex", agent: "reviewer", runId: "r1" }]);
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain("no price registered");
-    await p.complete(req({ model: "codex:gpt-5.2-codex" }));
+    await p.complete(req({ model: "codex:gpt-9-preview" }));
     expect(notices).toHaveLength(1); // once per model
   });
 

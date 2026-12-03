@@ -53,3 +53,37 @@ describe("1h cache writes", () => {
     expect(costBreakdown("claude-opus-5-5", { ...u, cacheWrite1hTokens: 5_000_000 }).cacheWrite).toBeCloseTo(8);
   });
 });
+
+describe("OpenAI and Google prices (for Codex CLI / Gemini CLI agents)", () => {
+  const usage = (input: number, output: number, cacheRead = 0) => ({ inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheWriteTokens: 0 });
+
+  it("resolves backend-qualified ids to the most specific registered model", () => {
+    expect(getPricing("codex:gpt-5.3-codex")?.id).toBe("gpt-5.3-codex");
+    expect(getPricing("codex:gpt-5.4-mini")?.id).toBe("gpt-5.4-mini");
+    expect(getPricing("codex:gpt-6.2-astra")?.id).toBe("gpt-6.2-astra");
+    expect(getPricing("gemini:gemini-3.1-pro-preview")?.id).toBe("gemini-3.1-pro");
+    expect(getPricing("gemini:gemini-3.1-flash-lite")?.id).toBe("gemini-3.1-flash-lite");
+    expect(getPricing("gemini:gemini-3-pro")).toBeUndefined(); // not on Google's page: no guess
+    expect(getPricing("codex:default")).toBeUndefined();
+    expect(getPricing("gpt-5.3-codex")?.vendor).toBe("openai");
+  });
+
+  it("prices cached reads at the cached-input rate, writes as input, and long context above the threshold", () => {
+    // gpt-5.3-codex: $1.75 in, $0.175 cached, $14 out
+    expect(costOf("codex:gpt-5.3-codex", usage(1_000_000, 100_000, 2_000_000))).toBeCloseTo(1.75 + 1.4 + 0.35, 9);
+    expect(costOf("codex:gpt-5.3-codex", { ...usage(0, 0), cacheWriteTokens: 1_000_000 })).toBeCloseTo(1.75, 9);
+    // gpt-5.4 switches to $5 / $22.50 above 272K input tokens
+    expect(costOf("gpt-5.4", usage(272_000, 0))).toBeCloseTo(0.272 * 2.5, 9);
+    expect(costOf("gpt-5.4", usage(300_000, 10_000))).toBeCloseTo(0.3 * 5 + 0.01 * 22.5, 9);
+    // gemini-3.1-pro: $2 / $12 up to 200K prompt tokens, $4 / $18 above
+    expect(costOf("gemini:gemini-3.1-pro-preview", usage(100_000, 10_000))).toBeCloseTo(0.1 * 2 + 0.01 * 12, 9);
+    expect(costOf("gemini:gemini-3.1-pro-preview", usage(250_000, 10_000))).toBeCloseTo(0.25 * 4 + 0.01 * 18, 9);
+  });
+
+  it("applies a published price change from its date", () => {
+    expect(getPricing("gemini:gemini-3.8-flash", new Date("2026-12-31T23:00:00Z"))?.inputPerMTok).toBe(0.75);
+    const later = getPricing("gemini:gemini-3.8-flash", new Date("2027-01-01T00:00:00Z"));
+    expect(later).toMatchObject({ inputPerMTok: 1.5, outputPerMTok: 7.5, cacheReadPerMTok: 0.15 });
+    expect(later?.until).toBeUndefined();
+  });
+});

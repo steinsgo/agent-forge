@@ -129,14 +129,15 @@ export const modelsCommand: Command = {
     }
     io.out(
       table(
-        ["model", "input", "output", "cache read", "cache write 5m", "context"],
+        ["model", "vendor", "input", "output", "cache read", "cache write 5m", "context"],
         rows.map((p) => [
           p.id,
+          p.vendor ?? "anthropic",
           `$${p.inputPerMTok}`,
           `$${p.outputPerMTok}`,
           `$${p.cacheReadPerMTok}`,
           `$${p.cacheWrite5mPerMTok}`,
-          formatTokens(p.contextWindow),
+          p.contextWindow > 0 ? formatTokens(p.contextWindow) : "—",
         ]),
       ),
     );

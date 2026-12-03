@@ -148,13 +148,21 @@ changes. The consequences:
 | Backend | Tokens | Cost |
 |---------|--------|------|
 | Claude Code | reported by the CLI (input, output, cache read/write) | the CLI's own `total_cost_usd` — a list-price figure; on a subscription plan it is not what you are billed |
-| Codex CLI | reported (input, cached input, output) | not reported → recorded as $0 with a one-time warning |
-| Gemini CLI | reported (input, cached, output) | not reported → recorded as $0 with a one-time warning |
+| Codex CLI | reported (input, cached input, output) | not reported → priced from forge's table when the model is known, else $0 with a one-time warning |
+| Gemini CLI | reported (input, cached, output) | not reported → priced from forge's table when the model is known, else $0 with a one-time warning |
 
-USD budgets therefore do not limit Codex or Gemini agents; use token budgets
-(`forge budget set --max-tokens …`), or register a price with `registerPricing`
-for the model you name after the colon (Codex does not say which model it used,
-so an agent with plain `model: codex` is recorded as `codex:default`). A CLI run
+forge's price table (`forge models`) includes OpenAI's and Google's list prices,
+read on their official pricing pages on 2026-12-03 (OpenAI Standard tier, Google
+paid tier, text input; long-context tiers and Google's announced 2027-01-01
+Flash price change included). The model id is matched by the longest registered
+id it contains, so `codex:gpt-5.2-codex` is priced as `gpt-5.2` — gpt-5.2-codex is
+no longer on OpenAI's page; third-party listings give it the same price, but
+treat it as inferred. Unlisted models (`gemini-3-pro`, `codex:default` — Codex does not say which
+model it used, so an agent with plain `model: codex` has no price) stay at $0
+with a one-time warning: USD budgets do not limit them; use token budgets
+(`forge budget set --max-tokens …`), name the model after the colon, or register
+a price with `registerPricing`. Subscription plans are billed differently from
+list prices. A CLI run
 that fails (turn limit, error result, timeout, abort) is still booked with
 whatever the CLI reported before failing — e.g. Claude Code's error result
 carries usage and cost, Codex reports usage per completed turn — as a

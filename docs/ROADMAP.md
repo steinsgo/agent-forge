@@ -164,8 +164,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 57. Record usage and cost of failed CLI runs (today a failed run records none) —
       `ModelCallError` carries what the CLI reported; the runtime books it as a
       `model.response` with `stopReason: "error"` (ledger, budgets, run totals)
-- [ ] 58. Price table entries for common OpenAI and Google models, so Codex/Gemini
-      runs count against USD budgets (they are recorded as $0 today)
+- [x] 58. Price table entries for common OpenAI and Google models, so Codex/Gemini
+      runs count against USD budgets (they are recorded as $0 today) — 18 OpenAI and
+      10 Google models from the official pages (read 2026-12-03), long-context tiers,
+      dated price changes, per-model cache-write multipliers (no premium for them)
 - [ ] 59. Resume vendor sessions in `forge chat` (`claude --resume`, `codex exec resume`)
       instead of replaying the transcript each turn
 
