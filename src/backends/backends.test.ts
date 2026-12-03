@@ -35,7 +35,7 @@ describe("claude-code backend", () => {
   it("builds a print-mode invocation with the prompt on stdin", () => {
     const inv = claudeCodeBackend.invocation(input({ model: "sonnet", effort: "high" }));
     expect(inv.stdin).toBe("Say hi");
-    expect(inv.args.slice(0, 5)).toEqual(["-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence"]);
+    expect(inv.args.slice(0, 6)).toEqual(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--no-session-persistence"]);
     expect(inv.args.join(" ")).toContain("--model sonnet --effort high --append-system-prompt Be brief.");
   });
 

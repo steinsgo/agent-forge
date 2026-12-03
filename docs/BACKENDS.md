@@ -7,7 +7,7 @@ cost ledger, traces and the dashboard keep working the same way.
 
 | Backend id | CLI | Started as | Login |
 |------------|-----|------------|-------|
-| `claude-code` | [Claude Code](https://code.claude.com) | `claude -p --output-format stream-json` | `claude` once, or `ANTHROPIC_API_KEY` |
+| `claude-code` | [Claude Code](https://code.claude.com) | `claude -p --output-format stream-json --include-partial-messages` | `claude` once, or `ANTHROPIC_API_KEY` |
 | `codex` | [Codex CLI](https://github.com/openai/codex) | `codex exec --json` | `codex login`, or `CODEX_API_KEY` |
 | `gemini` | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | `gemini -p … -o stream-json` | `gemini` once, or `GEMINI_API_KEY` |
 

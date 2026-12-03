@@ -32,7 +32,9 @@ export const claudeCodeBackend: CliBackend = {
     // stream-json needs --verbose in print mode. Sessions are not persisted:
     // forge keeps its own traces, and a worker run should not appear in the
     // user's `claude --resume` list.
-    const args = ["-p", "--output-format", "stream-json", "--verbose"];
+    // --include-partial-messages: text streams token by token (stream_event
+    // deltas) instead of arriving one message at a time.
+    const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
     // Chat keeps the session so the next turn can resume it; other runs leave
     // nothing behind. Session ids come from the CLI's own output, but they end
     // up on its command line: accept only a plain id.

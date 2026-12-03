@@ -179,6 +179,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 60. Measure resume vs replay for CLI chat (live, Claude Code): resume costs more
       tokens in short chats (+27%) but keeps the CLI's own context; `forge chat --replay`
       added, numbers in docs/BACKENDS.md (`scripts/cli-chat-resume.mts`)
+- [x] 61. Token-by-token streaming for Claude Code agents (`--include-partial-messages`;
+      the parser already de-duplicated streamed messages) — verified live
 
 ## Later / ideas
 
