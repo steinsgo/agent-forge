@@ -71,7 +71,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge workflow list\|show\|run` | YAML 工作流；失败后 `--resume` 复用已成功的节点 |
 | `forge eval list\|run\|history\|show\|compare\|add` | `.forge/evals/*.yaml` 评测套件：每个用例的通过率、成本、token，以及两次运行的对比；`--model a,b --context x,y --skills on,off` 一条命令横向对比多个模型/上下文预设/有无技能（`--repeat`、`--max-cost`、`--label`；CI 用 `--junit` 生成测试报告，`--baseline` 加 `--max-cost-increase` / `--max-token-increase` 拦住成本回退）；`add --from-trace latest` 把真实运行变成用例 |
 | `forge new agent\|workflow\|eval\|skill\|plugin <名字>` | 生成带注释、可直接加载的模板；`plugin` 生成可分享的 Claude Code 格式插件目录 |
-| `forge plugin add\|list\|update\|remove` | 安装 Claude Code 插件和插件市场（技能、subagent、MCP 服务器、工作流）；`forge agents import .claude/agents` 转换 Claude Code 的 subagent（见 [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md)） |
+| `forge plugin search\|add\|list\|update\|remove\|marketplace` | 搜索并安装 Claude Code 插件（`forge plugin search postgres`、`forge plugin add neon@claude-plugins-official`，官方插件市场内置）；安装 Claude Code 插件和插件市场（技能、subagent、MCP 服务器、工作流）；`forge agents import .claude/agents` 转换 Claude Code 的 subagent（见 [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md)） |
 | `forge skills list\|usage\|show\|validate\|new\|add\|remove\|enable\|disable` | 技能管理与 token 成本；`usage` 看哪些技能真的被加载过 |
 | `forge memory list\|search\|add\|forget\|compact` | 查看和编辑记忆 |
 | `forge ledger --by agent\|model\|day` | 成本、token、缓存命中率与缓存节省 |

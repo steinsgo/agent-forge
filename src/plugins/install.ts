@@ -282,6 +282,17 @@ async function readMcpJson(file: string): Promise<Record<string, unknown>> {
   return raw;
 }
 
+/** A source as a local folder to read: a folder as is, a git URL cloned to a temp folder (cleanup removes it). */
+export async function openSource(source: string, env: NodeJS.ProcessEnv = process.env): Promise<{ root: string; commit?: string; cleanup: () => Promise<void> }> {
+  if (isGitSource(source)) {
+    const fetched = await fetchGit({ kind: "git", url: source }, env);
+    return { root: fetched.dir, commit: fetched.commit, cleanup: fetched.cleanup };
+  }
+  const root = resolve(source);
+  if (!existsSync(root) || !(await lstat(root)).isDirectory()) throw new ValidationError(`${source} is not a directory or a git URL (https://, ssh://, git@host:, file://)`);
+  return { root, cleanup: async () => {} };
+}
+
 /** Resolve a source (path, git URL, marketplace) to one plugin directory. */
 async function resolveSource(
   source: string,

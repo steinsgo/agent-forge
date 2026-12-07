@@ -15,7 +15,7 @@ import { COMMANDS, resolvePaths, type Command } from "./commands.js";
 /** Sub-actions of commands that have them (checked against each command's usage in the tests). */
 export const COMMAND_ACTIONS: Readonly<Record<string, readonly string[]>> = {
   agents: ["list", "import"],
-  plugin: ["list", "add", "update", "remove"],
+  plugin: ["list", "add", "search", "update", "remove", "marketplace"],
   skills: ["list", "usage", "show", "validate", "new", "add", "remove", "enable", "disable"],
   memory: ["list", "search", "add", "forget", "compact"],
   budget: ["show", "set", "rm"],

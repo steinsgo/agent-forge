@@ -529,6 +529,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       serve`: load_skill once per process, SIGTERM ignored while stdin was open, `--agents` not
       covering delegates, calls with odd ids run unqueued; plus terminal escapes from plugin text
       and symlinked subagent files in `agents import`. Every fix has a test that fails on the old code
+- [x] 133. Plugins by name: `forge plugin add <plugin>@<marketplace>`, `forge plugin search <words>`,
+      `forge plugin marketplace list|add|remove` (per user, never from a repository; the official
+      `claude-plugins-official` built in). Tried for real: `forge plugin search postgres` lists
+      matches from the official marketplace and `forge plugin add neon@claude-plugins-official`
+      installs 7 skills and its (untrusted until reviewed) remote MCP server
 
 ## Later / ideas
 

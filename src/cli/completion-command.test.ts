@@ -57,7 +57,7 @@ describe.skipIf(process.platform === "win32")("forge completion", () => {
   it("completes commands, actions, options and fixed values in bash", async () => {
     expect(spawnSync("bash", ["-n", "-c", await script("bash")]).status).toBe(0);
     expect(await complete(["forge", "ru"])).toEqual(["run", "runs"]);
-    expect(await complete(["forge", "plugin", ""])).toEqual(["list", "add", "update", "remove"]);
+    expect(await complete(["forge", "plugin", ""])).toEqual(["list", "add", "search", "update", "remove", "marketplace"]);
     expect(await complete(["forge", "run", "--provider", "c"])).toEqual(["claude-code", "codex"]);
     expect(await complete(["forge", "mcp", "serve", "--max"])).toEqual(["--max-concurrent"]);
   });

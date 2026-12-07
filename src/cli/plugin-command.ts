@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import { importSubagents, installPlugin, isGitSource, readPluginLock, removePlugin, updatePlugin, type PluginInstallReport } from "../plugins/install.js";
+import { addMarketplace, listMarketplaces, marketplaceSource, parsePluginRef, removeMarketplace, searchMarketplaces } from "../plugins/marketplaces.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -36,7 +37,7 @@ async function printInstall(io: Io, root: string, r: PluginInstallReport, verb: 
 }
 
 export const pluginCommand: Command = {
-  usage: "plugin [list | add <dir|git-url> [--plugin name] | update <name> | remove <name>] [--force]",
+  usage: "plugin [list | add <dir|git-url|name@marketplace> [--plugin name] | search <words> | update <name> | remove <name> | marketplace list|add|remove] [--force]",
   summary: "Install Claude Code plugins (from a folder, a git repository or a marketplace) as forge skills, agents, workflows and MCP servers",
   help:
     "A plugin's skills go to .forge/skills, its subagents are converted to .forge/agents/*.md (Read → read_file, Grep → search_text,\n" +
@@ -44,9 +45,11 @@ export const pluginCommand: Command = {
     "are added to the MCP config forge reads — which then has to be trusted again (forge mcp trust) before anything starts.\n" +
     "Nothing from the plugin runs on install: hooks, slash commands and Claude Code-only parts are listed as skipped.\n" +
     "Marketplaces (.claude-plugin/marketplace.json): `forge plugin add <marketplace> --plugin <name>`; without --plugin, the list.\n" +
+    "Known marketplaces (per user, never from a repository; claude-plugins-official is built in): `forge plugin add <plugin>@<marketplace>`,\n" +
+    "`forge plugin search <words> [--marketplace name]`, `forge plugin marketplace list | add <git URL or folder> [--as name] | remove <name>`.\n" +
     "remove deletes what the plugin installed but keeps files you edited since (--force deletes them too).\n" +
     "Claude Code subagents on their own: forge agents import .claude/agents",
-  options: { plugin: { type: "string" }, force: { type: "boolean" } },
+  options: { plugin: { type: "string" }, force: { type: "boolean" }, marketplace: { type: "string" }, as: { type: "string" } },
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const [action = "list", target] = args.positionals;
@@ -76,10 +79,17 @@ export const pluginCommand: Command = {
         return 0;
       }
       case "add": {
-        if (!target) throw new ValidationError("plugin add needs a folder, a git URL or a marketplace");
-        const plugin = args.values["plugin"] as string | undefined;
-        // A folder is relative to where forge was run, like any path argument.
-        const r = await installPlugin(isGitSource(target) ? target : resolve(io.cwd, target), paths, { force, ...(plugin ? { plugin } : {}) });
+        if (!target) throw new ValidationError("plugin add needs a folder, a git URL, a marketplace or <plugin>@<marketplace>");
+        let plugin = args.values["plugin"] as string | undefined;
+        // A folder is relative to where forge was run, like any path argument; <plugin>@<marketplace> names a known marketplace.
+        let source = isGitSource(target) ? target : resolve(io.cwd, target);
+        const ref = !isGitSource(target) && !existsSync(source) ? parsePluginRef(target) : undefined;
+        if (ref) {
+          if (plugin) throw new ValidationError("give the plugin either as <plugin>@<marketplace> or with --plugin, not both");
+          source = await marketplaceSource(ref.marketplace);
+          plugin = ref.plugin;
+        }
+        const r = await installPlugin(source, paths, { force, ...(plugin ? { plugin } : {}) });
         if (json) printJson(io, r);
         else await printInstall(io, paths.root, r, "Installed");
         return 0;
@@ -101,8 +111,54 @@ export const pluginCommand: Command = {
         }
         return 0;
       }
+      case "search": {
+        const query = args.positionals.slice(1).join(" ").trim();
+        if (!query) throw new ValidationError("plugin search needs words to look for, e.g. forge plugin search postgres");
+        const only = args.values["marketplace"] as string | undefined;
+        const { hits, failed } = await searchMarketplaces(query, only ? { marketplace: only } : {});
+        if (json) printJson(io, { hits, failed });
+        else {
+          if (hits.length === 0) io.out(`No plugins match "${t(query)}".`);
+          else
+            io.out(
+              table(
+                ["plugin", "category", "description"],
+                hits.slice(0, 50).map((h) => [t(`${h.plugin}@${h.marketplace}`), t(h.category ?? "-"), truncate(t(h.description ?? ""), 70)]),
+              ),
+            );
+          if (hits.length > 50) io.out(`… ${hits.length - 50} more (narrow the search)`);
+          if (hits.length) io.out(`\nInstall one: forge plugin add <plugin>@<marketplace>`);
+          for (const f of failed) io.err(`warning: marketplace ${t(f.marketplace)} could not be read: ${t(f.error)}`);
+        }
+        return hits.length ? 0 : 1;
+      }
+      case "marketplace": {
+        const [, sub = "list", arg] = args.positionals;
+        if (sub === "list") {
+          const known = await listMarketplaces();
+          if (json) printJson(io, known);
+          else if (known.length === 0) io.out("No marketplaces known. Add one: forge plugin marketplace add <git URL or folder>");
+          else io.out(table(["name", "source"], known.map((m) => [`${t(m.name)}${m.builtIn ? " (built in)" : ""}`, t(m.source)])));
+          return 0;
+        }
+        if (sub === "add") {
+          if (!arg) throw new ValidationError("plugin marketplace add needs a git URL or a folder");
+          const as = args.values["as"] as string | undefined;
+          const m = await addMarketplace(isGitSource(arg) ? arg : resolve(io.cwd, arg), as ? { as } : {});
+          if (json) printJson(io, m);
+          else io.out(`Added marketplace ${t(m.name)} (${m.plugins} plugins). Find plugins: forge plugin search <words> --marketplace ${t(m.name)}`);
+          return 0;
+        }
+        if (sub === "remove") {
+          if (!arg) throw new ValidationError("plugin marketplace remove needs a marketplace name");
+          await removeMarketplace(arg);
+          io.out(`Removed marketplace ${t(arg)} (installed plugins stay installed)`);
+          return 0;
+        }
+        throw new ValidationError(`unknown marketplace action "${sub}" (list, add or remove)`);
+      }
       default:
-        throw new ValidationError(`unknown plugin action "${action}" (list, add, update or remove)`);
+        throw new ValidationError(`unknown plugin action "${action}" (list, add, search, update, remove or marketplace)`);
     }
   },
 };

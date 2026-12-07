@@ -232,6 +232,10 @@ directly, so a plugin written for Claude Code — or one of the many in public
 marketplaces — installs into a forge workspace:
 
 ```bash
+forge plugin search postgres                                   # the official marketplace is built in
+forge plugin add neon@claude-plugins-official                  # by name, as in Claude Code
+forge plugin marketplace add https://github.com/acme/marketplace.git   # your own (or a folder)
+forge plugin marketplace list | remove <name>
 forge plugin add ./my-plugin                                   # a folder
 forge plugin add https://github.com/acme/forge-pack.git        # a git repository
 forge plugin add https://github.com/acme/marketplace.git       # a marketplace: lists its plugins
@@ -240,6 +244,13 @@ forge plugin list
 forge plugin update code-review                                # fetch again, reinstall
 forge plugin remove code-review                                # keeps files you edited since (--force removes them)
 ```
+
+Known marketplaces are kept per user (`~/.config/agent-forge/marketplaces.json`,
+or `$FORGE_HOME`), never in a repository, so a repository cannot add one.
+`claude-plugins-official` (Anthropic's plugin directory) is built in, as in
+Claude Code; `marketplace remove` takes it out too. `search` reads each known
+marketplace from its source (a shallow clone for git ones) and matches every
+word against plugin names, descriptions, categories and tags, names first.
 
 What a plugin becomes:
 
