@@ -80,6 +80,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge mcp serve` | 把 forge 当作 MCP 服务器（stdio）给 Claude Code、Claude Desktop、Cursor 等使用：运行 agent 和工作流、共享记忆、技能、费用报告（见 [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md)） |
 | `forge dashboard` | 本地面板（只绑定 127.0.0.1） |
 | `forge bench` / `forge doctor` / `forge models` | 基准测试 / 体检 / 模型价格表 |
+| `forge completion bash\|zsh\|fish` | 命令行补全，包括当前工作区里的 agent、工作流、评测套件、技能和模型名（`eval "$(forge completion bash)"`） |
 
 ## 用文件定义 agent
 
