@@ -491,7 +491,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 121. `forge agents import <dir>`: Claude Code subagents (`.claude/agents/*.md`) as forge agents
 - [x] 122. `forge mcp add|remove` with a catalog of well-known servers (package names checked
       against the npm registry)
-- [ ] 123. GitHub Action: `uses: steinsgo/agent-forge@main` runs an eval suite as a CI gate
+- [x] 123. GitHub Action: `uses: steinsgo/agent-forge@main` runs an eval suite as a CI gate
       (JUnit + cost/token gates); dogfooded in this repo's CI with the offline provider
 - [ ] 124. `forge completion bash|zsh|fish`
 - [ ] 125. Scaffolding: `forge new agent|workflow|eval|plugin <name>`

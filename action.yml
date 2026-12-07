@@ -1,0 +1,72 @@
+name: agent-forge eval
+description: Run an agent-forge eval suite as a CI check — pass rate, cost and token gates, JUnit report
+author: steinsgo
+branding:
+  icon: check-circle
+  color: purple
+
+inputs:
+  suite:
+    description: Eval suite to run (.forge/evals/<suite>.yaml)
+    required: true
+  working-directory:
+    description: The forge workspace (the folder that holds .forge/)
+    default: "."
+  provider:
+    description: anthropic (default), openai, echo (offline, for wiring checks), claude-code, codex or gemini
+    default: ""
+  model:
+    description: Model for the suite's top-level agent (default as the agent definitions say)
+    default: ""
+  baseline:
+    description: Saved run id, or a committed run file, for the cost/token gates
+    default: ""
+  max-cost-increase:
+    description: Fail when the cases cost more than this many percent over the baseline
+    default: ""
+  max-token-increase:
+    description: Fail when the cases use more than this many percent more tokens than the baseline
+    default: ""
+  max-cost:
+    description: Stop starting cases once agent + judge spend reaches this many USD
+    default: ""
+  junit:
+    description: Where to write the JUnit XML report (relative to working-directory)
+    default: forge-eval-junit.xml
+  args:
+    description: More arguments for `forge eval run` (e.g. "--repeat 3 --case a")
+    default: ""
+  node-version:
+    description: Node.js version to run forge with (22.6 or later)
+    default: "22"
+
+outputs:
+  junit:
+    description: Absolute path of the JUnit XML report
+    value: ${{ steps.eval.outputs.junit }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+    - name: Build agent-forge
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --no-audit --no-fund --loglevel=error && npm run build --silent
+    - name: forge eval run
+      id: eval
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_SUITE: ${{ inputs.suite }}
+        INPUT_PROVIDER: ${{ inputs.provider }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_MAX_COST_INCREASE: ${{ inputs.max-cost-increase }}
+        INPUT_MAX_TOKEN_INCREASE: ${{ inputs.max-token-increase }}
+        INPUT_MAX_COST: ${{ inputs.max-cost }}
+        INPUT_JUNIT: ${{ inputs.junit }}
+        INPUT_ARGS: ${{ inputs.args }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action-eval.sh"

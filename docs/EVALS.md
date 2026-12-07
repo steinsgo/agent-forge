@@ -403,3 +403,10 @@ trace id, judge cost) and the totals. `listEvalRuns`, `readEvalRun`,
   one call per run (the CLI's internal turns are not visible as forge turns).
 - Costs are list-price estimates as everywhere in forge (for CLI agents, what
   the CLI reports, or forge's price table).
+
+## In GitHub Actions
+
+`uses: steinsgo/agent-forge@main` with `suite: <name>` runs a suite as a CI
+check (JUnit report, job summary, cost/token gates against a committed
+baseline). See [ECOSYSTEM.md](ECOSYSTEM.md#evals-in-ci-github-action).
+

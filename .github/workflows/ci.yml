@@ -24,3 +24,29 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  action:
+    name: GitHub Action (offline eval)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: A workspace with an offline eval suite
+        run: |
+          mkdir -p "$RUNNER_TEMP/ws/.forge/evals"
+          cat > "$RUNNER_TEMP/ws/.forge/evals/smoke.yaml" <<'YAML'
+          name: smoke
+          cases:
+            - id: answers
+              task: hello from CI
+              expect:
+                - contains: "echo: hello from CI"
+                - maxTurns: 2
+          YAML
+      - id: eval
+        uses: ./
+        with:
+          suite: smoke
+          working-directory: ${{ runner.temp }}/ws
+          provider: echo
+      - name: The JUnit report is there
+        run: grep -q 'tests="1" failures="0"' "${{ steps.eval.outputs.junit }}"

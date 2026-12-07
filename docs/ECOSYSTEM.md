@@ -9,6 +9,7 @@ them. This page lists every integration point in one place.
 | Claude Code → forge | **`forge plugin add`**: Claude Code plugins and marketplaces (skills, subagents, MCP servers); **`forge agents import`**: your `.claude/agents` | [below](#claude-code-plugins-and-subagents) |
 | forge → other tools | MCP servers as tools for forge agents: **`forge mcp add`** from a catalog of well-known servers, or your own | [below](#adding-mcp-servers) |
 | forge → vendor CLIs | agents that run inside Claude Code, Codex CLI or Gemini CLI, with forge's tools bridged in | [BACKENDS.md](BACKENDS.md) |
+| CI → forge | **GitHub Action**: an eval suite as a check, with cost and token gates and a JUnit report | [below](#evals-in-ci-github-action) |
 | traces → observability | OpenTelemetry (OTLP/JSON) export for Jaeger, Tempo, Langfuse… | `forge export` |
 | code → forge | the library: `Forge.open()`, `forge.run()`, `forgeMcpTools()` … | [README](../README.md#library) |
 
@@ -134,6 +135,43 @@ since the only change is your own; a config that was not trusted — say, one
 that came with a `git pull` — still has to be reviewed and trusted
 (`forge mcp list`, `forge mcp trust`). An agent gets a server's tools with
 `mcp: [name]` (or `mcp: true`) in its definition.
+
+## Evals in CI (GitHub Action)
+
+This repository is also a GitHub Action that runs an eval suite
+([EVALS.md](EVALS.md)) as a check:
+
+```yaml
+- uses: actions/checkout@v4
+- uses: steinsgo/agent-forge@main
+  with:
+    suite: team-smoke                 # .forge/evals/team-smoke.yaml
+    baseline: evals-baseline/team-smoke.json   # a saved run you committed (EVALS.md: baselines)
+    max-cost-increase: 20             # fail when the cases cost >20% more
+    max-token-increase: 20
+    max-cost: 1                       # stop starting cases at $1
+  env:
+    ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+- uses: actions/upload-artifact@v4
+  if: always()
+  with:
+    name: eval-report
+    path: forge-eval-junit.xml
+```
+
+The step fails when a case fails or a gate trips. It writes a JUnit report
+(`junit` output) and puts the result table in the job summary. Other inputs:
+`working-directory` (the folder holding `.forge/`), `provider`, `model`,
+`junit`, `node-version`, and `args` for anything else `forge eval run`
+takes (`--repeat 3`, `--case id`). Inputs reach the script as environment
+variables, never as shell text. The action builds forge from its own
+checkout, so pin a commit (`@<sha>`) for reproducible CI.
+
+**Verified:** this repository's CI runs the action on every push with the
+offline `echo` provider (`.github/workflows/ci.yml`, job "GitHub Action
+(offline eval)"), and `scripts/action-eval.sh` has tests for failing cases,
+outputs, the summary and inputs that try to inject shell. A run against a
+real model needs a key in your repository's secrets.
 
 ## Claude Code plugins and subagents
 

@@ -22,6 +22,8 @@
   "files": [
     "dist",
     "bin",
+    "action.yml",
+    "scripts/action-eval.sh",
     "skills",
     "README.md",
     "templates",
