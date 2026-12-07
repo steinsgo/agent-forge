@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Document, isMap, isSeq, parseDocument, type YAMLSeq } from "yaml";
 import { ValidationError } from "../core/errors.js";
 import { parseEvalSuite } from "./suite.js";
+import { writeFileAtomic } from "../storage/safe-write.js";
 
 /** What a recorded run contributes to a new eval case. */
 export interface RecordedRun {
@@ -161,8 +162,6 @@ export async function addRecordedCase(evalsDir: string, suite: string, run: Reco
     }
   }
   await mkdir(evalsDir, { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, text, "utf8");
-  await rename(tmp, file);
+  await writeFileAtomic(file, text, { keepMode: true });
   return { file, id, created, expect };
 }

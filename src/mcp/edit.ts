@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import type { WorkspacePaths } from "../storage/workspace.js";
 import { isRecord } from "./jsonrpc.js";
+import { writeFileAtomic } from "../storage/safe-write.js";
 
 /** The MCP config forge reads (the first that exists of `.forge/mcp.json`, `.mcp.json`), or the one to create. */
 export function activeMcpConfig(paths: WorkspacePaths): string {
@@ -26,6 +27,8 @@ export function assertNoLiteralSecret(kind: "env" | "header", name: string, valu
 }
 
 async function readConfig(file: string): Promise<{ doc: Record<string, unknown>; key: "mcpServers" | "servers" }> {
+  // A linked config could be the user's own ~/.claude.json: its servers (and tokens) must not be copied into the workspace.
+  if ((await lstat(file).catch(() => undefined))?.isSymbolicLink()) throw new ValidationError(`${file} is a symlink: forge does not edit it`);
   if (!existsSync(file)) return { doc: { mcpServers: {} }, key: "mcpServers" };
   let raw: unknown;
   try {
@@ -41,9 +44,7 @@ async function readConfig(file: string): Promise<{ doc: Record<string, unknown>;
 
 async function writeConfig(file: string, doc: Record<string, unknown>): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
-  await rename(tmp, file);
+  await writeFileAtomic(file, `${JSON.stringify(doc, null, 2)}\n`, { keepMode: true });
 }
 
 /** Add (or with `replace`, overwrite) one server in an MCP config file; other content is kept. */

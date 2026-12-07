@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { NodeResult, WorkflowCheckpoint } from "./workflow.js";
+import { writeFileAtomic } from "../storage/safe-write.js";
 
 export interface FileCheckpoint extends WorkflowCheckpoint {
   readonly file: string;
@@ -34,9 +35,7 @@ export function fileCheckpoint(file: string, meta: { workflow: string; task: str
     async save(nodes) {
       await mkdir(dirname(file), { recursive: true });
       const doc: CheckpointDoc = { ...meta, savedAt: new Date().toISOString(), nodes };
-      const tmp = `${file}.${process.pid}.tmp`;
-      await writeFile(tmp, JSON.stringify(doc, null, 2), "utf8");
-      await rename(tmp, file);
+      await writeFileAtomic(file, JSON.stringify(doc, null, 2));
     },
     async clear() {
       await rm(file, { force: true });

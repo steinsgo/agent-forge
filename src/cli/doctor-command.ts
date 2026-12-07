@@ -16,6 +16,7 @@ import { describeFileError, relativeToWorkspace, shortWorkspacePath } from "../s
 import { Forge } from "../forge.js";
 import { readProjectInstructions } from "../agents/project-instructions.js";
 import { hashPath, readPluginLock } from "../plugins/install.js";
+import { terminalSafeLines } from "./session.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { parseProviderFlags } from "./provider-flags.js";
 import { style } from "./format.js";
@@ -233,7 +234,7 @@ export const doctorCommand: Command = {
     else
       for (const c of checks) {
         const mark = c.status === "ok" ? style(io, "green", "✓") : c.status === "warn" ? style(io, "yellow", "!") : style(io, "red", "✗");
-        io.out(`${mark} ${c.name.padEnd(12)} ${c.detail}`);
+        io.out(`${mark} ${c.name.padEnd(12)} ${terminalSafeLines(c.detail)}`);
       }
     return checks.some((c) => c.status === "fail") ? 1 : 0;
   },

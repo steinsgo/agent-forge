@@ -38,6 +38,21 @@ export const PLUGIN_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const MANIFEST = join(".claude-plugin", "plugin.json");
 export const MARKETPLACE_FILE = join(".claude-plugin", "marketplace.json");
 
+/**
+ * A plugin's own metadata file (plugin.json, marketplace.json), or undefined when there is none.
+ * Only a regular file inside `root` is read: a symlink could make the user's own ~/.claude.json
+ * (MCP servers with their tokens) look like the plugin's.
+ */
+async function ownFile(root: string, rel: string): Promise<string | undefined> {
+  const file = join(root, rel);
+  const st = await lstat(file).catch(() => undefined);
+  if (!st) return undefined;
+  const rootReal = await realpath(root);
+  const real = await realpath(file).catch(() => undefined);
+  if (!st.isFile() || !real || !real.startsWith(rootReal + sep)) throw new ValidationError(`${rel} is a symlink or not a file inside the plugin: forge reads only the plugin's own`);
+  return file;
+}
+
 async function readJson(file: string, what: string): Promise<unknown> {
   try {
     return JSON.parse(await readFile(file, "utf8"));
@@ -130,11 +145,11 @@ function serversOf(raw: unknown, what: string): Record<string, Record<string, un
  * marketplace entry that named this plugin, if any: its fields stand in for a
  * missing manifest.
  */
-export async function readPluginDir(root: string, entry?: Record<string, unknown>): Promise<PluginContents> {
+export async function readPluginDir(root: string, entry?: Record<string, unknown>, fallbackName?: string): Promise<PluginContents> {
   const dir = resolve(root);
   if (!existsSync(dir) || !(await lstat(dir)).isDirectory()) throw new ValidationError(`${root} is not a directory`);
-  const manifestFile = join(dir, MANIFEST);
-  const own = existsSync(manifestFile) ? await readJson(manifestFile, MANIFEST) : undefined;
+  const manifestFile = await ownFile(dir, MANIFEST);
+  const own = manifestFile ? await readJson(manifestFile, MANIFEST) : undefined;
   if (own !== undefined && !isRecord(own)) throw new ValidationError(`${MANIFEST} must be a JSON object`);
   // Without plugin.json the marketplace entry is the manifest; with one, the entry's component fields add to it.
   const raw: Record<string, unknown> = own ? { ...own } : { ...(entry ?? {}) };
@@ -147,7 +162,7 @@ export async function readPluginDir(root: string, entry?: Record<string, unknown
     if (entry["hooks"] !== undefined) raw["hooks"] = entry["hooks"];
     if (entry["lspServers"] !== undefined) raw["lspServers"] = entry["lspServers"];
   }
-  const name = typeof raw["name"] === "string" ? raw["name"] : typeof entry?.["name"] === "string" ? (entry["name"] as string) : basename(dir);
+  const name = typeof raw["name"] === "string" ? raw["name"] : typeof entry?.["name"] === "string" ? (entry["name"] as string) : (fallbackName ?? basename(dir));
   if (!PLUGIN_NAME_RE.test(name)) throw new ValidationError(`plugin name "${name}" must be letters, digits, ., _ and - (at most 64)`);
   const author = raw["author"];
   const manifest: PluginManifest = {
@@ -259,8 +274,8 @@ export interface Marketplace {
 
 /** `.claude-plugin/marketplace.json` under `root`, or undefined when there is none. */
 export async function readMarketplace(root: string): Promise<Marketplace | undefined> {
-  const file = join(root, MARKETPLACE_FILE);
-  if (!existsSync(file)) return undefined;
+  const file = await ownFile(root, MARKETPLACE_FILE);
+  if (!file) return undefined;
   const raw = await readJson(file, MARKETPLACE_FILE);
   if (!isRecord(raw)) throw new ValidationError(`${MARKETPLACE_FILE} must be a JSON object`);
   if (!Array.isArray(raw["plugins"])) throw new ValidationError(`${MARKETPLACE_FILE}: "plugins" must be a list`);

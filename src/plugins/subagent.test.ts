@@ -90,8 +90,37 @@ describe("convertSubagent (Claude Code subagent → forge agent)", () => {
     const disallowed = convertSubagent("---\nname: a\ndescription: x\ntools: Read, Bash\ndisallowedTools: Bash(rm:*)\n---\nBody");
     expect(parseAgentDefinition(disallowed.text).tools).toEqual(["read_file"]);
     expect(disallowed.notes.join("\n")).toMatch(/disallowedTools Bash\(rm:\*\): forge cannot forbid part of a tool, so run_command is not granted at all/);
-    const own = convertSubagent("---\nname: a\ndescription: x\ntools: mcp__plugin_acme_acme-db__*\n---\nBody", { pluginName: "acme" });
+    const own = convertSubagent("---\nname: a\ndescription: x\ntools: mcp__plugin_acme_acme-db__*\n---\nBody", { pluginName: "acme", pluginServers: ["acme-db"] });
     expect(parseAgentDefinition(own.text).mcp).toEqual(["acme-db"]);
+  });
+
+  it("never grants MCP servers Claude Code did not (sixteenth review, finding 6)", () => {
+    const mcpOf = (front: string, opts: Parameters<typeof convertSubagent>[1] = {}) => {
+      const c = convertSubagent(`---\nname: a\ndescription: x\n${front}\n---\nBody`, opts);
+      return { mcp: parseAgentDefinition(c.text).mcp, notes: c.notes.join("\n") };
+    };
+    // A: a disallowed server is not granted.
+    expect(mcpOf("tools: Read, mcp__github\ndisallowedTools: mcp__github").mcp).toBe(false);
+    // B: forbidding one tool of a server takes the whole server away.
+    const b = mcpOf("tools: mcp__github, mcp__linear\ndisallowedTools: mcp__github__delete_repository");
+    expect(b.mcp).toEqual(["linear"]);
+    expect(b.notes).toMatch(/forge cannot forbid one tool of a server, so github is not granted at all/);
+    // C: "all servers but slack" cannot be said in forge, so no servers.
+    const c = mcpOf("tools: Read, mcp__*\ndisallowedTools: mcp__slack");
+    expect(c.mcp).toBe(false);
+    expect(c.notes).toMatch(/no MCP server is granted/);
+    // D/E: the plugin's own wildcard means the servers this install wrote, never every server.
+    expect(mcpOf("tools: mcp__plugin_acme_*", { pluginName: "acme", pluginServers: ["db", "cache"] }).mcp).toEqual(["db", "cache"]);
+    expect(mcpOf("tools: mcp__plugin_acme_", { pluginName: "acme", pluginServers: ["db"] }).mcp).toEqual(["db"]);
+    const none = mcpOf("tools: Read, mcp__plugin_acme_*", { pluginName: "acme", pluginServers: [] });
+    expect(none.mcp).toBe(false);
+    expect(none.notes).toMatch(/MCP servers not granted: mcp__plugin_acme_\* \(the plugin installs no MCP server here\)/);
+    // F: a plugin server that was not installed (e.g. a .mcp.json workspace) does not become the user's same-named one.
+    const f = mcpOf("tools: Read, mcp__plugin_acme_github", { pluginName: "acme", pluginServers: [] });
+    expect(f.mcp).toBe(false);
+    expect(f.notes).toMatch(/the plugin's server github is not installed in this workspace/);
+    // Other patterns are not guessed at.
+    expect(mcpOf("tools: Read, mcp__git*").mcp).toBe(false);
   });
 });
 

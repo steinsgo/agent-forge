@@ -69,6 +69,7 @@ export const skillsCommand: Command = {
       const report = await installSkills(isGitUrl(name) ? name : resolve(io.cwd, name), paths.skillsDir, {
         ...(only ? { only } : {}),
         force: Boolean(args.values["force"]),
+        root: paths.root,
       });
       if (args.values["json"]) printJson(io, report);
       else {
@@ -83,7 +84,7 @@ export const skillsCommand: Command = {
 
     if (action === "remove") {
       if (!name) throw new ValidationError("skills remove needs a name");
-      const ok = await removeSkill(name, paths.skillsDir);
+      const ok = await removeSkill(name, paths.skillsDir, paths.root);
       io.out(ok ? `Removed project skill ${name}` : `No project skill named ${name} (bundled/user skills can only be disabled)`);
       return ok ? 0 : 1;
     }

@@ -562,6 +562,27 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       `type: http`; secrets and `{placeholders}` as `${VAR}`; strict identifier/version checks (no
       leading `-`); all registry text through `terminalSafe`; injectable fetch for offline tests
 
+- [x] 139. Fix the sixteenth review (a second pass over plugins and installs; 11 regression tests in
+      `src/plugins/install-r16.test.ts`, each failing on the old code, and the reviewer's own scripts
+      re-run: no payload runs, no file outside the workspace is written). High: a symlink at the very
+      path a plugin writes (`.forge/workflows/x.yaml -> ~/.bash_profile`) was written through, and
+      `forge agents import` / `forge skills add|remove` went through a symlinked `.forge/agents` or
+      `.forge/skills` — targets are now checked folder by folder, any entry (a dangling link too) is
+      "taken", and files are created exclusively. Medium: predictable `<file>.<pid>.tmp` names in every
+      atomic write (a repository could ship 32,768 links) → one `writeFileAtomic` with a random name
+      and `wx`; the 48-bit `FORGE_PLUGIN` marker → the full sha256; `update` no longer waives conflicts
+      with the user's own skills, agents, servers or `assistant`, refuses a source that became another
+      plugin, and a failed install or update puts everything back (earlier version and lock entry
+      included) instead of deleting the user's files or orphaning trusted servers; subagent MCP grants
+      (a disallowed server or tool removes the server, `mcp__plugin_<p>_*` maps only to servers that
+      install wrote, never "all"); a symlinked `plugin.json` / `marketplace.json` is refused. Also:
+      `node_modules`, device names and case-only name clashes refused, an unowned `.forge/plugins/<name>`
+      is a conflict, lock `source` must be a git URL or absolute path, secret files are never copied
+      into a plugin copy, plugins with nothing to install are refused, errors and `forge doctor` escape
+      terminal control characters, `--force` takeovers move file ownership too, servers without a
+      recorded hash stay on remove, a lock may name only `.forge/mcp.json`, a nameless git plugin is
+      named after its repository, and `forge mcp add/remove` refuse a symlinked config
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers — measured on a 100,000-call (29 MB) ledger: the
@@ -573,6 +594,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
   a complete last line that has no newline (`{A}{B}`) — a live follower counted A already, a
   fresh `forge ledger` drops both. forge's own writer always adds the newline first
 - Embedding-based memory recall (lexical BM25 misses paraphrases with no shared words)
+- Sixteenth-review leftovers (139): case-only clashes of skill, agent and workflow names on macOS
+  and Windows (plugin names are checked); a bare git repository inside a plugin copy is copied as
+  plain files (git's `safe.bareRepository=explicit` is the defence); converted subagents with
+  `memory: true` read the workspace's shared memory; checks and writes are not atomic against a
+  concurrent local attacker
 - run_command leftovers from the fourteenth review (see 118): stop reading a background process's
   output once the call returned (pause or close without killing it on its next write), tell a
   clean exit at the deadline from a kill outside Linux, and a start-time check on macOS/BSD

@@ -1,5 +1,5 @@
 import type { Dirent } from "node:fs";
-import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rename, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import { workspacePaths } from "../storage/workspace.js";
 import { isErrno, isInside, isRecord, mapLimit } from "./files.js";
 import { loadSkillDir } from "./parse.js";
 import { SKILL_FILE, compareSkillNames, type Skill } from "./types.js";
+import { writeFileAtomic } from "../storage/safe-write.js";
 
 /** Conventional precedences: higher wins when two roots define the same skill name. */
 export const SKILL_PRECEDENCE = { programmatic: 100, project: 30, user: 20, bundled: 10 } as const;
@@ -196,9 +197,7 @@ export class SkillRegistry {
   /** Persist the disabled set (atomic write via a temp file + rename). */
   async saveState(file: string): Promise<void> {
     await mkdir(dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    await writeFile(tmp, `${JSON.stringify({ disabled: this.disabledNames() }, null, 2)}\n`, "utf8");
-    await rename(tmp, file);
+    await writeFileAtomic(file, `${JSON.stringify({ disabled: this.disabledNames() }, null, 2)}\n`);
   }
 
   private rebuild(): void {

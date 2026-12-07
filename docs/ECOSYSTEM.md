@@ -320,7 +320,7 @@ forge plugin add https://github.com/acme/forge-pack.git        # a git repositor
 forge plugin add https://github.com/acme/marketplace.git       # a marketplace: lists its plugins
 forge plugin add https://github.com/acme/marketplace.git --plugin code-review
 forge plugin list
-forge plugin update code-review                                # fetch again, reinstall
+forge plugin update code-review                                # fetch again: replaces its own earlier files only
 forge plugin remove code-review                                # keeps files you edited since (--force removes them)
 ```
 
@@ -337,26 +337,38 @@ What a plugin becomes:
 |-------------|----------|
 | `skills/<name>/SKILL.md` (and manifest `skills` paths) | `.forge/skills/<name>/` — the same skills, progressive disclosure and all |
 | `agents/*.md` (subagents) | `.forge/agents/<name>.md`, converted (see below) |
-| `.mcp.json` / manifest `mcpServers` | added to `.forge/mcp.json`; `${CLAUDE_PLUGIN_ROOT}` points at the plugin's copy (`${FORGE_ROOT}/.forge/plugins/<name>`), `${CLAUDE_PLUGIN_DATA}` at `.forge/plugin-data/<name>` (kept across updates). Each local server carries `FORGE_PLUGIN=<name>@<content hash>`, so **the config has to be trusted again after every install or update that changes the plugin's code** (`forge mcp list`, `forge mcp trust`). In a workspace whose MCP config is `.mcp.json` (Claude Code's file, which forge then reads instead) plugin servers are left out and the output says how to switch |
+| `.mcp.json` / manifest `mcpServers` | added to `.forge/mcp.json`; `${CLAUDE_PLUGIN_ROOT}` points at the plugin's copy (`${FORGE_ROOT}/.forge/plugins/<name>`), `${CLAUDE_PLUGIN_DATA}` at `.forge/plugin-data/<name>` (kept across updates). Each local server carries `FORGE_PLUGIN=<name>@<sha256 of the copy>` (the full hash: a short one can be matched on purpose), so **the config has to be trusted again after every install or update that changes the plugin's code** (`forge mcp list`, `forge mcp trust`). In a workspace whose MCP config is `.mcp.json` (Claude Code's file, which forge then reads instead) plugin servers are left out and the output says how to switch |
 | `forge/agents/*.md`, `forge/workflows/*.yaml`, `forge/evals/*.yaml` | forge's own extras, copied as they are — a plugin can ship Claude Code parts and forge parts side by side |
 | `commands/`, `hooks/`, `.lsp.json`, output styles, Claude Code workflows, `bin/` | not installed, and listed as skipped. **forge never runs a plugin's hooks** |
 
 The whole plugin is also copied to `.forge/plugins/<name>/` (without `.git`,
-`node_modules` and symlinks) for files its servers or instructions refer to,
+`node_modules`, symlinks and well-known secret files such as `.env`, private
+keys and credential files) for files its servers or instructions refer to,
 and `.forge/plugins.json` records every file it put in the workspace with a
 content hash: `remove` deletes exactly those, and leaves the ones you changed.
+A plugin with nothing forge can install (only commands or hooks, say) is
+refused rather than copied.
 
-Installing is all or nothing: if a skill, agent, workflow, eval suite or MCP
-server name is already taken (or a plugin agent would be called `assistant`,
-forge's default agent), nothing is written (`--force` replaces them), and a
-failure while writing takes back what that install wrote. Nothing from the
+Installing is all or nothing: if a skill, agent, workflow, eval suite, MCP
+server or plugin folder is already there (a dangling symlink counts; or a
+plugin agent would be called `assistant`, forge's default agent), nothing is
+written (`--force` replaces them). `update` replaces only what the plugin
+installed before — edited files too — and needs `--force` for anything else in
+its way; it also refuses a source that has become a different plugin.
+Whatever an install replaces is moved aside first, so a failure puts the
+workspace back as it was, the earlier version included. Nothing from the
 plugin is executed on install. Every write and delete goes to
-`.forge/<skills|agents|workflows|evals|plugins|plugin-data>/<plain name>` and
-never through a symlinked `.forge` folder; names that look like paths (in a
-marketplace, a manifest or a SKILL.md) are refused; `skills/`, `agents/`,
+`.forge/<skills|agents|workflows|evals|plugins|plugin-data>/<plain name>`,
+never through a symlinked `.forge` folder and never through a symlink at the
+path itself (files are created exclusively; temp files have unguessable
+names); names that look like paths (in a marketplace, a manifest or a
+SKILL.md) are refused, and so are `node_modules`, device names and names
+that differ from an installed plugin only in case; `skills/`, `agents/`,
 `.mcp.json` and `forge/` that are symlinks leading out of the plugin are
-skipped; and a `.forge/plugins.json` that does not look exactly as forge
-writes it is refused rather than acted on. Marketplace entries are
+skipped, and a `plugin.json` or `marketplace.json` that is a symlink is
+refused; and a `.forge/plugins.json` that does not look exactly as forge
+writes it (a `source` that is not a git URL or an absolute path included) is
+refused rather than acted on. Marketplace entries are
 someone else's content, so their git sources must be plain `https://` URLs,
 paths must stay inside the marketplace, and `command`, `npm` and `archive`
 sources are refused — install those plugins from their git repositories.
@@ -384,8 +396,10 @@ conversion:
 | `tools: Read, Grep, Glob, LS` | `read_file`, `search_text`, `list_files` |
 | `Edit`, `Write`, `MultiEdit` / `Bash` | `write_file` / `run_command` — still behind forge's approval gate (`--yes` or a prompt) |
 | a tool held to a pattern: `Bash(git status:*)`, `Edit(docs/**)` | **not granted** (forge cannot hold a tool to a pattern; widening it would give more than Claude Code did), and said so |
-| `mcp__github` or `mcp__github__*` (a plugin's own: `mcp__plugin_<plugin>_<server>__*`) | `mcp: [github]` — MCP tools have no approval step in forge |
-| one MCP tool: `mcp__github__search_issues` | **not granted** (forge gives an agent whole servers), and said so |
+| `mcp__github` or `mcp__github__*` | `mcp: [github]` — MCP tools have no approval step in forge |
+| a plugin's own: `mcp__plugin_<plugin>_<server>__*`, `mcp__plugin_<plugin>_*` | only servers that install actually wrote into `.forge/mcp.json` — never a server of the same name you already had, never "all servers" |
+| one MCP tool: `mcp__github__search_issues`; other patterns (`mcp__git*`) | **not granted** (forge gives an agent whole servers), and said so |
+| `disallowedTools: mcp__github` or one of its tools | no `github` at all; with `mcp__*` granted, no MCP server at all (forge cannot say "all but this one") |
 | `disallowedTools: Bash(rm:*)` | no `run_command` at all (forge cannot take away part of a tool) |
 | no `tools` (Claude Code: everything) | forge's read-only tools: `read_file`, `list_files`, `search_text`, `repo_map` |
 | `WebFetch`, `WebSearch`, `Task`, `TodoWrite`… | dropped (no forge equivalent), and said so |

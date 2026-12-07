@@ -43,6 +43,11 @@ export interface ConvertOptions {
   name?: string;
   /** The plugin the agent comes from: Claude Code names its MCP tools `mcp__plugin_<plugin>_<server>__…`. */
   pluginName?: string;
+  /**
+   * The MCP servers this plugin install writes: `mcp__plugin_<name>_<server>` (and the plugin's
+   * wildcard) map only to these, never to a server of the same name the workspace already had.
+   */
+  pluginServers?: readonly string[];
 }
 
 /** A forge agent name from a Claude Code one (which allows more characters and length). */
@@ -133,9 +138,20 @@ export function convertSubagent(text: string, opts: ConvertOptions = {}): Conver
   const dropped: string[] = [];
   const scopedDropped: string[] = [];
   const singleMcp: string[] = [];
-  const serverOf = (server: string): string => {
-    const prefix = opts.pluginName ? `plugin_${opts.pluginName}_` : undefined;
-    return prefix && server.startsWith(prefix) ? server.slice(prefix.length) : server;
+  const mcpDropped: string[] = [];
+  const selfPrefix = opts.pluginName ? `plugin_${opts.pluginName}_` : undefined;
+  /** A Claude Code MCP server reference as forge server names; `all` only for `mcp__*` itself. */
+  const serverRef = (raw: string): { servers: string[] } | { all: true } | { why: string } => {
+    if (raw === "*") return { all: true };
+    let server = raw;
+    if (selfPrefix && raw.startsWith(selfPrefix)) {
+      const rest = raw.slice(selfPrefix.length);
+      if (rest === "" || rest === "*") return opts.pluginServers?.length ? { servers: [...opts.pluginServers] } : { why: "the plugin installs no MCP server here" };
+      if (!opts.pluginServers?.includes(rest)) return { why: `the plugin's server ${rest} is not installed in this workspace` };
+      server = rest;
+    }
+    if (server.includes("*")) return { why: "forge cannot grant servers by a pattern" };
+    return { servers: [server] };
   };
   if (listed.length === 0) {
     for (const t of DEFAULT_TOOLS) tools.add(t);
@@ -154,9 +170,10 @@ export function convertSubagent(text: string, opts: ConvertOptions = {}): Conver
       continue;
     }
     if (whole) {
-      const server = serverOf(whole[1] as string);
-      if (server === "*" || server === "") mcpAll = true;
-      else mcp.add(server);
+      const ref = serverRef(whole[1] as string);
+      if ("all" in ref) mcpAll = true;
+      else if ("servers" in ref) for (const sv of ref.servers) mcp.add(sv);
+      else mcpDropped.push(`${tool} (${ref.why})`);
       continue;
     }
     const mapped = TOOL_MAP[tool];
@@ -166,11 +183,29 @@ export function convertSubagent(text: string, opts: ConvertOptions = {}): Conver
   // A disallowed tool goes, whatever its pattern: forge cannot take away part of a tool.
   for (const entry of disallowedRaw) {
     const tool = entry.replace(/\(.*$/, "").trim();
+    // A disallowed MCP server, or one tool of it, takes the whole server away (forge grants servers
+    // whole); with every server granted there is no "all but this one", so then none are.
+    const mcpEntry = /^mcp__(.+?)(?:__(.+))?$/.exec(tool);
+    if (mcpEntry) {
+      const ref = serverRef(mcpEntry[1] as string);
+      const partial = mcpEntry[2] !== undefined && mcpEntry[2] !== "*";
+      if ("all" in ref || mcpAll) {
+        if (mcpAll || mcp.size) notes.push(`disallowedTools ${entry}: forge cannot grant "every MCP server but this", so no MCP server is granted — add mcp: [<server>] yourself`);
+        mcpAll = false;
+        mcp.clear();
+        continue;
+      }
+      for (const sv of "servers" in ref ? ref.servers : []) {
+        if (mcp.delete(sv) && partial) notes.push(`disallowedTools ${entry}: forge cannot forbid one tool of a server, so ${sv} is not granted at all`);
+      }
+      continue;
+    }
     const mapped = TOOL_MAP[tool];
     if (mapped && tools.delete(mapped) && entry !== tool) notes.push(`disallowedTools ${entry}: forge cannot forbid part of a tool, so ${mapped} is not granted at all`);
   }
   if (dropped.length) notes.push(`no forge equivalent, dropped: ${[...new Set(dropped)].join(", ")}`);
   if (scopedDropped.length) notes.push(`limited to a pattern in Claude Code, so not granted here (forge cannot hold a tool to a pattern): ${scopedDropped.join(", ")}`);
+  if (mcpDropped.length) notes.push(`MCP servers not granted: ${mcpDropped.join(", ")}`);
   if (singleMcp.length) {
     notes.push(`single MCP tools are not granted (forge gives an agent a whole server): ${singleMcp.join(", ")} — add mcp: [<server>] yourself if the whole server is fine`);
   }

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { writeFileAtomic } from "../storage/safe-write.js";
 
 /**
  * Trust decisions for MCP config files, kept OUTSIDE the workspace (a cloned
@@ -45,9 +46,7 @@ export function fileMcpTrustStore(storeFile = defaultMcpTrustFile()): McpTrustSt
       const all = await load();
       all[resolve(file)] = digest;
       await mkdir(dirname(storeFile), { recursive: true });
-      const tmp = `${storeFile}.${process.pid}.tmp`;
-      await writeFile(tmp, `${JSON.stringify(all, null, 2)}\n`, { mode: 0o600 });
-      await rename(tmp, storeFile);
+      await writeFileAtomic(storeFile, `${JSON.stringify(all, null, 2)}\n`, { mode: 0o600 });
     },
   };
 }

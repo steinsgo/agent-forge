@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import { isRecord } from "../mcp/jsonrpc.js";
 import { isGitSource, openSource } from "./install.js";
 import { PLUGIN_NAME_RE, readMarketplace, type MarketplaceEntry } from "./read.js";
+import { writeFileAtomic } from "../storage/safe-write.js";
 
 /**
  * Marketplaces forge knows by name, so `forge plugin add <plugin>@<marketplace>`
@@ -47,9 +48,7 @@ async function readStore(file: string): Promise<Record<string, string | null>> {
 
 async function writeStore(file: string, map: Record<string, string | null>): Promise<void> {
   await mkdir(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify({ marketplaces: map }, null, 2)}\n`, { mode: 0o600 });
-  await rename(tmp, file);
+  await writeFileAtomic(file, `${JSON.stringify({ marketplaces: map }, null, 2)}\n`, { mode: 0o600 });
 }
 
 export async function listMarketplaces(file = marketplacesFile()): Promise<KnownMarketplace[]> {

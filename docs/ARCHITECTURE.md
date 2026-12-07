@@ -132,6 +132,13 @@ Statuses: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted`.
 
 ## Safety model
 
+- **Writes into `.forge/`** never follow a link: config and state files are
+  replaced through a temp file with an unguessable name created exclusively
+  (`writeFileAtomic` in `storage/safe-write.ts`) and renamed over the target;
+  plugin installs, `forge agents import` and `forge skills add/remove` refuse a
+  symlinked `.forge` or `.forge/<kind>` folder (`assertRealDirs`), treat any
+  entry at the target path — a dangling symlink included — as taken, and
+  create files exclusively after removing what they replace.
 - **File tools** resolve every model-supplied path inside the workspace: the
   nearest existing ancestor is canonicalized (symlinks cannot lead outside),
   dangling symlinks are refused, directory walks never follow symlinks, and

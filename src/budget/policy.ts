@@ -1,7 +1,7 @@
-import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import { ValidationError, errorMessage } from "../core/errors.js";
+import { writeFileAtomic } from "../storage/safe-write.js";
 
 /**
  * Budget policies (LiteLLM-style): hard USD / token caps per run, per trace
@@ -131,14 +131,7 @@ export async function loadBudgetPolicy(file: string): Promise<BudgetPolicy> {
 export async function saveBudgetPolicy(file: string, policy: BudgetPolicy): Promise<void> {
   const valid = validateBudgetPolicy(policy);
   await mkdir(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  try {
-    await writeFile(tmp, JSON.stringify(valid, null, 2) + "\n", "utf8");
-    await rename(tmp, file);
-  } catch (err) {
-    await rm(tmp, { force: true });
-    throw err;
-  }
+  await writeFileAtomic(file, JSON.stringify(valid, null, 2) + "\n", { keepMode: true });
 }
 
 function invalid(path: string, problem: string): ValidationError {

@@ -1,7 +1,8 @@
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { totalTokens } from "./checks.js";
 import type { EvalCaseResult, EvalRunRecord, EvalTotals } from "./runner.js";
+import { writeFileAtomic } from "../storage/safe-write.js";
 
 /** `.forge/eval-runs/<suite>/<eval id>.json`: one file per eval run (runtime data). */
 export function evalRunsDir(forgeDir: string): string {
@@ -16,9 +17,7 @@ export async function saveEvalRun(forgeDir: string, record: EvalRunRecord): Prom
   const dir = join(evalRunsDir(forgeDir), record.suite);
   await mkdir(dir, { recursive: true });
   const file = join(dir, `${record.id}.json`);
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, JSON.stringify(record, null, 2) + "\n", "utf8");
-  await rename(tmp, file);
+  await writeFileAtomic(file, JSON.stringify(record, null, 2) + "\n");
   return file;
 }
 

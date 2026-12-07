@@ -48,6 +48,7 @@ export const pluginCommand: Command = {
     "Marketplaces (.claude-plugin/marketplace.json): `forge plugin add <marketplace> --plugin <name>`; without --plugin, the list.\n" +
     "Known marketplaces (per user, never from a repository; claude-plugins-official is built in): `forge plugin add <plugin>@<marketplace>`,\n" +
     "`forge plugin search <words> [--marketplace name]`, `forge plugin marketplace list | add <git URL or folder> [--as name] | remove <name>`.\n" +
+    "update replaces what the plugin installed before (edited files too) and nothing else: anything new in its way needs --force.\n" +
     "remove deletes what the plugin installed but keeps files you edited since (--force deletes them too).\n" +
     "pack <dir> --name <n>: the workspace's own skills, agents, workflows and eval suites as a plugin folder in Claude Code's format\n" +
     "  (agents exported for Claude Code, forge's exact files under forge/), to share as a git repository; --agents/--skills/--workflows/--evals a,b pick.\n" +
@@ -111,7 +112,7 @@ export const pluginCommand: Command = {
       }
       case "update": {
         if (!target) throw new ValidationError("plugin update needs the name of an installed plugin");
-        const r = await updatePlugin(target, paths);
+        const r = await updatePlugin(target, paths, { force });
         if (json) printJson(io, r);
         else await printInstall(io, paths.root, r, "Updated");
         return 0;

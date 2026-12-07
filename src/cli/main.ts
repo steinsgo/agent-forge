@@ -1,6 +1,7 @@
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { errorMessage } from "../core/errors.js";
 import { processIo, type Io } from "./format.js";
+import { terminalSafeLines } from "./session.js";
 import { agentsCommand, COMMANDS, registerCommands, type Command } from "./commands.js";
 import { budgetCommand, ledgerCommand } from "./cost-commands.js";
 import { benchCommand } from "./bench-command.js";
@@ -71,7 +72,8 @@ export async function main(argv: string[], io: Io = processIo()): Promise<number
       } as ParseArgsConfig["options"],
     });
   } catch (err) {
-    io.err(`forge ${name}: ${errorMessage(err)}`);
+    // Messages can quote plugin, marketplace or file text: escape what a terminal would act on.
+    io.err(`forge ${name}: ${terminalSafeLines(errorMessage(err))}`);
     io.err(`usage: forge ${cmd.usage}`);
     return 2;
   }
@@ -82,7 +84,8 @@ export async function main(argv: string[], io: Io = processIo()): Promise<number
   try {
     return await cmd.run({ values: parsed.values, positionals: parsed.positionals }, io);
   } catch (err) {
-    io.err(`forge ${name}: ${errorMessage(err)}`);
+    // Messages can quote plugin, marketplace or file text: escape what a terminal would act on.
+    io.err(`forge ${name}: ${terminalSafeLines(errorMessage(err))}`);
     return 1;
   }
 }

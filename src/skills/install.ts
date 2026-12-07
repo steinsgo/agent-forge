@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { ValidationError } from "../core/errors.js";
+import { assertRealDirs, pathTaken } from "../storage/safe-write.js";
 import { SKILL_FILE, SKILL_NAME_RE, type SkillIssue } from "./types.js";
 import { validateSkillDir } from "./validate.js";
 
@@ -18,6 +19,11 @@ export interface InstallOptions {
   only?: string[];
   /** Install even when validation reports errors, and overwrite existing skills. */
   force?: boolean;
+  /**
+   * The workspace root: every folder from it down to `targetDir` must be a real folder (a cloned
+   * repository can ship `.forge/skills` as a symlink to anywhere). Without it only `targetDir` is checked.
+   */
+  root?: string;
 }
 
 export interface InstallReport {
@@ -84,6 +90,7 @@ export async function installSkills(source: string, targetDir: string, opts: Ins
     if (!existsSync(root) || !(await stat(root)).isDirectory()) throw new ValidationError(`${source} is not a directory or git URL`);
   }
   try {
+    await assertRealDirs(opts.root ?? dirname(targetDir), targetDir);
     const dirs = await findSkillDirs(root);
     if (dirs.length === 0) throw new ValidationError(`no ${SKILL_FILE} found in ${source}`);
     const report: InstallReport = { installed: [], skipped: [] };
@@ -102,7 +109,8 @@ export async function installSkills(source: string, targetDir: string, opts: Ins
         continue;
       }
       const dest = join(targetDir, name);
-      if (existsSync(dest)) {
+      // Anything there counts, a dangling symlink too; --force removes the link itself, never what it points to.
+      if (await pathTaken(dest)) {
         if (!opts.force) {
           report.skipped.push({ name, reason: "already installed (use --force to overwrite)" });
           continue;
@@ -142,9 +150,10 @@ export async function installSkills(source: string, targetDir: string, opts: Ins
   }
 }
 
-/** Remove a project skill directory (only directly under `targetDir`). */
-export async function removeSkill(name: string, targetDir: string): Promise<boolean> {
+/** Remove a project skill directory (only directly under `targetDir`, never through a symlinked folder above it). */
+export async function removeSkill(name: string, targetDir: string, root?: string): Promise<boolean> {
   if (!SKILL_NAME_RE.test(name)) throw new ValidationError(`invalid skill name "${name}"`);
+  await assertRealDirs(root ?? dirname(targetDir), targetDir);
   const dir = join(targetDir, name);
   if (!existsSync(join(dir, SKILL_FILE))) return false;
   await rm(dir, { recursive: true, force: true });

@@ -149,6 +149,11 @@ export function terminalSafe(s: string): string {
   return s.replace(UNSAFE_CHARS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
+/** terminalSafe for text of several lines: each line escaped, the line breaks kept. */
+export function terminalSafeLines(s: string): string {
+  return s.split("\n").map(terminalSafe).join("\n");
+}
+
 export function quoted(s: string): string {
   return JSON.stringify(s).replace(UNSAFE_CHARS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }

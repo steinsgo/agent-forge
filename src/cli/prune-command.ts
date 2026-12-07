@@ -1,9 +1,10 @@
-import { readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import { readJsonl } from "../storage/jsonl.js";
 import type { RunSummary } from "../tracing/recorder.js";
 import { resolvePaths, type Command } from "./commands.js";
+import { writeFileAtomic } from "../storage/safe-write.js";
 
 function parseAge(s: string): number {
   const m = /^(\d+)([dh])$/.exec(s.trim());
@@ -43,9 +44,7 @@ export const pruneCommand: Command = {
     const runs = await readJsonl<RunSummary>(paths.runsFile);
     const keep = runs.filter((r) => !doomed.has(r.traceId));
     if (!dry && keep.length !== runs.length) {
-      const tmp = `${paths.runsFile}.${process.pid}.tmp`;
-      await writeFile(tmp, keep.map((r) => JSON.stringify(r)).join("\n") + (keep.length ? "\n" : ""), "utf8");
-      await rename(tmp, paths.runsFile);
+      await writeFileAtomic(paths.runsFile, keep.map((r) => JSON.stringify(r)).join("\n") + (keep.length ? "\n" : ""));
     }
     io.out(`${dry ? "would remove" : "removed"} ${doomed.size} trace(s), ${runs.length - keep.length} run summaries, ${(bytes / 1024).toFixed(0)} KiB (ledger kept)`);
     return 0;

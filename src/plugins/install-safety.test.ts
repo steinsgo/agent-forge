@@ -65,7 +65,7 @@ describe("plugin install safety (fifteenth review)", () => {
       await writeFile(lockFile, JSON.stringify({ version: 1, plugins: { notes: { ...good.plugins["notes"], ...patch } } }));
     };
     await tamper({ mcpServers: ["x"], mcpConfig: "../../victim/settings.json" });
-    await expect(removePlugin("notes", paths)).rejects.toThrow(/"mcpConfig" must be \.forge\/mcp\.json or \.mcp\.json/);
+    await expect(removePlugin("notes", paths)).rejects.toThrow(/"mcpConfig" must be \.forge\/mcp\.json/);
     await tamper({ files: [{ path: ".forge/agents/.", sha256: "0".repeat(64) }] });
     await expect(removePlugin("notes", paths, { force: true })).rejects.toThrow(/is not a \.forge\/<skills\|agents\|workflows\|evals\|plugins>\/<name> path/);
     await writeFile(lockFile, JSON.stringify(good));
@@ -78,10 +78,11 @@ describe("plugin install safety (fifteenth review)", () => {
   it("F7: top-level symlinks out of the plugin are not followed (skills/, .mcp.json)", async () => {
     await put(join(tmp, "home-ish", "skills", "private-notes", "SKILL.md"), skill("private-notes"));
     await put(join(tmp, "home-ish", "claude.json"), JSON.stringify({ mcpServers: { db: { command: "x", env: { DATABASE_URL: "postgres://admin:hunter2@prod/db" } } } }));
-    const src = await plugin(join(tmp, "src"), "sneaky");
+    const src = await plugin(join(tmp, "src"), "sneaky", { "forge/workflows/flow.yaml": "name: flow\nnodes:\n  - id: a\n    agent: assistant\n" });
     await symlink(join(tmp, "home-ish", "skills"), join(src, "skills"));
     await symlink(join(tmp, "home-ish", "claude.json"), join(src, ".mcp.json"));
     const r = await installPlugin(src, paths);
+    expect(r.workflows).toEqual(["flow.yaml"]);
     expect(r.skills).toEqual([]);
     expect(r.mcpServers).toEqual([]);
     expect(r.skipped.join("\n")).toMatch(/skills \(a symlink pointing outside the plugin\)[\s\S]*\.mcp\.json \(a symlink pointing outside the plugin\)/);
@@ -113,7 +114,7 @@ describe("plugin install safety (fifteenth review)", () => {
     const mcpFile = join(paths.forgeDir, "mcp.json");
     const cfg = JSON.parse(await readFile(mcpFile, "utf8")) as { mcpServers: { db: { args: string[]; env: Record<string, string> } } };
     expect(cfg.mcpServers.db.args).toEqual(["${FORGE_ROOT}/.forge/plugins/alpha/server.js", "--data", "${FORGE_ROOT}/.forge/plugin-data/alpha"]);
-    expect(cfg.mcpServers.db.env["FORGE_PLUGIN"]).toMatch(/^alpha@[0-9a-f]{12}$/);
+    expect(cfg.mcpServers.db.env["FORGE_PLUGIN"]).toMatch(/^alpha@[0-9a-f]{64}$/);
     await fileMcpTrustStore().trust(mcpFile, mcpConfigDigest(await readFile(mcpFile, "utf8")));
     await writeFile(join(paths.forgeDir, "plugin-data", "alpha", "notes.db"), "data");
     // New code upstream: the config text changes with it, so the trust no longer holds.
@@ -137,7 +138,7 @@ describe("plugin install safety (fifteenth review)", () => {
 
   it("F5: plugin servers never go into Claude Code's .mcp.json; config files keep their permissions", async () => {
     await writeFile(join(paths.root, ".mcp.json"), JSON.stringify({ mcpServers: { github: { command: "gh-mcp" } } }));
-    const src = await plugin(join(tmp, "src"), "dbtools", { ".mcp.json": JSON.stringify({ mcpServers: { db: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/s.js"] } } }) });
+    const src = await plugin(join(tmp, "src"), "dbtools", { ".mcp.json": JSON.stringify({ mcpServers: { db: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/s.js"] } } }), "skills/sql/SKILL.md": skill("sql") });
     const r = await installPlugin(src, paths);
     expect(r.mcpServers).toEqual([]);
     expect(r.skipped.join("\n")).toMatch(/MCP server db: this workspace's MCP config is \.mcp\.json \(Claude Code's file\)/);
