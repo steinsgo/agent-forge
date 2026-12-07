@@ -17,6 +17,7 @@
 ![TypeScript strict](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
 ![Runtime deps: 2](https://img.shields.io/badge/runtime%20deps-2-0a7ea4)
 ![MCP server and client](https://img.shields.io/badge/MCP-server%20%2B%20client-6a4ce2)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [English](README.md) · [简体中文](README.zh-CN.md) · **日本語**
 
@@ -281,4 +282,4 @@ npm run bench      # docs/BENCHMARKS.md を再生成
 ```
 
 README の画像は `scripts/readme-images.mts` と `scripts/readme-terminal.mts` で作成しています（オフラインのデモワークスペースを表示した実際のダッシュボードと CLI）。
-ライセンス：まだ決めていません（非公開リポジトリ。`package.json` は `UNLICENSED`）。
+ライセンス：[MIT](LICENSE)。

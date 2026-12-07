@@ -4,7 +4,7 @@
   "private": true,
   "description": "Agent operations platform: progressive skills, token-efficient context engineering, multi-agent orchestration, memory, budgets and a local dashboard.",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "node": ">=22.6"
   },

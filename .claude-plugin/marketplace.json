@@ -9,7 +9,7 @@
       "description": "agent-forge's bundled skills: code review, commit messages, meeting notes, research reports, structured extraction and token-efficient exploration",
       "version": "0.1.0",
       "author": { "name": "steinsgo" },
-      "license": "UNLICENSED",
+      "license": "MIT",
       "category": "development",
       "strict": false,
       "skills": ["./"]

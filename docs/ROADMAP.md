@@ -584,6 +584,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       terminal control characters, `--force` takeovers move file ownership too, servers without a
       recorded hash stay on remove, a lock may name only `.forge/mcp.json`, a nameless git plugin is
       named after its repository, and `forge mcp add/remove` refuse a symlinked config
+- [x] 140. MIT license (`LICENSE`, `package.json`, the plugin marketplace entry, a badge in the three
+      READMEs); `package.json` keeps `private: true` until there is a decision to publish to npm
 
 ## Later / ideas
 

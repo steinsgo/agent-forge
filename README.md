@@ -17,6 +17,7 @@ a library, the `forge` CLI and a local dashboard. Two runtime dependencies.
 ![TypeScript strict](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
 ![Runtime deps: 2](https://img.shields.io/badge/runtime%20deps-2-0a7ea4)
 ![MCP server and client](https://img.shields.io/badge/MCP-server%20%2B%20client-6a4ce2)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 **English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
@@ -279,4 +280,4 @@ npm run bench      # regenerate docs/BENCHMARKS.md
 ```
 
 The README images come from `scripts/readme-images.mts` and `scripts/readme-terminal.mts` (the real dashboard and CLI over the offline demo workspace).
-License: not chosen yet (a private repository; `package.json` says `UNLICENSED`).
+License: [MIT](LICENSE).

@@ -17,6 +17,7 @@
 ![TypeScript strict](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
 ![Runtime deps: 2](https://img.shields.io/badge/runtime%20deps-2-0a7ea4)
 ![MCP server and client](https://img.shields.io/badge/MCP-server%20%2B%20client-6a4ce2)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [English](README.md) · **简体中文** · [日本語](README.ja.md)
 
@@ -280,4 +281,4 @@ npm run bench      # 重新生成 docs/BENCHMARKS.md
 ```
 
 README 里的图片由 `scripts/readme-images.mts` 和 `scripts/readme-terminal.mts` 生成（真实的面板和命令行 + 离线演示工作区）。
-许可证：尚未选定（非公开仓库；`package.json` 标为 `UNLICENSED`）。
+许可证：[MIT](LICENSE)。

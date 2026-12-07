@@ -72,7 +72,7 @@
 2. 实现第 138 项：`forge mcp search` 和从 MCP Registry 添加服务器（调研数据和设计已在 ROADMAP），配上审查。
 3. 在 Claude Desktop、Codex、Gemini CLI、VS Code 里各接一次 `forge mcp serve`，再核对 docs/ECOSYSTEM.md。
 4. 有 key 时跑 `npx tsx examples/live-smoke.ts`，并用 `forge eval run <suite> --context off,balanced,aggressive` 实测上下文预设。
-5. 选定许可证并公开仓库或发布 npm 包，之后插件市场、Action 和徽章对所有人可用；届时在 github.com 上看一遍 README 的明暗主题和终端动画。
+5. 公开仓库或发布 npm 包（许可证已按要求定为 MIT，见第 140 项；`package.json` 仍标着 `private`，防止误发布），之后插件市场、Action 和徽章对所有人可用；届时在 github.com 上看一遍 README 的明暗主题和终端动画。
 
 ## 第二晚 · 2026-12-03 23:10 – 12-04 09:00 JST
 
