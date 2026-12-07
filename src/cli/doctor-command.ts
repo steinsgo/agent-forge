@@ -14,6 +14,8 @@ import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file
 import { openWorkspaceSkills, skillLoadErrorText, validateSkill } from "../skills/index.js";
 import { describeFileError, relativeToWorkspace, shortWorkspacePath } from "../storage/workspace.js";
 import { Forge } from "../forge.js";
+import { readProjectInstructions } from "../agents/project-instructions.js";
+import { hashPath, readPluginLock } from "../plugins/install.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { parseProviderFlags } from "./provider-flags.js";
 import { style } from "./format.js";
@@ -26,7 +28,7 @@ export interface DoctorCheck {
 
 export const doctorCommand: Command = {
   usage: "doctor",
-  summary: "Check Node, credentials, workspace, agents, skills, budgets, workflows, evals, prices, agent CLIs and MCP trust",
+  summary: "Check Node, credentials, workspace, agents, skills, budgets, workflows, evals, prices, agent CLIs, MCP trust, installed plugins and project instructions",
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const checks: DoctorCheck[] = [];
@@ -161,13 +163,53 @@ export const doctorCommand: Command = {
       }
     }
 
+    // Agents that read AGENTS.md / CLAUDE.md: is there one?
+    const readers = defs.agents.filter((a) => a.projectInstructions);
+    if (readers.length) {
+      const found = new Map<string, string[]>();
+      const missing: string[] = [];
+      for (const a of readers) {
+        try {
+          const pi = await readProjectInstructions(paths.root, a.projectInstructions as true | string);
+          if (pi) found.set(pi.file, [...(found.get(pi.file) ?? []), a.name]);
+          else missing.push(`${a.name} (${a.projectInstructions === true ? "no AGENTS.md or CLAUDE.md" : `${a.projectInstructions} not found`})`);
+        } catch (err) {
+          missing.push(`${a.name}: ${errorMessage(err)}`);
+        }
+      }
+      const reading = [...found].map(([file, names]) => `${names.join(", ")} read ${file}`).join("; ");
+      add("instructions", missing.length ? "warn" : "ok", [reading, missing.length ? `nothing to read for ${missing.join(", ")}` : ""].filter(Boolean).join("; "));
+    }
+
+    // Installed plugins: is what they put in the workspace still as installed?
+    try {
+      const lock = await readPluginLock(paths);
+      const plugins = Object.values(lock.plugins);
+      if (plugins.length) {
+        const drift: string[] = [];
+        for (const p of plugins) {
+          let changed = 0;
+          let gone = 0;
+          for (const f of p.files) {
+            const full = join(paths.root, f.path);
+            if (!existsSync(full)) gone++;
+            else if ((await hashPath(full)) !== f.sha256) changed++;
+          }
+          if (changed || gone) drift.push(`${p.name}: ${[changed ? `${changed} changed` : "", gone ? `${gone} missing` : ""].filter(Boolean).join(", ")} since install (forge plugin update ${p.name} puts them back)`);
+        }
+        add("plugins", drift.length ? "warn" : "ok", drift.length ? drift.join("; ") : plugins.map((p) => `${p.name}${p.version ? ` ${p.version}` : ""}`).join(", "));
+      }
+    } catch (err) {
+      add("plugins", "fail", errorMessage(err));
+    }
+
     const mcpFile = [join(paths.forgeDir, "mcp.json"), join(paths.root, ".mcp.json")].find((f) => existsSync(f));
     if (mcpFile) {
       try {
         const shown = relative(paths.root, mcpFile) || mcpFile;
         if ((await lstat(mcpFile)).isSymbolicLink()) throw new Error(`${shown} is a symlink: its MCP servers are not loaded (copy the file instead)`);
         const text = await readFile(mcpFile, "utf8");
-        const cfg = parseMcpConfigText(text, mcpFile);
+        const cfg = parseMcpConfigText(text, mcpFile, { env: { ...process.env, FORGE_ROOT: paths.root } });
         const names = cfg.servers.map((s) => s.name).join(", ") || "no servers";
         const usedBy = defs.agents.filter((a) => a.mcp === true || (Array.isArray(a.mcp) && a.mcp.length > 0)).map((a) => a.name);
         if (cfg.servers.length > 0 && !(await fileMcpTrustStore().isTrusted(mcpFile, mcpConfigDigest(text)))) {

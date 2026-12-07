@@ -510,6 +510,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       .claude/CLAUDE.md, or a named file) in an agent's prompt after its own instructions
       (cached prefix, capped at 32k characters, workspace-confined, no secret files); imported
       Claude Code subagents get it unless `omitClaudeMd`
+- [x] 130. `forge doctor` checks the ecosystem pieces: which agents read which AGENTS.md /
+      CLAUDE.md (and which find none), and files installed plugins put in the workspace that
+      changed or went missing since (with the command that puts them back)
 
 ## Later / ideas
 
