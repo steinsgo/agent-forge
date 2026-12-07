@@ -168,17 +168,24 @@ export const doctorCommand: Command = {
     if (readers.length) {
       const found = new Map<string, string[]>();
       const missing: string[] = [];
+      const none: string[] = [];
       for (const a of readers) {
         try {
           const pi = await readProjectInstructions(paths.root, a.projectInstructions as true | string);
           if (pi) found.set(pi.file, [...(found.get(pi.file) ?? []), a.name]);
-          else missing.push(`${a.name} (${a.projectInstructions === true ? "no AGENTS.md or CLAUDE.md" : `${a.projectInstructions} not found`})`);
+          // `true` reads AGENTS.md / CLAUDE.md when there is one (none is fine); a named file must be there.
+          else if (a.projectInstructions === true) none.push(a.name);
+          else missing.push(`${a.name} (${a.projectInstructions} not found)`);
         } catch (err) {
           missing.push(`${a.name}: ${errorMessage(err)}`);
         }
       }
       const reading = [...found].map(([file, names]) => `${names.join(", ")} read ${file}`).join("; ");
-      add("instructions", missing.length ? "warn" : "ok", [reading, missing.length ? `nothing to read for ${missing.join(", ")}` : ""].filter(Boolean).join("; "));
+      add(
+        "instructions",
+        missing.length ? "warn" : "ok",
+        [reading, none.length ? `${none.join(", ")}: no AGENTS.md or CLAUDE.md yet (read when there is one)` : "", missing.length ? `missing for ${missing.join(", ")}` : ""].filter(Boolean).join("; "),
+      );
     }
 
     // Installed plugins: is what they put in the workspace still as installed?

@@ -11,10 +11,28 @@ export interface Io {
   signal?: AbortSignal;
 }
 
+/** stdout/stderr whose reader went away (`forge … | head`): writes stop instead of crashing on EPIPE. */
+const closedStreams = new Set<NodeJS.WriteStream>();
+let guarded = false;
+function guardPipes(): void {
+  if (guarded) return;
+  guarded = true;
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on("error", (err: NodeJS.ErrnoException) => {
+      if (err.code === "EPIPE") closedStreams.add(stream);
+      else throw err;
+    });
+  }
+}
+const write = (stream: NodeJS.WriteStream, s: string) => {
+  if (!closedStreams.has(stream)) stream.write(s.endsWith("\n") ? s : s + "\n");
+};
+
 export function processIo(): Io {
+  guardPipes();
   return {
-    out: (s) => process.stdout.write(s.endsWith("\n") ? s : s + "\n"),
-    err: (s) => process.stderr.write(s.endsWith("\n") ? s : s + "\n"),
+    out: (s) => write(process.stdout, s),
+    err: (s) => write(process.stderr, s),
     cwd: process.cwd(),
     env: process.env,
     color: Boolean(process.stdout.isTTY) && !process.env["NO_COLOR"],

@@ -539,6 +539,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       installs in forge byte for byte and Claude Code validates and installs it (skill + agent)
 - [x] 135. `forge mcp serve` offers each skill as an MCP prompt too (slash commands in Claude Code and
       Claude Desktop, optional `task` argument; `--no-prompts` to leave them out)
+- [x] 136. Checked the installed package (`npm pack`, global install into a temp prefix): `forge new`,
+      `plugin add`, `mcp add`, `completion`, `doctor` work from the built binary, and Claude Code
+      connects to the installed `forge mcp serve`. Fixed on the way: `forge … | head` crashed with an
+      EPIPE stack trace (output now stops quietly), and doctor no longer warns about agents that read
+      AGENTS.md / CLAUDE.md "when there is one" in a workspace that has none
 
 ## Later / ideas
 

@@ -37,7 +37,7 @@ describe("forge doctor: ecosystem checks", () => {
     await put(join(ws, ".forge", "agents", "dev.md"), "---\nname: dev\nprojectInstructions: true\n---\nDev.\n");
     await put(join(ws, ".forge", "agents", "ops.md"), "---\nname: ops\nprojectInstructions: docs/ops.md\n---\nOps.\n");
     let checks = await doctor();
-    expect(checks["instructions"]).toEqual({ status: "warn", detail: "nothing to read for dev (no AGENTS.md or CLAUDE.md), ops (docs/ops.md not found)" });
+    expect(checks["instructions"]).toEqual({ status: "warn", detail: "dev: no AGENTS.md or CLAUDE.md yet (read when there is one); missing for ops (docs/ops.md not found)" });
     await put(join(ws, "AGENTS.md"), "Be brief.\n");
     await put(join(ws, "docs", "ops.md"), "Page on-call.\n");
     checks = await doctor();
