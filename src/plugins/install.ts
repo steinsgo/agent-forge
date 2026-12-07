@@ -1,17 +1,18 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { parseAgentDefinition } from "../agents/definitions.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import { isRecord } from "../mcp/jsonrpc.js";
 import type { WorkspacePaths } from "../storage/workspace.js";
-import { installSkills } from "../skills/install.js";
+import { activeMcpConfig, MCP_SERVER_NAME_RE } from "../mcp/edit.js";
+import { SKILL_NAME_RE } from "../skills/types.js";
 import { validateSkillDir } from "../skills/validate.js";
-import { locateEntry, readMarketplace, readPluginDir, relPosix, type Marketplace, type PluginContents, type PluginLocation } from "./read.js";
+import { locateEntry, PLUGIN_NAME_RE, readMarketplace, readPluginDir, relPosix, type Marketplace, type PluginContents, type PluginLocation } from "./read.js";
 import { convertSubagent } from "./subagent.js";
 
 const run = promisify(execFile);
@@ -33,6 +34,8 @@ export interface InstalledPlugin {
   /** MCP servers it added, and the config file they went to. */
   mcpServers: string[];
   mcpConfig?: string;
+  /** sha256 of each server definition as written: remove leaves a server the user changed since. */
+  mcpServerHashes?: Record<string, string>;
 }
 
 export interface PluginLock {
@@ -71,13 +74,87 @@ export class MarketplaceChoiceError extends ValidationError {
     };
     super(
       `${marketplace.name} is a plugin marketplace with ${marketplace.plugins.length} plugin${marketplace.plugins.length === 1 ? "" : "s"}; choose one with --plugin <name>:\n` +
-        marketplace.plugins.map((p) => `  ${p.name}${p.version ? ` ${p.version}` : ""}${p.description ? ` — ${oneLine(p.description)}` : ""}`).join("\n"),
+        marketplace.plugins.map((p) => `  ${p.name}${p.version ? ` ${p.version}` : ""}${p.description ? ` — ${oneLine(p.description)}` : ""}`).join("\n") +
+        (marketplace.invalid.length ? `\n(left out: ${marketplace.invalid.map((x) => `${JSON.stringify(x.name)}, ${x.reason}`).join("; ")})` : ""),
     );
   }
 }
 
 const lockFile = (paths: WorkspacePaths) => join(paths.forgeDir, "plugins.json");
 export const pluginsDir = (paths: WorkspacePaths) => join(paths.forgeDir, "plugins");
+
+/** One plain path segment: starts with a letter or digit, so never ".", ".." or a hidden name; no separators. */
+const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+/** Where a plugin may put things, and nothing else (a lock entry's paths must match this exactly). */
+const LOCK_PATH_RE = /^\.forge\/(skills|agents|workflows|evals|plugins)\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/;
+type Kind = "skills" | "agents" | "workflows" | "evals" | "plugins" | "plugin-data";
+const MCP_CONFIGS = [".forge/mcp.json", ".mcp.json"] as const;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+
+/**
+ * `.forge/<kind>/<segment>`, the only kind of path install, update and remove
+ * write or delete: the segment is a plain name, and neither `.forge` nor
+ * `.forge/<kind>` may be a symlink (a repository could ship one pointing anywhere).
+ */
+async function forgeTarget(paths: WorkspacePaths, kind: Kind, segment: string): Promise<string> {
+  if (!SAFE_SEGMENT.test(segment)) throw new ValidationError(`refusing "${segment}": not a plain file or folder name`);
+  for (const dir of [paths.forgeDir, join(paths.forgeDir, kind)]) {
+    let st;
+    try {
+      st = await lstat(dir);
+    } catch {
+      continue; // does not exist yet
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) throw new ValidationError(`${relPosix(paths.root, dir)} is a symlink or not a folder: forge does not write or delete through it`);
+  }
+  return join(paths.forgeDir, kind, segment);
+}
+
+function invalidLock(paths: WorkspacePaths, why: string): ValidationError {
+  return new ValidationError(`${relPosix(paths.root, lockFile(paths))}: ${why} — fix the file or delete it (forge then forgets what plugins installed, nothing else)`);
+}
+
+/** A lock entry as it must look; anything else is refused rather than acted on. */
+function checkLockEntry(paths: WorkspacePaths, key: string, raw: unknown): InstalledPlugin {
+  if (!PLUGIN_NAME_RE.test(key)) throw invalidLock(paths, `plugin name "${key}" is not a plain name`);
+  if (!isRecord(raw) || raw["name"] !== key) throw invalidLock(paths, `entry "${key}" is not an object with "name": "${key}"`);
+  const str = (k: string, required = false): string | undefined => {
+    const v = raw[k];
+    if (v === undefined && !required) return undefined;
+    if (typeof v !== "string") throw invalidLock(paths, `entry "${key}": "${k}" must be a string`);
+    return v;
+  };
+  const files = raw["files"];
+  if (!Array.isArray(files)) throw invalidLock(paths, `entry "${key}": "files" must be a list`);
+  for (const f of files) {
+    if (!isRecord(f) || typeof f["path"] !== "string" || !LOCK_PATH_RE.test(f["path"]) || typeof f["sha256"] !== "string" || !SHA256_RE.test(f["sha256"])) {
+      throw invalidLock(paths, `entry "${key}": file ${JSON.stringify(isRecord(f) ? f["path"] : f)} is not a .forge/<skills|agents|workflows|evals|plugins>/<name> path with a sha256`);
+    }
+  }
+  const servers = raw["mcpServers"];
+  if (!Array.isArray(servers) || !servers.every((x) => typeof x === "string" && MCP_SERVER_NAME_RE.test(x))) throw invalidLock(paths, `entry "${key}": "mcpServers" must be a list of server names`);
+  const mcpConfig = str("mcpConfig");
+  if (mcpConfig !== undefined && !(MCP_CONFIGS as readonly string[]).includes(mcpConfig)) throw invalidLock(paths, `entry "${key}": "mcpConfig" must be .forge/mcp.json or .mcp.json`);
+  const hashes = raw["mcpServerHashes"];
+  if (hashes !== undefined && !(isRecord(hashes) && Object.values(hashes).every((h) => typeof h === "string" && SHA256_RE.test(h)))) throw invalidLock(paths, `entry "${key}": "mcpServerHashes" must map names to sha256 values`);
+  const version = str("version");
+  const description = str("description");
+  const marketplace = str("marketplace");
+  const commit = str("commit");
+  return {
+    name: key,
+    ...(version !== undefined ? { version } : {}),
+    ...(description !== undefined ? { description } : {}),
+    source: str("source", true) as string,
+    ...(marketplace !== undefined ? { marketplace } : {}),
+    ...(commit !== undefined ? { commit } : {}),
+    installedAt: str("installedAt", true) as string,
+    files: files as { path: string; sha256: string }[],
+    mcpServers: servers as string[],
+    ...(mcpConfig !== undefined ? { mcpConfig } : {}),
+    ...(hashes !== undefined ? { mcpServerHashes: hashes as Record<string, string> } : {}),
+  };
+}
 
 export async function readPluginLock(paths: WorkspacePaths): Promise<PluginLock> {
   const file = lockFile(paths);
@@ -86,24 +163,35 @@ export async function readPluginLock(paths: WorkspacePaths): Promise<PluginLock>
   try {
     raw = JSON.parse(await readFile(file, "utf8"));
   } catch (err) {
-    throw new ValidationError(`${relPosix(paths.root, file)}: ${errorMessage(err)}`);
+    throw invalidLock(paths, errorMessage(err));
   }
-  if (!isRecord(raw) || !isRecord(raw["plugins"])) throw new ValidationError(`${relPosix(paths.root, file)}: expected {"version": 1, "plugins": {…}}`);
-  return { version: 1, plugins: raw["plugins"] as Record<string, InstalledPlugin> };
+  if (!isRecord(raw) || !isRecord(raw["plugins"])) throw invalidLock(paths, `expected {"version": 1, "plugins": {…}}`);
+  const plugins: Record<string, InstalledPlugin> = {};
+  for (const [key, entry] of Object.entries(raw["plugins"])) plugins[key] = checkLockEntry(paths, key, entry);
+  return { version: 1, plugins };
 }
 
-async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
+/** Replace a file's content atomically, keeping its permissions (a 0600 config stays 0600). */
+async function writeAtomic(file: string, text: string): Promise<void> {
   const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  let mode: number | undefined;
+  try {
+    mode = (await stat(file)).mode & 0o777;
+  } catch {
+    mode = undefined;
+  }
+  await writeFile(tmp, text, mode !== undefined ? { encoding: "utf8", mode } : "utf8");
+  if (mode !== undefined) await chmod(tmp, mode);
   await rename(tmp, file);
 }
+const writeJsonAtomic = (file: string, value: unknown) => writeAtomic(file, `${JSON.stringify(value, null, 2)}\n`);
 
 /** sha256 of a file, or of a directory's files (relative path + content, sorted); symlinks by their text. */
 export async function hashPath(p: string): Promise<string> {
   const h = createHash("sha256");
   const st = await lstat(p);
   if (!st.isDirectory()) {
-    h.update(await readFile(p));
+    h.update(st.isSymbolicLink() ? `link:${await readlink(p)}` : await readFile(p));
     return h.digest("hex");
   }
   const walk = async (d: string, rel: string): Promise<void> => {
@@ -118,6 +206,8 @@ export async function hashPath(p: string): Promise<string> {
   await walk(p, "");
   return h.digest("hex");
 }
+
+const hashJson = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 
 /** Clone a git source into a temp dir (shallow; a pinned sha is fetched by itself). Never runs anything from the repository. */
 async function fetchGit(loc: Extract<PluginLocation, { kind: "git" }>, env: NodeJS.ProcessEnv): Promise<{ dir: string; commit: string; cleanup: () => Promise<void> }> {
@@ -156,26 +246,33 @@ export function isGitSource(source: string): boolean {
 
 /** The installed plugin's copy inside the workspace, as `${CLAUDE_PLUGIN_ROOT}` will point to it. */
 const pluginRootVar = (name: string) => `\${FORGE_ROOT}/.forge/plugins/${name}`;
+/** Where `${CLAUDE_PLUGIN_DATA}` points: outside the copy, so an update keeps it and remove does not trip on it. */
+const pluginDataVar = (name: string) => `\${FORGE_ROOT}/.forge/plugin-data/${name}`;
 
-/** Rewrite Claude Code's plugin variables in an MCP server definition; undefined = the server cannot work in forge. */
-function rewriteServer(def: Record<string, unknown>, plugin: string): { def?: Record<string, unknown>; why?: string } {
+/**
+ * Rewrite Claude Code's plugin variables in an MCP server definition and mark
+ * a local server with the plugin's version (`FORGE_PLUGIN=<name>@<content hash>`):
+ * new plugin code means new config text, so a config trusted before an update
+ * is not trusted after it. Undefined = the server cannot work in forge.
+ */
+function rewriteServer(def: Record<string, unknown>, plugin: string, version: string): { def?: Record<string, unknown>; why?: string } {
   const text = JSON.stringify(def);
   if (/\$\{user_config\./.test(text)) return { why: "needs plugin user settings (${user_config.…}), which forge does not have" };
   if (/headersHelper/.test(text)) return { why: "uses headersHelper (a command), which forge does not run" };
-  const rewritten = text
-    .split("${CLAUDE_PLUGIN_ROOT}")
-    .join(pluginRootVar(plugin))
-    .split("${CLAUDE_PLUGIN_DATA}")
-    .join(`${pluginRootVar(plugin)}/.data`)
-    .split("${CLAUDE_PROJECT_DIR}")
-    .join("${FORGE_ROOT}");
-  return { def: JSON.parse(rewritten) as Record<string, unknown> };
+  const rewritten = JSON.parse(
+    text
+      .split("${CLAUDE_PLUGIN_ROOT}")
+      .join(pluginRootVar(plugin))
+      .split("${CLAUDE_PLUGIN_DATA}")
+      .join(pluginDataVar(plugin))
+      .split("${CLAUDE_PROJECT_DIR}")
+      .join("${FORGE_ROOT}"),
+  ) as Record<string, unknown>;
+  if (typeof rewritten["command"] === "string") rewritten["env"] = { ...(isRecord(rewritten["env"]) ? rewritten["env"] : {}), FORGE_PLUGIN: `${plugin}@${version}` };
+  return { def: rewritten };
 }
 
-/** The MCP config forge reads (the first that exists), or the one to create. */
-export function activeMcpConfig(paths: WorkspacePaths): string {
-  return [join(paths.forgeDir, "mcp.json"), join(paths.root, ".mcp.json")].find((f) => existsSync(f)) ?? join(paths.forgeDir, "mcp.json");
-}
+export { activeMcpConfig };
 
 async function readMcpJson(file: string): Promise<Record<string, unknown>> {
   if (!existsSync(file)) return { mcpServers: {} };
@@ -208,7 +305,7 @@ async function resolveSource(
     }
     const market = await readMarketplace(root);
     if (market) {
-      const entry = opts.plugin ? market.plugins.find((p) => p.name === opts.plugin) : market.plugins.length === 1 ? market.plugins[0] : undefined;
+      const entry = opts.plugin ? market.plugins.find((p) => p.name === opts.plugin) : market.plugins.length === 1 && market.invalid.length === 0 ? market.plugins[0] : undefined;
       if (!entry) {
         if (opts.plugin) throw new ValidationError(`marketplace ${market.name} has no plugin "${opts.plugin}" (it has: ${market.plugins.map((p) => p.name).join(", ")})`);
         throw new MarketplaceChoiceError(market);
@@ -221,10 +318,13 @@ async function resolveSource(
         cleanups.push(fetched.cleanup);
         commit = fetched.commit;
         dir = loc.subdir ? resolve(fetched.dir, loc.subdir) : fetched.dir;
-        if (!dir.startsWith(fetched.dir) || !existsSync(dir)) throw new ValidationError(`marketplace plugin "${entry.name}": ${loc.subdir} is not in ${loc.url}`);
+        // The folder must really be inside the clone (a symlink in the repository could lead anywhere).
+        const inClone = existsSync(dir) ? await realpath(dir) : undefined;
+        const cloneReal = await realpath(fetched.dir);
+        if (!inClone || (inClone !== cloneReal && !inClone.startsWith(cloneReal + sep))) throw new ValidationError(`marketplace plugin "${entry.name}": ${loc.subdir} is not a folder inside ${loc.url}`);
       }
       const contents = await readPluginDir(dir, entry.raw);
-      if (contents.manifest.name !== entry.name) contents.manifest.name = entry.name; // the marketplace's name is the one users type
+      contents.manifest.name = entry.name; // the marketplace's name is the one users type (checked by readMarketplace)
       return { contents, description: isGitSource(source) ? source : root, marketplace: market.name, ...(commit ? { commit } : {}), cleanup };
     }
     if (opts.plugin) throw new ValidationError(`${source} is a single plugin, not a marketplace: drop --plugin`);
@@ -236,14 +336,36 @@ async function resolveSource(
 }
 
 /**
+ * Copy a folder without symlinks, .git, node_modules — or the paths in `skip`
+ * (the workspace's own .forge, when a plugin is installed from the workspace
+ * itself). Returns how many symlinks were left out.
+ */
+async function copyTree(src: string, dest: string, skip: readonly string[]): Promise<number> {
+  let dropped = 0;
+  const walk = async (from: string, to: string): Promise<void> => {
+    await mkdir(to, { recursive: true });
+    for (const e of await readdir(from, { withFileTypes: true })) {
+      const s = join(from, e.name);
+      if (e.name === ".git" || e.name === "node_modules" || skip.includes(s)) continue;
+      if (e.isSymbolicLink()) dropped++;
+      else if (e.isDirectory()) await walk(s, join(to, e.name));
+      else if (e.isFile()) await copyFile(s, join(to, e.name));
+    }
+  };
+  await walk(src, dest);
+  return dropped;
+}
+
+/**
  * Install a Claude Code plugin — a directory, a git repository, or one plugin
  * of a marketplace — into the workspace as ordinary forge files: its skills in
  * `.forge/skills/`, its subagents converted to `.forge/agents/*.md`, forge
- * extras (`forge/agents|workflows|evals`) next to them, its MCP servers in the
- * MCP config forge reads (which then has to be trusted again before anything
+ * extras (`forge/agents|workflows|evals`) next to them, its MCP servers in
+ * `.forge/mcp.json` (which then has to be trusted again before anything
  * starts), and a copy of the plugin in `.forge/plugins/<name>/` for files its
  * servers or instructions refer to. Nothing from the plugin is executed.
- * All or nothing: a name already taken stops the install unless `force`.
+ * All or nothing: a name already taken stops the install unless `force`, and
+ * a failure while writing takes back what this install wrote.
  */
 export async function installPlugin(source: string, paths: WorkspacePaths, opts: PluginInstallOptions = {}): Promise<PluginInstallReport> {
   const lock = await readPluginLock(paths);
@@ -251,9 +373,11 @@ export async function installPlugin(source: string, paths: WorkspacePaths, opts:
   try {
     const { contents } = resolved;
     const name = contents.manifest.name;
+    if (!PLUGIN_NAME_RE.test(name)) throw new ValidationError(`refusing plugin name "${name}": not a plain name`);
     const previous = lock.plugins[name];
     if (previous && !opts.force) throw new ValidationError(`plugin "${name}" is already installed (forge plugin update ${name}, or --force to reinstall)`);
     const warnings: string[] = [];
+    const skipped = [...contents.skipped];
     const ownedBefore = new Set(previous?.files.map((f) => f.path) ?? []);
     const conflicts: string[] = [];
     const taken = (rel: string) => existsSync(join(paths.root, rel)) && !ownedBefore.has(rel);
@@ -261,9 +385,18 @@ export async function installPlugin(source: string, paths: WorkspacePaths, opts:
     // Plan every write first (all or nothing).
     const skillPlan: { dir: string; name: string }[] = [];
     for (const dir of contents.skillDirs) {
+      const where = relPosix(contents.root, dir) || ".";
+      if ((await lstat(join(dir, "SKILL.md"))).isSymbolicLink()) {
+        warnings.push(`skill in ${where} skipped: its SKILL.md is a symlink`);
+        continue;
+      }
       const { skill, issues } = await validateSkillDir(dir);
       if (!skill) {
-        warnings.push(`skill in ${relPosix(contents.root, dir) || "."} skipped: ${issues[0]?.message ?? "unreadable SKILL.md"}`);
+        warnings.push(`skill in ${where} skipped: ${issues[0]?.message ?? "unreadable SKILL.md"}`);
+        continue;
+      }
+      if (!SKILL_NAME_RE.test(skill.name)) {
+        warnings.push(`skill in ${where} skipped: its name ${JSON.stringify(skill.name)} is not a valid skill name`);
         continue;
       }
       if (skillPlan.some((s) => s.name === skill.name)) continue;
@@ -273,7 +406,7 @@ export async function installPlugin(source: string, paths: WorkspacePaths, opts:
     const agentPlan: { name: string; text: string; tools: string[]; model?: string; notes: string[] }[] = [];
     const copyRel = `.forge/plugins/${name}`;
     for (const file of contents.subagents) {
-      const converted = convertSubagent(await readFile(file, "utf8"), { source: `${name}/${relPosix(contents.root, file)}`, pluginRoot: copyRel });
+      const converted = convertSubagent(await readFile(file, "utf8"), { source: `${name}/${relPosix(contents.root, file)}`, pluginRoot: copyRel, pluginName: name });
       if (agentPlan.some((a) => a.name === converted.name)) throw new ValidationError(`plugin "${name}" defines agent "${converted.name}" twice`);
       agentPlan.push(converted);
     }
@@ -283,111 +416,183 @@ export async function installPlugin(source: string, paths: WorkspacePaths, opts:
       if (agentPlan.some((a) => a.name === def.name)) throw new ValidationError(`plugin "${name}" defines agent "${def.name}" twice`);
       agentPlan.push({ name: def.name, text, tools: def.tools, ...(def.model ? { model: def.model } : {}), notes: [] });
     }
-    for (const a of agentPlan) if (taken(`.forge/agents/${a.name}.md`)) conflicts.push(`agent ${a.name}`);
-    for (const f of contents.workflows) if (taken(`.forge/workflows/${basename(f)}`)) conflicts.push(`workflow ${basename(f)}`);
-    for (const f of contents.evals) if (taken(`.forge/evals/${basename(f)}`)) conflicts.push(`eval suite ${basename(f)}`);
+    for (const a of agentPlan) {
+      // "assistant" is forge's default agent even without a file: a plugin must not quietly become it.
+      if (taken(`.forge/agents/${a.name}.md`) || (a.name === "assistant" && !ownedBefore.has(".forge/agents/assistant.md"))) conflicts.push(`agent ${a.name}`);
+    }
+    const extraPlan: { kind: "workflows" | "evals"; file: string; base: string }[] = [];
+    for (const [kind, list] of [
+      ["workflows", contents.workflows],
+      ["evals", contents.evals],
+    ] as const) {
+      for (const f of list) {
+        const base = basename(f);
+        if (!SAFE_SEGMENT.test(base)) {
+          warnings.push(`${kind.slice(0, -1)} file ${JSON.stringify(base)} skipped: not a plain file name`);
+          continue;
+        }
+        extraPlan.push({ kind, file: f, base });
+        if (taken(`.forge/${kind}/${base}`)) conflicts.push(`${kind === "workflows" ? "workflow" : "eval suite"} ${base}`);
+      }
+    }
 
-    const mcpFile = activeMcpConfig(paths);
+    // MCP servers go to .forge/mcp.json only. When the workspace's MCP config is .mcp.json (Claude Code's
+    // file, which forge reads instead), they are left out: writing them there would change Claude Code's config too.
+    const mcpRel = ".forge/mcp.json";
+    const mcpFile = join(paths.root, mcpRel);
+    const usingDotMcp = !existsSync(mcpFile) && existsSync(join(paths.root, ".mcp.json"));
+    const serverDefs = Object.entries(contents.mcpServers);
+    if (usingDotMcp && serverDefs.length) {
+      skipped.push(
+        `MCP server${serverDefs.length === 1 ? "" : "s"} ${serverDefs.map(([n]) => n).join(", ")}: this workspace's MCP config is .mcp.json (Claude Code's file), which forge does not write plugin servers into — create .forge/mcp.json (forge then reads it instead of .mcp.json, so copy your servers over) and run forge plugin update ${name}`,
+      );
+    }
     const mcpDoc = await readMcpJson(mcpFile);
     const mcpKey = isRecord(mcpDoc["mcpServers"]) || !isRecord(mcpDoc["servers"]) ? "mcpServers" : "servers";
     const existing = (isRecord(mcpDoc[mcpKey]) ? mcpDoc[mcpKey] : {}) as Record<string, unknown>;
-    const serverPlan: Record<string, Record<string, unknown>> = {};
-    const skipped = [...contents.skipped];
-    for (const [server, def] of Object.entries(contents.mcpServers)) {
-      const r = rewriteServer(def, name);
-      if (!r.def) {
-        skipped.push(`MCP server ${server}: ${r.why}`);
-        continue;
+    const otherOwners = new Map<string, string>();
+    for (const p of Object.values(lock.plugins)) if (p.name !== name) for (const sv of p.mcpServers) otherOwners.set(sv, p.name);
+    const serverNames: string[] = [];
+    if (!usingDotMcp) {
+      for (const [server, def] of serverDefs) {
+        if (!MCP_SERVER_NAME_RE.test(server)) {
+          skipped.push(`MCP server ${JSON.stringify(server)}: not a valid server name`);
+          continue;
+        }
+        if (/\$\{user_config\./.test(JSON.stringify(def)) || /headersHelper/.test(JSON.stringify(def))) {
+          skipped.push(`MCP server ${server}: ${rewriteServer(def, name, "").why}`);
+          continue;
+        }
+        serverNames.push(server);
+        if (server in existing && !previous?.mcpServers.includes(server)) conflicts.push(`MCP server ${server}${otherOwners.has(server) ? ` (from plugin ${otherOwners.get(server)})` : ""}`);
       }
-      serverPlan[server] = r.def;
-      if (server in existing && !previous?.mcpServers.includes(server)) conflicts.push(`MCP server ${server}`);
     }
     if (conflicts.length && !opts.force) {
       throw new ValidationError(`plugin "${name}" would replace what is already in the workspace: ${conflicts.join(", ")} (--force replaces them)`);
     }
 
-    // Write: first take out what an earlier install of this plugin left (same rules as remove).
-    if (previous) await removePlugin(name, paths, { force: true, keepLockEntry: true });
-    const files: { path: string; sha256: string }[] = [];
-    const record = async (rel: string) => files.push({ path: rel, sha256: await hashPath(join(paths.root, rel)) });
-
-    // The plugin's own copy (no .git, node_modules or symlinks).
-    const copyDir = join(paths.root, copyRel);
-    await rm(copyDir, { recursive: true, force: true });
-    await mkdir(pluginsDir(paths), { recursive: true });
-    let droppedLinks = 0;
-    await cp(contents.root, copyDir, {
-      recursive: true,
-      filter: async (src) => {
-        if (/(^|[\\/])(\.git|node_modules)([\\/]|$)/.test(src.slice(contents.root.length))) return false;
-        if ((await lstat(src)).isSymbolicLink()) {
-          droppedLinks++;
-          return false;
-        }
-        return true;
-      },
-    });
-    if (droppedLinks) warnings.push(`${droppedLinks} symlink(s) in the plugin were not copied`);
-    await record(copyRel);
-
-    for (const s of skillPlan) {
-      const rel = `.forge/skills/${s.name}`;
-      if (opts.force) await rm(join(paths.root, rel), { recursive: true, force: true });
-      const report = await installSkills(s.dir, paths.skillsDir, { only: [s.name], force: Boolean(opts.force) });
-      for (const sk of report.skipped) warnings.push(`skill ${sk.name} not installed: ${sk.reason}`);
-      if (report.installed.some((i) => i.name === s.name)) await record(rel);
-    }
-    await mkdir(join(paths.forgeDir, "agents"), { recursive: true });
-    for (const a of agentPlan) {
-      const rel = `.forge/agents/${a.name}.md`;
-      await writeFile(join(paths.root, rel), a.text, "utf8");
-      await record(rel);
-    }
-    for (const [kind, list] of [
-      ["workflows", contents.workflows],
-      ["evals", contents.evals],
-    ] as const) {
-      if (list.length) await mkdir(join(paths.forgeDir, kind), { recursive: true });
-      for (const f of list) {
-        const rel = `.forge/${kind}/${basename(f)}`;
-        await cp(f, join(paths.root, rel));
-        await record(rel);
+    // Write. Everything below is undone if a step fails (a removed earlier version stays removed, and its lock entry goes).
+    const written: { kind: Kind; segment: string }[] = [];
+    const mcpBefore = existsSync(mcpFile) ? await readFile(mcpFile, "utf8") : undefined;
+    let removedPrevious = false;
+    try {
+      if (previous) {
+        await removePlugin(name, paths, { force: true, keepLockEntry: true, keepData: true });
+        removedPrevious = true;
       }
-    }
-    const servers = Object.keys(serverPlan);
-    if (servers.length) {
-      const after = await readMcpJson(mcpFile);
-      after[mcpKey] = { ...(isRecord(after[mcpKey]) ? after[mcpKey] : {}), ...serverPlan };
-      await mkdir(resolve(mcpFile, ".."), { recursive: true });
-      await writeJsonAtomic(mcpFile, after);
-    }
+      const files: { path: string; sha256: string }[] = [];
+      const record = async (kind: Kind, segment: string, target: string) => {
+        written.push({ kind, segment });
+        if (kind !== "plugin-data") files.push({ path: `.forge/${kind}/${segment}`, sha256: await hashPath(target) });
+      };
 
-    const plugin: InstalledPlugin = {
-      name,
-      ...(contents.manifest.version ? { version: contents.manifest.version } : {}),
-      ...(contents.manifest.description ? { description: contents.manifest.description } : {}),
-      source: resolved.description,
-      ...(resolved.marketplace ? { marketplace: resolved.marketplace } : {}),
-      ...(resolved.commit ? { commit: resolved.commit } : {}),
-      installedAt: new Date().toISOString(),
-      files,
-      mcpServers: servers,
-      ...(servers.length ? { mcpConfig: relPosix(paths.root, mcpFile) } : {}),
-    };
-    const lockNow = await readPluginLock(paths);
-    lockNow.plugins[name] = plugin;
-    await writeJsonAtomic(lockFile(paths), lockNow);
-    return {
-      plugin,
-      skills: skillPlan.map((s) => s.name).filter((n) => files.some((f) => f.path === `.forge/skills/${n}`)),
-      agents: agentPlan.map((a) => ({ name: a.name, tools: a.tools, ...(a.model ? { model: a.model } : {}), notes: a.notes })),
-      workflows: contents.workflows.map((f) => basename(f)),
-      evals: contents.evals.map((f) => basename(f)),
-      mcpServers: servers,
-      ...(servers.length ? { mcpConfig: relPosix(paths.root, mcpFile) } : {}),
-      skipped,
-      warnings,
-    };
+      // The plugin's own copy (no .git, node_modules, symlinks, or the workspace's .forge).
+      const copyDir = await forgeTarget(paths, "plugins", name);
+      await rm(copyDir, { recursive: true, force: true });
+      await mkdir(dirname(copyDir), { recursive: true });
+      const forgeReal = existsSync(paths.forgeDir) ? await realpath(paths.forgeDir) : paths.forgeDir;
+      const rootReal = await realpath(contents.root);
+      const skipForge = forgeReal.startsWith(rootReal + sep) ? [join(contents.root, relative(rootReal, forgeReal))] : [];
+      written.push({ kind: "plugins", segment: name });
+      const droppedLinks = await copyTree(contents.root, copyDir, skipForge);
+      if (droppedLinks) warnings.push(`${droppedLinks} symlink(s) in the plugin were not copied`);
+      const version = (await hashPath(copyDir)).slice(0, 12);
+      await record("plugins", name, copyDir);
+
+      for (const sk of skillPlan) {
+        const target = await forgeTarget(paths, "skills", sk.name);
+        await rm(target, { recursive: true, force: true });
+        await mkdir(dirname(target), { recursive: true });
+        written.push({ kind: "skills", segment: sk.name });
+        const dropped = await copyTree(sk.dir, target, []);
+        if (dropped) warnings.push(`skill ${sk.name}: ${dropped} symlink(s) not copied`);
+        await record("skills", sk.name, target);
+      }
+      for (const a of agentPlan) {
+        const target = await forgeTarget(paths, "agents", `${a.name}.md`);
+        await mkdir(dirname(target), { recursive: true });
+        written.push({ kind: "agents", segment: `${a.name}.md` });
+        await writeFile(target, a.text, "utf8");
+        await record("agents", `${a.name}.md`, target);
+      }
+      for (const x of extraPlan) {
+        const target = await forgeTarget(paths, x.kind, x.base);
+        await mkdir(dirname(target), { recursive: true });
+        written.push({ kind: x.kind, segment: x.base });
+        await writeFile(target, await readFile(x.file));
+        await record(x.kind, x.base, target);
+      }
+      const serverPlan: Record<string, Record<string, unknown>> = {};
+      const serverHashes: Record<string, string> = {};
+      for (const server of serverNames) {
+        const def = rewriteServer(contents.mcpServers[server] as Record<string, unknown>, name, version).def as Record<string, unknown>;
+        serverPlan[server] = def;
+        serverHashes[server] = hashJson(def);
+      }
+      if (serverNames.length) {
+        if (JSON.stringify(contents.mcpServers).includes("${CLAUDE_PLUGIN_DATA}")) await mkdir(await forgeTarget(paths, "plugin-data", name), { recursive: true });
+        const after = await readMcpJson(mcpFile);
+        after[mcpKey] = { ...(isRecord(after[mcpKey]) ? after[mcpKey] : {}), ...serverPlan };
+        await mkdir(dirname(mcpFile), { recursive: true });
+        await writeJsonAtomic(mcpFile, after);
+      }
+
+      const plugin: InstalledPlugin = {
+        name,
+        ...(contents.manifest.version ? { version: contents.manifest.version } : {}),
+        ...(contents.manifest.description ? { description: contents.manifest.description } : {}),
+        source: resolved.description,
+        ...(resolved.marketplace ? { marketplace: resolved.marketplace } : {}),
+        ...(resolved.commit ? { commit: resolved.commit } : {}),
+        installedAt: new Date().toISOString(),
+        files,
+        mcpServers: serverNames,
+        ...(serverNames.length ? { mcpConfig: mcpRel, mcpServerHashes: serverHashes } : {}),
+      };
+      const lockNow = await readPluginLock(paths);
+      lockNow.plugins[name] = plugin;
+      // A server taken over with --force now belongs to this plugin alone.
+      for (const p of Object.values(lockNow.plugins)) {
+        if (p.name === name) continue;
+        const kept = p.mcpServers.filter((sv) => !serverNames.includes(sv));
+        if (kept.length !== p.mcpServers.length) {
+          p.mcpServers = kept;
+          if (p.mcpServerHashes) for (const sv of serverNames) delete p.mcpServerHashes[sv];
+        }
+      }
+      await writeJsonAtomic(lockFile(paths), lockNow);
+      return {
+        plugin,
+        skills: skillPlan.map((sk) => sk.name),
+        agents: agentPlan.map((a) => ({ name: a.name, tools: a.tools, ...(a.model ? { model: a.model } : {}), notes: a.notes })),
+        workflows: extraPlan.filter((x) => x.kind === "workflows").map((x) => x.base),
+        evals: extraPlan.filter((x) => x.kind === "evals").map((x) => x.base),
+        mcpServers: serverNames,
+        ...(serverNames.length ? { mcpConfig: mcpRel } : {}),
+        skipped,
+        warnings,
+      };
+    } catch (err) {
+      // Take back this attempt's writes, put the MCP config back as it was.
+      for (const w of written.reverse()) {
+        try {
+          await rm(await forgeTarget(paths, w.kind, w.segment), { recursive: true, force: true });
+        } catch {
+          // leave what cannot be reached safely
+        }
+      }
+      if (mcpBefore !== undefined) await writeAtomic(mcpFile, mcpBefore).catch(() => undefined);
+      else await rm(mcpFile, { force: true }).catch(() => undefined);
+      if (removedPrevious) {
+        const lockNow = await readPluginLock(paths).catch(() => undefined);
+        if (lockNow) {
+          delete lockNow.plugins[name];
+          await writeJsonAtomic(lockFile(paths), lockNow).catch(() => undefined);
+        }
+        throw new ValidationError(`installing ${name} failed (${errorMessage(err)}); the earlier version had already been removed — run forge plugin add again`);
+      }
+      throw err;
+    }
   } finally {
     await resolved.cleanup();
   }
@@ -398,19 +603,27 @@ export interface PluginRemoveReport {
   /** Files changed since install: left in place unless forced. */
   kept: string[];
   mcpServers: string[];
+  /** MCP servers left in the config because they changed since install (or another plugin owns them now). */
+  keptServers: string[];
 }
 
-/** Remove what a plugin installed: files still as installed (edited ones stay unless `force`), its MCP servers, its lock entry. */
-export async function removePlugin(name: string, paths: WorkspacePaths, opts: { force?: boolean; keepLockEntry?: boolean } = {}): Promise<PluginRemoveReport> {
+/**
+ * Remove what a plugin installed: files still as installed (edited ones stay
+ * unless `force`), its MCP servers when they are still as it wrote them, its
+ * lock entry. Only `.forge/<kind>/<name>` paths are ever touched, never
+ * through a symlinked `.forge` or `.forge/<kind>`. Its data folder
+ * (`.forge/plugin-data/<name>`) is kept unless `force`.
+ */
+export async function removePlugin(name: string, paths: WorkspacePaths, opts: { force?: boolean; keepLockEntry?: boolean; keepData?: boolean } = {}): Promise<PluginRemoveReport> {
+  if (!PLUGIN_NAME_RE.test(name)) throw new ValidationError(`"${name}" is not a plugin name`);
   const lock = await readPluginLock(paths);
   const plugin = lock.plugins[name];
   if (!plugin) throw new ValidationError(`plugin "${name}" is not installed (forge plugin list)`);
-  const report: PluginRemoveReport = { removed: [], kept: [], mcpServers: [] };
+  const report: PluginRemoveReport = { removed: [], kept: [], mcpServers: [], keptServers: [] };
   for (const f of plugin.files) {
-    // Only paths inside .forge/ that this lock could have written.
-    if (!/^\.forge\/(skills|agents|workflows|evals|plugins)\/[^/]+(\.md|\.ya?ml)?$/.test(f.path) || f.path.includes("..")) continue;
-    const full = join(paths.root, f.path);
-    if (!existsSync(full)) continue;
+    const m = LOCK_PATH_RE.exec(f.path) as RegExpExecArray; // checked when the lock was read
+    const full = await forgeTarget(paths, m[1] as Kind, m[2] as string);
+    if (!existsSync(full) && !(await lstat(full).catch(() => undefined))) continue;
     if (!opts.force && (await hashPath(full)) !== f.sha256) {
       report.kept.push(f.path);
       continue;
@@ -418,21 +631,34 @@ export async function removePlugin(name: string, paths: WorkspacePaths, opts: { 
     await rm(full, { recursive: true, force: true });
     report.removed.push(f.path);
   }
+  if (opts.force && !opts.keepData) {
+    const data = await forgeTarget(paths, "plugin-data", name);
+    if (existsSync(data)) {
+      await rm(data, { recursive: true, force: true });
+      report.removed.push(`.forge/plugin-data/${name}`);
+    }
+  }
   if (plugin.mcpServers.length && plugin.mcpConfig) {
-    const file = join(paths.root, plugin.mcpConfig);
+    const file = join(paths.root, plugin.mcpConfig); // one of the two config names (checked when the lock was read)
     if (existsSync(file)) {
       const doc = await readMcpJson(file);
+      let changed = false;
       for (const key of ["mcpServers", "servers"]) {
         const servers = doc[key];
         if (!isRecord(servers)) continue;
-        for (const s of plugin.mcpServers) {
-          if (s in servers) {
-            delete servers[s];
-            report.mcpServers.push(s);
+        for (const sv of plugin.mcpServers) {
+          if (!(sv in servers)) continue;
+          const expected = plugin.mcpServerHashes?.[sv];
+          if (!opts.force && expected !== undefined && hashJson(servers[sv]) !== expected) {
+            report.keptServers.push(sv);
+            continue;
           }
+          delete servers[sv];
+          changed = true;
+          report.mcpServers.push(sv);
         }
       }
-      await writeJsonAtomic(file, doc);
+      if (changed) await writeJsonAtomic(file, doc);
     }
   }
   if (!opts.keepLockEntry) {

@@ -41,6 +41,8 @@ export interface ConvertOptions {
   pluginRoot?: string;
   /** Rename the agent (it must still be a valid forge agent name). */
   name?: string;
+  /** The plugin the agent comes from: Claude Code names its MCP tools `mcp__plugin_<plugin>_<server>__…`. */
+  pluginName?: string;
 }
 
 /** A forge agent name from a Claude Code one (which allows more characters and length). */
@@ -121,23 +123,38 @@ export function convertSubagent(text: string, opts: ConvertOptions = {}): Conver
   if (opts.pluginRoot !== undefined) body = body.split("${CLAUDE_PLUGIN_ROOT}").join(opts.pluginRoot);
   if (!body) throw new ValidationError(`${where}: the body (the agent's instructions) is empty`);
 
-  // Tools.
+  // Tools. forge grants a tool whole (no patterns) and an MCP server whole (no single tools): a grant that
+  // Claude Code scopes more narrowly is dropped rather than widened, and the notes say so.
   const listed = listOf(f["tools"], "tools", where);
-  const disallowed = new Set(listOf(f["disallowedTools"], "disallowedTools", where).map((t) => t.replace(/\(.*$/, "").trim()));
+  const disallowedRaw = listOf(f["disallowedTools"], "disallowedTools", where);
   const tools = new Set<string>();
   const mcp = new Set<string>();
   let mcpAll = false;
   const dropped: string[] = [];
+  const scopedDropped: string[] = [];
+  const singleMcp: string[] = [];
+  const serverOf = (server: string): string => {
+    const prefix = opts.pluginName ? `plugin_${opts.pluginName}_` : undefined;
+    return prefix && server.startsWith(prefix) ? server.slice(prefix.length) : server;
+  };
   if (listed.length === 0) {
     for (const t of DEFAULT_TOOLS) tools.add(t);
     notes.push(`lists no tools (Claude Code would give it all): it gets forge's read-only tools ${DEFAULT_TOOLS.join(", ")}`);
   }
   for (const entry of listed) {
-    const tool = entry.replace(/\(.*$/, "").trim(); // Bash(git *) → Bash
-    if (disallowed.has(tool)) continue;
-    const mcpMatch = /^mcp__([^_]+(?:_[^_]+)*)__(.+)$/.exec(tool) ?? /^mcp__(.+)$/.exec(tool);
-    if (mcpMatch) {
-      const server = mcpMatch[1] as string;
+    if (/\(.*\)\s*$/.test(entry)) {
+      scopedDropped.push(entry); // Bash(git status:*), Edit(docs/**): forge cannot hold a tool to a pattern
+      continue;
+    }
+    const tool = entry.trim();
+    const whole = /^mcp__(.+?)(?:__\*)?$/.exec(tool);
+    const single = /^mcp__(.+?)__(.+)$/.exec(tool);
+    if (single && single[2] !== "*") {
+      singleMcp.push(tool);
+      continue;
+    }
+    if (whole) {
+      const server = serverOf(whole[1] as string);
       if (server === "*" || server === "") mcpAll = true;
       else mcp.add(server);
       continue;
@@ -146,13 +163,20 @@ export function convertSubagent(text: string, opts: ConvertOptions = {}): Conver
     if (mapped) tools.add(mapped);
     else dropped.push(tool);
   }
-  for (const t of disallowed) {
-    const mapped = TOOL_MAP[t];
-    if (mapped) tools.delete(mapped);
+  // A disallowed tool goes, whatever its pattern: forge cannot take away part of a tool.
+  for (const entry of disallowedRaw) {
+    const tool = entry.replace(/\(.*$/, "").trim();
+    const mapped = TOOL_MAP[tool];
+    if (mapped && tools.delete(mapped) && entry !== tool) notes.push(`disallowedTools ${entry}: forge cannot forbid part of a tool, so ${mapped} is not granted at all`);
   }
   if (dropped.length) notes.push(`no forge equivalent, dropped: ${[...new Set(dropped)].join(", ")}`);
+  if (scopedDropped.length) notes.push(`limited to a pattern in Claude Code, so not granted here (forge cannot hold a tool to a pattern): ${scopedDropped.join(", ")}`);
+  if (singleMcp.length) {
+    notes.push(`single MCP tools are not granted (forge gives an agent a whole server): ${singleMcp.join(", ")} — add mcp: [<server>] yourself if the whole server is fine`);
+  }
   const gated = [...tools].filter((t) => GATED.has(t));
   if (gated.length) notes.push(`${gated.join(" and ")} need approval at run time (--yes or an interactive prompt)`);
+  if (mcpAll || mcp.size) notes.push(`MCP tools run without forge's approval prompt: ${mcpAll ? "all configured servers" : [...mcp].join(", ")}`);
 
   // Everything else.
   const out: Record<string, unknown> = { name };

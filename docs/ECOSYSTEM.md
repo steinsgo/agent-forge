@@ -83,7 +83,9 @@ put keys in the config of a shared repository.
   in what that model reads can make it call it too. Put a limit in
   `.forge/budgets.json` (`forge budget set --scope global --max-usd 5 --window day`)
   before connecting a client you use all day.
-- Side-effecting tools stay denied unless you start the server with `--yes`.
+- forge's side-effecting tools (`write_file`, `run_command`) stay denied unless
+  you start the server with `--yes`. Tools of the MCP servers an agent uses
+  have no approval step: give agents only servers you trust.
 - stdout carries only protocol messages; forge's own log lines go to stderr
   (most clients show them in their MCP log).
 - When the client cancels a call (`notifications/cancelled`) the run is
@@ -245,7 +247,7 @@ What a plugin becomes:
 |-------------|----------|
 | `skills/<name>/SKILL.md` (and manifest `skills` paths) | `.forge/skills/<name>/` — the same skills, progressive disclosure and all |
 | `agents/*.md` (subagents) | `.forge/agents/<name>.md`, converted (see below) |
-| `.mcp.json` / manifest `mcpServers` | added to the MCP config forge reads; `${CLAUDE_PLUGIN_ROOT}` points at the plugin's copy (`${FORGE_ROOT}/.forge/plugins/<name>`). **The config then has to be trusted again** (`forge mcp list`, `forge mcp trust`) before any server starts |
+| `.mcp.json` / manifest `mcpServers` | added to `.forge/mcp.json`; `${CLAUDE_PLUGIN_ROOT}` points at the plugin's copy (`${FORGE_ROOT}/.forge/plugins/<name>`), `${CLAUDE_PLUGIN_DATA}` at `.forge/plugin-data/<name>` (kept across updates). Each local server carries `FORGE_PLUGIN=<name>@<content hash>`, so **the config has to be trusted again after every install or update that changes the plugin's code** (`forge mcp list`, `forge mcp trust`). In a workspace whose MCP config is `.mcp.json` (Claude Code's file, which forge then reads instead) plugin servers are left out and the output says how to switch |
 | `forge/agents/*.md`, `forge/workflows/*.yaml`, `forge/evals/*.yaml` | forge's own extras, copied as they are — a plugin can ship Claude Code parts and forge parts side by side |
 | `commands/`, `hooks/`, `.lsp.json`, output styles, Claude Code workflows, `bin/` | not installed, and listed as skipped. **forge never runs a plugin's hooks** |
 
@@ -255,8 +257,16 @@ and `.forge/plugins.json` records every file it put in the workspace with a
 content hash: `remove` deletes exactly those, and leaves the ones you changed.
 
 Installing is all or nothing: if a skill, agent, workflow, eval suite or MCP
-server name is already taken, nothing is written (`--force` replaces them).
-Nothing from the plugin is executed on install. Marketplace entries are
+server name is already taken (or a plugin agent would be called `assistant`,
+forge's default agent), nothing is written (`--force` replaces them), and a
+failure while writing takes back what that install wrote. Nothing from the
+plugin is executed on install. Every write and delete goes to
+`.forge/<skills|agents|workflows|evals|plugins|plugin-data>/<plain name>` and
+never through a symlinked `.forge` folder; names that look like paths (in a
+marketplace, a manifest or a SKILL.md) are refused; `skills/`, `agents/`,
+`.mcp.json` and `forge/` that are symlinks leading out of the plugin are
+skipped; and a `.forge/plugins.json` that does not look exactly as forge
+writes it is refused rather than acted on. Marketplace entries are
 someone else's content, so their git sources must be plain `https://` URLs,
 paths must stay inside the marketplace, and `command`, `npm` and `archive`
 sources are refused — install those plugins from their git repositories.
@@ -283,7 +293,10 @@ conversion:
 |----------------|-------------|
 | `tools: Read, Grep, Glob, LS` | `read_file`, `search_text`, `list_files` |
 | `Edit`, `Write`, `MultiEdit` / `Bash` | `write_file` / `run_command` — still behind forge's approval gate (`--yes` or a prompt) |
-| `mcp__github__*` | `mcp: [github]` |
+| a tool held to a pattern: `Bash(git status:*)`, `Edit(docs/**)` | **not granted** (forge cannot hold a tool to a pattern; widening it would give more than Claude Code did), and said so |
+| `mcp__github` or `mcp__github__*` (a plugin's own: `mcp__plugin_<plugin>_<server>__*`) | `mcp: [github]` — MCP tools have no approval step in forge |
+| one MCP tool: `mcp__github__search_issues` | **not granted** (forge gives an agent whole servers), and said so |
+| `disallowedTools: Bash(rm:*)` | no `run_command` at all (forge cannot take away part of a tool) |
 | no `tools` (Claude Code: everything) | forge's read-only tools: `read_file`, `list_files`, `search_text`, `repo_map` |
 | `WebFetch`, `WebSearch`, `Task`, `TodoWrite`… | dropped (no forge equivalent), and said so |
 | `model: sonnet \| opus \| haiku \| fable` | the newest model id of that family; `inherit` → the workspace default |

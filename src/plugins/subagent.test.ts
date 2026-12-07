@@ -3,13 +3,13 @@ import { parseAgentDefinition } from "../agents/definitions.js";
 import { convertSubagent, forgeAgentName } from "./subagent.js";
 
 describe("convertSubagent (Claude Code subagent → forge agent)", () => {
-  it("maps tools, model aliases, skills and turns; keeps write/exec tools behind approval", () => {
+  it("maps tools, model aliases, skills and turns; never grants more than Claude Code did", () => {
     const r = convertSubagent(
       [
         "---",
         "name: code-reviewer",
         "description: Reviews diffs for bugs",
-        "tools: Read, Grep, Glob, Bash(git diff *), WebFetch, mcp__github__get_pull_request",
+        "tools: Read, Grep, Glob, Bash, Bash(git diff *), WebFetch, mcp__github__get_pull_request, mcp__docs",
         "model: sonnet",
         "effort: high",
         "maxTurns: 12",
@@ -25,7 +25,8 @@ describe("convertSubagent (Claude Code subagent → forge agent)", () => {
     const def = parseAgentDefinition(r.text);
     expect(def.name).toBe("code-reviewer");
     expect(def.tools).toEqual(["read_file", "search_text", "list_files", "run_command"]);
-    expect(def.mcp).toEqual(["github"]);
+    // One MCP tool is not widened to the whole server; a whole server (mcp__docs) is granted.
+    expect(def.mcp).toEqual(["docs"]);
     expect(def.model).toBe("claude-sonnet-5-5");
     expect(def.effort).toBe("high");
     expect(def.maxTurns).toBe(12);
@@ -36,6 +37,9 @@ describe("convertSubagent (Claude Code subagent → forge agent)", () => {
     expect(r.text).not.toMatch(/permissionMode|bypassPermissions|color/);
     expect(r.notes.join("\n")).toMatch(/dropped: WebFetch/);
     expect(r.notes.join("\n")).toMatch(/run_command need approval/);
+    expect(r.notes.join("\n")).toMatch(/limited to a pattern in Claude Code, so not granted here .*: Bash\(git diff \*\)/);
+    expect(r.notes.join("\n")).toMatch(/single MCP tools are not granted .*: mcp__github__get_pull_request/);
+    expect(r.notes.join("\n")).toMatch(/MCP tools run without forge's approval prompt: docs/);
     expect(r.notes.join("\n")).toMatch(/ignored \(no forge meaning; never applied\): permissionMode, color/);
     expect(r.text.startsWith("---\n# Imported from a Claude Code subagent (acme/agents/code-reviewer.md)\n")).toBe(true);
   });
@@ -79,4 +83,15 @@ describe("convertSubagent (Claude Code subagent → forge agent)", () => {
     // Without a readable name the original YAML error is what the user sees.
     expect(() => convertSubagent("---\ndescription: a: b\n---\nx")).toThrow(/invalid YAML/);
   });
+
+  it("drops scoped grants instead of widening them, and maps a plugin's own MCP tool names", () => {
+    const scoped = parseAgentDefinition(convertSubagent("---\nname: a\ndescription: x\ntools: Read, Bash(git status:*), Edit(docs/**)\n---\nBody").text);
+    expect(scoped.tools).toEqual(["read_file"]);
+    const disallowed = convertSubagent("---\nname: a\ndescription: x\ntools: Read, Bash\ndisallowedTools: Bash(rm:*)\n---\nBody");
+    expect(parseAgentDefinition(disallowed.text).tools).toEqual(["read_file"]);
+    expect(disallowed.notes.join("\n")).toMatch(/disallowedTools Bash\(rm:\*\): forge cannot forbid part of a tool, so run_command is not granted at all/);
+    const own = convertSubagent("---\nname: a\ndescription: x\ntools: mcp__plugin_acme_acme-db__*\n---\nBody", { pluginName: "acme" });
+    expect(parseAgentDefinition(own.text).mcp).toEqual(["acme-db"]);
+  });
 });
+

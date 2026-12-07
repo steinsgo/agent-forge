@@ -57,6 +57,27 @@ export async function insidePath(root: string, p: string, what: string): Promise
   return full;
 }
 
+/**
+ * A component at its default place (`skills/`, `agents/`, `.mcp.json`, `forge/…`), or undefined when
+ * there is none — or when it is a symlink leading out of the plugin (said in `skipped`): a plugin
+ * must not be able to install the user's own files (~/.claude.json, ~/.claude/skills) as its own.
+ */
+async function localComponent(root: string, rel: string, skipped: string[]): Promise<string | undefined> {
+  const p = join(root, rel);
+  let real: string;
+  try {
+    real = await realpath(p);
+  } catch {
+    return undefined;
+  }
+  const rootReal = await realpath(root);
+  if (real !== rootReal && !real.startsWith(rootReal + sep)) {
+    skipped.push(`${rel} (a symlink pointing outside the plugin)`);
+    return undefined;
+  }
+  return p;
+}
+
 const paths = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 async function mdFiles(dir: string, recursive: boolean): Promise<string[]> {
@@ -141,7 +162,8 @@ export async function readPluginDir(root: string, entry?: Record<string, unknown
   const skipped: string[] = [];
 
   // Skills: skills/ plus manifest paths; a plugin that is one skill (SKILL.md at its root) is that skill.
-  const skillRoots = [join(dir, "skills")];
+  const defaultSkills = await localComponent(dir, "skills", skipped);
+  const skillRoots = defaultSkills ? [defaultSkills] : [];
   for (const p of paths(raw["skills"])) skillRoots.push(await insidePath(dir, p, "plugin.json skills"));
   const skillDirs = new Set<string>();
   for (const r of skillRoots) {
@@ -157,14 +179,19 @@ export async function readPluginDir(root: string, entry?: Record<string, unknown
     subagents = [];
     for (const p of agentPaths) {
       const full = await insidePath(dir, p, "plugin.json agents");
-      if (!full.endsWith(".md")) throw new ValidationError(`plugin.json agents: ${p} is not a .md file`);
-      subagents.push(full);
+      if ((await lstat(full)).isDirectory()) subagents.push(...(await mdFiles(full, true)));
+      else if (full.endsWith(".md")) subagents.push(full);
+      else throw new ValidationError(`plugin.json agents: ${p} is neither a .md file nor a folder`);
     }
-  } else subagents = await mdFiles(join(dir, "agents"), true);
+  } else {
+    const agentsDir = await localComponent(dir, "agents", skipped);
+    subagents = agentsDir ? await mdFiles(agentsDir, true) : [];
+  }
 
   // MCP servers: .mcp.json merged with the manifest's (later names win).
   let mcpServers: Record<string, Record<string, unknown>> = {};
-  if (existsSync(join(dir, ".mcp.json"))) mcpServers = serversOf(await readJson(join(dir, ".mcp.json"), ".mcp.json"), ".mcp.json");
+  const mcpFile = await localComponent(dir, ".mcp.json", skipped);
+  if (mcpFile) mcpServers = serversOf(await readJson(mcpFile, ".mcp.json"), ".mcp.json");
   for (const item of Array.isArray(raw["mcpServers"]) ? raw["mcpServers"] : raw["mcpServers"] !== undefined ? [raw["mcpServers"]] : []) {
     if (typeof item === "string") {
       if (/\.(mcpb|dxt)$/i.test(item) || /^https?:/i.test(item)) {
@@ -192,14 +219,18 @@ export async function readPluginDir(root: string, entry?: Record<string, unknown
     if (existsSync(join(dir, file))) skipped.push(`${what} (Claude Code only)`);
   }
 
+  const extras = async (rel: string, exts: readonly string[]): Promise<string[]> => {
+    const d = await localComponent(dir, rel, skipped);
+    return d ? filesWith(d, exts) : [];
+  };
   return {
     root: dir,
     manifest,
     skillDirs: [...skillDirs],
     subagents,
-    forgeAgents: await filesWith(join(dir, "forge", "agents"), [".md"]),
-    workflows: await filesWith(join(dir, "forge", "workflows"), [".yaml", ".yml"]),
-    evals: await filesWith(join(dir, "forge", "evals"), [".yaml", ".yml"]),
+    forgeAgents: await extras("forge/agents", [".md"]),
+    workflows: await extras("forge/workflows", [".yaml", ".yml"]),
+    evals: await extras("forge/evals", [".yaml", ".yml"]),
     mcpServers,
     skipped,
   };
@@ -222,6 +253,8 @@ export interface Marketplace {
   /** metadata.pluginRoot: where bare source names live. */
   pluginRoot?: string;
   plugins: MarketplaceEntry[];
+  /** Entries left out because their name could not be a folder name. */
+  invalid: { name: string; reason: string }[];
 }
 
 /** `.claude-plugin/marketplace.json` under `root`, or undefined when there is none. */
@@ -234,8 +267,14 @@ export async function readMarketplace(root: string): Promise<Marketplace | undef
   const owner = raw["owner"];
   const metadata = isRecord(raw["metadata"]) ? raw["metadata"] : {};
   const plugins: MarketplaceEntry[] = [];
+  const invalid: { name: string; reason: string }[] = [];
   for (const p of raw["plugins"]) {
     if (!isRecord(p) || typeof p["name"] !== "string" || p["source"] === undefined) throw new ValidationError(`${MARKETPLACE_FILE}: every plugin needs a "name" and a "source"`);
+    // The name becomes a folder name (.forge/plugins/<name>): only plain names, never a path.
+    if (!PLUGIN_NAME_RE.test(p["name"])) {
+      invalid.push({ name: p["name"], reason: "not a plain name (letters, digits, ., _ and -)" });
+      continue;
+    }
     plugins.push({
       name: p["name"],
       ...(typeof p["description"] === "string" ? { description: p["description"] } : {}),
@@ -250,6 +289,7 @@ export async function readMarketplace(root: string): Promise<Marketplace | undef
     ...(isRecord(owner) && typeof owner["name"] === "string" ? { owner: owner["name"] } : {}),
     ...(typeof metadata["pluginRoot"] === "string" ? { pluginRoot: metadata["pluginRoot"] } : {}),
     plugins,
+    invalid,
   };
 }
 

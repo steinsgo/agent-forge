@@ -73,6 +73,7 @@ traces/
 memory/
 checkpoints/
 eval-runs/
+plugin-data/
 *.state.json
 `;
 
