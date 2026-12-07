@@ -2,6 +2,78 @@
 
 > 本文件由夜间构建自动生成，最新一晚在最前。所有结论都可以用文中的命令复现；没有跑通的功能明确标注为“未验证”。
 
+## 第三次 · 2026-12-07 12:30 – 14:20 JST（生态）
+
+### 一句话总结
+
+按“先把生态搭好、先不测 API”的要求，把 forge 接到大家已经在用的工具上（ROADMAP P7，第 119–139 项）。具体来说：
+- forge 自己能作为 MCP 服务器给 Claude Code 等客户端使用（`forge mcp serve`，技能还会变成斜杠命令）。
+- 能直接安装 Claude Code 的插件和插件市场。官方市场内置，可以按名字搜索和安装。
+- 反过来，能把 forge 的 agent 导出成 Claude Code subagent，把整个工作区打包成插件。
+- 一条命令配置 13 个常用 MCP 服务器。
+- GitHub Action 把评测套件变成 CI 检查。
+- agent 能读取项目的 AGENTS.md / CLAUDE.md。
+
+之后按新要求研究了 24 个知名项目的 README，重做了 README：明暗两套 Logo、语言切换、真实面板截图、会自己打字的终端动画，并新增了日文版。
+
+两轮独立审查共发现 31 个问题（1 个严重、2 个高危），全部修复，每个修复都有在旧代码上会失败的测试。这次没有调用任何模型（按要求不测 API），花费 $0。
+
+### 做了什么
+
+| 条目 | 内容 |
+| --- | --- |
+| 119 `forge mcp serve` | forge 作为 stdio MCP 服务器，提供这些工具：运行 agent 和工作流（`run_agent`、`run_workflow`）、共享记忆（`search_memory`、`remember`）、技能库（`load_skill` 等）、费用报告（`cost_report`）。通过它发起的运行照常记 trace、计费、受预算约束。客户端取消调用或退出时，运行会被中止。另有 `--agents`/`--tools` 限定范围，`--yes` 之外写文件和执行命令一律拒绝。 |
+| 120–121 插件与 subagent | `forge plugin add <目录|git URL|市场>` 把 Claude Code 插件装成 forge 文件：技能、转换后的 agent、MCP 服务器（要重新信任才会启动）、forge 自带的工作流和评测。锁文件记下每个文件的哈希，`remove` 只删没改过的文件。`forge agents import .claude/agents` 导入 subagent，转换时**只会收窄、不会放宽**权限：带范围的工具、单个 MCP 工具一律不授予，并说明原因。插件里的任何东西在安装时都不执行，包括 hook。 |
+| 122 `forge mcp add` | 13 个常用服务器的目录（filesystem、git、fetch、playwright、context7……），包名、启动命令和变量名都对照 npm / PyPI 和各自 README 核对过。也能加自己的服务器；密钥只能写成 `${VAR}` 引用。 |
+| 123 GitHub Action | `uses: steinsgo/agent-forge@main`：把评测套件当作 CI 检查，生成 JUnit 报告，带成本和 token 门禁；本仓库 CI 用离线 provider 自测。 |
+| 124–125 补全与脚手架 | `forge completion bash|zsh|fish`（会补全当前工作区的 agent、工作流、评测套件、技能、模型名）；`forge new agent|workflow|eval|skill|plugin`，生成带注释、按原样就能加载的模板。 |
+| 126 docs/ECOSYSTEM.md | 所有集成点集中在一页，含 Claude Code、Claude Desktop、Codex、Gemini CLI、VS Code 的连接配置。 |
+| 127 对照真实生态核对（不调用模型） | Claude Code 能连上 `forge mcp serve`。官方插件市场（316 个插件）：55 个本地插件全部能读取，其中 44 个 subagent 能转换；抽样 25 个 git 托管插件，24 个能安装（剩下 1 个仓库需要登录，现在报错会直接说明）。`claude plugin validate` 通过 `forge new plugin` 生成的插件。 |
+| 128 本仓库是插件市场 | `forge-skills` 插件携带 forge 自带的 6 个技能；Claude Code 能从本地检出安装它。 |
+| 129–131 AGENTS.md、体检、面板 | `projectInstructions: true` 把项目的 AGENTS.md（没有时用 CLAUDE.md）放进 agent 的提示词。`forge doctor` 检查哪些 agent 读哪份说明，以及插件装的文件是否被改动或丢失。面板新增“Integrations”页。 |
+| 132 第十五轮审查修复 | 19 个问题全部修复。严重的一个：市场条目名 `../../.git/hooks` 被直接当作安装目录，可以在工作区外删除和写入，下次 commit 时就会执行一个 git hook。其余包括：转换后的 subagent 权限比 Claude Code 里还宽；`plugin update` 能替换已信任 MCP 配置背后的代码；插件服务器被写进 Claude Code 的 `.mcp.json`；被篡改的锁文件照样被执行；`forge mcp serve` 在 stdin 打开时不理会 SIGTERM，等等。 |
+| 133–134 按名字安装、导出与打包 | `forge plugin search postgres`、`forge plugin add neon@claude-plugins-official`（实测装上 7 个技能和一个远程 MCP 服务器，未信任前不会启动）。`forge agents export` 把 agent 导出为 subagent，导出后的权限不超过它在 forge 里的权限；`forge plugin pack` 把工作区打包成插件，Claude Code 能校验并安装。 |
+| 135 技能变成斜杠命令 | `forge mcp serve` 把每个技能作为 MCP prompt 提供，Claude Code 里显示为 `/mcp__forge__<技能>`。 |
+| 136 安装包复验 | `npm pack` 后全局安装到临时前缀：`new`、`plugin add`、`mcp add`、`completion`、`doctor` 都正常，Claude Code 能连上装好的 `forge mcp serve`。顺带修复：`forge … | head` 会因 EPIPE 打出堆栈。 |
+| 137 README 改版 | 研究了 uv、opencode、langgraph、excalidraw、lobe-chat、ragflow、codex、claude-code 等 24 个 README 的做法：居中头部、明暗两套 Logo（`<picture>`）、徽章、语言切换（English · 简体中文 · 日本語，日文版新增）、导航行；真实面板截图作头图（明暗两版，WebP，每张 23–60 KB）；三步上手；全部命令和真实实测数据收进折叠块。中文版按同样结构重写。图片由 `scripts/readme-images.mts` 和 `scripts/readme-terminal.mts` 从离线演示工作区生成，可以复现。 |
+| 138（未做） | MCP Registry（官方 MCP 服务器目录）的搜索和一键添加：已完成接口调研和 6,000 个条目的统计，并写好设计，见 ROADMAP。 |
+| 139 第十六轮审查修复 | 对第 132 项的修复做的第二轮审查，修复要点见下方“验证结果”。新增 11 个回归测试，在旧代码上全部失败；审查者自己的攻击脚本也重新跑过，全部失效。 |
+
+### 验证结果
+
+- **测试**：85 个测试文件、833 个测试全部通过。覆盖率（14:15 JST 测）：语句 93.4%、分支 85.9%、函数 93.7%、行 96.5%，比第二晚略低，因为新增的生态代码多是文件和进程边界。每个提交前都跑了类型检查和全部测试；本次所有推送的 CI 均通过（最后一个 94956b5 推送时仍在运行）。
+- **没有调用任何模型**：所有对 Claude Code 的核对都用隔离的配置目录，只做连接、校验、安装，不发提示。
+- **对照真实生态**：见上表第 127、128、133、134、136 项。
+- **README 渲染**：用 GitHub 自己的 cmark-gfm 加 GitHub 的 markdown 样式，在 Chromium 里按浅色/深色、桌面/手机渲染三种语言版本，没有横向溢出，也没有加载失败的本地图片。终端动画滚动到可见时才开始播放，“减少动态效果”下直接显示全部内容。没有在 github.com 上实际查看（仓库私有，本环境没有登录的浏览器）。
+- **两轮独立审查**（只读子 agent，每个问题都附复现脚本；轮次沿用 ROADMAP 里的编号 fifteenth / sixteenth review，与第二晚报告里自己的计数不同）：
+  - 第十五轮：19 个问题（1 个严重），见第 132 项。
+  - 第十六轮：12 个问题加若干小问题（2 个高危），见第 139 项。修复要点：
+    - 不再穿过符号链接写入，悬空链接也算“已占用”，文件以独占方式创建。
+    - 所有原子写改用随机临时文件名（以前一个仓库可以预先放 32,768 个链接）。
+    - 插件内容标记改用完整 sha256（以前 12 位十六进制可以在约 45 秒内造出碰撞）。
+    - `update` 不再顺带覆盖用户自己的技能、agent、服务器；安装或更新失败时把一切放回原样。
+    - subagent 的 MCP 授权不再放宽。
+    - 链接形式的 `plugin.json` 不再读取（它可能指向用户自己的 `~/.claude.json`，里面有 token）。
+  - 每个修复的测试都先在旧代码上确认会失败。
+
+### 没做完的 / 未验证的
+
+- **第 138 项（MCP Registry）没有实现**，只做了调研和设计。按你“觉得 ok 可以停”的意思，没有在收尾前赶工一条新的安装路径。
+- **第十六轮的修复还没有经过独立复审**：重写了安装的写入和回滚逻辑，值得再审一轮。
+- `forge mcp serve` 只在 Claude Code 上实测连接过。Claude Desktop、Codex、Gemini CLI、VS Code 的配置都来自各自的文档，没有实际试过。
+- zsh 和 fish 补全没有运行（本环境装不上）。
+- 真实 Anthropic API 仍未验证（按要求这次不测）。
+- 仓库是私有的，所以 `steinsgo/agent-forge` 这个插件市场、GitHub Action 和 README 里的 CI 徽章，只对有访问权限的人可用。
+- 第十六轮的遗留项（macOS/Windows 上技能等名字的大小写冲突、插件里的裸 git 仓库、转换后的 agent 读取共享记忆）如实记在 ROADMAP 的 Later 小节。
+
+### 建议下一步
+
+1. 对第 139 项（安装写入/回滚的重写）做一轮独立复审。
+2. 实现第 138 项：`forge mcp search` 和从 MCP Registry 添加服务器（调研数据和设计已在 ROADMAP），配上审查。
+3. 在 Claude Desktop、Codex、Gemini CLI、VS Code 里各接一次 `forge mcp serve`，再核对 docs/ECOSYSTEM.md。
+4. 有 key 时跑 `npx tsx examples/live-smoke.ts`，并用 `forge eval run <suite> --context off,balanced,aggressive` 实测上下文预设。
+5. 选定许可证并公开仓库或发布 npm 包，之后插件市场、Action 和徽章对所有人可用；届时在 github.com 上看一遍 README 的明暗主题和终端动画。
+
 ## 第二晚 · 2026-12-03 23:10 – 12-04 09:00 JST
 
 ### 一句话总结
