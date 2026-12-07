@@ -5,14 +5,17 @@ import { cliMcpTruster, describeMcpServers, LineReader } from "./session.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { style, table, truncate } from "./format.js";
 import { MCP_SERVE_HELP, mcpServe } from "./mcp-serve.js";
+import { MCP_EDIT_HELP, mcpEdit } from "./mcp-edit.js";
 import { providerOptions } from "./provider-flags.js";
 
 export const mcpCommand: Command = {
-  usage: "mcp [list|trust|serve] [--connect] [--yes] [serve: --provider … --agents a,b --tools a,b --timeout sec]",
+  usage: "mcp [list|trust|catalog|add|remove|serve] [--connect] [--yes] [add: <id> | <name> -- <cmd…> | <name> --url u] [serve: --provider … --agents a,b --tools a,b]",
   summary: "MCP both ways: list/trust the servers in .forge/mcp.json (or .mcp.json); `serve` offers forge itself to any MCP client over stdio",
   help:
     "A project's MCP config runs local commands, so servers start only once the config is trusted: review it, then\n" +
     "`forge mcp trust` (stored outside the repo, per file content; editing the file asks again). run/chat ask interactively.\n\n" +
+    MCP_EDIT_HELP +
+    "\n\n" +
     MCP_SERVE_HELP,
   options: {
     connect: { type: "boolean" },
@@ -24,12 +27,17 @@ export const mcpCommand: Command = {
     context: { type: "string" },
     timeout: { type: "string" },
     "max-concurrent": { type: "string" },
+    env: { type: "string", multiple: true },
+    header: { type: "string", multiple: true },
+    url: { type: "string" },
+    force: { type: "boolean" },
   },
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const action = args.positionals[0] ?? "list";
     if (action === "serve") return mcpServe(args, io, paths.root);
-    if (action !== "list" && action !== "trust") throw new ValidationError(`unknown mcp action "${action}" (list, trust or serve)`);
+    if (action === "add" || action === "remove" || action === "catalog") return mcpEdit(action, args, io, paths);
+    if (action !== "list" && action !== "trust") throw new ValidationError(`unknown mcp action "${action}" (list, trust, catalog, add, remove or serve)`);
     const reader = !args.values["yes"] && process.stdin.isTTY ? new LineReader(process.stdin, process.stderr) : undefined;
     const trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err, discardTypeAhead: Boolean(reader) });
     let forge: Forge | undefined;
@@ -38,7 +46,7 @@ export const mcpCommand: Command = {
       forge = await Forge.open({ root: paths.root, record: false, budgets: false, provider: "echo", trustMcp });
       for (const w of forge.mcpWarnings) io.err(`warning: ${w}`);
       if (forge.mcpServers.length === 0) {
-        io.out('No MCP servers configured. Add .forge/mcp.json, e.g. {"mcpServers": {"files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]}}}');
+        io.out("No MCP servers configured. Add one: forge mcp catalog (well-known servers), forge mcp add <id>, or forge mcp add <name> -- <command> [args…]");
         return 0;
       }
       if (action === "trust") {

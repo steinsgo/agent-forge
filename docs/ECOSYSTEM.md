@@ -7,7 +7,7 @@ them. This page lists every integration point in one place.
 |-----------|------|-------|
 | other tools → forge | **`forge mcp serve`**: forge's agents, workflows, memory, skills and costs as MCP tools for Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI or any MCP client | [below](#forge-as-an-mcp-server) |
 | Claude Code → forge | **`forge plugin add`**: Claude Code plugins and marketplaces (skills, subagents, MCP servers); **`forge agents import`**: your `.claude/agents` | [below](#claude-code-plugins-and-subagents) |
-| forge → other tools | MCP servers in `.forge/mcp.json` / `.mcp.json` as tools for forge agents | [README](../README.md#cli), `forge mcp list` |
+| forge → other tools | MCP servers as tools for forge agents: **`forge mcp add`** from a catalog of well-known servers, or your own | [below](#adding-mcp-servers) |
 | forge → vendor CLIs | agents that run inside Claude Code, Codex CLI or Gemini CLI, with forge's tools bridged in | [BACKENDS.md](BACKENDS.md) |
 | traces → observability | OpenTelemetry (OTLP/JSON) export for Jaeger, Tempo, Langfuse… | `forge export` |
 | code → forge | the library: `Forge.open()`, `forge.run()`, `forgeMcpTools()` … | [README](../README.md#library) |
@@ -104,6 +104,36 @@ bridge).
 `forge mcp serve --provider echo`, lists the tools, runs an agent, and the
 server exits by itself when the client closes stdin. Not yet tried from Claude
 Desktop or Cursor themselves.
+
+## Adding MCP servers
+
+```bash
+forge mcp catalog                         # well-known servers forge can set up by id
+forge mcp add filesystem                  # one of them
+forge mcp add brave-search                # needs BRAVE_API_KEY in your environment
+forge mcp add db --env DB_URL='${DATABASE_URL}' -- node tools/db-server.js --readonly
+forge mcp add docs --url https://mcp.example.com/mcp --header 'Authorization: Bearer ${DOCS_TOKEN}'
+forge mcp remove db
+```
+
+The catalog: `filesystem` and `git` (both confined to the workspace through
+`${FORGE_ROOT}`), `fetch`, `time`, `memory`, `sequential-thinking`,
+`everything` (MCP's reference test server), `playwright`, `chrome-devtools`,
+`context7`, `brave-search`, `notion`, `sentry`. Each entry's package name,
+launch command and variable names were checked against the npm or PyPI
+registry and the package's own README (December 2026); deprecated packages
+(the archived GitHub and Puppeteer servers, `@stripe/mcp`) are not offered.
+The `git`, `fetch` and `time` servers need [uv](https://docs.astral.sh/uv/).
+
+Servers go into the MCP config forge reads (`.forge/mcp.json`, or `.mcp.json`
+when that is the one in use — Claude Code reads that file too). Keys are never
+written down: `--env` and `--header` values that look like secrets must be
+`${VAR}` references, filled in from the environment when the server starts.
+A config that was trusted before the edit (or did not exist) stays trusted,
+since the only change is your own; a config that was not trusted — say, one
+that came with a `git pull` — still has to be reviewed and trusted
+(`forge mcp list`, `forge mcp trust`). An agent gets a server's tools with
+`mcp: [name]` (or `mcp: true`) in its definition.
 
 ## Claude Code plugins and subagents
 

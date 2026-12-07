@@ -489,7 +489,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       from a marketplace) installs skills, agents (converted from subagents), MCP servers (trust
       as for any config) and forge extras (workflows, evals); `forge plugin list|remove` by lock file
 - [x] 121. `forge agents import <dir>`: Claude Code subagents (`.claude/agents/*.md`) as forge agents
-- [ ] 122. `forge mcp add|remove` with a catalog of well-known servers (package names checked
+- [x] 122. `forge mcp add|remove` with a catalog of well-known servers (package names checked
       against the npm registry)
 - [ ] 123. GitHub Action: `uses: steinsgo/agent-forge@main` runs an eval suite as a CI gate
       (JUnit + cost/token gates); dogfooded in this repo's CI with the offline provider
