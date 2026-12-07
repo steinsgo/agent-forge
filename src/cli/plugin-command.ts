@@ -1,5 +1,6 @@
+import { resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
-import { importSubagents, installPlugin, readPluginLock, removePlugin, updatePlugin, type PluginInstallReport } from "../plugins/install.js";
+import { importSubagents, installPlugin, isGitSource, readPluginLock, removePlugin, updatePlugin, type PluginInstallReport } from "../plugins/install.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { style, table, truncate, type Io } from "./format.js";
 
@@ -68,7 +69,8 @@ export const pluginCommand: Command = {
       case "add": {
         if (!target) throw new ValidationError("plugin add needs a folder, a git URL or a marketplace");
         const plugin = args.values["plugin"] as string | undefined;
-        const r = await installPlugin(target, paths, { force, ...(plugin ? { plugin } : {}) });
+        // A folder is relative to where forge was run, like any path argument.
+        const r = await installPlugin(isGitSource(target) ? target : resolve(io.cwd, target), paths, { force, ...(plugin ? { plugin } : {}) });
         if (json) printJson(io, r);
         else printInstall(io, r, "Installed");
         return 0;
@@ -99,7 +101,7 @@ export const pluginCommand: Command = {
 /** `forge agents import <file|dir>…`: Claude Code subagents as forge agents. */
 export async function importAgentsAction(sources: string[], args: { values: Record<string, unknown> }, io: Io, paths: ReturnType<typeof resolvePaths>): Promise<number> {
   if (sources.length === 0) throw new ValidationError("agents import needs subagent files or folders, e.g. forge agents import .claude/agents");
-  const r = await importSubagents(sources, paths, { force: Boolean(args.values["force"]) });
+  const r = await importSubagents(sources.map((s) => resolve(io.cwd, s)), paths, { force: Boolean(args.values["force"]) });
   if (args.values["json"]) {
     printJson(io, r);
     return r.imported.length ? 0 : 1;

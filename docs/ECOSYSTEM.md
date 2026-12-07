@@ -211,6 +211,18 @@ someone else's content, so their git sources must be plain `https://` URLs,
 paths must stay inside the marketplace, and `command`, `npm` and `archive`
 sources are refused — install those plugins from their git repositories.
 
+### Writing your own plugin
+
+```bash
+forge new plugin acme        # ./acme/: plugin.json, a skill, a subagent, forge/workflows, forge/evals, README
+forge plugin add ./acme      # try it in this workspace
+```
+
+The folder is a plugin in Claude Code's format with forge extras next to it,
+so the same repository works in both tools. Publish it as a git repository,
+or list it in a marketplace (`.claude-plugin/marketplace.json`). `forge new
+agent|workflow|eval|skill <name>` writes the single pieces into `.forge/`.
+
 ### Subagents
 
 `forge agents import .claude/agents` (or `~/.claude/agents`, or single files)

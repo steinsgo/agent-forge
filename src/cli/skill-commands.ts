@@ -23,7 +23,7 @@ import { printJson, resolvePaths, type Command } from "./commands.js";
 import { formatTokens, style, table, truncate } from "./format.js";
 
 // Front matter written by the YAML library, so any description (": ", " #", quotes, newlines) reads back as given.
-const SKILL_TEMPLATE = (name: string, description: string) => `---
+export const SKILL_TEMPLATE = (name: string, description: string) => `---
 ${stringify({ name, description, tags: [], version: "0.1" }, { lineWidth: 0 }).trimEnd()}
 ---
 # ${name}

@@ -23,6 +23,7 @@ export const COMMAND_ACTIONS: Readonly<Record<string, readonly string[]>> = {
   eval: ["list", "run", "history", "show", "compare", "add"],
   mcp: ["list", "trust", "catalog", "add", "remove", "serve"],
   completion: ["bash", "zsh", "fish"],
+  new: ["agent", "workflow", "eval", "skill", "plugin"],
 };
 
 /** What the argument after `<command> <action>` names, for completing it from the workspace. */

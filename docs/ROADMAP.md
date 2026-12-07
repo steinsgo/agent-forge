@@ -494,7 +494,7 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 123. GitHub Action: `uses: steinsgo/agent-forge@main` runs an eval suite as a CI gate
       (JUnit + cost/token gates); dogfooded in this repo's CI with the offline provider
 - [x] 124. `forge completion bash|zsh|fish` (bash run in tests; zsh reuses it through bashcompinit and fish is generated, neither run here: not installed)
-- [ ] 125. Scaffolding: `forge new agent|workflow|eval|plugin <name>`
+- [x] 125. Scaffolding: `forge new agent|workflow|eval|plugin <name>`
 - [ ] 126. docs/ECOSYSTEM.md: every integration point in one place (MCP both ways, plugins,
       Claude Code interop, the Action, embedding the library), linked from the README
 

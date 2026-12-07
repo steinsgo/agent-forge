@@ -18,8 +18,9 @@ import { workflowCommand } from "./workflow-command.js";
 import { skillsCommand } from "./skill-commands.js";
 import { agentsCommandWithImport, pluginCommand } from "./plugin-command.js";
 import { completionCommand } from "./completion-command.js";
+import { newCommand } from "./new-command.js";
 
-registerCommands({ agents: agentsCommandWithImport(agentsCommand), plugin: pluginCommand, run: runCommand, chat: chatCommand, skills: skillsCommand, memory: memoryCommand, ledger: ledgerCommand, budget: budgetCommand, dashboard: dashboardCommand, bench: benchCommand, doctor: doctorCommand, workflow: workflowCommand, eval: evalCommand, context: contextCommand, mcp: mcpCommand, export: exportCommand, prune: pruneCommand, completion: completionCommand });
+registerCommands({ agents: agentsCommandWithImport(agentsCommand), new: newCommand, plugin: pluginCommand, run: runCommand, chat: chatCommand, skills: skillsCommand, memory: memoryCommand, ledger: ledgerCommand, budget: budgetCommand, dashboard: dashboardCommand, bench: benchCommand, doctor: doctorCommand, workflow: workflowCommand, eval: evalCommand, context: contextCommand, mcp: mcpCommand, export: exportCommand, prune: pruneCommand, completion: completionCommand });
 
 export { VERSION } from "./version.js";
 import { VERSION } from "./version.js";
