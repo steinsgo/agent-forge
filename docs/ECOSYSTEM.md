@@ -7,7 +7,7 @@ each in a workspace.
 
 | Direction | What | Where |
 |-----------|------|-------|
-| other tools → forge | **`forge mcp serve`**: forge's agents, workflows, memory, skills and costs as MCP tools for Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI or any MCP client | [below](#forge-as-an-mcp-server) |
+| other tools → forge | **`forge mcp serve`**: forge's agents, workflows, memory, skills and costs as MCP tools for Claude Code, Claude Desktop, Codex, Gemini CLI, VS Code or any MCP client | [below](#forge-as-an-mcp-server) |
 | other tools ↔ forge | **AGENTS.md / CLAUDE.md**: agents read the project's standing instructions (`projectInstructions: true`) | [below](#agentsmd-and-claudemd) |
 | forge → Claude Code | **`forge agents export`**, **`forge plugin pack`**: your agents as Claude Code subagents, your workspace as a shareable plugin | [below](#from-forge-to-claude-code-export-and-pack) |
 | Claude Code → forge | **`forge plugin add`**: Claude Code plugins and marketplaces (skills, subagents, MCP servers); **`forge agents import`**: your `.claude/agents` | [below](#claude-code-plugins-and-subagents) |
@@ -49,8 +49,8 @@ Claude Code:
 claude mcp add forge -- forge mcp serve --root /path/to/project
 ```
 
-Claude Desktop, Cursor and other clients that read a JSON config
-(`claude_desktop_config.json`, `.cursor/mcp.json`, …):
+Claude Desktop (`claude_desktop_config.json`) and other clients that take an
+`mcpServers` JSON block:
 
 ```json
 {
@@ -62,6 +62,14 @@ Claude Desktop, Cursor and other clients that read a JSON config
   }
 }
 ```
+
+Other clients, from their own documentation (December 2026; not run here):
+
+| Client | Where | Entry |
+|--------|-------|-------|
+| OpenAI Codex CLI | `~/.codex/config.toml` | `[mcp_servers.forge]` with `command = "forge"` and `args = ["mcp", "serve", "--root", "/path/to/project"]`, or `codex mcp add forge -- forge mcp serve --root /path/to/project` |
+| Gemini CLI | `~/.gemini/settings.json` or the project's `.gemini/settings.json` | the `mcpServers` block above (Gemini CLI asks for server names without underscores) |
+| VS Code (Copilot) | the workspace's `.mcp.json` | the `mcpServers` block above with `"type": "stdio"` added to the server |
 
 Until the package is published, use the checkout instead of `forge`:
 `"command": "node", "args": ["/path/to/agent-forge/bin/forge.js", "mcp", "serve", "--root", "/path/to/project"]`
