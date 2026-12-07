@@ -45,4 +45,26 @@ describe("forge mcp serve (end to end, offline)", () => {
     const entries = await new CostLedger(join(dir, ".forge", "ledger.jsonl")).read();
     expect(entries.map((e) => [e.agent, e.simulated])).toEqual([["helper", true]]);
   }, 60_000);
+
+  it("stops on SIGTERM even while the client keeps stdin open", async () => {
+    const { spawn } = await import("node:child_process");
+    const child = spawn(process.execPath, ["--import", "tsx", join(repo, "src", "cli", "main.ts"), "mcp", "serve", "--provider", "echo", "--root", dir], { cwd: repo, stdio: ["pipe", "pipe", "pipe"] });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (c: string) => (stderr += c));
+    for (let i = 0; i < 300 && !stderr.includes("serving"); i++) await new Promise((r) => setTimeout(r, 100));
+    expect(stderr).toContain("serving");
+    child.kill("SIGTERM");
+    const code = await new Promise<number | null>((resolve) => {
+      const t = setTimeout(() => resolve(-1), 10_000);
+      child.on("exit", (c) => {
+        clearTimeout(t);
+        resolve(c);
+      });
+    });
+    child.kill("SIGKILL");
+    expect(code).toBe(0);
+    expect(stderr).toContain("forge mcp: stopped by SIGTERM after 0 tool call(s)");
+  }, 60_000);
 });
+

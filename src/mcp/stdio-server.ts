@@ -94,6 +94,8 @@ export function serveMcpStdio(opts: McpStdioServerOptions): McpStdioServer {
       }
       return undefined;
     }
+    // A request with an id that is neither a string nor a number is not run (it could not be cancelled or queued).
+    if (msg.kind === "invalid") return { jsonrpc: "2.0", id: null, error: { code: -32600, message: `invalid request: ${msg.reason}` } };
     if (msg.kind !== "request") return answer(message);
     if (msg.method !== "tools/call") return answer(message);
     const controller = new AbortController();
@@ -164,6 +166,7 @@ export function serveMcpStdio(opts: McpStdioServerOptions): McpStdioServer {
     if (ended) return;
     ended = true;
     opts.input.removeListener("data", onData);
+    (opts.input as NodeJS.ReadableStream & { pause?: () => void }).pause?.();
     for (const c of running.values()) c.abort(new Error("the MCP client disconnected"));
     void (async () => {
       while (pending.size > 0) await Promise.allSettled([...pending]);
@@ -186,6 +189,8 @@ export function serveMcpStdio(opts: McpStdioServerOptions): McpStdioServer {
     },
     close: async () => {
       stop();
+      // Let go of the input too: a client that keeps stdin open must not keep the process alive.
+      (opts.input as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
       await done;
     },
   };

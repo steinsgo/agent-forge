@@ -150,3 +150,19 @@ describe("installing what a repository really contains", () => {
     await expect(installSkills(join(src, "no-such-repo.git"), target)).rejects.toThrow(/^git clone failed for .*no-such-repo\.git: /);
   });
 });
+
+describe("isGitUrl", () => {
+  it("clones URLs and git repositories, takes a plain folder named *.git as a folder, and never runs ext:: transports", async () => {
+    const { isGitUrl } = await import("./install.js");
+    expect(isGitUrl("https://github.com/acme/skills.git")).toBe(true);
+    expect(isGitUrl("git@github.com:acme/skills.git")).toBe(true);
+    expect(isGitUrl("file:///srv/skills")).toBe(true);
+    await mkdir(join(src, "plain.git", "s"), { recursive: true });
+    await writeFile(join(src, "plain.git", "s", "SKILL.md"), "---\nname: s\ndescription: x\n---\nx\n");
+    expect(isGitUrl(join(src, "plain.git"))).toBe(false);
+    expect((await installSkills(join(src, "plain.git"), target)).installed.map((i) => i.name)).toEqual(["s"]);
+    const marker = join(src, "pwned");
+    await expect(installSkills(`ext::sh -c touch% ${marker} #.git`, target)).rejects.toThrow(/git clone failed/);
+    expect(existsSync(marker)).toBe(false);
+  });
+});

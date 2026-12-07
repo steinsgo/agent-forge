@@ -517,6 +517,18 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       Desktop / Cursor (`forge mcp serve` snippets), the MCP servers forge's agents use (commands
       as templates, trust state), installed plugins with drift, and which agents read which
       AGENTS.md / CLAUDE.md; in the Chromium e2e (desktop and mobile)
+- [x] 132. Fix the fifteenth review (forge mcp serve, plugins): all 19 findings. Critical: a
+      marketplace entry name like `../../.git/hooks` was used as the install folder (delete and
+      write outside the workspace, then a git hook ran at the next commit) — names must be plain,
+      and every write/delete goes through one checked `.forge/<kind>/<name>` target. Also: skill
+      names used as paths, converted subagents granted more than Claude Code did (scoped tools,
+      single MCP tools), `plugin update` swapped code behind a trusted MCP config, plugin servers
+      written into Claude Code's `.mcp.json`, a tampered lock file acted on, plugin symlinks
+      followed out of the plugin, half-finished installs, `assistant` taken over, MCP server
+      ownership, plugin data, agent folders, installing a plugin into itself; and in `forge mcp
+      serve`: load_skill once per process, SIGTERM ignored while stdin was open, `--agents` not
+      covering delegates, calls with odd ids run unqueued; plus terminal escapes from plugin text
+      and symlinked subagent files in `agents import`. Every fix has a test that fails on the old code
 
 ## Later / ideas
 

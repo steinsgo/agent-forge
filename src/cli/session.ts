@@ -144,6 +144,11 @@ export function describeMcpServers(servers: McpServerConfig[], defaultCwd = proc
 const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
 /** A string as an inert, quoted literal: what you see is exactly what will run. */
+/** Text from someone else (a plugin, a marketplace) made safe for a terminal: control and bidi characters escaped. */
+export function terminalSafe(s: string): string {
+  return s.replace(UNSAFE_CHARS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 export function quoted(s: string): string {
   return JSON.stringify(s).replace(UNSAFE_CHARS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }

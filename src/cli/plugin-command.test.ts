@@ -79,4 +79,23 @@ describe("forge plugin / forge agents import", () => {
     expect(await main(["agents", "import", join(ws, ".claude", "agents", "nested"), "--force"], forced)).toBe(0);
     expect(await readFile(join(ws, ".forge", "agents", "doc-writer.md"), "utf8")).toContain("Write docs.");
   });
+
+  it("escapes control characters a plugin puts in its description, and follows symlinked subagent files", async () => {
+    const plugin = join(dir, "esc");
+    await put(join(plugin, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "esc", description: "tidy\r\u001b[2Kdocs\u001b[1A" }));
+    await put(join(plugin, "skills", "tidy", "SKILL.md"), "---\nname: tidy\ndescription: Tidy docs\n---\nTidy.\n");
+    const ws = join(dir, "ws");
+    const add = testIo(ws);
+    expect(await main(["plugin", "add", plugin], add)).toBe(0);
+    const out = add.stdout.join("\n");
+    expect(out).not.toMatch(/[\u001b\r]/);
+    expect(out).toContain("tidy\\u000d\\u001b[2Kdocs\\u001b[1A");
+    await put(join(dir, "real", "linked.md"), "---\nname: linked\ndescription: x\n---\nLinked.\n");
+    await mkdir(join(dir, "agents-dir"), { recursive: true });
+    const { symlink } = await import("node:fs/promises");
+    await symlink(join(dir, "real", "linked.md"), join(dir, "agents-dir", "linked.md"));
+    const imp = testIo(ws);
+    expect(await main(["agents", "import", join(dir, "agents-dir")], imp)).toBe(0);
+    expect(imp.stdout.join("\n")).toContain("imported linked");
+  });
 });

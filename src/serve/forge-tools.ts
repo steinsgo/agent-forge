@@ -9,6 +9,7 @@ import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file
 import { formatUsd } from "../pricing/models.js";
 import { skillTools } from "../skills/tools.js";
 import { EventBus } from "../core/events.js";
+import { newId } from "../core/ids.js";
 
 /** Every tool `forge mcp serve` can offer. */
 export const FORGE_MCP_TOOLS = [
@@ -81,6 +82,19 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
   const allowedAgents = opts.agents ? [...opts.agents] : known;
   for (const a of allowedAgents) {
     if (!known.includes(a)) throw new ValidationError(`unknown agent "${a}" (known: ${known.join(", ")})`);
+  }
+  // An agent runs its delegates too: --agents must cover everything an offered agent can hand work to.
+  const closure = (name: string, seen = new Set<string>()): Set<string> => {
+    if (seen.has(name)) return seen;
+    seen.add(name);
+    for (const d of forge.agents.get(name)?.delegates ?? []) closure(d, seen);
+    return seen;
+  };
+  if (opts.agents) {
+    for (const a of allowedAgents) {
+      const outside = [...closure(a)].filter((x) => !allowedAgents.includes(x));
+      if (outside.length) throw new ValidationError(`agent "${a}" delegates to ${outside.join(", ")}, which --agents does not include (add them, or leave ${a} out)`);
+    }
   }
   const agentLine = (name: string) => {
     const def = forge.agents.get(name) ?? (name === "assistant" ? forge.defaultDefinition() : undefined);
@@ -229,7 +243,7 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       const { workflows: current } = await loadWorkflowFiles(workflowsDir);
       const def = current.find((w) => w.name === name);
       if (!def) return { content: `Unknown workflow "${name}". Workflows: ${current.map((w) => w.name).join(", ") || "(none)"}`, isError: true };
-      const outside = def.nodes.map((n) => n.agent).filter((a) => !allowedAgents.includes(a));
+      const outside = def.nodes.flatMap((n) => [...closure(n.agent)]).filter((a) => !allowedAgents.includes(a));
       if (outside.length > 0) return { content: `Workflow "${name}" uses agents this server does not offer: ${[...new Set(outside)].join(", ")}`, isError: true };
       const wf = buildWorkflow(def, (agentName) => forge.agent(agentName));
       const controller = new AbortController();
@@ -314,7 +328,8 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
   async function runSkillTool(name: string, input: Record<string, unknown>): Promise<McpServedResult> {
     const tool = skillToolMap.get(name);
     if (!tool) return { content: `${name} is not available`, isError: true };
-    const out = await tool.run(input, skillCtx);
+    // Each call is its own "conversation": one server process serves many, so "already loaded" never applies.
+    const out = await tool.run(input, { ...skillCtx, runId: newId("mcp") });
     if (typeof out === "string") return { content: out, isError: false };
     const content = typeof out.content === "string" ? out.content : JSON.stringify(out.content);
     return { content, isError: Boolean(out.isError) };

@@ -116,4 +116,19 @@ describe("serveMcpStdio", () => {
     expect(aborted).toEqual(["1", "2"]);
     expect(h.replies.map((r) => r["id"])).toEqual([3]);
   });
+
+  it("does not run calls whose id is not a string or number, and close() lets go of an input the client keeps open", async () => {
+    let calls = 0;
+    const h = harness(async () => {
+      calls++;
+      return { content: "ran", isError: false };
+    });
+    h.send({ jsonrpc: "2.0", id: true, method: "tools/call", params: { name: "echo" } });
+    h.send({ jsonrpc: "2.0", id: { x: 1 }, method: "tools/call", params: { name: "echo" } });
+    await h.until(2);
+    expect(h.replies.map((r) => [r["id"], (r["error"] as Json)["code"]])).toEqual([[null, -32600], [null, -32600]]);
+    expect(calls).toBe(0);
+    await h.server.close(); // e.g. on SIGTERM, with the client still connected
+    expect(h.input.destroyed).toBe(true);
+  });
 });

@@ -69,7 +69,8 @@ export interface PluginInstallReport {
 export class MarketplaceChoiceError extends ValidationError {
   constructor(readonly marketplace: Marketplace) {
     const oneLine = (t: string) => {
-      const s = t.replace(/\s+/g, " ").trim();
+      // eslint-disable-next-line no-control-regex
+      const s = t.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim();
       return s.length > 90 ? `${s.slice(0, 89)}…` : s;
     };
     super(
@@ -695,7 +696,7 @@ export async function importSubagents(sources: readonly string[], paths: Workspa
       const walk = async (d: string): Promise<void> => {
         for (const e of (await readdir(d, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
           if (e.isDirectory() && !e.name.startsWith(".")) await walk(join(d, e.name));
-          else if (e.isFile() && e.name.endsWith(".md")) files.push(join(d, e.name));
+          else if (e.name.endsWith(".md") && (e.isFile() || (e.isSymbolicLink() && (await stat(join(d, e.name)).catch(() => undefined))?.isFile()))) files.push(join(d, e.name));
         }
       };
       await walk(full);

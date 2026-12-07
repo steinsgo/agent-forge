@@ -98,4 +98,14 @@ describe("forge as MCP tools", () => {
     expect(r.isError).toBe(true);
     expect(r.content).toContain('status "aborted"');
   });
+
+  it("gives the skill on every load_skill call, and --agents must cover the agents' delegates", async () => {
+    await writeFile(join(dir, ".forge", "agents", "lead.md"), "---\nname: lead\ndelegates: [helper]\n---\nLead.\n");
+    const f = await open();
+    const served = await forgeMcpTools(f);
+    expect((await served.call("load_skill", { name: "release-notes" })).content).toContain("Group changes by feature");
+    expect((await served.call("load_skill", { name: "release-notes" })).content).toContain("Group changes by feature");
+    await expect(forgeMcpTools(f, { agents: ["lead"] })).rejects.toThrow(/agent "lead" delegates to helper, which --agents does not include/);
+    expect((await forgeMcpTools(f, { agents: ["lead", "helper"] })).tools.length).toBeGreaterThan(0);
+  });
 });

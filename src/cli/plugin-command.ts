@@ -2,28 +2,37 @@ import { resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import { importSubagents, installPlugin, isGitSource, readPluginLock, removePlugin, updatePlugin, type PluginInstallReport } from "../plugins/install.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileMcpTrustStore, mcpConfigDigest } from "../mcp/trust.js";
 import { style, table, truncate, type Io } from "./format.js";
+import { terminalSafe as t } from "./session.js";
 
-function printInstall(io: Io, r: PluginInstallReport, verb: string): void {
+async function printInstall(io: Io, root: string, r: PluginInstallReport, verb: string): Promise<void> {
+  // Everything below may come from the plugin or its marketplace: escaped before it reaches the terminal.
   const p = r.plugin;
   io.out(
-    `${verb} ${style(io, "bold", p.name)}${p.version ? ` ${p.version}` : ""}${p.description ? ` — ${p.description}` : ""}\n` +
-      `  from ${p.marketplace ? `marketplace ${p.marketplace} at ` : ""}${p.source}${p.commit ? ` @ ${p.commit.slice(0, 12)}` : ""}`,
+    `${verb} ${style(io, "bold", t(p.name))}${p.version ? ` ${t(p.version)}` : ""}${p.description ? ` — ${t(p.description)}` : ""}\n` +
+      `  from ${p.marketplace ? `marketplace ${t(p.marketplace)} at ` : ""}${t(p.source)}${p.commit ? ` @ ${t(p.commit.slice(0, 12))}` : ""}`,
   );
-  const row = (label: string, text: string) => io.out(`  ${label.padEnd(10)} ${text}`);
+  const row = (label: string, text: string) => io.out(`  ${label.padEnd(10)} ${t(text)}`);
   if (r.skills.length) row("skills", r.skills.join(", "));
   for (const a of r.agents) {
     row("agent", `${a.name} (${a.tools.join(", ") || "no tools"}${a.model ? ` · ${a.model}` : ""})`);
-    for (const n of a.notes) io.out(style(io, "gray", `             ${n}`));
+    for (const n of a.notes) io.out(style(io, "gray", `             ${t(n)}`));
   }
   if (r.workflows.length) row("workflows", r.workflows.join(", "));
   if (r.evals.length) row("evals", r.evals.join(", "));
-  if (r.mcpServers.length) {
+  if (r.mcpServers.length && r.mcpConfig) {
     row("MCP", `${r.mcpServers.join(", ")} → ${r.mcpConfig}`);
-    io.out(style(io, "yellow", `             not started until you review the config (forge mcp list) and trust it (forge mcp trust)`));
+    const file = join(root, r.mcpConfig);
+    const trusted = existsSync(file) && (await fileMcpTrustStore().isTrusted(file, mcpConfigDigest(await readFile(file, "utf8"))));
+    if (trusted) io.out(style(io, "gray", "             the config is trusted as it is now (nothing in it changed)"));
+    else io.out(style(io, "yellow", "             not started until you review the config (forge mcp list) and trust it (forge mcp trust)"));
   }
   for (const s of r.skipped) row("skipped", s);
-  for (const w of r.warnings) io.err(`warning: ${w}`);
+  for (const w of r.warnings) io.err(`warning: ${t(w)}`);
 }
 
 export const pluginCommand: Command = {
@@ -54,13 +63,13 @@ export const pluginCommand: Command = {
             table(
               ["name", "version", "skills", "agents", "MCP", "source", "description"],
               plugins.map((p) => [
-                p.name,
-                p.version ?? "-",
+                t(p.name),
+                t(p.version ?? "-"),
                 String(p.files.filter((f) => f.path.startsWith(".forge/skills/")).length),
                 String(p.files.filter((f) => f.path.startsWith(".forge/agents/")).length),
                 p.mcpServers.join(",") || "-",
-                truncate(`${p.marketplace ? `${p.marketplace}: ` : ""}${p.source}`, 40),
-                truncate(p.description ?? "", 40),
+                truncate(t(`${p.marketplace ? `${p.marketplace}: ` : ""}${p.source}`), 40),
+                truncate(t(p.description ?? ""), 40),
               ]),
             ),
           );
@@ -72,14 +81,14 @@ export const pluginCommand: Command = {
         // A folder is relative to where forge was run, like any path argument.
         const r = await installPlugin(isGitSource(target) ? target : resolve(io.cwd, target), paths, { force, ...(plugin ? { plugin } : {}) });
         if (json) printJson(io, r);
-        else printInstall(io, r, "Installed");
+        else await printInstall(io, paths.root, r, "Installed");
         return 0;
       }
       case "update": {
         if (!target) throw new ValidationError("plugin update needs the name of an installed plugin");
         const r = await updatePlugin(target, paths);
         if (json) printJson(io, r);
-        else printInstall(io, r, "Updated");
+        else await printInstall(io, paths.root, r, "Updated");
         return 0;
       }
       case "remove": {
@@ -107,10 +116,10 @@ export async function importAgentsAction(sources: string[], args: { values: Reco
     return r.imported.length ? 0 : 1;
   }
   for (const a of r.imported) {
-    io.out(`imported ${style(io, "bold", a.name)} → .forge/agents/${a.name}.md (${a.tools.join(", ") || "no tools"}${a.model ? ` · ${a.model}` : ""})`);
-    for (const n of a.notes) io.out(style(io, "gray", `  ${n}`));
+    io.out(`imported ${style(io, "bold", a.name)} → .forge/agents/${a.name}.md (${a.tools.join(", ") || "no tools"}${a.model ? ` · ${t(a.model)}` : ""})`);
+    for (const n of a.notes) io.out(style(io, "gray", `  ${t(n)}`));
   }
-  for (const s of r.skipped) io.err(`skipped ${s.file}: ${s.reason}`);
+  for (const s of r.skipped) io.err(`skipped ${t(s.file)}: ${t(s.reason)}`);
   return r.imported.length ? 0 : 1;
 }
 

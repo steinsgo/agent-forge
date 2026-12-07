@@ -25,8 +25,15 @@ export interface InstallReport {
   skipped: { name: string; reason: string }[];
 }
 
+/**
+ * A git source to clone: a URL, or a path ending in .git that is a git
+ * repository (or not a local folder at all). A plain folder that happens to be
+ * named `*.git` is a folder. Clones never use transports that run commands.
+ */
 export function isGitUrl(source: string): boolean {
-  return /^(https?:\/\/|git@|ssh:\/\/|git:\/\/)/.test(source) || source.endsWith(".git");
+  if (/^(https?:\/\/|git@[A-Za-z0-9.-]+:|ssh:\/\/|git:\/\/|file:\/\/)/.test(source)) return true;
+  if (!source.endsWith(".git")) return false;
+  return !existsSync(source) || existsSync(join(source, "HEAD"));
 }
 
 /** Directories under `root` (depth ≤ 3) that contain a SKILL.md. */
@@ -63,7 +70,10 @@ export async function installSkills(source: string, targetDir: string, opts: Ins
   if (isGitUrl(source)) {
     cleanup = await mkdtemp(join(tmpdir(), "forge-skill-src-"));
     try {
-      await run("git", ["clone", "--depth", "1", "--quiet", "--", source, cleanup], { timeout: 120_000 });
+      await run("git", ["-c", "protocol.ext.allow=never", "-c", "core.hooksPath=/dev/null", "clone", "--depth", "1", "--quiet", "--", source, cleanup], {
+        timeout: 120_000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      });
     } catch (err) {
       await rm(cleanup, { recursive: true, force: true });
       throw new ValidationError(`git clone failed for ${source}: ${(err as Error).message.split("\n")[0]}`);

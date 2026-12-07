@@ -76,7 +76,11 @@ export async function mcpServe(args: CommandArgs, io: Io, root: string, streams:
       ...(maxConcurrentCalls !== undefined ? { maxConcurrentCalls } : {}),
     });
     io.err(`forge mcp: serving ${served.tools.length} tools for ${forge.paths.root} on stdio`);
-    const stop = () => void server.close();
+    let stoppedBy: string | undefined;
+    const stop = (signal: NodeJS.Signals) => {
+      stoppedBy = signal;
+      void server.close();
+    };
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
     try {
@@ -85,7 +89,7 @@ export async function mcpServe(args: CommandArgs, io: Io, root: string, streams:
       process.removeListener("SIGINT", stop);
       process.removeListener("SIGTERM", stop);
     }
-    io.err(`forge mcp: client disconnected after ${server.calls} tool call(s)`);
+    io.err(`forge mcp: ${stoppedBy ? `stopped by ${stoppedBy}` : "client disconnected"} after ${server.calls} tool call(s)`);
     return 0;
   } finally {
     await forge.close();

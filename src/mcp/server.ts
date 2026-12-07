@@ -148,6 +148,7 @@ export function mcpToolAnswerer(opts: McpServedTools): (message: unknown, signal
     const id = m["id"];
     // Notifications (no id) and responses to anything we might have asked need no reply.
     if (id === undefined || id === null || typeof m["method"] !== "string") return undefined;
+    if (typeof id !== "string" && !(typeof id === "number" && Number.isFinite(id))) return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request: id must be a string or a number" } };
     const ok = (result: unknown): Json => ({ jsonrpc: "2.0", id, result });
     const fail = (code: number, message: string): Json => ({ jsonrpc: "2.0", id, error: { code, message } });
     const params = isObj(m["params"]) ? m["params"] : {};
