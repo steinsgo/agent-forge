@@ -267,7 +267,7 @@ The full model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model).
 ## Status
 
 > [!NOTE]
-> **v0.1, a private preview.** Everything above is implemented, covered by offline tests, and checked against real things where possible: the 20 public anthropics/skills skills, official MCP servers and a public remote one, every dashboard page in Chromium, an `npm pack` install, and live runs through Claude Code (about $0.58 in all).
+> **v0.1, a preview.** Everything above is implemented, covered by offline tests, and checked against real things where possible: the 20 public anthropics/skills skills, official MCP servers and a public remote one, every dashboard page in Chromium, an `npm pack` install, and live runs through Claude Code (about $0.58 in all).
 >
 > **Not yet verified against the live Claude API** — the build environment had no key; `npx tsx examples/live-smoke.ts` checks it with one. Codex CLI and Gemini CLI have not been run logged in, and the OpenAI-compatible provider is tested against local stand-ins only. Token numbers computed locally are estimates. The build log: [docs/NIGHTLY_REPORT.md](docs/NIGHTLY_REPORT.md).
 

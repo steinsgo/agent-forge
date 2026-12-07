@@ -269,7 +269,7 @@ await forge.close();
 ## ステータス
 
 > [!NOTE]
-> **v0.1、非公開のプレビュー版です。** 上に挙げた機能はすべて実装済みで、オフラインのテストがあり、可能なものは実物で確認しています：anthropics/skills の公開スキル 20 個、公式の MCP サーバーと公開されたリモート MCP サーバー、Chromium でのダッシュボード全ページ、`npm pack` からのインストール、そして Claude Code を通した実際の実行（合計約 $0.58）。
+> **v0.1、プレビュー版です。** 上に挙げた機能はすべて実装済みで、オフラインのテストがあり、可能なものは実物で確認しています：anthropics/skills の公開スキル 20 個、公式の MCP サーバーと公開されたリモート MCP サーバー、Chromium でのダッシュボード全ページ、`npm pack` からのインストール、そして Claude Code を通した実際の実行（合計約 $0.58）。
 >
 > **実際の Claude API ではまだ検証していません**。ビルド環境にキーがなかったためで、キーがあれば `npx tsx examples/live-smoke.ts` で確認できます。Codex CLI と Gemini CLI はログイン状態でまだ動かしておらず、OpenAI 互換プロバイダーはローカルの代替サーバーでのみテストしています。ローカルで計算したトークン数は推定値です。ビルドの記録：[docs/NIGHTLY_REPORT.md](docs/NIGHTLY_REPORT.md)。
 

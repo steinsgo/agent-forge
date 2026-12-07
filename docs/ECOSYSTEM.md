@@ -212,9 +212,9 @@ same marketplace: `forge plugin add https://github.com/steinsgo/agent-forge.git 
 **Verified:** `claude plugin validate` passes the marketplace, and Claude
 Code 2.1.337 installs the plugin from a local checkout with all six skills in
 its inventory (`claude plugin details forge-skills`: about 500 always-on
-tokens). The repository is private for now, so `steinsgo/agent-forge` works
-for people with access to it (this also holds for the GitHub Action), or once
-it is public.
+tokens). Installing it as `steinsgo/agent-forge` (and the GitHub Action's
+`uses: steinsgo/agent-forge@main`) needs read access to this repository —
+everyone's, once it is public.
 
 ## From forge to Claude Code: export and pack
 

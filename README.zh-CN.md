@@ -268,7 +268,7 @@ await forge.close();
 ## 现状
 
 > [!NOTE]
-> **v0.1，非公开预览版。** 上面的功能都已实现，有离线测试覆盖，能用真实对象验证的都验证过：anthropics/skills 的 20 个公开技能、官方 MCP 服务器和一个公开的远程 MCP 服务器、Chromium 里的每个面板页面、`npm pack` 后的安装，以及经 Claude Code 的真实运行（合计约 $0.58）。
+> **v0.1，预览版。** 上面的功能都已实现，有离线测试覆盖，能用真实对象验证的都验证过：anthropics/skills 的 20 个公开技能、官方 MCP 服务器和一个公开的远程 MCP 服务器、Chromium 里的每个面板页面、`npm pack` 后的安装，以及经 Claude Code 的真实运行（合计约 $0.58）。
 >
 > **尚未在真实 Claude API 上验证**——构建环境没有 key；有 key 时运行 `npx tsx examples/live-smoke.ts` 即可验证。Codex CLI 和 Gemini CLI 还没有在登录状态下跑过，OpenAI 兼容 provider 只用本地模拟服务器测过。本地计算的 token 数是估算值。构建日志：[docs/NIGHTLY_REPORT.md](docs/NIGHTLY_REPORT.md)。
 
