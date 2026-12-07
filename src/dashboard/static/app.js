@@ -3400,6 +3400,124 @@ function renderEvalRun(pg, d) {
 }
 
 // ===========================================================================
+// Page: Integrations (MCP both ways, plugins, project instructions)
+// ===========================================================================
+
+function integrationsPage() {
+  return createPage({
+    key: "integrations",
+    nav: "integrations",
+    title: "Integrations",
+    // Configuration only changes on disk.
+    liveRefresh: false,
+    fetch: (signal) => getJson("/api/integrations", signal),
+    render: renderIntegrations,
+  });
+}
+
+/** POSIX shell quoting for a path shown in a command to copy. */
+function shq(s) {
+  return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${String(s).replace(/'/g, "'\\''")}'`;
+}
+
+function renderIntegrations(pg, d) {
+  const root = typeof d?.root === "string" ? d.root : "";
+  const mcp = d?.mcp && typeof d.mcp === "object" ? d.mcp : null;
+  const servers = (Array.isArray(mcp?.servers) ? mcp.servers : []).filter((x) => x && typeof x.name === "string");
+  const plugins = (Array.isArray(d?.plugins) ? d.plugins : []).filter((x) => x && typeof x.name === "string");
+  const readers = (Array.isArray(d?.projectInstructions) ? d.projectInstructions : []).filter((x) => x && typeof x.agent === "string");
+  const head = pageHead("Integrations", [
+    `${plural(servers.length, "MCP server")}`,
+    `${plural(plugins.length, "plugin")}`,
+    readers.length ? `${plural(readers.length, "agent")} reading project instructions` : null,
+  ]);
+
+  const desktop = JSON.stringify({ mcpServers: { forge: { command: "forge", args: ["mcp", "serve", "--root", root] } } }, null, 2);
+  const serve = card(
+    "Use this workspace from other tools",
+    "forge mcp serve: agents, workflows, memory, skills and costs as MCP tools — runs count against these budgets",
+    h("p", { class: "muted small" }, "Claude Code:"),
+    h("pre", { class: "code" }, `claude mcp add forge -- forge mcp serve --root ${shq(root)}`),
+    h("p", { class: "muted small" }, "Claude Desktop, Cursor and other clients with a JSON config:"),
+    h("pre", { class: "code" }, desktop),
+    h("p", { class: "muted small" }, "Side-effecting tools stay off unless the server is started with --yes. Details: docs/ECOSYSTEM.md."),
+  );
+
+  const mcpCard = card(
+    "MCP servers forge's agents use",
+    mcp ? `${mcp.file} · ${mcp.trusted ? "trusted" : "not trusted yet"}` : "none configured",
+    mcp?.error
+      ? emptyState("The MCP config did not load", mcp.error, "forge mcp list")
+      : servers.length
+        ? h(
+            "div",
+            { class: "table-wrap" },
+            dataTable(
+              [{ label: "Server" }, { label: "Runs" }, { label: "Status", r: true }],
+              servers.map((x) => [
+                { v: h("strong", { class: "cell-title mono" }, x.name) },
+                { v: h("span", { class: "mono small" }, x.transport === "http" ? x.url ?? "" : [x.command ?? "", ...(Array.isArray(x.args) ? x.args : [])].join(" ")) },
+                { v: mcp.trusted ? chip({ tone: "good", icon: "check", label: "trusted" }) : chip({ tone: "warning", icon: "bang", label: "not trusted" }, "Servers start only once the config is trusted: review it, then forge mcp trust") },
+              ]),
+              { caption: "MCP servers" },
+            ),
+          )
+        : emptyState("No MCP servers configured", "Add a well-known one by id, or your own.", "forge mcp catalog"),
+    mcp && !mcp.trusted && servers.length ? h("p", { class: "muted small" }, "Review what each server runs, then: ", h("code", { class: "cmd" }, "forge mcp trust")) : null,
+  );
+
+  const pluginCard = card(
+    "Plugins",
+    "Claude Code plugins installed with forge plugin add",
+    typeof d?.pluginsError === "string"
+      ? emptyState(".forge/plugins.json did not load", d.pluginsError, "forge plugin list")
+      : plugins.length
+        ? h(
+            "div",
+            { class: "table-wrap" },
+            dataTable(
+              [{ label: "Plugin" }, { label: "From", cls: "hide-sm" }, { label: "Skills", r: true }, { label: "Agents", r: true }, { label: "MCP", cls: "hide-sm" }, { label: "Files", r: true }],
+              plugins.map((x) => [
+                { v: [h("strong", { class: "cell-title" }, `${x.name}${x.version ? ` ${x.version}` : ""}`), x.description ? h("span", { class: "cell-sub", title: x.description }, x.description) : null] },
+                { v: h("span", { class: "mono small", title: x.commit ? `commit ${x.commit}` : x.source }, x.marketplace ? `${x.marketplace} marketplace` : x.source), cls: "hide-sm" },
+                fmtInt(num(x.skills)),
+                fmtInt(num(x.agents)),
+                { v: tagList(x.mcpServers, "—"), cls: "hide-sm" },
+                {
+                  v:
+                    num(x.changed) || num(x.missing)
+                      ? chip({ tone: "warning", icon: "bang", label: [num(x.changed) ? `${num(x.changed)} changed` : null, num(x.missing) ? `${num(x.missing)} missing` : null].filter(Boolean).join(", ") }, `forge plugin update ${x.name} puts them back`)
+                      : chip({ tone: "good", icon: "check", label: "as installed" }),
+                },
+              ]),
+              { caption: "Installed plugins" },
+            ),
+          )
+        : emptyState("No plugins installed", "Claude Code plugins and marketplaces install as forge skills, agents and MCP servers.", "forge plugin add <folder | git URL | marketplace>"),
+  );
+
+  const instructions = card(
+    "Project instructions",
+    "AGENTS.md / CLAUDE.md in the prompt of agents with projectInstructions",
+    readers.length
+      ? h(
+          "div",
+          { class: "table-wrap" },
+          dataTable(
+            [{ label: "Agent" }, { label: "Reads" }],
+            readers.map((x) => [
+              { v: h("strong", { class: "cell-title" }, x.agent) },
+              { v: x.file ? h("span", { class: "mono" }, x.file) : chip({ tone: "warning", icon: "bang", label: x.problem ?? "nothing found" }) },
+            ]),
+            { caption: "Agents reading project instructions" },
+          ),
+        )
+      : emptyState("No agent reads AGENTS.md or CLAUDE.md", "Add projectInstructions: true to an agent definition to give it the project's standing instructions."),
+  );
+  return [head, serve, mcpCard, pluginCard, instructions];
+}
+
+// ===========================================================================
 // Not found
 // ===========================================================================
 
@@ -3417,7 +3535,7 @@ function notFoundPage(route) {
 // Router
 // ===========================================================================
 
-const ROUTES = { "": overviewPage, runs: runsPage, trace: tracePage, agents: agentsPage, skills: skillsPage, memory: memoryPage, budgets: budgetsPage, evals: evalsPage };
+const ROUTES = { "": overviewPage, runs: runsPage, trace: tracePage, agents: agentsPage, skills: skillsPage, memory: memoryPage, budgets: budgetsPage, evals: evalsPage, integrations: integrationsPage };
 const main = document.getElementById("main");
 let page = null;
 

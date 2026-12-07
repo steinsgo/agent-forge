@@ -101,4 +101,17 @@ for (const [label, fixed] of [["baseline", false], ["faq skill", true]] as const
   await saveEvalRun(join(dir, ".forge"), record);
   await f.close();
 }
+// The ecosystem side: an AGENTS.md an agent reads, a catalog MCP server, an installed plugin.
+await writeFile(join(dir, "AGENTS.md"), "# Working agreements\n\nCite file paths. Keep answers short.\n");
+await writeFile(join(dir, ".forge", "agents", "support.md"), "---\nname: support\ndescription: Answers customer questions from the FAQ\nprojectInstructions: true\n---\nAnswer from the FAQ.\n");
+const io = { out: () => {}, err: (s: string) => console.error(s), cwd: dir, env: {}, color: false };
+await main(["mcp", "add", "time", "--root", dir], io);
+const pluginSrc = join(dir, "..", `${dir.split(/[\\/]/).at(-1)}-plugin-src`);
+await rm(pluginSrc, { recursive: true, force: true });
+await mkdir(join(pluginSrc, ".claude-plugin"), { recursive: true });
+await mkdir(join(pluginSrc, "skills", "meeting-minutes"), { recursive: true });
+await writeFile(join(pluginSrc, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "minutes", version: "1.0.0", description: "Meeting minutes from a transcript" }));
+await writeFile(join(pluginSrc, "skills", "meeting-minutes", "SKILL.md"), "---\nname: meeting-minutes\ndescription: Turn a meeting transcript into minutes with decisions and owners\n---\nList decisions first, then action items with owners.\n");
+await main(["plugin", "add", pluginSrc, "--root", dir], io);
+await rm(pluginSrc, { recursive: true, force: true });
 console.log("workspace ready:", dir);

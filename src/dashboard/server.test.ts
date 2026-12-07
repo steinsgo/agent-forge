@@ -11,7 +11,7 @@ import { ensureWorkspace, workspacePaths } from "../storage/workspace.js";
 import { TraceRecorder } from "../tracing/recorder.js";
 import { emptyUsage } from "../core/types.js";
 import { saveEvalRun, type EvalCaseResult, type EvalRunRecord } from "../evals/index.js";
-import type { BudgetsResponse, EvalRunResponse, EvalsResponse, MemoryResponse, OverviewResponse, RunsResponse, SkillsResponse, StartEvalRunResponse, TraceResponse } from "./api-types.js";
+import type { BudgetsResponse, EvalRunResponse, EvalsResponse, IntegrationsResponse, MemoryResponse, OverviewResponse, RunsResponse, SkillsResponse, StartEvalRunResponse, TraceResponse } from "./api-types.js";
 import { startDashboard, type DashboardHandle } from "./server.js";
 
 let dir: string;
@@ -530,4 +530,32 @@ describe("cost by backend", () => {
       expect(res.status, path).toBe(status);
     }
   });
+
+  it("reports integrations: MCP servers as templates, plugins and their drift, project instructions", async () => {
+    await writeFile(join(dir, ".forge", "mcp.json"), JSON.stringify({ mcpServers: { gh: { command: "npx", args: ["-y", "gh-mcp"], env: { GITHUB_TOKEN: "${GITHUB_TOKEN}" } }, docs: { type: "http", url: "https://mcp.example.com/mcp" } } }));
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    await writeFile(join(dir, ".forge", "agents", "dev.md"), "---\nname: dev\nprojectInstructions: true\n---\nDev.\n");
+    await writeFile(join(dir, "CLAUDE.md"), "Use pnpm.\n");
+    const src = join(dir, "..", `${dir.split(/[\\/]/).at(-1)}-plugin`);
+    await mkdir(join(src, "skills", "minutes"), { recursive: true });
+    await writeFile(join(src, "skills", "minutes", "SKILL.md"), "---\nname: minutes\ndescription: Minutes from a transcript\n---\nDecisions first.\n");
+    const { installPlugin } = await import("../plugins/install.js");
+    try {
+      await installPlugin(src, workspacePaths(dir));
+    } finally {
+      await rm(src, { recursive: true, force: true });
+    }
+    await writeFile(join(dir, ".forge", "skills", "minutes", "SKILL.md"), "---\nname: minutes\ndescription: edited\n---\nMine.\n");
+    dash = await startDashboard({ root: dir, port: 0 });
+    const d = await get<IntegrationsResponse>("/api/integrations");
+    expect(d.mcp?.servers).toEqual([
+      { name: "gh", transport: "stdio", command: "npx", args: ["-y", "gh-mcp"] },
+      { name: "docs", transport: "http", url: "https://mcp.example.com/mcp" },
+    ]);
+    expect(d.mcp?.trusted).toBe(false);
+    expect(JSON.stringify(d)).not.toContain("GITHUB_TOKEN"); // env is not reported at all
+    expect(d.plugins.map((p) => [p.name, p.skills, p.changed, p.missing])).toEqual([[src.split(/[\\/]/).at(-1), 1, 1, 0]]);
+    expect(d.projectInstructions).toEqual([{ agent: "dev", file: "CLAUDE.md" }]);
+  });
 });
+

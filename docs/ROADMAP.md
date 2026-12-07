@@ -513,6 +513,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 130. `forge doctor` checks the ecosystem pieces: which agents read which AGENTS.md /
       CLAUDE.md (and which find none), and files installed plugins put in the workspace that
       changed or went missing since (with the command that puts them back)
+- [x] 131. Dashboard "Integrations" page: how to connect the workspace to Claude Code / Claude
+      Desktop / Cursor (`forge mcp serve` snippets), the MCP servers forge's agents use (commands
+      as templates, trust state), installed plugins with drift, and which agents read which
+      AGENTS.md / CLAUDE.md; in the Chromium e2e (desktop and mobile)
 
 ## Later / ideas
 

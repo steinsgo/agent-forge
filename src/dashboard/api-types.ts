@@ -236,3 +236,34 @@ export interface EvalRunResponse {
   /** How the compared run was configured differently, e.g. `context balanced → aggressive` (absent when the same). */
   settingsDiff?: string[];
 }
+
+/** GET /api/integrations: how this workspace connects to other tools. */
+export interface IntegrationsResponse {
+  root: string;
+  /** The MCP config forge reads, with `${VAR}` references unexpanded (never secret values). */
+  mcp?: {
+    file: string;
+    trusted: boolean;
+    error?: string;
+    servers: { name: string; transport: "stdio" | "http"; command?: string; args?: string[]; url?: string }[];
+  };
+  /** Plugins from .forge/plugins.json, with whether their files are still as installed. */
+  plugins: {
+    name: string;
+    version?: string;
+    description?: string;
+    source: string;
+    marketplace?: string;
+    commit?: string;
+    installedAt: string;
+    skills: number;
+    agents: number;
+    mcpServers: string[];
+    changed: number;
+    missing: number;
+  }[];
+  pluginsError?: string;
+  /** Agents that read the project's AGENTS.md / CLAUDE.md, and what they find. */
+  projectInstructions: { agent: string; file?: string; problem?: string }[];
+}
+

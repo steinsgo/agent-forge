@@ -28,6 +28,7 @@ const pages: [string, string][] = [
   ["memory", "#/memory"],
   ["budgets", "#/budgets"],
   ["evals", "#/evals"],
+  ["integrations", "#/integrations"],
   ...(latestEval ? ([["eval-run", `#/evals/${latestEval.suite}/${latestEval.id}`]] as [string, string][]) : []),
 ];
 if (!latestEval) problems.push("the workspace has no saved eval run to show");

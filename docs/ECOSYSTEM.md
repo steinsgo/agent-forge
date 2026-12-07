@@ -1,7 +1,9 @@
 # Ecosystem: plugging forge into other tools
 
 forge is meant to sit next to the agent tools you already use, not replace
-them. This page lists every integration point in one place.
+them. This page lists every integration point in one place; the dashboard's
+**Integrations** page (`forge dashboard`, then Integrations) shows the state of
+each in a workspace.
 
 | Direction | What | Where |
 |-----------|------|-------|

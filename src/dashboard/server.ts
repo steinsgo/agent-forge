@@ -19,7 +19,9 @@ import type { EventBus, ForgeEvent } from "../core/events.js";
 import { listTraces, listRuns, readTrace } from "../tracing/recorder.js";
 import { skillUsage } from "../tracing/skill-usage.js";
 import { FileMemoryStore, type MemoryStore } from "../memory/index.js";
-import { fileMcpTrustStore, mcpConfigDigest, parseMcpConfigText } from "../mcp/index.js";
+import { fileMcpTrustStore, isHttpServer, mcpConfigDigest, parseMcpConfigText } from "../mcp/index.js";
+import { readProjectInstructions } from "../agents/project-instructions.js";
+import { hashPath, readPluginLock } from "../plugins/install.js";
 import { openWorkspaceSkills, SkillRegistry, skillLoadErrorText, skillTokenReport, validateSkill } from "../skills/index.js";
 import { describeFileError, relativeToWorkspace, shortWorkspacePath, workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
 import type {
@@ -27,6 +29,7 @@ import type {
   BudgetsResponse,
   EvalRunResponse,
   EvalsResponse,
+  IntegrationsResponse,
   MemoryResponse,
   OverviewResponse,
   RunRow,
@@ -551,6 +554,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
         }
         return sendJson(res, 200, { agents, errors: loaded.errors.map((e) => describeFileError(paths.root, e.file, e.message)), runsEnabled, provider: providerName(), ...(await mcpStatus(paths)) });
       }
+      if (p === "/api/integrations") return sendJson(res, 200, await integrations(paths));
       if (p === "/api/workflows") {
         const loaded = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
         return sendJson(res, 200, {
@@ -674,6 +678,59 @@ async function mcpStatus(paths: WorkspacePaths): Promise<{ mcp?: { file: string;
   } catch (err) {
     return { mcp: { file: shown, servers: [], trusted: false, error: describeFileError(paths.root, file, errorMessage(err)).message } };
   }
+}
+
+/** What /api/integrations reports: MCP servers (templates only), installed plugins and their drift, project instructions. */
+async function integrations(paths: WorkspacePaths): Promise<IntegrationsResponse> {
+  const out: IntegrationsResponse = { root: paths.root, plugins: [], projectInstructions: [] };
+  const status = await mcpStatus(paths);
+  if (status.mcp) {
+    let servers: NonNullable<IntegrationsResponse["mcp"]>["servers"] = [];
+    if (!status.mcp.error) {
+      const file = join(paths.root, status.mcp.file);
+      servers = parseMcpConfigText(await readFile(file, "utf8"), file, { expand: false }).servers.map((s) =>
+        isHttpServer(s) ? { name: s.name, transport: "http" as const, url: s.url } : { name: s.name, transport: "stdio" as const, command: s.command, args: s.args ?? [] },
+      );
+    }
+    out.mcp = { file: status.mcp.file, trusted: status.mcp.trusted, servers, ...(status.mcp.error ? { error: status.mcp.error } : {}) };
+  }
+  try {
+    for (const p of Object.values((await readPluginLock(paths)).plugins)) {
+      let changed = 0;
+      let missing = 0;
+      for (const f of p.files) {
+        const full = join(paths.root, f.path);
+        if (!existsSync(full)) missing++;
+        else if ((await hashPath(full)) !== f.sha256) changed++;
+      }
+      out.plugins.push({
+        name: p.name,
+        ...(p.version ? { version: p.version } : {}),
+        ...(p.description ? { description: p.description } : {}),
+        source: p.source,
+        ...(p.marketplace ? { marketplace: p.marketplace } : {}),
+        ...(p.commit ? { commit: p.commit } : {}),
+        installedAt: p.installedAt,
+        skills: p.files.filter((f) => f.path.startsWith(".forge/skills/")).length,
+        agents: p.files.filter((f) => f.path.startsWith(".forge/agents/")).length,
+        mcpServers: p.mcpServers,
+        changed,
+        missing,
+      });
+    }
+  } catch (err) {
+    out.pluginsError = errorMessage(err);
+  }
+  for (const a of (await loadAgentDefinitions(join(paths.forgeDir, "agents"))).agents) {
+    if (!a.projectInstructions) continue;
+    try {
+      const found = await readProjectInstructions(paths.root, a.projectInstructions);
+      out.projectInstructions.push(found ? { agent: a.name, file: found.file } : { agent: a.name, problem: a.projectInstructions === true ? "no AGENTS.md or CLAUDE.md" : `${a.projectInstructions} not found` });
+    } catch (err) {
+      out.projectInstructions.push({ agent: a.name, problem: errorMessage(err) });
+    }
+  }
+  return out;
 }
 
 async function readJsonBody(req: IncomingMessage, limit = 64 * 1024): Promise<Record<string, unknown>> {
