@@ -480,6 +480,24 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       left running; double-forked / `setsid` processes escape the tree (by design); start-time
       identity has 10 ms granularity, and macOS/BSD `ps` gives no start time at all
 
+## P7 — Ecosystem (third session: make forge easy to plug into, extend and share)
+
+- [x] 119. `forge mcp serve`: forge as an MCP server over stdio, so Claude Code, Claude Desktop,
+      Cursor, Codex or any MCP client can run forge agents and workflows and use its memory,
+      skills and cost report (budgets, tracing and approvals as in `forge run`)
+- [ ] 120. Plugins in the Claude Code plugin format: `forge plugin add <dir|git-url>` (and plugins
+      from a marketplace) installs skills, agents (converted from subagents), MCP servers (trust
+      as for any config) and forge extras (workflows, evals); `forge plugin list|remove` by lock file
+- [ ] 121. `forge agents import <dir>`: Claude Code subagents (`.claude/agents/*.md`) as forge agents
+- [ ] 122. `forge mcp add|remove` with a catalog of well-known servers (package names checked
+      against the npm registry)
+- [ ] 123. GitHub Action: `uses: steinsgo/agent-forge@main` runs an eval suite as a CI gate
+      (JUnit + cost/token gates); dogfooded in this repo's CI with the offline provider
+- [ ] 124. `forge completion bash|zsh|fish`
+- [ ] 125. Scaffolding: `forge new agent|workflow|eval|plugin <name>`
+- [ ] 126. docs/ECOSYSTEM.md: every integration point in one place (MCP both ways, plugins,
+      Claude Code interop, the Action, embedding the library), linked from the README
+
 ## Later / ideas
 
 - SQLite storage backend for large ledgers — measured on a 100,000-call (29 MB) ledger: the

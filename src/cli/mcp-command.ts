@@ -4,18 +4,32 @@ import { ValidationError } from "../core/errors.js";
 import { cliMcpTruster, describeMcpServers, LineReader } from "./session.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { style, table, truncate } from "./format.js";
+import { MCP_SERVE_HELP, mcpServe } from "./mcp-serve.js";
+import { providerOptions } from "./provider-flags.js";
 
 export const mcpCommand: Command = {
-  usage: "mcp [list|trust] [--connect] [--yes]",
-  summary: "Show MCP servers from .forge/mcp.json (or .mcp.json) without starting them; --connect starts them and lists their tools",
+  usage: "mcp [list|trust|serve] [--connect] [--yes] [serve: --provider … --agents a,b --tools a,b --timeout sec]",
+  summary: "MCP both ways: list/trust the servers in .forge/mcp.json (or .mcp.json); `serve` offers forge itself to any MCP client over stdio",
   help:
     "A project's MCP config runs local commands, so servers start only once the config is trusted: review it, then\n" +
-    "`forge mcp trust` (stored outside the repo, per file content; editing the file asks again). run/chat ask interactively.",
-  options: { connect: { type: "boolean" }, yes: { type: "boolean", short: "y" } },
+    "`forge mcp trust` (stored outside the repo, per file content; editing the file asks again). run/chat ask interactively.\n\n" +
+    MCP_SERVE_HELP,
+  options: {
+    connect: { type: "boolean" },
+    yes: { type: "boolean", short: "y" },
+    ...providerOptions,
+    model: { type: "string", short: "m" },
+    agents: { type: "string" },
+    tools: { type: "string" },
+    context: { type: "string" },
+    timeout: { type: "string" },
+    "max-concurrent": { type: "string" },
+  },
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const action = args.positionals[0] ?? "list";
-    if (action !== "list" && action !== "trust") throw new ValidationError(`unknown mcp action "${action}" (list or trust)`);
+    if (action === "serve") return mcpServe(args, io, paths.root);
+    if (action !== "list" && action !== "trust") throw new ValidationError(`unknown mcp action "${action}" (list, trust or serve)`);
     const reader = !args.values["yes"] && process.stdin.isTTY ? new LineReader(process.stdin, process.stderr) : undefined;
     const trustMcp = cliMcpTruster({ yes: Boolean(args.values["yes"]), ...(reader ? { reader } : {}), err: io.err, discardTypeAhead: Boolean(reader) });
     let forge: Forge | undefined;

@@ -95,6 +95,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge context [trace]` | where the prompt tokens went, with savings suggestions |
 | `forge export <trace> [--endpoint url]` | OpenTelemetry (OTLP/JSON) spans for Jaeger, Tempo, Langfuse… |
 | `forge mcp [list\|trust] [--connect]` | MCP servers from `.forge/mcp.json` / `.mcp.json`, trust a config, list tools |
+| `forge mcp serve` | forge as an MCP server (stdio) for Claude Code, Claude Desktop, Cursor…: run agents and workflows, shared memory, skills, cost report ([docs/ECOSYSTEM.md](docs/ECOSYSTEM.md)) |
 | `forge prune --older-than 30d` | delete old traces (the cost ledger is kept) |
 | `forge doctor` / `forge models` | health check / model price table (plus `.forge/pricing.json`) |
 

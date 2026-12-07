@@ -75,6 +75,7 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge budget [show\|set\|rm]` | 预算策略与当前用量 |
 | `forge context [trace]` | 上下文构成报告与省 token 建议 |
 | `forge mcp [list\|trust] [--connect]` | MCP 服务器、信任配置、列出工具 |
+| `forge mcp serve` | 把 forge 当作 MCP 服务器（stdio）给 Claude Code、Claude Desktop、Cursor 等使用：运行 agent 和工作流、共享记忆、技能、费用报告（见 [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md)） |
 | `forge dashboard` | 本地面板（只绑定 127.0.0.1） |
 | `forge bench` / `forge doctor` / `forge models` | 基准测试 / 体检 / 模型价格表 |
 

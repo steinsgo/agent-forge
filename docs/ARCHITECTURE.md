@@ -86,7 +86,8 @@ two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
 | `evals/` | eval suites (YAML), checks incl. LLM judge, runner (repeat, concurrency, cost cap, memory snapshot), saved runs, comparison and cost gates, JUnit, recording runs as cases — see [EVALS.md](EVALS.md) |
 | `backends/` | vendor agent CLIs (Claude Code, Codex CLI, Gemini CLI) as providers: per-CLI invocation + stream parser, `CliAgentProvider`, `RouterProvider`, access modes — see [BACKENDS.md](BACKENDS.md) |
 | `tools/` | workspace-confined file tools (symlink-safe), `repo_map` (files + top-level symbols within a token budget) and `run_command` |
-| `mcp/` | MCP clients (stdio, Streamable HTTP), `.forge/mcp.json` / `.mcp.json` config, MCP tools as an agent plugin, trust store for configs, a small MCP server (the CLI tool bridge) |
+| `mcp/` | MCP clients (stdio, Streamable HTTP), `.forge/mcp.json` / `.mcp.json` config, MCP tools as an agent plugin, trust store for configs, small MCP servers: Streamable HTTP (the CLI tool bridge) and stdio (`forge mcp serve`) sharing one JSON-RPC handler |
+| `serve/` | the workspace as MCP tools (`forgeMcpTools`: run agents and workflows, memory, skills, cost report) — see [ECOSYSTEM.md](ECOSYSTEM.md) |
 | `dashboard/` | local HTTP server (JSON API + SSE + opt-in control plane) and zero-build UI |
 | `bench/` | offline token-savings scenarios and the markdown report |
 | `cli/` | the `forge` command |

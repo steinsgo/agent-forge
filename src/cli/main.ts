@@ -19,7 +19,8 @@ import { skillsCommand } from "./skill-commands.js";
 
 registerCommands({ run: runCommand, chat: chatCommand, skills: skillsCommand, memory: memoryCommand, ledger: ledgerCommand, budget: budgetCommand, dashboard: dashboardCommand, bench: benchCommand, doctor: doctorCommand, workflow: workflowCommand, eval: evalCommand, context: contextCommand, mcp: mcpCommand, export: exportCommand, prune: pruneCommand });
 
-export const VERSION = "0.1.0";
+export { VERSION } from "./version.js";
+import { VERSION } from "./version.js";
 
 function usage(): string {
   const lines = [

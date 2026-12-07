@@ -10,15 +10,24 @@ export interface McpServedResult {
   isError: boolean;
 }
 
-export interface McpToolServerOptions {
+/** What a tool-serving MCP server offers, whatever its transport. */
+export interface McpServedTools {
   /** Tools to list (name, description, JSON schema). */
   tools: readonly ToolSpec[];
-  /** Runs one call; failures should come back as `isError` results, but a throw is reported too. */
-  call(name: string, input: Record<string, unknown>): Promise<McpServedResult>;
+  /**
+   * Runs one call; failures should come back as `isError` results, but a throw is reported too.
+   * `signal` aborts when the client cancels the request (stdio) or goes away.
+   */
+  call(name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<McpServedResult>;
   /** `serverInfo.name` (default "agent-forge"). */
   name?: string;
+  /** `serverInfo.version` (default "0.1.0"). */
+  version?: string;
   /** Optional `instructions` returned from initialize. */
   instructions?: string;
+}
+
+export interface McpToolServerOptions extends McpServedTools {
   /** Largest request body accepted (default 4 MB). */
   maxBodyBytes?: number;
 }
@@ -87,50 +96,15 @@ export async function startMcpToolServer(opts: McpToolServerOptions): Promise<Mc
     return send(200, Array.isArray(body) ? replies : replies[0]);
   };
 
-  const answer = async (m: unknown): Promise<Json | undefined> => {
-    if (!isObj(m) || m["jsonrpc"] !== "2.0") return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request" } };
-    const id = m["id"];
-    // Notifications (no id) and responses to anything we might have asked need no reply.
-    if (id === undefined || id === null || typeof m["method"] !== "string") return undefined;
-    const ok = (result: unknown): Json => ({ jsonrpc: "2.0", id, result });
-    const fail = (code: number, message: string): Json => ({ jsonrpc: "2.0", id, error: { code, message } });
-    const params = isObj(m["params"]) ? m["params"] : {};
-    switch (m["method"]) {
-      case "initialize": {
-        const asked = params["protocolVersion"];
-        const protocolVersion = typeof asked === "string" && MCP_SUPPORTED_PROTOCOL_VERSIONS.includes(asked) ? asked : MCP_PROTOCOL_VERSION;
-        return ok({
-          protocolVersion,
-          capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: opts.name ?? "agent-forge", version: "0.1.0" },
-          ...(opts.instructions ? { instructions: opts.instructions } : {}),
-        });
-      }
-      case "ping":
-        return ok({});
-      case "tools/list":
-        return ok({ tools: opts.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) });
-      case "tools/call": {
-        const name = params["name"];
-        const args = params["arguments"] ?? {};
-        if (typeof name !== "string" || !opts.tools.some((t) => t.name === name)) return fail(-32602, `unknown tool: ${String(name)}`);
-        if (!isObj(args)) return fail(-32602, "arguments must be an object");
-        calls++;
-        const running = opts.call(name, args);
-        inflight.add(running);
-        try {
-          const r = await running;
-          return ok({ content: [{ type: "text", text: r.content }], isError: r.isError });
-        } catch (err) {
-          return ok({ content: [{ type: "text", text: `Error: ${errorMessage(err)}` }], isError: true });
-        } finally {
-          inflight.delete(running);
-        }
-      }
-      default:
-        return fail(-32601, `method not found: ${String(m["method"])}`);
-    }
-  };
+  const answer = mcpToolAnswerer({
+    ...opts,
+    call: (name, input, signal) => {
+      calls++;
+      const running = opts.call(name, input, signal);
+      inflight.add(running);
+      return running.finally(() => inflight.delete(running));
+    },
+  });
 
   const server = createServer((req, res) => {
     handle(req, res).catch((err: unknown) => {
@@ -159,6 +133,54 @@ export async function startMcpToolServer(opts: McpToolServerOptions): Promise<Mc
         server.close(() => resolve());
       });
     },
+  };
+}
+
+/**
+ * The JSON-RPC side of a tool-serving MCP server, shared by the HTTP bridge and
+ * `forge mcp serve` (stdio): answers initialize, ping, tools/list and
+ * tools/call. Resolves to the reply, or undefined when nothing is to be sent
+ * (notifications, and responses to requests the server never made).
+ */
+export function mcpToolAnswerer(opts: McpServedTools): (message: unknown, signal?: AbortSignal) => Promise<Json | undefined> {
+  return async (m, signal) => {
+    if (!isObj(m) || m["jsonrpc"] !== "2.0") return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request" } };
+    const id = m["id"];
+    // Notifications (no id) and responses to anything we might have asked need no reply.
+    if (id === undefined || id === null || typeof m["method"] !== "string") return undefined;
+    const ok = (result: unknown): Json => ({ jsonrpc: "2.0", id, result });
+    const fail = (code: number, message: string): Json => ({ jsonrpc: "2.0", id, error: { code, message } });
+    const params = isObj(m["params"]) ? m["params"] : {};
+    switch (m["method"]) {
+      case "initialize": {
+        const asked = params["protocolVersion"];
+        const protocolVersion = typeof asked === "string" && MCP_SUPPORTED_PROTOCOL_VERSIONS.includes(asked) ? asked : MCP_PROTOCOL_VERSION;
+        return ok({
+          protocolVersion,
+          capabilities: { tools: { listChanged: false } },
+          serverInfo: { name: opts.name ?? "agent-forge", version: opts.version ?? "0.1.0" },
+          ...(opts.instructions ? { instructions: opts.instructions } : {}),
+        });
+      }
+      case "ping":
+        return ok({});
+      case "tools/list":
+        return ok({ tools: opts.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) });
+      case "tools/call": {
+        const name = params["name"];
+        const args = params["arguments"] ?? {};
+        if (typeof name !== "string" || !opts.tools.some((t) => t.name === name)) return fail(-32602, `unknown tool: ${String(name)}`);
+        if (!isObj(args)) return fail(-32602, "arguments must be an object");
+        try {
+          const r = await opts.call(name, args, signal);
+          return ok({ content: [{ type: "text", text: r.content }], isError: r.isError });
+        } catch (err) {
+          return ok({ content: [{ type: "text", text: `Error: ${errorMessage(err)}` }], isError: true });
+        }
+      }
+      default:
+        return fail(-32601, `method not found: ${String(m["method"])}`);
+    }
   };
 }
 

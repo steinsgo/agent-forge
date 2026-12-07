@@ -1,0 +1,340 @@
+import { join } from "node:path";
+import { errorMessage, ValidationError } from "../core/errors.js";
+import type { JsonSchema, ToolSpec } from "../core/types.js";
+import { summarizeLedger } from "../budget/ledger.js";
+import type { Forge } from "../forge.js";
+import type { McpServedResult, McpServedTools } from "../mcp/server.js";
+import { isMemoryKind, MEMORY_KINDS, type MemoryKind } from "../memory/types.js";
+import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
+import { formatUsd } from "../pricing/models.js";
+import { skillTools } from "../skills/tools.js";
+import { EventBus } from "../core/events.js";
+
+/** Every tool `forge mcp serve` can offer. */
+export const FORGE_MCP_TOOLS = [
+  "run_agent",
+  "list_agents",
+  "run_workflow",
+  "list_workflows",
+  "search_memory",
+  "remember",
+  "list_skills",
+  "load_skill",
+  "read_skill_resource",
+  "cost_report",
+] as const;
+export type ForgeMcpToolName = (typeof FORGE_MCP_TOOLS)[number];
+
+export interface ForgeMcpToolsOptions {
+  /** Tools to offer (default: all of FORGE_MCP_TOOLS). */
+  tools?: readonly string[];
+  /** Agents callers may run (default: every definition plus the built-in assistant). */
+  agents?: readonly string[];
+  /** Longest agent or workflow run before it is aborted (default 10 minutes). */
+  runTimeoutMs?: number;
+  /** Progress lines for the server's log (stderr): runs started and finished. */
+  onLog?: (message: string) => void;
+}
+
+const DEFAULT_RUN_TIMEOUT_MS = 10 * 60_000;
+const MAX_TASK_CHARS = 100_000;
+
+const str = (input: Record<string, unknown>, key: string, required = true): string | undefined => {
+  const v = input[key];
+  if (v === undefined || v === null) {
+    if (required) throw new ValidationError(`"${key}" is required`);
+    return undefined;
+  }
+  if (typeof v !== "string") throw new ValidationError(`"${key}" must be a string`);
+  return v;
+};
+const num = (input: Record<string, unknown>, key: string): number | undefined => {
+  const v = input[key];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "number" || !Number.isFinite(v)) throw new ValidationError(`"${key}" must be a number`);
+  return v;
+};
+
+/** One line under a run's output: what it cost and where its trace is. */
+function footer(r: { status: string; costUsd: number; modelCalls: number; simulatedCalls?: number; traceId: string; turns?: number }): string {
+  const simulated = r.simulatedCalls ? (r.simulatedCalls === r.modelCalls ? " (simulated: offline provider)" : ` (${r.simulatedCalls} simulated call(s))`) : "";
+  const turns = r.turns !== undefined ? ` · ${r.turns} turn${r.turns === 1 ? "" : "s"}` : "";
+  return `[forge: ${r.status}${turns} · ${r.modelCalls} model call${r.modelCalls === 1 ? "" : "s"} · ${formatUsd(r.costUsd)}${simulated} · trace ${r.traceId}]`;
+}
+
+/**
+ * Forge's workspace as MCP tools: run its agents and workflows, search and add
+ * to its memory, use its skills and read what it has spent. Runs go through
+ * the same runtime as `forge run` — budgets, tracing, approvals (the Forge's
+ * `approve`) and the context policy all apply. Plug into `serveMcpStdio` or
+ * `startMcpToolServer`.
+ */
+export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {}): Promise<McpServedTools> {
+  const log = opts.onLog ?? (() => {});
+  const runTimeoutMs = opts.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS;
+  const offered = new Set<string>(opts.tools ?? FORGE_MCP_TOOLS);
+  for (const t of offered) {
+    if (!(FORGE_MCP_TOOLS as readonly string[]).includes(t)) throw new ValidationError(`unknown forge MCP tool "${t}" (choose from ${FORGE_MCP_TOOLS.join(", ")})`);
+  }
+
+  const known = [...new Set([...forge.agents.keys(), "assistant"])].sort();
+  const allowedAgents = opts.agents ? [...opts.agents] : known;
+  for (const a of allowedAgents) {
+    if (!known.includes(a)) throw new ValidationError(`unknown agent "${a}" (known: ${known.join(", ")})`);
+  }
+  const agentLine = (name: string) => {
+    const def = forge.agents.get(name) ?? (name === "assistant" ? forge.defaultDefinition() : undefined);
+    return `${name}${def?.description ? ` — ${def.description}` : ""}`;
+  };
+
+  const workflowsDir = join(forge.paths.forgeDir, "workflows");
+  const { workflows } = await loadWorkflowFiles(workflowsDir);
+
+  // Skill tools reused as they are (same lookup, resource rules and secret-file refusals as inside a run).
+  const skillToolMap = new Map(skillTools(forge.skills).map((t) => [t.spec.name, t]));
+  const skillCtx = { traceId: "mcp", runId: "mcp", agent: "mcp-client", events: new EventBus().withContext({}) };
+
+  const specs: ToolSpec[] = [];
+  const add = (name: ForgeMcpToolName, description: string, inputSchema: JsonSchema) => {
+    if (offered.has(name)) specs.push({ name, description, inputSchema });
+  };
+
+  add(
+    "run_agent",
+    `Run one of this workspace's forge agents on a task and return its answer (workspace: ${forge.paths.root}). ` +
+      `Agents:\n${allowedAgents.map((a) => `- ${agentLine(a)}`).join("\n")}\n` +
+      "The run has the agent's own tools, skills and memory; it is traced, and its cost counts against the workspace budgets.",
+    {
+      type: "object",
+      properties: {
+        task: { type: "string", description: "What the agent should do, with everything it needs to know." },
+        agent: { type: "string", enum: allowedAgents, description: `Agent name (default ${allowedAgents.includes("assistant") ? "assistant" : allowedAgents[0]}).` },
+        timeout_seconds: { type: "number", description: `Stop the run after this many seconds (default and maximum ${Math.round(runTimeoutMs / 1000)}).` },
+      },
+      required: ["task"],
+      additionalProperties: false,
+    },
+  );
+  add("list_agents", "List the forge agents this server can run, with their models, tools, skills, memory and delegates.", {
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+  });
+  add(
+    "run_workflow",
+    `Run one of this workspace's multi-agent workflows (.forge/workflows) on a task and return the final output.${workflows.length ? ` Workflows:\n${workflows.map((w) => `- ${w.name}${w.description ? ` — ${w.description}` : ""}`).join("\n")}` : " (No workflows are defined yet.)"}`,
+    {
+      type: "object",
+      properties: {
+        workflow: { type: "string", ...(workflows.length ? { enum: workflows.map((w) => w.name) } : {}), description: "Workflow name." },
+        task: { type: "string", description: "The task the workflow works on ({{task}} in its prompts)." },
+        timeout_seconds: { type: "number", description: `Stop the workflow after this many seconds (default and maximum ${Math.round(runTimeoutMs / 1000)}).` },
+      },
+      required: ["workflow", "task"],
+      additionalProperties: false,
+    },
+  );
+  add("list_workflows", "List this workspace's workflows and their steps.", { type: "object", properties: {}, additionalProperties: false });
+  add(
+    "search_memory",
+    "Search the workspace's long-term memory (facts, preferences, past episodes that forge agents and other clients stored) by keywords.",
+    {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Keywords or a question." },
+        limit: { type: "number", description: "Maximum results (default 5, max 20)." },
+        scope: { type: "string", description: 'Only this scope, e.g. "global", "project" or "agent:<name>".' },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  );
+  add(
+    "remember",
+    "Store something worth knowing later in the workspace's long-term memory (shared with forge agents). A near-duplicate updates the existing memory instead of adding another.",
+    {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "One self-contained fact, preference or note." },
+        kind: { type: "string", enum: [...MEMORY_KINDS], description: "Default note." },
+        tags: { type: "array", items: { type: "string" } },
+        importance: { type: "number", description: "1 (trivia) to 5 (critical); default 3." },
+        scope: { type: "string", description: 'Default "global".' },
+      },
+      required: ["text"],
+      additionalProperties: false,
+    },
+  );
+  add("list_skills", "List the skills (packaged instructions) available in this workspace, by name and description.", {
+    type: "object",
+    properties: {},
+    additionalProperties: false,
+  });
+  for (const name of ["load_skill", "read_skill_resource"] as const) {
+    const t = skillToolMap.get(name);
+    if (t) add(name, t.spec.description, t.spec.inputSchema);
+  }
+  add("cost_report", "What this workspace has spent on model calls (real and simulated), by agent, and where each budget limit stands.", {
+    type: "object",
+    properties: { days: { type: "number", description: "Look back this many days (default 30)." } },
+    additionalProperties: false,
+  });
+
+  const timeoutFor = (input: Record<string, unknown>): number => {
+    const sec = num(input, "timeout_seconds");
+    if (sec === undefined) return runTimeoutMs;
+    if (!(sec > 0)) throw new ValidationError('"timeout_seconds" must be positive');
+    return Math.min(runTimeoutMs, sec * 1000);
+  };
+  const taskOf = (input: Record<string, unknown>): string => {
+    const task = (str(input, "task") as string).trim();
+    if (!task) throw new ValidationError('"task" is empty');
+    if (task.length > MAX_TASK_CHARS) throw new ValidationError(`"task" is over ${MAX_TASK_CHARS} characters`);
+    return task;
+  };
+  const json = (value: unknown): McpServedResult => ({ content: JSON.stringify(value, null, 2), isError: false });
+
+  const handlers: Record<ForgeMcpToolName, (input: Record<string, unknown>, signal?: AbortSignal) => Promise<McpServedResult>> = {
+    run_agent: async (input, signal) => {
+      const task = taskOf(input);
+      const agent = str(input, "agent", false) ?? (allowedAgents.includes("assistant") ? "assistant" : (allowedAgents[0] as string));
+      if (!allowedAgents.includes(agent)) return { content: `Unknown agent "${agent}". Agents: ${allowedAgents.join(", ")}`, isError: true };
+      log(`run_agent ${agent}: ${task.slice(0, 80).replace(/\s+/g, " ")}`);
+      const r = await forge.run(agent, task, { timeoutMs: timeoutFor(input), ...(signal ? { signal } : {}) });
+      log(`run_agent ${agent}: ${r.status} · ${formatUsd(r.totalCostUsd)} · trace ${r.traceId}`);
+      const tail = footer({ status: r.status, turns: r.turns, modelCalls: r.modelCalls, costUsd: r.totalCostUsd, traceId: r.traceId, ...(r.simulatedCalls ? { simulatedCalls: r.simulatedCalls } : {}) });
+      const body = r.status === "ok" ? r.output : `${r.output ? `${r.output}\n\n` : ""}The run ended with status "${r.status}"${r.error ? `: ${r.error}` : ""}.`;
+      return { content: `${body}\n\n${tail}`, isError: r.status !== "ok" };
+    },
+    list_agents: async () =>
+      json(
+        allowedAgents.map((name) => {
+          const def = forge.agents.get(name) ?? forge.defaultDefinition();
+          return {
+            name,
+            description: def.description ?? "",
+            model: def.model ?? "(workspace default)",
+            tools: def.tools,
+            skills: def.skills,
+            memory: def.memory,
+            mcp: def.mcp,
+            delegates: def.delegates,
+          };
+        }),
+      ),
+    run_workflow: async (input, signal) => {
+      const name = str(input, "workflow") as string;
+      const task = taskOf(input);
+      // Read again: the file may have changed since the server started.
+      const { workflows: current } = await loadWorkflowFiles(workflowsDir);
+      const def = current.find((w) => w.name === name);
+      if (!def) return { content: `Unknown workflow "${name}". Workflows: ${current.map((w) => w.name).join(", ") || "(none)"}`, isError: true };
+      const outside = def.nodes.map((n) => n.agent).filter((a) => !allowedAgents.includes(a));
+      if (outside.length > 0) return { content: `Workflow "${name}" uses agents this server does not offer: ${[...new Set(outside)].join(", ")}`, isError: true };
+      const wf = buildWorkflow(def, (agentName) => forge.agent(agentName));
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new Error("timed out")), timeoutFor(input));
+      const onAbort = () => controller.abort(signal?.reason);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      log(`run_workflow ${name}: ${task.slice(0, 80).replace(/\s+/g, " ")}`);
+      try {
+        const r = await wf.run(forge.runtime, task, { concurrency: def.concurrency ?? 4, signal: controller.signal });
+        log(`run_workflow ${name}: ${r.status} · ${formatUsd(r.totalCostUsd)} · trace ${r.traceId}`);
+        const nodes = Object.entries(r.nodes)
+          .map(([id, n]) => `${id}: ${n.status}${n.status === "error" && n.error ? ` (${n.error})` : ""}`)
+          .join("; ");
+        const tail = footer({ status: r.status, modelCalls: r.modelCalls, costUsd: r.totalCostUsd, traceId: r.traceId, ...(r.simulatedCalls ? { simulatedCalls: r.simulatedCalls } : {}) });
+        return { content: `${r.output}\n\nnodes: ${nodes}\n${tail}`, isError: r.status !== "ok" };
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+      }
+    },
+    list_workflows: async () => {
+      const { workflows: current, errors } = await loadWorkflowFiles(workflowsDir);
+      return json({
+        workflows: current.map((w) => ({ name: w.name, description: w.description ?? "", steps: w.nodes.map((n) => ({ id: n.id, agent: n.agent, after: n.deps })) })),
+        ...(errors.length ? { errors: errors.map((e) => e.message) } : {}),
+      });
+    },
+    search_memory: async (input) => {
+      const query = (str(input, "query") as string).trim();
+      if (!query) throw new ValidationError('"query" is empty');
+      const limit = Math.min(20, Math.max(1, Math.floor(num(input, "limit") ?? 5)));
+      const scope = str(input, "scope", false);
+      const hits = await forge.memory.search({ query, k: limit, ...(scope ? { scopes: [scope] } : {}) });
+      if (hits.length === 0) return { content: "No matching memories.", isError: false };
+      return {
+        content: hits.map((h) => `[${h.record.id}] (${h.record.kind}, ${h.record.scope}${h.record.tags.length ? `, #${h.record.tags.join(" #")}` : ""}) ${h.record.text}`).join("\n"),
+        isError: false,
+      };
+    },
+    remember: async (input) => {
+      const text = (str(input, "text") as string).trim();
+      if (!text) throw new ValidationError('"text" is empty');
+      const kind = input["kind"];
+      if (kind !== undefined && !isMemoryKind(kind)) throw new ValidationError(`"kind" must be one of ${MEMORY_KINDS.join(", ")}`);
+      const tags = input["tags"];
+      if (tags !== undefined && !(Array.isArray(tags) && tags.every((t) => typeof t === "string"))) throw new ValidationError('"tags" must be a list of strings');
+      const importance = num(input, "importance");
+      const scope = str(input, "scope", false);
+      const r = await forge.memory.add({
+        text,
+        ...(kind ? { kind: kind as MemoryKind } : {}),
+        ...(tags ? { tags: tags as string[] } : {}),
+        ...(importance !== undefined ? { importance } : {}),
+        ...(scope ? { scope } : {}),
+        source: { agent: "mcp-client" },
+      });
+      return { content: `${r.action === "created" ? "Remembered" : "Updated"} ${r.record.id} (${r.record.kind}, ${r.record.scope}).`, isError: false };
+    },
+    list_skills: async () => json(forge.skills.list().map((s) => ({ name: s.name, description: s.description }))),
+    load_skill: (input) => runSkillTool("load_skill", input),
+    read_skill_resource: (input) => runSkillTool("read_skill_resource", input),
+    cost_report: async (input) => {
+      const days = Math.min(3650, Math.max(1, Math.floor(num(input, "days") ?? 30)));
+      const since = new Date(Date.now() - days * 86_400_000);
+      const entries = forge.ledger ? await forge.ledger.read({ since }) : [];
+      const real = entries.filter((e) => !e.simulated);
+      const simulated = entries.filter((e) => e.simulated);
+      const byAgent = summarizeLedger(real, "agent").rows.slice(0, 10).map((r) => ({ agent: r.key, calls: r.calls, costUsd: Number(r.costUsd.toFixed(6)) }));
+      const budgets = (forge.budget?.status() ?? []).filter((r) => r.scope === "global" || r.scope === "agent");
+      return json({
+        days,
+        realCostUsd: Number(real.reduce((sum, e) => sum + e.costUsd, 0).toFixed(6)),
+        realCalls: real.length,
+        simulatedCostUsd: Number(simulated.reduce((sum, e) => sum + e.costUsd, 0).toFixed(6)),
+        simulatedCalls: simulated.length,
+        byAgent,
+        budgets: budgets.map((b) => ({ limit: b.limitId, scope: b.scope, metric: b.metric, used: Number(b.used.toFixed(6)), max: b.limit, state: b.state })),
+      });
+    },
+  };
+
+  async function runSkillTool(name: string, input: Record<string, unknown>): Promise<McpServedResult> {
+    const tool = skillToolMap.get(name);
+    if (!tool) return { content: `${name} is not available`, isError: true };
+    const out = await tool.run(input, skillCtx);
+    if (typeof out === "string") return { content: out, isError: false };
+    const content = typeof out.content === "string" ? out.content : JSON.stringify(out.content);
+    return { content, isError: Boolean(out.isError) };
+  }
+
+  return {
+    name: "agent-forge",
+    instructions:
+      `agent-forge workspace at ${forge.paths.root}. run_agent / run_workflow start real model calls that cost money and count against the workspace budgets; ` +
+      "search_memory before asking the user for something they may have told forge already; remember durable facts and preferences.",
+    tools: specs,
+    async call(name, input, signal) {
+      const handler = handlers[name as ForgeMcpToolName];
+      if (!handler || !offered.has(name)) return { content: `unknown tool ${name}`, isError: true };
+      try {
+        return await handler(input, signal);
+      } catch (err) {
+        if (err instanceof ValidationError) return { content: `Invalid input: ${err.message}`, isError: true };
+        return { content: `Error: ${errorMessage(err)}`, isError: true };
+      }
+    },
+  };
+}

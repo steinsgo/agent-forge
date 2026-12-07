@@ -61,6 +61,8 @@ src/
                  (invocation + stream parser), CliAgentProvider (one headless run =
                  one model call), RouterProvider (route by `codex:model` ids),
                  access modes (user-granted ceiling), detectBackends
+  serve/         forge as MCP tools (forgeMcpTools: run_agent, run_workflow, memory,
+                 skills, cost_report) for `forge mcp serve` (src/mcp/stdio-server.ts)
   evals/         eval suites (.forge/evals/*.yaml): checks incl. LLM judge, runner
                  (memory snapshot, cost cap, repeat), saved runs + comparison
   tools/         workspace-confined file tools (symlink-safe)
@@ -76,7 +78,7 @@ templates/team/  `forge init --template team` (agents + report workflow + eval s
 templates/cross-vendor/  `forge init --template cross-vendor` (second-opinion workflow)
 skills/          bundled example skills
 scripts/         demo workspace + dashboard e2e, asset copy for build
-docs/            ROADMAP, ARCHITECTURE, SKILLS, WORKFLOWS, EVALS, PROVIDERS, BACKENDS, BENCHMARKS, RESEARCH,
+docs/            ROADMAP, ARCHITECTURE, ECOSYSTEM, SKILLS, WORKFLOWS, EVALS, PROVIDERS, BACKENDS, BENCHMARKS, RESEARCH,
                  NIGHTLY_REPORT
 ```
 
