@@ -65,9 +65,13 @@ export interface PluginInstallReport {
 /** A marketplace source without --plugin: what it offers. */
 export class MarketplaceChoiceError extends ValidationError {
   constructor(readonly marketplace: Marketplace) {
+    const oneLine = (t: string) => {
+      const s = t.replace(/\s+/g, " ").trim();
+      return s.length > 90 ? `${s.slice(0, 89)}…` : s;
+    };
     super(
-      `${marketplace.name} is a plugin marketplace; choose a plugin with --plugin <name>:\n` +
-        marketplace.plugins.map((p) => `  ${p.name}${p.version ? ` ${p.version}` : ""}${p.description ? ` — ${p.description}` : ""}`).join("\n"),
+      `${marketplace.name} is a plugin marketplace with ${marketplace.plugins.length} plugin${marketplace.plugins.length === 1 ? "" : "s"}; choose one with --plugin <name>:\n` +
+        marketplace.plugins.map((p) => `  ${p.name}${p.version ? ` ${p.version}` : ""}${p.description ? ` — ${oneLine(p.description)}` : ""}`).join("\n"),
     );
   }
 }
@@ -134,7 +138,15 @@ async function fetchGit(loc: Extract<PluginLocation, { kind: "git" }>, env: Node
     return { dir, commit, cleanup };
   } catch (err) {
     await cleanup();
-    throw new ValidationError(`could not fetch ${loc.url}${loc.ref ? ` (${loc.ref})` : ""}: ${errorMessage(err).split("\n")[0]}`);
+    // git's own last words say why (the command line in the message does not).
+    const stderr = String((err as { stderr?: unknown }).stderr ?? "").trim().split("\n").filter(Boolean);
+    const last = stderr.at(-1) ?? errorMessage(err).split("\n")[0] ?? "";
+    const why = /could not read Username|Authentication failed|terminal prompts disabled/.test(last)
+      ? "the repository asks for a login: it is private, renamed or deleted"
+      : /not our ref|no such remote ref|couldn't find remote ref|upload-pack: not our ref/i.test(last)
+        ? `the pinned ${loc.sha ? "commit" : "ref"} is not in the repository (any more)`
+        : last.replace(/^fatal:\s*/, "");
+    throw new ValidationError(`could not fetch ${loc.url}${loc.ref ? ` (${loc.ref})` : ""}${loc.sha ? ` at ${loc.sha.slice(0, 12)}` : ""}: ${why}`);
   }
 }
 

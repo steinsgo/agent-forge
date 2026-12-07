@@ -54,6 +54,34 @@ export function forgeAgentName(name: string): string {
   return cleaned;
 }
 
+/**
+ * Claude Code reads frontmatter that strict YAML rejects — most often a
+ * description with unquoted ": " in it ("Examples: Context: …"). Read such a
+ * block line by line as `key: value` (indented lines continue the value), then
+ * give each value YAML's reading when it has one (lists, numbers, quotes).
+ */
+export function lenientFrontmatter(block: string): Record<string, unknown> {
+  const raw: Record<string, string> = {};
+  let key: string | undefined;
+  for (const line of block.split(/\r?\n/)) {
+    const m = /^([A-Za-z_][A-Za-z0-9_-]*):(?:[ \t]+(.*)|[ \t]*)$/.exec(line);
+    if (m) {
+      key = m[1] as string;
+      raw[key] = (m[2] ?? "").trim();
+    } else if (key !== undefined && /^\s/.test(line) && line.trim()) raw[key] = `${raw[key]} ${line.trim()}`.trim();
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    try {
+      const parsed: unknown = parseYaml(v);
+      out[k] = parsed === null || parsed === undefined ? v : parsed;
+    } catch {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 const listOf = (v: unknown, key: string, where: string): string[] => {
   if (v === undefined || v === null) return [];
   if (typeof v === "string") return v.split(",").map((s) => s.trim()).filter(Boolean);
@@ -78,7 +106,8 @@ export function convertSubagent(text: string, opts: ConvertOptions = {}): Conver
   try {
     fm = parseYaml(m[1] as string);
   } catch (err) {
-    throw new ValidationError(`${where}: invalid YAML: ${errorMessage(err)}`);
+    fm = lenientFrontmatter(m[1] as string);
+    if (typeof (fm as Record<string, unknown>)["name"] !== "string") throw new ValidationError(`${where}: invalid YAML: ${errorMessage(err)}`);
   }
   if (!fm || typeof fm !== "object" || Array.isArray(fm)) throw new ValidationError(`${where}: frontmatter must be a mapping`);
   const f = fm as Record<string, unknown>;

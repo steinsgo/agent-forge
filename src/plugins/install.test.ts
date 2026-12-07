@@ -157,4 +157,39 @@ describe("forge plugin add (Claude Code plugins)", () => {
     expect(r.plugin.source).toBe(`file://${src}`);
     expect(r.skills).toEqual(["release-notes"]);
   });
+
+  it("reads marketplaces the way the official one is written: url sources with a folder, components in the entry", async () => {
+    const market = join(tmp, "market2");
+    const plugin = await makePlugin(join(market, "plugins", "box"), "box");
+    await put(join(plugin, "extra-skills", "box-legal", "SKILL.md"), "---\nname: box-legal\ndescription: Legal workflows in Box\n---\nCheck contracts.\n");
+    await put(
+      join(market, ".claude-plugin", "marketplace.json"),
+      JSON.stringify({
+        name: "real-shaped",
+        owner: { name: "x" },
+        renames: { old: "box" },
+        plugins: [
+          // With a plugin.json, the entry's component paths add to it (strict: true, the default).
+          { name: "box", source: "./plugins/box", skills: ["./extra-skills/box-legal"], lspServers: { ts: { command: "tsserver" } } },
+          { name: "remote", source: { source: "url", url: "https://github.com/acme/monorepo.git", path: "claude-plugin/remote", sha: "a".repeat(40) } },
+          { name: "remote-bad", source: { source: "url", url: "https://github.com/acme/monorepo.git", path: "../escape" } },
+        ],
+      }),
+    );
+    const r = await installPlugin(market, paths, { plugin: "box" });
+    expect(r.skills.sort()).toEqual(["box-legal", "release-notes"]);
+    expect(r.skipped.join("\n")).toMatch(/LSP servers \(Claude Code only\)/);
+    const { locateEntry, readMarketplace } = await import("./read.js");
+    const m = await readMarketplace(market);
+    const remote = m?.plugins.find((p) => p.name === "remote");
+    expect(await locateEntry(m as NonNullable<typeof m>, remote as NonNullable<typeof remote>)).toEqual({
+      kind: "git",
+      url: "https://github.com/acme/monorepo.git",
+      subdir: "claude-plugin/remote",
+      sha: "a".repeat(40),
+    });
+    await expect(installPlugin(market, paths, { plugin: "remote-bad" })).rejects.toThrow(/"path" must be a relative path inside the repository/);
+    const listing = await installPlugin(market, paths).catch((e: Error) => e.message);
+    expect(listing).toMatch(/^real-shaped is a plugin marketplace with 3 plugins; choose one with --plugin <name>:/);
+  });
 });

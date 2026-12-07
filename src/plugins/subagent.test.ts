@@ -57,4 +57,26 @@ describe("convertSubagent (Claude Code subagent → forge agent)", () => {
     expect(() => convertSubagent("---\ndescription: x\n---\nbody")).toThrow(/"name" is required/);
     expect(() => convertSubagent("---\nname: x\n---\n")).toThrow(/body .* is empty/);
   });
+
+  it("reads frontmatter Claude Code accepts but strict YAML does not (unquoted colons in the description)", () => {
+    const r = convertSubagent(
+      [
+        "---",
+        "name: silent-failure-hunter",
+        'description: Use this agent when reviewing error handling. Examples: <example>Context: Daisy finished a feature. user: "Check it"</example>',
+        "tools: [Read, Grep]",
+        "maxTurns: 9",
+        "model: inherit",
+        "---",
+        "You audit error handling.",
+      ].join("\n"),
+    );
+    const def = parseAgentDefinition(r.text);
+    expect(def.description).toBe('Use this agent when reviewing error handling. Examples: <example>Context: Daisy finished a feature. user: "Check it"</example>');
+    expect(def.tools).toEqual(["read_file", "search_text"]);
+    expect(def.maxTurns).toBe(9);
+    expect(def.model).toBeUndefined();
+    // Without a readable name the original YAML error is what the user sees.
+    expect(() => convertSubagent("---\ndescription: a: b\n---\nx")).toThrow(/invalid YAML/);
+  });
 });

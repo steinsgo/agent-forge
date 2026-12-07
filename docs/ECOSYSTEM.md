@@ -103,8 +103,10 @@ bridge).
 
 **Verified:** offline, end to end — forge's own MCP client starts
 `forge mcp serve --provider echo`, lists the tools, runs an agent, and the
-server exits by itself when the client closes stdin. Not yet tried from Claude
-Desktop or Cursor themselves.
+server exits by itself when the client closes stdin. Claude Code 2.1.337
+connects to it (`claude mcp add … -- forge mcp serve`, then `claude mcp get
+forge`: "√ Connected"); no model call was made through it. Not yet tried from
+Claude Desktop or Cursor.
 
 ## Adding MCP servers
 
@@ -241,9 +243,17 @@ conversion:
 | `effort`, `maxTurns`, `memory`, `experimental.cacheTtl` | `effort`, `maxTurns`, `memory: true`, `cacheTtl` |
 | `permissionMode`, `hooks`, `mcpServers`, `isolation`, `color`, `initialPrompt`… | dropped and reported, **never applied** — an imported file can never give an agent more than forge's own rules allow |
 
-**Verified:** offline, with plugin and marketplace fixtures built in the
-tests (folder, `file://` git repository, marketplace with relative and
-refused sources, conflicts, reinstall, remove with an edited file, the
-workspace opening with the result). Not yet tried against plugins from a
-public marketplace.
+**Verified:** with fixtures in the tests (folder, `file://` git repository,
+marketplace with relative and refused sources, conflicts, reinstall, remove
+with an edited file, the workspace opening with the result), and against the
+official marketplace `anthropics/claude-plugins-official` (316 plugins,
+December 2026): all 55 plugins kept inside it read cleanly and their 44
+subagents convert; of a 25-plugin sample of the git-hosted ones, 24 install
+(hundreds of skills, a few agents, MCP servers) and one fails because its
+repository asks for a login (private or deleted — forge says so). Claude
+Code's own `claude plugin validate` passes the folder `forge new plugin`
+writes. What forge learned from the real one: url sources can name a folder
+(`path`), marketplace entries can add component paths, and subagent
+frontmatter is sometimes not strict YAML (unquoted `: ` in descriptions) —
+all handled.
 

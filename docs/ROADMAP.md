@@ -497,6 +497,12 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 125. Scaffolding: `forge new agent|workflow|eval|plugin <name>`
 - [x] 126. docs/ECOSYSTEM.md: every integration point in one place (MCP both ways, plugins,
       Claude Code interop, the Action, embedding the library), linked from the README
+- [x] 127. Checked against the real ecosystem (no model calls): Claude Code connects to
+      `forge mcp serve`; the official plugin marketplace (316 plugins) — all 55 local plugins
+      read, their 44 subagents convert, 24 of 25 sampled git-hosted plugins install (the 25th
+      repository needs a login, and the error now says so); `claude plugin validate` passes
+      `forge new plugin`. Fixed on the way: url sources with `path`, component paths in
+      marketplace entries, lenient subagent frontmatter, compact marketplace listing
 
 ## Later / ideas
 

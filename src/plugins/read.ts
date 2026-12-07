@@ -113,8 +113,19 @@ export async function readPluginDir(root: string, entry?: Record<string, unknown
   const dir = resolve(root);
   if (!existsSync(dir) || !(await lstat(dir)).isDirectory()) throw new ValidationError(`${root} is not a directory`);
   const manifestFile = join(dir, MANIFEST);
-  const raw = existsSync(manifestFile) ? await readJson(manifestFile, MANIFEST) : (entry ?? {});
-  if (!isRecord(raw)) throw new ValidationError(`${MANIFEST} must be a JSON object`);
+  const own = existsSync(manifestFile) ? await readJson(manifestFile, MANIFEST) : undefined;
+  if (own !== undefined && !isRecord(own)) throw new ValidationError(`${MANIFEST} must be a JSON object`);
+  // Without plugin.json the marketplace entry is the manifest; with one, the entry's component fields add to it.
+  const raw: Record<string, unknown> = own ? { ...own } : { ...(entry ?? {}) };
+  if (own && entry) {
+    for (const key of ["skills", "agents", "commands"] as const) {
+      const extra = paths(entry[key]);
+      if (extra.length) raw[key] = [...paths(own[key]), ...extra];
+    }
+    if (entry["mcpServers"] !== undefined) raw["mcpServers"] = [...(Array.isArray(own["mcpServers"]) ? own["mcpServers"] : own["mcpServers"] !== undefined ? [own["mcpServers"]] : []), entry["mcpServers"]];
+    if (entry["hooks"] !== undefined) raw["hooks"] = entry["hooks"];
+    if (entry["lspServers"] !== undefined) raw["lspServers"] = entry["lspServers"];
+  }
   const name = typeof raw["name"] === "string" ? raw["name"] : typeof entry?.["name"] === "string" ? (entry["name"] as string) : basename(dir);
   if (!PLUGIN_NAME_RE.test(name)) throw new ValidationError(`plugin name "${name}" must be letters, digits, ., _ and - (at most 64)`);
   const author = raw["author"];
@@ -169,6 +180,7 @@ export async function readPluginDir(root: string, entry?: Record<string, unknown
   const commands = paths(raw["commands"]).length || isRecord(raw["commands"]) ? -1 : (await mdFiles(join(dir, "commands"), true)).length;
   if (commands !== 0) skipped.push(`${commands > 0 ? `${commands} ` : ""}slash command${commands === 1 ? "" : "s"} (forge has no slash commands; skills cover the same ground)`);
   if (existsSync(join(dir, "hooks", "hooks.json")) || raw["hooks"] !== undefined) skipped.push("hooks (forge never runs a plugin's hooks)");
+  if (raw["lspServers"] !== undefined && !existsSync(join(dir, ".lsp.json"))) skipped.push("LSP servers (Claude Code only)");
   for (const [what, file] of [
     ["LSP servers", ".lsp.json"],
     ["output styles", "output-styles"],
@@ -271,19 +283,23 @@ export async function locateEntry(market: Marketplace, entry: MarketplaceEntry):
     if (typeof u !== "string" || !/^https:\/\/[A-Za-z0-9.-]+(:\d+)?\/[A-Za-z0-9._~/%-]+$/.test(u)) throw new ValidationError(`${what}: git url must be a plain https:// URL`);
     return u;
   };
+  // A folder inside the repository: required for git-subdir, and marketplaces give url/github sources one too.
+  const subdir = (required: boolean): { subdir?: string } => {
+    const path = s["path"];
+    if (path === undefined && !required) return {};
+    if (typeof path !== "string" || !path || isAbsolute(path) || path.split(/[\\/]/).includes("..")) throw new ValidationError(`${what}: "path" must be a relative path inside the repository`);
+    return { subdir: path };
+  };
   switch (s["source"]) {
     case "github": {
       const repo = s["repo"];
       if (typeof repo !== "string" || !REPO_RE.test(repo)) throw new ValidationError(`${what}: "repo" must be owner/name`);
-      return { kind: "git", url: `https://github.com/${repo}.git`, ...pin };
+      return { kind: "git", url: `https://github.com/${repo}.git`, ...subdir(false), ...pin };
     }
     case "url":
-      return { kind: "git", url: httpsGit(s["url"]), ...pin };
-    case "git-subdir": {
-      const path = s["path"];
-      if (typeof path !== "string" || !path || isAbsolute(path) || path.split(/[\\/]/).includes("..")) throw new ValidationError(`${what}: "path" must be a relative path inside the repository`);
-      return { kind: "git", url: httpsGit(s["url"]), subdir: path, ...pin };
-    }
+      return { kind: "git", url: httpsGit(s["url"]), ...subdir(false), ...pin };
+    case "git-subdir":
+      return { kind: "git", url: httpsGit(s["url"]), ...subdir(true), ...pin };
     case "npm":
     case "archive":
     case "command":
