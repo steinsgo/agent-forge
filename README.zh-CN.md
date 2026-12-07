@@ -13,6 +13,7 @@
 | **可观测性** | 类型化事件流；trace 与运行索引落盘；`forge trace`、`forge context`；本地面板展示成本拆分、运行瀑布图、上下文构成图和评测结果。 |
 | **跨厂商调度** | 任意 agent 都可以交给 Claude Code、Codex CLI 或 Gemini CLI 执行（`model: codex`、`--provider claude-code`），用它们各自的登录态，不需要 API key；也可以跑在任何 OpenAI 兼容 API 上：OpenAI、Ollama、vLLM、LM Studio、OpenRouter（`--provider openai`、`model: openai:<模型>`）。同一个工作流可以混用多家；skill、预算、账本、trace 照常工作。见 [docs/BACKENDS.md](docs/BACKENDS.md) 和 [docs/PROVIDERS.md](docs/PROVIDERS.md)。 |
 | **评测（Evals）** | 用 YAML 写测试任务和检查项（包含/正则/调用了哪些工具/成本、token、轮数上限/LLM 评审）；`forge eval run` 保存每个用例的通过率、成本和 token，`forge eval compare` 逐用例对比换模型、改 skill 或换上下文预设前后的变化。见 [docs/EVALS.md](docs/EVALS.md)。 |
+| **生态** | 和你已经在用的工具接在一起：`forge mcp serve` 把 forge 的 agent、工作流、记忆和技能放进 Claude Code、Claude Desktop、Cursor；`forge plugin add` 安装 Claude Code 插件和插件市场，`forge agents import` 导入 `.claude/agents`；`forge mcp add` 一条命令配置常用 MCP 服务器；GitHub Action 把评测套件作为 CI 检查。见 [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md)。 |
 | **离线优先** | `ScriptedProvider` + prompt cache 模拟器：测试、演示、基准测试都不需要 API key。 |
 | **MCP** | 读取 `.forge/mcp.json`（或项目 `.mcp.json`）里的 MCP 服务器（本地 stdio，或远程 Streamable HTTP：`"type": "http"`、`url`、`headers`），agent 定义里写 `mcp: [服务器名]` 即可使用其工具。服务器只在用到它的 agent 运行时才启动；子进程环境会去掉 `*KEY*`/`*TOKEN*` 等凭据变量，需要的密钥请在配置的 `env` 里显式写 `"${GITHUB_TOKEN}"`。`.mcp.json` 等同于代码：配置首次使用前需要信任（`forge run`/`chat` 会列出命令并询问，或审阅后运行 `forge mcp trust`），信任记录保存在仓库之外，按文件内容生效，改动后会重新询问。 |
 
