@@ -159,6 +159,39 @@ that came with a `git pull` — still has to be reviewed and trusted
 (`forge mcp list`, `forge mcp trust`). An agent gets a server's tools with
 `mcp: [name]` (or `mcp: true`) in its definition.
 
+### Using MCP servers in agents
+
+The config is the usual format — `{"mcpServers": {"files": {"command": "npx",
+"args": ["-y", "@modelcontextprotocol/server-filesystem", "."]}}}` — in
+`.forge/mcp.json` or a project `.mcp.json`. An agent with `mcp: [files]` (or
+`mcp: true` for every configured server) gets the tools as `files__<tool>`;
+`forge mcp list --connect` shows what each server offers. Remote servers speak
+Streamable HTTP: `{"type": "http", "url": "https://…/mcp", "headers":
+{"Authorization": "Bearer ${TOKEN}"}}` (`${VAR}` is expanded only after the
+config is trusted, and the trust prompt shows the URL and headers as written;
+the legacy SSE transport is not supported; a server that ends the session —
+restarted, or expired it — gets a new one, as the spec requires).
+
+Servers start only when an agent that uses them runs (`forge mcp list` without
+`--connect` never spawns them) and get the environment **without**
+credential-like variables: pass a secret explicitly, e.g. `"env":
+{"GITHUB_TOKEN": "${GITHUB_TOKEN}"}`. A repository's `.mcp.json` is code, so a
+config starts only once you trust it: `forge run`/`chat` show its commands and
+ask (`--yes` trusts it), or review it and run `forge mcp trust`. Approvals are
+stored outside the repo (`~/.config/agent-forge/trusted-mcp.json`, or
+`$FORGE_HOME`) for the exact file content — editing the file asks again; the
+dashboard never prompts.
+
+**Verified:** remote servers against DeepWiki's public MCP server (4.0.2:
+initialize, tools/list, tools/call), including a Claude Code agent calling it
+through the tool bridge ($0.0032). Local servers against the official
+`@modelcontextprotocol/server-filesystem` 2.4.1 (14 tools listed; reads,
+listings and its access-denied errors flow through an agent run; servers stop
+on close), `@modelcontextprotocol/server-everything` 2.4.0 (text, images,
+structured content, resource links, long-running operations) and
+`server-memory` 1.0.0 (an agent run that creates and searches knowledge-graph
+entities through the trust gate).
+
 ## forge's skills in Claude Code
 
 This repository is also a Claude Code plugin marketplace

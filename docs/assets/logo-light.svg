@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="116" height="110" viewBox="4 -2 116 110" role="img" aria-label="agent-forge">
+  <!-- An anvil; the sparks flying off it are joined like a small agent graph. -->
+  <path d="M76 45 L60 28 M76 45 L98 30 M60 28 L80 13 M98 30 L80 13" fill="none" stroke="#9a9a9a" stroke-width="3" stroke-linecap="round" />
+  <circle cx="60" cy="28" r="6.5" fill="#f47230" />
+  <circle cx="80" cy="13" r="6.5" fill="#f2a600" />
+  <circle cx="98" cy="30" r="6.5" fill="#ec4647" />
+  <circle cx="45" cy="37" r="2.5" fill="#f2a600" />
+  <circle cx="111" cy="41" r="2.5" fill="#f47230" />
+  <circle cx="94" cy="3" r="2" fill="#ec4647" />
+  <path fill="#257de0" d="M8 50 C20 50 28 46 38 46 H110 a4 4 0 0 1 4 4 V58 a4 4 0 0 1 -4 4 H44 C32 62 20 56 8 50 Z" />
+  <path fill="#191919" d="M50 65 H102 L93 80 C91 84 93 88 98 88 H106 a4 4 0 0 1 4 4 V104 H42 V92 a4 4 0 0 1 4 -4 H54 C59 88 61 84 59 80 Z" />
+</svg>

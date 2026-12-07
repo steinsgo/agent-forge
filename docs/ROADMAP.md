@@ -544,6 +544,23 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       connects to the installed `forge mcp serve`. Fixed on the way: `forge … | head` crashed with an
       EPIPE stack trace (output now stops quietly), and doctor no longer warns about agents that read
       AGENTS.md / CLAUDE.md "when there is one" in a workspace that has none
+- [x] 137. README redesign after studying 24 well-known READMEs (uv, opencode, langgraph, excalidraw,
+      lobe-chat, ragflow, codex, claude-code…): centered header with a light/dark logo
+      (`docs/assets/logo-*.svg`), badges, a language switcher (English · 简体中文 · 日本語, the
+      Japanese README is new), a nav row, real dashboard screenshots in both themes as the hero
+      (`scripts/readme-images.mts`, WebP), highlights, a three-step quick start, every command and
+      the live measurements in collapsible blocks; the MCP details moved to ECOSYSTEM.md. Checked by
+      rendering with cmark-gfm + GitHub's markdown CSS in Chromium, light/dark, desktop/phone (the
+      CI badge is GitHub's own, so it shows only to people who can see the private repository)
+- [ ] 138. `forge mcp search` / `forge mcp add <io.github.x/y>` from the official MCP Registry
+      (`registry.modelcontextprotocol.io/v0.1/servers?search=…&version=latest`, and
+      `/v0.1/servers/{name}/versions/latest`). Survey of 6,000 latest entries (Dec 2026): 5,412 remote
+      only, 318 package only, 252 both; remotes are streamable-http 5,725 vs sse 59 (forge has no SSE);
+      packages npm 426, mcpb 83, pypi 68, oci 17, cargo 17; 28 packages use runtimeArguments (can make
+      npx/uvx/docker run other code: refuse or show them), 7 need an argument without a value, 56
+      remotes have `{vars}` in the URL. Plan: npm → `npx -y id@version`, pypi → `uvx`, remote →
+      `type: http`; secrets and `{placeholders}` as `${VAR}`; strict identifier/version checks (no
+      leading `-`); all registry text through `terminalSafe`; injectable fetch for offline tests
 
 ## Later / ideas
 

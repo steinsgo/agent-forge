@@ -22,6 +22,7 @@ npx vitest run src/skills   # run one module's tests
 npx tsx scripts/demo-workspace.mts <dir>            # realistic workspace from offline runs
 npx tsx scripts/e2e-dashboard.mts <dir> <shots-dir> # Chromium check of every dashboard page
 npx tsx scripts/navigation-sizes.mts [repo] [query]  # measured repo_map/list_files/search_text sizes
+npx tsx scripts/readme-images.mts <ws> <out-dir>    # README screenshots (light/dark) from the demo workspace
 npx tsx examples/live-smoke.ts                      # live API smoke test (needs a key)
 ```
 
@@ -79,7 +80,7 @@ examples/        research-team (offline multi-agent), live-smoke
 templates/team/  `forge init --template team` (agents + report workflow + eval suite)
 templates/cross-vendor/  `forge init --template cross-vendor` (second-opinion workflow)
 skills/          bundled example skills
-scripts/         demo workspace + dashboard e2e, asset copy for build
+scripts/         demo workspace + dashboard e2e, README images, asset copy for build
 docs/            ROADMAP, ARCHITECTURE, ECOSYSTEM, SKILLS, WORKFLOWS, EVALS, PROVIDERS, BACKENDS, BENCHMARKS, RESEARCH,
                  NIGHTLY_REPORT
 ```
