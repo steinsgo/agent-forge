@@ -63,6 +63,8 @@ src/
                  access modes (user-granted ceiling), detectBackends
   serve/         forge as MCP tools (forgeMcpTools: run_agent, run_workflow, memory,
                  skills, cost_report) for `forge mcp serve` (src/mcp/stdio-server.ts)
+  plugins/       Claude Code plugins/marketplaces → forge files (read, subagent conversion,
+                 install/remove with .forge/plugins.json lock); nothing from a plugin runs
   evals/         eval suites (.forge/evals/*.yaml): checks incl. LLM judge, runner
                  (memory snapshot, cost cap, repeat), saved runs + comparison
   tools/         workspace-confined file tools (symlink-safe)

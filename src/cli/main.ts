@@ -1,7 +1,7 @@
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { errorMessage } from "../core/errors.js";
 import { processIo, type Io } from "./format.js";
-import { COMMANDS, registerCommands, type Command } from "./commands.js";
+import { agentsCommand, COMMANDS, registerCommands, type Command } from "./commands.js";
 import { budgetCommand, ledgerCommand } from "./cost-commands.js";
 import { benchCommand } from "./bench-command.js";
 import { chatCommand } from "./chat-command.js";
@@ -16,8 +16,9 @@ import { pruneCommand } from "./prune-command.js";
 import { runCommand } from "./run-command.js";
 import { workflowCommand } from "./workflow-command.js";
 import { skillsCommand } from "./skill-commands.js";
+import { agentsCommandWithImport, pluginCommand } from "./plugin-command.js";
 
-registerCommands({ run: runCommand, chat: chatCommand, skills: skillsCommand, memory: memoryCommand, ledger: ledgerCommand, budget: budgetCommand, dashboard: dashboardCommand, bench: benchCommand, doctor: doctorCommand, workflow: workflowCommand, eval: evalCommand, context: contextCommand, mcp: mcpCommand, export: exportCommand, prune: pruneCommand });
+registerCommands({ agents: agentsCommandWithImport(agentsCommand), plugin: pluginCommand, run: runCommand, chat: chatCommand, skills: skillsCommand, memory: memoryCommand, ledger: ledgerCommand, budget: budgetCommand, dashboard: dashboardCommand, bench: benchCommand, doctor: doctorCommand, workflow: workflowCommand, eval: evalCommand, context: contextCommand, mcp: mcpCommand, export: exportCommand, prune: pruneCommand });
 
 export { VERSION } from "./version.js";
 import { VERSION } from "./version.js";

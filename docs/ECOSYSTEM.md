@@ -6,6 +6,7 @@ them. This page lists every integration point in one place.
 | Direction | What | Where |
 |-----------|------|-------|
 | other tools → forge | **`forge mcp serve`**: forge's agents, workflows, memory, skills and costs as MCP tools for Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI or any MCP client | [below](#forge-as-an-mcp-server) |
+| Claude Code → forge | **`forge plugin add`**: Claude Code plugins and marketplaces (skills, subagents, MCP servers); **`forge agents import`**: your `.claude/agents` | [below](#claude-code-plugins-and-subagents) |
 | forge → other tools | MCP servers in `.forge/mcp.json` / `.mcp.json` as tools for forge agents | [README](../README.md#cli), `forge mcp list` |
 | forge → vendor CLIs | agents that run inside Claude Code, Codex CLI or Gemini CLI, with forge's tools bridged in | [BACKENDS.md](BACKENDS.md) |
 | traces → observability | OpenTelemetry (OTLP/JSON) export for Jaeger, Tempo, Langfuse… | `forge export` |
@@ -103,3 +104,66 @@ bridge).
 `forge mcp serve --provider echo`, lists the tools, runs an agent, and the
 server exits by itself when the client closes stdin. Not yet tried from Claude
 Desktop or Cursor themselves.
+
+## Claude Code plugins and subagents
+
+forge reads the [Claude Code plugin format](https://code.claude.com/docs/en/plugins/manifest-reference)
+directly, so a plugin written for Claude Code — or one of the many in public
+marketplaces — installs into a forge workspace:
+
+```bash
+forge plugin add ./my-plugin                                   # a folder
+forge plugin add https://github.com/acme/forge-pack.git        # a git repository
+forge plugin add https://github.com/acme/marketplace.git       # a marketplace: lists its plugins
+forge plugin add https://github.com/acme/marketplace.git --plugin code-review
+forge plugin list
+forge plugin update code-review                                # fetch again, reinstall
+forge plugin remove code-review                                # keeps files you edited since (--force removes them)
+```
+
+What a plugin becomes:
+
+| Plugin part | In forge |
+|-------------|----------|
+| `skills/<name>/SKILL.md` (and manifest `skills` paths) | `.forge/skills/<name>/` — the same skills, progressive disclosure and all |
+| `agents/*.md` (subagents) | `.forge/agents/<name>.md`, converted (see below) |
+| `.mcp.json` / manifest `mcpServers` | added to the MCP config forge reads; `${CLAUDE_PLUGIN_ROOT}` points at the plugin's copy (`${FORGE_ROOT}/.forge/plugins/<name>`). **The config then has to be trusted again** (`forge mcp list`, `forge mcp trust`) before any server starts |
+| `forge/agents/*.md`, `forge/workflows/*.yaml`, `forge/evals/*.yaml` | forge's own extras, copied as they are — a plugin can ship Claude Code parts and forge parts side by side |
+| `commands/`, `hooks/`, `.lsp.json`, output styles, Claude Code workflows, `bin/` | not installed, and listed as skipped. **forge never runs a plugin's hooks** |
+
+The whole plugin is also copied to `.forge/plugins/<name>/` (without `.git`,
+`node_modules` and symlinks) for files its servers or instructions refer to,
+and `.forge/plugins.json` records every file it put in the workspace with a
+content hash: `remove` deletes exactly those, and leaves the ones you changed.
+
+Installing is all or nothing: if a skill, agent, workflow, eval suite or MCP
+server name is already taken, nothing is written (`--force` replaces them).
+Nothing from the plugin is executed on install. Marketplace entries are
+someone else's content, so their git sources must be plain `https://` URLs,
+paths must stay inside the marketplace, and `command`, `npm` and `archive`
+sources are refused — install those plugins from their git repositories.
+
+### Subagents
+
+`forge agents import .claude/agents` (or `~/.claude/agents`, or single files)
+converts Claude Code subagents into forge agents; plugins use the same
+conversion:
+
+| Subagent field | forge agent |
+|----------------|-------------|
+| `tools: Read, Grep, Glob, LS` | `read_file`, `search_text`, `list_files` |
+| `Edit`, `Write`, `MultiEdit` / `Bash` | `write_file` / `run_command` — still behind forge's approval gate (`--yes` or a prompt) |
+| `mcp__github__*` | `mcp: [github]` |
+| no `tools` (Claude Code: everything) | forge's read-only tools: `read_file`, `list_files`, `search_text`, `repo_map` |
+| `WebFetch`, `WebSearch`, `Task`, `TodoWrite`… | dropped (no forge equivalent), and said so |
+| `model: sonnet \| opus \| haiku \| fable` | the newest model id of that family; `inherit` → the workspace default |
+| `skills: [a, b]` | `skills` and `preloadSkills` (Claude Code preloads them too) |
+| `effort`, `maxTurns`, `memory`, `experimental.cacheTtl` | `effort`, `maxTurns`, `memory: true`, `cacheTtl` |
+| `permissionMode`, `hooks`, `mcpServers`, `isolation`, `color`, `initialPrompt`… | dropped and reported, **never applied** — an imported file can never give an agent more than forge's own rules allow |
+
+**Verified:** offline, with plugin and marketplace fixtures built in the
+tests (folder, `file://` git repository, marketplace with relative and
+refused sources, conflicts, reinstall, remove with an edited file, the
+workspace opening with the result). Not yet tried against plugins from a
+public marketplace.
+

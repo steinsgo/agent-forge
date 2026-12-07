@@ -18,3 +18,4 @@ export * from "./mcp/index.js";
 export * from "./backends/index.js";
 export * from "./evals/index.js";
 export * from "./serve/index.js";
+export * from "./plugins/index.js";

@@ -84,7 +84,8 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge chat` | interactive session in one trace (`/new`, `/cost`, `/exit`) |
 | `forge workflow list\|show\|run` | declarative YAML workflows (`--resume` after a failure) |
 | `forge eval list\|run\|history\|show\|compare\|add` | eval suites in `.forge/evals/*.yaml`: pass rate, cost and tokens per case, run-to-run comparison; `--model a,b --context x,y --skills on,off` compares models/presets/skills side by side (`--repeat`, `--max-cost`, `--label`; for CI `--junit`, `--baseline` with `--max-cost-increase` / `--max-token-increase` gates); `add --from-trace latest` turns a real run into a case |
-| `forge agents` | agent definitions in `.forge/agents/*.md` |
+| `forge agents [import <dir>]` | agent definitions in `.forge/agents/*.md`; `import .claude/agents` converts Claude Code subagents |
+| `forge plugin add\|list\|update\|remove` | Claude Code plugins and marketplaces as forge skills, agents, workflows and MCP servers ([docs/ECOSYSTEM.md](docs/ECOSYSTEM.md)) |
 | `forge runs` / `forge trace <id\|latest>` | runs and their event timelines |
 | `forge skills list\|usage\|show\|validate\|new\|enable\|disable` | manage skills, see their token cost and which ones agents actually load |
 | `forge memory list\|search\|add\|forget\|compact` | inspect and edit agent memory |

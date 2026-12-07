@@ -285,7 +285,8 @@ export class Forge {
           forge.mcpWarnings.push(`${relative(paths.root, mcpFile)} is a symlink: its MCP servers are not loaded (copy the file instead)`);
         } else {
           const text = await readFile(mcpFile, "utf8");
-          const cfg = parseMcpConfigText(text, mcpFile);
+          // ${FORGE_ROOT} is the workspace root (plugins installed with `forge plugin add` refer to their copy through it).
+          const cfg = parseMcpConfigText(text, mcpFile, { env: { ...process.env, FORGE_ROOT: paths.root } });
           forge.mcpConfigFile = mcpFile;
           forge.mcpConfigDigest = mcpConfigDigest(text);
           forge.mcpServerTemplates = parseMcpConfigText(text, mcpFile, { expand: false }).servers;

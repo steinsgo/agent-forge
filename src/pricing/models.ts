@@ -145,6 +145,22 @@ const BUILTIN: ModelPricing[] = [
 
 export const DEFAULT_MODEL = "claude-opus-5-5";
 
+/**
+ * Family aliases as Claude Code subagents write them (`model: sonnet`), mapped
+ * to the newest model of that family. Used when importing subagents and plugins.
+ */
+export const MODEL_ALIASES: Readonly<Record<string, string>> = {
+  opus: "claude-opus-5-5",
+  sonnet: "claude-sonnet-5-5",
+  haiku: "claude-haiku-5-5",
+  fable: "claude-fable-5-2",
+};
+
+/** `sonnet` → `claude-sonnet-5-5`; anything else unchanged. */
+export function resolveModelAlias(model: string): string {
+  return MODEL_ALIASES[model.trim().toLowerCase()] ?? model;
+}
+
 /** Built-in prices plus registerPricing() calls: permanent for the process. */
 const base = new Map<string, ModelPricing>(BUILTIN.map((p) => [p.id, p]));
 /** Prices from open workspaces' `.forge/pricing.json`, oldest first; the newest one applies. */
