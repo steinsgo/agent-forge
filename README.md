@@ -86,7 +86,8 @@ forge dashboard                         # http://127.0.0.1:4317
 | `forge workflow list\|show\|run` | declarative YAML workflows (`--resume` after a failure) |
 | `forge eval list\|run\|history\|show\|compare\|add` | eval suites in `.forge/evals/*.yaml`: pass rate, cost and tokens per case, run-to-run comparison; `--model a,b --context x,y --skills on,off` compares models/presets/skills side by side (`--repeat`, `--max-cost`, `--label`; for CI `--junit`, `--baseline` with `--max-cost-increase` / `--max-token-increase` gates); `add --from-trace latest` turns a real run into a case |
 | `forge new agent\|workflow\|eval\|skill\|plugin <name>` | a commented starting point that loads as written; `plugin` makes a shareable Claude Code-format plugin folder |
-| `forge agents [import <dir>]` | agent definitions in `.forge/agents/*.md`; `import .claude/agents` converts Claude Code subagents |
+| `forge agents [import <dir>\|export]` | agent definitions in `.forge/agents/*.md`; `import .claude/agents` converts Claude Code subagents, `export` writes them back as subagents |
+| `forge plugin pack <dir> --name n` | the workspace's skills, agents, workflows and evals as a plugin folder in Claude Code's format, to share |
 | `forge plugin search\|add\|list\|update\|remove\|marketplace` | Claude Code plugins and marketplaces as forge skills, agents, workflows and MCP servers: `forge plugin search postgres`, `forge plugin add neon@claude-plugins-official` ([docs/ECOSYSTEM.md](docs/ECOSYSTEM.md)) |
 | `forge runs` / `forge trace <id\|latest>` | runs and their event timelines |
 | `forge skills list\|usage\|show\|validate\|new\|enable\|disable` | manage skills, see their token cost and which ones agents actually load |

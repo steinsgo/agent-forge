@@ -9,6 +9,7 @@ each in a workspace.
 |-----------|------|-------|
 | other tools → forge | **`forge mcp serve`**: forge's agents, workflows, memory, skills and costs as MCP tools for Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI or any MCP client | [below](#forge-as-an-mcp-server) |
 | other tools ↔ forge | **AGENTS.md / CLAUDE.md**: agents read the project's standing instructions (`projectInstructions: true`) | [below](#agentsmd-and-claudemd) |
+| forge → Claude Code | **`forge agents export`**, **`forge plugin pack`**: your agents as Claude Code subagents, your workspace as a shareable plugin | [below](#from-forge-to-claude-code-export-and-pack) |
 | Claude Code → forge | **`forge plugin add`**: Claude Code plugins and marketplaces (skills, subagents, MCP servers); **`forge agents import`**: your `.claude/agents` | [below](#claude-code-plugins-and-subagents) |
 | forge → other tools | MCP servers as tools for forge agents: **`forge mcp add`** from a catalog of well-known servers, or your own | [below](#adding-mcp-servers) |
 | forge → vendor CLIs | agents that run inside Claude Code, Codex CLI or Gemini CLI, with forge's tools bridged in | [BACKENDS.md](BACKENDS.md) |
@@ -167,6 +168,37 @@ its inventory (`claude plugin details forge-skills`: about 500 always-on
 tokens). The repository is private for now, so `steinsgo/agent-forge` works
 for people with access to it (this also holds for the GitHub Action), or once
 it is public.
+
+## From forge to Claude Code: export and pack
+
+```bash
+forge agents export                  # .forge/agents → .claude/agents (Claude Code subagents)
+forge agents export reviewer --to ~/.claude/agents
+forge plugin pack ../team-pack --name team-pack   # skills, agents, workflows, evals as a plugin folder
+```
+
+`forge agents export` writes each agent as a Claude Code subagent that can do
+no more than it could in forge: `read_file` → `Read`, `list_files` → `Glob, LS`,
+`search_text` → `Grep`, `write_file` → `Edit, Write`, `run_command` → `Bash`,
+named MCP servers → `mcp__<server>`, preloaded skills → `skills`, a Claude
+model id as is (other models: the session's model), and `omitClaudeMd: true`
+unless the agent reads project instructions. Agents with no tool Claude Code
+knows are not exported (a subagent without a tools list gets every tool
+there), and delegates, `repo_map`, forge memory and non-Claude models are
+left out with a note.
+
+`forge plugin pack` writes a plugin in Claude Code's format: `skills/` as they
+are, `agents/` exported for Claude Code, and forge's own files under `forge/`
+(agents, workflows, eval suites). Installing it with `forge plugin add` uses
+the exact forge definitions instead of the exported ones; MCP configs are not
+packed (they may hold machine-specific commands or secrets). Share the folder
+as a git repository or list it in a marketplace.
+
+**Verified:** tests round-trip an export through `forge agents import` (same
+tools back) and install a pack into another workspace (agent files byte for
+byte); Claude Code 2.1.337 validates a pack (`claude plugin validate`: passed,
+only a missing listing icon) and installs it from a local marketplace with its
+skill and agent in the inventory.
 
 ## AGENTS.md and CLAUDE.md
 

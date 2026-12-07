@@ -534,6 +534,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       `claude-plugins-official` built in). Tried for real: `forge plugin search postgres` lists
       matches from the official marketplace and `forge plugin add neon@claude-plugins-official`
       installs 7 skills and its (untrusted until reviewed) remote MCP server
+- [x] 134. forge → Claude Code: `forge agents export` (subagents that can do no more than in forge)
+      and `forge plugin pack` (skills, exported agents, forge's exact files under `forge/`); a pack
+      installs in forge byte for byte and Claude Code validates and installs it (skill + agent)
 
 ## Later / ideas
 

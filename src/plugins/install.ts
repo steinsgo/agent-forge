@@ -417,16 +417,19 @@ export async function installPlugin(source: string, paths: WorkspacePaths, opts:
     }
     const agentPlan: { name: string; text: string; tools: string[]; model?: string; notes: string[] }[] = [];
     const copyRel = `.forge/plugins/${name}`;
-    for (const file of contents.subagents) {
-      const converted = convertSubagent(await readFile(file, "utf8"), { source: `${name}/${relPosix(contents.root, file)}`, pluginRoot: copyRel, pluginName: name });
-      if (agentPlan.some((a) => a.name === converted.name)) throw new ValidationError(`plugin "${name}" defines agent "${converted.name}" twice`);
-      agentPlan.push(converted);
-    }
+    // forge's own definitions first: a plugin packed by forge ships both, and the exact one wins.
     for (const file of contents.forgeAgents) {
       const text = await readFile(file, "utf8");
       const def = parseAgentDefinition(text, `${name}/${relPosix(contents.root, file)}`);
       if (agentPlan.some((a) => a.name === def.name)) throw new ValidationError(`plugin "${name}" defines agent "${def.name}" twice`);
       agentPlan.push({ name: def.name, text, tools: def.tools, ...(def.model ? { model: def.model } : {}), notes: [] });
+    }
+    const native = new Set(agentPlan.map((a) => a.name));
+    for (const file of contents.subagents) {
+      const converted = convertSubagent(await readFile(file, "utf8"), { source: `${name}/${relPosix(contents.root, file)}`, pluginRoot: copyRel, pluginName: name });
+      if (native.has(converted.name)) continue; // the plugin's forge/agents/<name>.md is used instead
+      if (agentPlan.some((a) => a.name === converted.name)) throw new ValidationError(`plugin "${name}" defines agent "${converted.name}" twice`);
+      agentPlan.push(converted);
     }
     for (const a of agentPlan) {
       // "assistant" is forge's default agent even without a file: a plugin must not quietly become it.

@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import { importSubagents, installPlugin, isGitSource, readPluginLock, removePlugin, updatePlugin, type PluginInstallReport } from "../plugins/install.js";
 import { addMarketplace, listMarketplaces, marketplaceSource, parsePluginRef, removeMarketplace, searchMarketplaces } from "../plugins/marketplaces.js";
+import { exportAgents, packPlugin } from "../plugins/export.js";
 import { printJson, resolvePaths, type Command } from "./commands.js";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -37,7 +38,7 @@ async function printInstall(io: Io, root: string, r: PluginInstallReport, verb: 
 }
 
 export const pluginCommand: Command = {
-  usage: "plugin [list | add <dir|git-url|name@marketplace> [--plugin name] | search <words> | update <name> | remove <name> | marketplace list|add|remove] [--force]",
+  usage: "plugin [list | add <dir|git-url|name@marketplace> [--plugin name] | search <words> | update <name> | remove <name> | pack <dir> --name n | marketplace list|add|remove] [--force]",
   summary: "Install Claude Code plugins (from a folder, a git repository or a marketplace) as forge skills, agents, workflows and MCP servers",
   help:
     "A plugin's skills go to .forge/skills, its subagents are converted to .forge/agents/*.md (Read → read_file, Grep → search_text,\n" +
@@ -48,8 +49,22 @@ export const pluginCommand: Command = {
     "Known marketplaces (per user, never from a repository; claude-plugins-official is built in): `forge plugin add <plugin>@<marketplace>`,\n" +
     "`forge plugin search <words> [--marketplace name]`, `forge plugin marketplace list | add <git URL or folder> [--as name] | remove <name>`.\n" +
     "remove deletes what the plugin installed but keeps files you edited since (--force deletes them too).\n" +
-    "Claude Code subagents on their own: forge agents import .claude/agents",
-  options: { plugin: { type: "string" }, force: { type: "boolean" }, marketplace: { type: "string" }, as: { type: "string" } },
+    "pack <dir> --name <n>: the workspace's own skills, agents, workflows and eval suites as a plugin folder in Claude Code's format\n" +
+    "  (agents exported for Claude Code, forge's exact files under forge/), to share as a git repository; --agents/--skills/--workflows/--evals a,b pick.\n" +
+    "Claude Code subagents on their own: forge agents import .claude/agents (and forge agents export for the other way).",
+  options: {
+    plugin: { type: "string" },
+    force: { type: "boolean" },
+    marketplace: { type: "string" },
+    as: { type: "string" },
+    name: { type: "string" },
+    version: { type: "string" },
+    description: { type: "string" },
+    agents: { type: "string" },
+    skills: { type: "string" },
+    workflows: { type: "string" },
+    evals: { type: "string" },
+  },
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const [action = "list", target] = args.positionals;
@@ -108,6 +123,33 @@ export const pluginCommand: Command = {
         else {
           io.out(`Removed ${target}: ${r.removed.length} item(s)${r.mcpServers.length ? `, MCP server(s) ${r.mcpServers.join(", ")}` : ""}`);
           for (const k of r.kept) io.err(`kept ${k}: changed since it was installed (--force removes it)`);
+        }
+        return 0;
+      }
+      case "pack": {
+        if (!target) throw new ValidationError("plugin pack needs a folder to write, e.g. forge plugin pack ../my-pack --name my-pack");
+        const name = args.values["name"] as string | undefined;
+        if (!name) throw new ValidationError("plugin pack needs --name (the plugin's name)");
+        const pick = (key: string) => (typeof args.values[key] === "string" ? String(args.values[key]).split(",").map((x) => x.trim()).filter(Boolean) : undefined);
+        const agents = pick("agents");
+        const skills = pick("skills");
+        const workflows = pick("workflows");
+        const evals = pick("evals");
+        const r = await packPlugin(paths, resolve(io.cwd, target), {
+          name,
+          force,
+          ...(args.values["version"] ? { version: String(args.values["version"]) } : {}),
+          ...(args.values["description"] ? { description: String(args.values["description"]) } : {}),
+          ...(agents ? { agents } : {}),
+          ...(skills ? { skills } : {}),
+          ...(workflows ? { workflows } : {}),
+          ...(evals ? { evals } : {}),
+        });
+        if (json) printJson(io, r);
+        else {
+          io.out(`Packed ${name} into ${r.dir}: ${r.skills.length} skill(s), ${r.agents.length} agent(s), ${r.workflows.length} workflow(s), ${r.evals.length} eval suite(s)`);
+          for (const n of r.notes) io.out(style(io, "gray", `  ${t(n)}`));
+          io.out("Share it as a git repository (or list it in a marketplace); forge plugin add <folder or URL> installs it.");
         }
         return 0;
       }
@@ -183,17 +225,31 @@ export async function importAgentsAction(sources: string[], args: { values: Reco
 export function agentsCommandWithImport(list: Command): Command {
   return {
     ...list,
-    usage: "agents [list | import <file|dir>… [--force]]",
+    usage: "agents [list | import <file|dir>… | export [names…] [--to dir]] [--force]",
     summary: "List agent definitions in .forge/agents, or import Claude Code subagents (.claude/agents) as forge agents",
     help:
       "import converts each subagent: tools to forge's (Read → read_file, Grep → search_text, Glob → list_files, Edit/Write → write_file,\n" +
       "Bash → run_command; write and command tools still need approval at run time), mcp__server__* tools to the agent's MCP servers,\n" +
       "model aliases (sonnet, opus, haiku, fable) to model ids, and listed skills are preloaded. permissionMode, hooks and other\n" +
       "Claude Code-only fields are dropped and reported, never applied. A subagent with no tools gets forge's read-only tools.",
-    options: { ...(list.options ?? {}), force: { type: "boolean" } },
+    options: { ...(list.options ?? {}), force: { type: "boolean" }, to: { type: "string" } },
     async run(args, io) {
       if (args.positionals[0] === "import") return importAgentsAction(args.positionals.slice(1), args, io, resolvePaths(args, io));
-      if (args.positionals[0] !== undefined && args.positionals[0] !== "list") throw new ValidationError(`unknown agents action "${args.positionals[0]}" (list or import)`);
+      if (args.positionals[0] === "export") {
+        const paths = resolvePaths(args, io);
+        const dir = resolve(io.cwd, (args.values["to"] as string | undefined) ?? join(paths.root, ".claude", "agents"));
+        const r = await exportAgents(paths, dir, { names: args.positionals.slice(1), force: Boolean(args.values["force"]) });
+        if (args.values["json"]) printJson(io, r);
+        else {
+          for (const w of r.written) {
+            io.out(`exported ${style(io, "bold", w.name)} → ${w.file}`);
+            for (const n of w.notes) io.out(style(io, "gray", `  ${t(n)}`));
+          }
+          for (const sk of r.skipped) io.err(`skipped ${t(sk.name)}: ${t(sk.reason)}`);
+        }
+        return r.written.length ? 0 : 1;
+      }
+      if (args.positionals[0] !== undefined && args.positionals[0] !== "list") throw new ValidationError(`unknown agents action "${args.positionals[0]}" (list, import or export)`);
       return list.run(args, io);
     },
   };
