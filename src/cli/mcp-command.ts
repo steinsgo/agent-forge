@@ -27,6 +27,7 @@ export const mcpCommand: Command = {
     context: { type: "string" },
     timeout: { type: "string" },
     "max-concurrent": { type: "string" },
+    "no-prompts": { type: "boolean" },
     env: { type: "string", multiple: true },
     header: { type: "string", multiple: true },
     url: { type: "string" },

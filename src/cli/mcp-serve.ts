@@ -13,6 +13,7 @@ const PRESETS: readonly string[] = ["off", "light", "balanced", "aggressive", "s
 export const MCP_SERVE_HELP =
   "serve: forge as an MCP server over stdio, for Claude Code, Claude Desktop, Cursor, Codex or any MCP client.\n" +
   `  Tools: ${FORGE_MCP_TOOLS.join(", ")} (--tools a,b to offer fewer; --agents a,b to limit which agents can run).\n` +
+  "  Prompts: each skill (slash commands in Claude Code / Claude Desktop); --no-prompts to leave them out.\n" +
   "  Runs use the workspace's budgets, tracing and context policy; write_file/run_command are denied unless --yes.\n" +
   "  stdout carries the protocol; logs go to stderr. Example (Claude Code):\n" +
   "    claude mcp add forge -- forge mcp serve --root /path/to/project";
@@ -65,6 +66,7 @@ export async function mcpServe(args: CommandArgs, io: Io, root: string, streams:
       ...(tools ? { tools } : {}),
       ...(agents ? { agents } : {}),
       ...(runTimeoutMs !== undefined ? { runTimeoutMs } : {}),
+      prompts: !args.values["no-prompts"],
       onLog: (m) => io.err(`forge mcp: ${m}`),
     });
     const server = serveMcpStdio({

@@ -108,4 +108,17 @@ describe("forge as MCP tools", () => {
     await expect(forgeMcpTools(f, { agents: ["lead"] })).rejects.toThrow(/agent "lead" delegates to helper, which --agents does not include/);
     expect((await forgeMcpTools(f, { agents: ["lead", "helper"] })).tools.length).toBeGreaterThan(0);
   });
+
+  it("offers the workspace's skills as prompts (slash commands in MCP clients)", async () => {
+    const f = await open();
+    const served = await forgeMcpTools(f);
+    expect(served.prompts?.list()).toEqual([
+      { name: "release-notes", description: "Write release notes from a list of merged changes", arguments: [{ name: "task", description: "What to do with this skill (optional)", required: false }] },
+    ]);
+    const got = await served.prompts?.get("release-notes", { task: "v2.3" });
+    expect(got?.messages[0]?.content.text).toMatch(/^Follow the "release-notes" skill below for this task: v2\.3\.\n\n<skill name="release-notes">\nGroup changes by feature/);
+    await expect(served.prompts?.get("ghost", {})).rejects.toThrow(/unknown prompt "ghost"/);
+    expect((await forgeMcpTools(f, { prompts: false })).prompts).toBeUndefined();
+  });
 });
+

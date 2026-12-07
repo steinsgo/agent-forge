@@ -10,6 +10,19 @@ export interface McpServedResult {
   isError: boolean;
 }
 
+/** An MCP prompt (clients such as Claude Code and Claude Desktop show prompts as slash commands). */
+export interface McpServedPrompt {
+  name: string;
+  description?: string;
+  arguments?: { name: string; description?: string; required?: boolean }[];
+}
+
+export interface McpServedPrompts {
+  list(): McpServedPrompt[];
+  /** The prompt's messages; throw ValidationError for an unknown name or bad arguments. */
+  get(name: string, args: Record<string, string>): Promise<{ description?: string; messages: { role: "user" | "assistant"; content: { type: "text"; text: string } }[] }>;
+}
+
 /** What a tool-serving MCP server offers, whatever its transport. */
 export interface McpServedTools {
   /** Tools to list (name, description, JSON schema). */
@@ -25,6 +38,8 @@ export interface McpServedTools {
   version?: string;
   /** Optional `instructions` returned from initialize. */
   instructions?: string;
+  /** Prompts as well as tools (`prompts/list`, `prompts/get`). */
+  prompts?: McpServedPrompts;
 }
 
 export interface McpToolServerOptions extends McpServedTools {
@@ -158,7 +173,7 @@ export function mcpToolAnswerer(opts: McpServedTools): (message: unknown, signal
         const protocolVersion = typeof asked === "string" && MCP_SUPPORTED_PROTOCOL_VERSIONS.includes(asked) ? asked : MCP_PROTOCOL_VERSION;
         return ok({
           protocolVersion,
-          capabilities: { tools: { listChanged: false } },
+          capabilities: { tools: { listChanged: false }, ...(opts.prompts ? { prompts: { listChanged: false } } : {}) },
           serverInfo: { name: opts.name ?? "agent-forge", version: opts.version ?? "0.1.0" },
           ...(opts.instructions ? { instructions: opts.instructions } : {}),
         });
@@ -167,6 +182,21 @@ export function mcpToolAnswerer(opts: McpServedTools): (message: unknown, signal
         return ok({});
       case "tools/list":
         return ok({ tools: opts.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) });
+      case "prompts/list":
+        if (!opts.prompts) return fail(-32601, "method not found: prompts/list");
+        return ok({ prompts: opts.prompts.list() });
+      case "prompts/get": {
+        if (!opts.prompts) return fail(-32601, "method not found: prompts/get");
+        const name = params["name"];
+        const args = params["arguments"] ?? {};
+        if (typeof name !== "string") return fail(-32602, "prompts/get needs a name");
+        if (!isObj(args) || !Object.values(args).every((v) => typeof v === "string")) return fail(-32602, "prompt arguments must be strings");
+        try {
+          return ok(await opts.prompts.get(name, args as Record<string, string>));
+        } catch (err) {
+          return fail(-32602, errorMessage(err));
+        }
+      }
       case "tools/call": {
         const name = params["name"];
         const args = params["arguments"] ?? {};

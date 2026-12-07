@@ -3,7 +3,8 @@ import { errorMessage, ValidationError } from "../core/errors.js";
 import type { JsonSchema, ToolSpec } from "../core/types.js";
 import { summarizeLedger } from "../budget/ledger.js";
 import type { Forge } from "../forge.js";
-import type { McpServedResult, McpServedTools } from "../mcp/server.js";
+import type { McpServedPrompts, McpServedResult, McpServedTools } from "../mcp/server.js";
+import { renderSkillBody } from "../skills/disclosure.js";
 import { isMemoryKind, MEMORY_KINDS, type MemoryKind } from "../memory/types.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { formatUsd } from "../pricing/models.js";
@@ -35,6 +36,8 @@ export interface ForgeMcpToolsOptions {
   runTimeoutMs?: number;
   /** Progress lines for the server's log (stderr): runs started and finished. */
   onLog?: (message: string) => void;
+  /** Offer the workspace's skills as MCP prompts too (default true): slash commands in Claude Code and Claude Desktop. */
+  prompts?: boolean;
 }
 
 const DEFAULT_RUN_TIMEOUT_MS = 10 * 60_000;
@@ -335,8 +338,36 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
     return { content, isError: Boolean(out.isError) };
   }
 
+  // Skills as prompts: the client's user picks one (a slash command) and the skill's instructions go into the chat.
+  const prompts: McpServedPrompts | undefined =
+    opts.prompts === false
+      ? undefined
+      : {
+          list: () =>
+            forge.skills.list().map((sk) => ({
+              name: sk.name,
+              description: sk.description,
+              arguments: [{ name: "task", description: "What to do with this skill (optional)", required: false }],
+            })),
+          get: async (name, args) => {
+            const sk = forge.skills.list().find((x) => x.name === name);
+            if (!sk) throw new ValidationError(`unknown prompt "${name}" (a skill of this workspace)`);
+            const task = (args["task"] ?? "").trim();
+            return {
+              description: sk.description,
+              messages: [
+                {
+                  role: "user",
+                  content: { type: "text", text: `Follow the "${sk.name}" skill below${task ? ` for this task: ${task}` : ""}.\n\n${renderSkillBody(sk)}` },
+                },
+              ],
+            };
+          },
+        };
+
   return {
     name: "agent-forge",
+    ...(prompts ? { prompts } : {}),
     instructions:
       `agent-forge workspace at ${forge.paths.root}. run_agent / run_workflow start real model calls that cost money and count against the workspace budgets; ` +
       "search_memory before asking the user for something they may have told forge already; remember durable facts and preferences.",

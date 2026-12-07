@@ -131,4 +131,36 @@ describe("serveMcpStdio", () => {
     await h.server.close(); // e.g. on SIGTERM, with the client still connected
     expect(h.input.destroyed).toBe(true);
   });
+
+  it("serves prompts when given, and says prompts/* is not there otherwise", async () => {
+    const without = harness(async () => ({ content: "", isError: false }));
+    without.send({ jsonrpc: "2.0", id: 1, method: "prompts/list" });
+    await without.until(1);
+    expect((without.replies[0]?.["error"] as Json)["code"]).toBe(-32601);
+    without.input.end();
+    await without.server.done;
+
+    const h = harness(async () => ({ content: "", isError: false }), {
+      prompts: {
+        list: () => [{ name: "review", description: "Review a change", arguments: [{ name: "task", required: false }] }],
+        get: async (name, args) => {
+          if (name !== "review") throw new Error(`unknown prompt "${name}"`);
+          return { messages: [{ role: "user", content: { type: "text", text: `Review: ${args["task"] ?? ""}` } }] };
+        },
+      },
+    });
+    h.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
+    h.send({ jsonrpc: "2.0", id: 2, method: "prompts/list" });
+    h.send({ jsonrpc: "2.0", id: 3, method: "prompts/get", params: { name: "review", arguments: { task: "the diff" } } });
+    h.send({ jsonrpc: "2.0", id: 4, method: "prompts/get", params: { name: "nope" } });
+    await h.until(4);
+    const byId = new Map(h.replies.map((r) => [r["id"], r]));
+    expect(((byId.get(1)?.["result"] as Json)["capabilities"] as Json)["prompts"]).toEqual({ listChanged: false });
+    expect(((byId.get(2)?.["result"] as Json)["prompts"] as Json[]).map((p) => p["name"])).toEqual(["review"]);
+    expect(JSON.stringify(byId.get(3)?.["result"])).toContain("Review: the diff");
+    expect((byId.get(4)?.["error"] as Json)["message"]).toMatch(/unknown prompt "nope"/);
+    h.input.end();
+    await h.server.done;
+  });
 });
+

@@ -537,6 +537,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 134. forge → Claude Code: `forge agents export` (subagents that can do no more than in forge)
       and `forge plugin pack` (skills, exported agents, forge's exact files under `forge/`); a pack
       installs in forge byte for byte and Claude Code validates and installs it (skill + agent)
+- [x] 135. `forge mcp serve` offers each skill as an MCP prompt too (slash commands in Claude Code and
+      Claude Desktop, optional `task` argument; `--no-prompts` to leave them out)
 
 ## Later / ideas
 

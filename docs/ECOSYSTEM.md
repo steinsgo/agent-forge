@@ -32,6 +32,11 @@ workspace:
 | `list_skills` / `load_skill` / `read_skill_resource` | the workspace's skills library (progressive disclosure, same secret-file refusals as inside a run) |
 | `cost_report` | spend by agent (real and simulated separately) and where each budget limit stands |
 
+It also offers each of the workspace's skills as an MCP **prompt** (with an
+optional `task` argument), which Claude Code and Claude Desktop show as slash
+commands — e.g. `/mcp__forge__code-review` puts forge's code-review skill
+into the conversation. `--no-prompts` leaves them out.
+
 Runs started this way are ordinary forge runs: they are traced (`forge runs`,
 the dashboard), their cost goes to the ledger and counts against
 `.forge/budgets.json`, and the context policy applies.
@@ -76,6 +81,7 @@ put keys in the config of a shared repository.
 | `--provider`, `--model`, `--access`, `--context` | as for `forge run` |
 | `--timeout 600` | longest run in seconds (default 600; a call may ask for less with `timeout_seconds`) |
 | `--max-concurrent 4` | tool calls running at once; more wait their turn |
+| `--no-prompts` | do not offer the skills as prompts |
 | `--yes` | approve `write_file` / `run_command` for agents that list them, and start an untrusted MCP config. Without it those are denied: there is no terminal to ask on, stdin carries the protocol |
 
 ### Safety
