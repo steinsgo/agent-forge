@@ -5,6 +5,7 @@ import type { AgentSpec } from "./agents/agent.js";
 import { approvalHooks, type ApprovalRequest } from "./agents/approval.js";
 import { BACKENDS, CliAgentProvider, isBackendId, isBridgedActivity, RouterProvider, type AccessMode, type BackendId } from "./backends/index.js";
 import { loadAgentDefinitions, type AgentDefinition } from "./agents/definitions.js";
+import { projectInstructionsPlugin } from "./agents/project-instructions.js";
 import { AgentRuntime, type RunOptions, type RunResult } from "./agents/runtime.js";
 import { BudgetGuard, CostLedger, loadBudgetPolicy, type BudgetPolicy } from "./budget/index.js";
 import { presetContextPolicy } from "./context/index.js";
@@ -384,6 +385,8 @@ export class Forge {
       tools.push(t);
     }
     const plugins: AgentPlugin[] = [];
+    // First: stable text right after the agent's own instructions (cached prefix).
+    if (def.projectInstructions) plugins.push(projectInstructionsPlugin(this.paths.root, def.projectInstructions));
     if (this.skillsMode !== "off" && (def.skills === true || (Array.isArray(def.skills) && def.skills.length > 0))) {
       const opts: SkillsPluginOptions = {};
       if (Array.isArray(def.skills)) opts.include = def.skills;

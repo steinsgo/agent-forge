@@ -22,6 +22,7 @@ ${opts.model ? yamlLine("model", opts.model) : "# model: claude-sonnet-5-5      
 tools: [read_file, list_files, search_text, repo_map]   # add write_file / run_command only if needed (they ask for approval)
 skills: true            # the skills index; load_skill when a task matches (or a list of skill names)
 memory: true            # recall + remember tools (auto: also extract memories after each run)
+# projectInstructions: true   # the project's AGENTS.md / CLAUDE.md in the prompt (or a file path)
 # preloadSkills: auto   # put the clearly best-matching skill in the prompt up front
 # delegates: [helper]   # agents it may hand subtasks to
 # mcp: [filesystem]     # MCP servers from forge mcp add

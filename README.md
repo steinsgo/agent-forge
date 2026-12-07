@@ -115,6 +115,7 @@ tools: [read_file, list_files, search_text]
 skills: [token-efficient-exploration]
 preloadSkills: auto        # the skill that clearly matches the task goes in the prompt up front
 memory: true
+projectInstructions: true  # the project's AGENTS.md (or CLAUDE.md) in the prompt, as other agent tools read it
 delegates: [summarizer]
 maxTurns: 15
 ---

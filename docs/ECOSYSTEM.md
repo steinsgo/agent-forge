@@ -6,6 +6,7 @@ them. This page lists every integration point in one place.
 | Direction | What | Where |
 |-----------|------|-------|
 | other tools → forge | **`forge mcp serve`**: forge's agents, workflows, memory, skills and costs as MCP tools for Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI or any MCP client | [below](#forge-as-an-mcp-server) |
+| other tools ↔ forge | **AGENTS.md / CLAUDE.md**: agents read the project's standing instructions (`projectInstructions: true`) | [below](#agentsmd-and-claudemd) |
 | Claude Code → forge | **`forge plugin add`**: Claude Code plugins and marketplaces (skills, subagents, MCP servers); **`forge agents import`**: your `.claude/agents` | [below](#claude-code-plugins-and-subagents) |
 | forge → other tools | MCP servers as tools for forge agents: **`forge mcp add`** from a catalog of well-known servers, or your own | [below](#adding-mcp-servers) |
 | forge → vendor CLIs | agents that run inside Claude Code, Codex CLI or Gemini CLI, with forge's tools bridged in | [BACKENDS.md](BACKENDS.md) |
@@ -163,6 +164,26 @@ tokens). The repository is private for now, so `steinsgo/agent-forge` works
 for people with access to it (this also holds for the GitHub Action), or once
 it is public.
 
+## AGENTS.md and CLAUDE.md
+
+Many agent tools read a project's standing instructions from `AGENTS.md`
+(Codex, Cursor and others) or `CLAUDE.md` (Claude Code). A forge agent reads
+the same file when its definition says so:
+
+```yaml
+projectInstructions: true          # the first of AGENTS.md, CLAUDE.md, .claude/CLAUDE.md
+projectInstructions: docs/rules.md # or a file of your choice inside the workspace
+```
+
+The file goes into the system prompt right after the agent's own
+instructions — the stable, cached part of the prompt — read fresh at each
+run. Files over 32,000 characters are cut (the agent is told, and can read the
+rest with `read_file`); a path outside the workspace, through a symlink or
+not, and secret-looking files are refused with a warning. `@path` imports in
+CLAUDE.md are not followed. Subagents imported from Claude Code get
+`projectInstructions: true`, as Claude Code gives them CLAUDE.md, unless they
+set `omitClaudeMd: true`.
+
 ## Evals in CI (GitHub Action)
 
 This repository is also a GitHub Action that runs an eval suite
@@ -266,6 +287,7 @@ conversion:
 | `model: sonnet \| opus \| haiku \| fable` | the newest model id of that family; `inherit` → the workspace default |
 | `skills: [a, b]` | `skills` and `preloadSkills` (Claude Code preloads them too) |
 | `effort`, `maxTurns`, `memory`, `experimental.cacheTtl` | `effort`, `maxTurns`, `memory: true`, `cacheTtl` |
+| (CLAUDE.md, which Claude Code gives subagents) / `omitClaudeMd: true` | `projectInstructions: true` / left off |
 | `permissionMode`, `hooks`, `mcpServers`, `isolation`, `color`, `initialPrompt`… | dropped and reported, **never applied** — an imported file can never give an agent more than forge's own rules allow |
 
 **Verified:** with fixtures in the tests (folder, `file://` git repository,

@@ -18,6 +18,7 @@ import type { Effort } from "../core/types.js";
  * preloadSkills: auto     # put the clearly best-matching skill in the prompt up front
  * nativeTools: false      # a CLI agent (Claude Code) works through forge's tools only
  * memory: true
+ * projectInstructions: true  # AGENTS.md / CLAUDE.md in the prompt (or a file path)
  * delegates: [summarizer] # agents it may delegate to
  * maxTurns: 15
  * effort: medium
@@ -48,6 +49,11 @@ export interface AgentDefinition {
   memory: boolean | "auto";
   /** MCP servers whose tools the agent gets (`true` = all configured servers). */
   mcp: boolean | string[];
+  /**
+   * The project's standing instructions in the prompt: `true` = the first of
+   * AGENTS.md, CLAUDE.md, .claude/CLAUDE.md in the workspace; a string = that file.
+   */
+  projectInstructions?: true | string;
   delegates: string[];
   instructions: string;
   file?: string;
@@ -124,6 +130,12 @@ export function parseAgentDefinition(text: string, file?: string): AgentDefiniti
     const listed = def.skills;
     const outside = Array.isArray(def.preloadSkills) && Array.isArray(listed) ? def.preloadSkills.filter((n) => !listed.includes(n)) : [];
     if (outside.length > 0) throw new ValidationError(`agent definition${where}: "preloadSkills" names skills not in "skills": ${outside.join(", ")}`);
+  }
+  const pi = f["projectInstructions"];
+  if (pi !== undefined && pi !== null && pi !== false) {
+    if (pi === true) def.projectInstructions = true;
+    else if (typeof pi === "string" && pi.trim() && !pi.split(/[\\/]/).includes("..") && !pi.startsWith("/")) def.projectInstructions = pi.trim();
+    else throw new ValidationError(`agent definition${where}: "projectInstructions" must be true, false or a path inside the workspace`);
   }
   if (typeof f["description"] === "string") def.description = f["description"];
   if (typeof f["model"] === "string") def.model = f["model"];

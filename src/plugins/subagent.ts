@@ -21,7 +21,7 @@ const DEFAULT_TOOLS = ["read_file", "list_files", "search_text", "repo_map"];
 const GATED = new Set(["write_file", "run_command"]);
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** Frontmatter that has no forge meaning and is dropped (reported, never applied). */
-const IGNORED = ["permissionMode", "hooks", "mcpServers", "isolation", "background", "color", "initialPrompt", "autoCompactWindow", "omitClaudeMd"];
+const IGNORED = ["permissionMode", "hooks", "mcpServers", "isolation", "background", "color", "initialPrompt", "autoCompactWindow"];
 
 export interface ConvertedAgent {
   name: string;
@@ -179,6 +179,8 @@ export function convertSubagent(text: string, opts: ConvertOptions = {}): Conver
     const ttl = (experimental as Record<string, unknown>)["cacheTtl"];
     if (ttl === "5m" || ttl === "1h") out["cacheTtl"] = ttl;
   }
+  // Claude Code gives subagents the project's CLAUDE.md unless omitClaudeMd: forge does the same (AGENTS.md first).
+  if (f["omitClaudeMd"] !== true) out["projectInstructions"] = true;
   const ignored = IGNORED.filter((k) => f[k] !== undefined);
   if (ignored.length) notes.push(`ignored (no forge meaning; never applied): ${ignored.join(", ")}`);
 

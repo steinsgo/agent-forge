@@ -506,6 +506,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 128. This repository is a Claude Code plugin marketplace: `forge-skills` carries the bundled
       skills (`claude plugin validate` passes; Claude Code installs it from a checkout with all
       six skills); a test keeps it in step with `skills/`
+- [x] 129. `projectInstructions: true` puts the project's AGENTS.md (or CLAUDE.md,
+      .claude/CLAUDE.md, or a named file) in an agent's prompt after its own instructions
+      (cached prefix, capped at 32k characters, workspace-confined, no secret files); imported
+      Claude Code subagents get it unless `omitClaudeMd`
 
 ## Later / ideas
 
