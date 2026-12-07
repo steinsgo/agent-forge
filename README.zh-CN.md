@@ -144,6 +144,38 @@ forge workflow run second-opinion "把 --quiet 改名为 --silent" --access work
 - 面板只监听 127.0.0.1；从面板发起运行需要 `--allow-runs` 和每次启动生成的 token。`forge doctor` 会检查凭据、预算和 MCP 信任状态。
 - 密钥只从环境变量读取，不会写进 trace、账本或日志。详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model)。
 
+## 生态：和你已经在用的工具接在一起
+
+完整说明见 [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md)。常用的几条：
+
+```bash
+# 在 Claude Code（或 Claude Desktop、Cursor）里使用这个工作区的 agent、工作流、记忆和技能
+claude mcp add forge -- forge mcp serve --root /path/to/project
+
+# 安装 Claude Code 插件：官方插件市场内置，可按名字搜索和安装
+forge plugin search postgres
+forge plugin add neon@claude-plugins-official
+forge plugin add https://github.com/acme/plugin.git     # 也可以是文件夹或 git 仓库
+
+# 和 Claude Code 的 subagent 双向互通
+forge agents import .claude/agents                      # Claude Code → forge
+forge agents export                                     # forge → .claude/agents
+forge plugin pack ../team-pack --name team-pack         # 把工作区打包成可分享的插件
+
+# 一条命令配置常用 MCP 服务器（密钥只能写成 ${VAR} 引用）
+forge mcp catalog
+forge mcp add filesystem
+
+# 新建带注释、可直接加载的模板
+forge new agent reviewer
+forge new plugin my-pack
+```
+
+- **AGENTS.md / CLAUDE.md**：agent 定义里写 `projectInstructions: true`，就会把项目的 AGENTS.md（没有时用 CLAUDE.md）放进提示词，和 Codex、Cursor、Claude Code 用同一份项目规则。
+- **CI 里的评测**：`uses: steinsgo/agent-forge@main`（`suite: <名字>`）把评测套件作为 GitHub Actions 检查，生成 JUnit 报告并按成本 / token 设门禁。
+- **安全**：插件安装时不执行插件里的任何东西（不跑 hook）；插件带来的 MCP 服务器要重新信任（`forge mcp trust`）后才会启动；导入的 subagent 不会得到比 Claude Code 里更多的权限。
+- **已验证**：Claude Code 2.1.337 能连上 `forge mcp serve`，能校验并安装 `forge plugin pack` 生成的插件；官方插件市场的 55 个本地插件全部能读取，抽样的 25 个 git 插件中 24 个能安装（另一个的仓库需要登录）。以上都没有调用模型。
+
 ## 现状与如实说明
 
 v0.1，用两个晚上完成。上面列出的功能均已实现，并有离线测试覆盖（约 700 个测试）；
