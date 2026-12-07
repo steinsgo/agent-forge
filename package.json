@@ -23,6 +23,7 @@
     "dist",
     "bin",
     "action.yml",
+    ".claude-plugin/marketplace.json",
     "scripts/action-eval.sh",
     "skills",
     "README.md",

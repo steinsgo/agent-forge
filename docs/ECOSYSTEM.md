@@ -9,6 +9,7 @@ them. This page lists every integration point in one place.
 | Claude Code → forge | **`forge plugin add`**: Claude Code plugins and marketplaces (skills, subagents, MCP servers); **`forge agents import`**: your `.claude/agents` | [below](#claude-code-plugins-and-subagents) |
 | forge → other tools | MCP servers as tools for forge agents: **`forge mcp add`** from a catalog of well-known servers, or your own | [below](#adding-mcp-servers) |
 | forge → vendor CLIs | agents that run inside Claude Code, Codex CLI or Gemini CLI, with forge's tools bridged in | [BACKENDS.md](BACKENDS.md) |
+| forge → Claude Code | **forge's skills as a Claude Code plugin**: this repository is a plugin marketplace | [below](#forges-skills-in-claude-code) |
 | CI → forge | **GitHub Action**: an eval suite as a check, with cost and token gates and a JUnit report | [below](#evals-in-ci-github-action) |
 | traces → observability | OpenTelemetry (OTLP/JSON) export for Jaeger, Tempo, Langfuse… | `forge export` |
 | code → forge | the library: `Forge.open()`, `forge.run()`, `forgeMcpTools()` … | [README](../README.md#library) |
@@ -137,6 +138,30 @@ since the only change is your own; a config that was not trusted — say, one
 that came with a `git pull` — still has to be reviewed and trusted
 (`forge mcp list`, `forge mcp trust`). An agent gets a server's tools with
 `mcp: [name]` (or `mcp: true`) in its definition.
+
+## forge's skills in Claude Code
+
+This repository is also a Claude Code plugin marketplace
+(`.claude-plugin/marketplace.json`). Its `forge-skills` plugin carries the
+skills forge bundles — code review, commit messages, meeting notes, research
+reports, structured extraction, token-efficient exploration:
+
+```text
+/plugin marketplace add steinsgo/agent-forge
+/plugin install forge-skills@agent-forge
+```
+
+(from a shell: `claude plugin marketplace add steinsgo/agent-forge`,
+`claude plugin install forge-skills@agent-forge`). forge itself reads the
+same marketplace: `forge plugin add https://github.com/steinsgo/agent-forge.git --plugin forge-skills`
+— though forge already ships these skills.
+
+**Verified:** `claude plugin validate` passes the marketplace, and Claude
+Code 2.1.337 installs the plugin from a local checkout with all six skills in
+its inventory (`claude plugin details forge-skills`: about 500 always-on
+tokens). The repository is private for now, so `steinsgo/agent-forge` works
+for people with access to it (this also holds for the GitHub Action), or once
+it is public.
 
 ## Evals in CI (GitHub Action)
 

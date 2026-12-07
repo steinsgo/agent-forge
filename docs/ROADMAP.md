@@ -503,6 +503,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       repository needs a login, and the error now says so); `claude plugin validate` passes
       `forge new plugin`. Fixed on the way: url sources with `path`, component paths in
       marketplace entries, lenient subagent frontmatter, compact marketplace listing
+- [x] 128. This repository is a Claude Code plugin marketplace: `forge-skills` carries the bundled
+      skills (`claude plugin validate` passes; Claude Code installs it from a checkout with all
+      six skills); a test keeps it in step with `skills/`
 
 ## Later / ideas
 

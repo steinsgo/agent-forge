@@ -1,0 +1,18 @@
+{
+  "name": "agent-forge",
+  "owner": { "name": "steinsgo", "url": "https://github.com/steinsgo/agent-forge" },
+  "description": "Skills from agent-forge, usable in Claude Code and in forge",
+  "plugins": [
+    {
+      "name": "forge-skills",
+      "source": "./skills",
+      "description": "agent-forge's bundled skills: code review, commit messages, meeting notes, research reports, structured extraction and token-efficient exploration",
+      "version": "0.1.0",
+      "author": { "name": "steinsgo" },
+      "license": "UNLICENSED",
+      "category": "development",
+      "strict": false,
+      "skills": ["./"]
+    }
+  ]
+}
