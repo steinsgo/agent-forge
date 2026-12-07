@@ -100,6 +100,10 @@ forge runs && forge trace latest              # 发生了什么、花了多少�
 
 ## 看看里面
 
+<img src="docs/assets/terminal.svg" width="100%" alt="终端里依次运行 forge skills list、forge eval history faq 和 forge ledger --by agent：每个技能的 token 成本、加技能后评测从 2/4 到 4/4、各 agent 的成本和缓存命中">
+
+<p align="center"><sub>同一个演示工作区的命令行视图：每个技能在提示词里占多少 token、加一个技能前后的评测、各 agent 的成本和缓存命中。真实输出，费用是模拟的。</sub></p>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dashboard-context-dark.webp">
   <img src="docs/assets/dashboard-context-light.webp" alt="上下文构成图：三个 agent 每次模型请求的预估提示词 token，按系统提示、工具和历史分层堆叠">
@@ -275,5 +279,5 @@ npm run build      # 生成 dist/ 和面板静态资源
 npm run bench      # 重新生成 docs/BENCHMARKS.md
 ```
 
-README 里的图片由 `scripts/readme-images.mts` 生成（真实的面板 + 离线演示工作区）。
+README 里的图片由 `scripts/readme-images.mts` 和 `scripts/readme-terminal.mts` 生成（真实的面板和命令行 + 离线演示工作区）。
 许可证：尚未选定（非公开仓库；`package.json` 标为 `UNLICENSED`）。

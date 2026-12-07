@@ -548,7 +548,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       lobe-chat, ragflow, codex, claude-code…): centered header with a light/dark logo
       (`docs/assets/logo-*.svg`), badges, a language switcher (English · 简体中文 · 日本語, the
       Japanese README is new), a nav row, real dashboard screenshots in both themes as the hero
-      (`scripts/readme-images.mts`, WebP), highlights, a three-step quick start, every command and
+      (`scripts/readme-images.mts`, WebP), an animated terminal with real CLI output that types itself
+      once scrolled into view (`scripts/readme-terminal.mts`; still under reduced motion), highlights,
+      a three-step quick start, every command and
       the live measurements in collapsible blocks; the MCP details moved to ECOSYSTEM.md. Checked by
       rendering with cmark-gfm + GitHub's markdown CSS in Chromium, light/dark, desktop/phone (the
       CI badge is GitHub's own, so it shows only to people who can see the private repository)

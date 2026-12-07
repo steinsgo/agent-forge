@@ -100,6 +100,10 @@ forge runs && forge trace latest              # what happened, and what it cost
 
 ## A look inside
 
+<img src="docs/assets/terminal.svg" width="100%" alt="A terminal running forge skills list, forge eval history faq and forge ledger --by agent: token cost per skill, an eval suite going from 2/4 to 4/4 with a skill, and cost and cache hits per agent">
+
+<p align="center"><sub>The CLI over the same demo workspace: what each skill costs in every prompt, an eval suite before and after adding a skill, and cost and cache hits per agent. Real output; the costs are simulated.</sub></p>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dashboard-context-dark.webp">
   <img src="docs/assets/dashboard-context-light.webp" alt="Context composition chart: estimated prompt tokens per model request for three agents, stacked by system prompt, tools and history">
@@ -274,5 +278,5 @@ npm run build      # dist/ and the dashboard assets
 npm run bench      # regenerate docs/BENCHMARKS.md
 ```
 
-The README images come from `scripts/readme-images.mts` (the real dashboard over the offline demo workspace).
+The README images come from `scripts/readme-images.mts` and `scripts/readme-terminal.mts` (the real dashboard and CLI over the offline demo workspace).
 License: not chosen yet (a private repository; `package.json` says `UNLICENSED`).

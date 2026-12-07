@@ -100,6 +100,10 @@ forge runs && forge trace latest              # 何が起きて、いくらか�
 
 ## 中をのぞく
 
+<img src="docs/assets/terminal.svg" width="100%" alt="ターミナルで forge skills list、forge eval history faq、forge ledger --by agent を実行：スキルごとのトークンコスト、スキル追加で評価が 2/4 から 4/4 に、エージェントごとのコストとキャッシュヒット">
+
+<p align="center"><sub>同じデモワークスペースを CLI で見たところ：各スキルが毎回のプロンプトで使うトークン、スキル追加前後の評価、エージェントごとのコストとキャッシュヒット。実際の出力で、コストはシミュレーション値です。</sub></p>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dashboard-context-dark.webp">
   <img src="docs/assets/dashboard-context-light.webp" alt="コンテキスト構成のグラフ：3 つのエージェントのモデル呼び出しごとの推定プロンプトトークンを、システムプロンプト・ツール・履歴に分けて積み上げたもの">
@@ -276,5 +280,5 @@ npm run build      # dist/ とダッシュボードのアセット
 npm run bench      # docs/BENCHMARKS.md を再生成
 ```
 
-README の画像は `scripts/readme-images.mts` で作成しています（オフラインのデモワークスペースを表示した実際のダッシュボード）。
+README の画像は `scripts/readme-images.mts` と `scripts/readme-terminal.mts` で作成しています（オフラインのデモワークスペースを表示した実際のダッシュボードと CLI）。
 ライセンス：まだ決めていません（非公開リポジトリ。`package.json` は `UNLICENSED`）。

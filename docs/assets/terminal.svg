@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="898" height="703" viewBox="0 0 898 703" role="img" aria-labelledby="title" xml:space="preserve">
+<title id="title">A terminal running forge skills list, forge eval history faq and forge ledger --by agent over the offline demo workspace</title>
+<style>
+text{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono","DejaVu Sans Mono",monospace;fill:#c9d1d9;white-space:pre}
+.b{font-weight:700;fill:#f0f6fc}.g{fill:#8b949e}.red{fill:#ff7b72}.green{fill:#3fb950}.yellow{fill:#d29922}.cyan{fill:#39c5cf}
+.p{fill:#7ee787;font-weight:700}.cmd{fill:#f0f6fc}
+.title{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;font-size:12px;fill:#8b949e}
+.r{animation:r 1ms both}@keyframes r{from{opacity:0}to{opacity:1}}
+.cur{fill:#c9d1d9;animation:r 1ms both,blink 1.1s steps(1) infinite}@keyframes blink{50%{opacity:0}}
+#k0{animation:k0 0.77s steps(17,end) 0.60s both}@keyframes k0{0%{width:16px}95%{width:151px}100%{width:898px}}
+#k1{animation:k1 0.99s steps(22,end) 3.15s both}@keyframes k1{0%{width:16px}95%{width:190px}100%{width:898px}}
+#k2{animation:k2 1.03s steps(23,end) 5.74s both}@keyframes k2{0%{width:16px}95%{width:197px}100%{width:898px}}
+@media (prefers-reduced-motion:reduce){.r,.cur,clipPath rect{animation:none!important}}
+</style>
+<rect x="0.5" y="0.5" width="897" height="702" rx="10" fill="#0d1117" stroke="#30363d"/>
+<circle cx="20" cy="18" r="6" fill="#ff5f57"/><circle cx="40" cy="18" r="6" fill="#febc2e"/><circle cx="60" cy="18" r="6" fill="#28c840"/>
+<text class="title" x="449" y="22" text-anchor="middle">forge · demo workspace (offline: costs are simulated)</text>
+<clipPath id="c0"><rect id="k0" x="0" y="32" width="898" height="18"/></clipPath>
+<text xml:space="preserve" class="r" style="animation-delay:0.30s" clip-path="url(#c0)" x="20" y="46"><tspan class="p">$ </tspan><tspan class="cmd">forge skills list</tspan></text>
+<text xml:space="preserve" class="r" style="animation-delay:1.71s" x="20" y="64">skill                        source   enabled  L1 index  L2 body  L3 files  issues</text>
+<text xml:space="preserve" class="r" style="animation-delay:1.74s" x="20" y="82">───────────────────────────  ───────  ───────  ────────  ───────  ────────  ──────</text>
+<text xml:space="preserve" class="r" style="animation-delay:1.77s" x="20" y="100">code-review                  bundled  yes            61      489       376  -</text>
+<text xml:space="preserve" class="r" style="animation-delay:1.80s" x="20" y="118">commit-message               bundled  yes            49      335         0  -</text>
+<text xml:space="preserve" class="r" style="animation-delay:1.83s" x="20" y="136">meeting-minutes              project  yes            22       14         0  -</text>
+<text xml:space="preserve" class="r" style="animation-delay:1.86s" x="20" y="154">meeting-notes                bundled  yes            66      264         0  -</text>
+<text xml:space="preserve" class="r" style="animation-delay:1.90s" x="20" y="172">research-report              bundled  yes            66      302       202  -</text>
+<text xml:space="preserve" class="r" style="animation-delay:1.93s" x="20" y="190">structured-extraction        bundled  yes            71      294       286  -</text>
+<text xml:space="preserve" class="r" style="animation-delay:1.96s" x="20" y="208">token-efficient-exploration  bundled  yes            77      383         0  -</text>
+<text xml:space="preserve" class="r" style="animation-delay:1.99s" x="20" y="226"></text>
+<text xml:space="preserve" class="r" style="animation-delay:2.02s" x="20" y="244">Progressive loading puts 412 tokens in every prompt vs 2.1k if all bodies were inlined (80.2% less, est.).</text>
+<clipPath id="c1"><rect id="k1" x="0" y="257" width="898" height="18"/></clipPath>
+<text xml:space="preserve" class="r" style="animation-delay:2.85s" clip-path="url(#c1)" x="20" y="271"><tspan class="p">$ </tspan><tspan class="cmd">forge eval history faq</tspan></text>
+<text xml:space="preserve" class="r" style="animation-delay:4.48s" x="20" y="289">run                       started           label      model            passed  cost        tokens  time</text>
+<text xml:space="preserve" class="r" style="animation-delay:4.51s" x="20" y="307">────────────────────────  ────────────────  ─────────  ───────────────  ──────  ──────────  ──────  ────</text>
+<text xml:space="preserve" class="r" style="animation-delay:4.54s" x="20" y="325">eval_0mxcs5ez99a4e726d75  2026-12-07 04:38  faq skill  claude-opus-5-5  4/4     $0.015 sim    8.9k   5ms</text>
+<text xml:space="preserve" class="r" style="animation-delay:4.58s" x="20" y="343">eval_0mxcs5eyg30035f2561  2026-12-07 04:38  baseline   claude-opus-5-5  2/4     $0.014 sim    8.8k   7ms</text>
+<text xml:space="preserve" class="r" style="animation-delay:4.61s" x="20" y="361"><tspan class="g">sim: cost simulated by an offline provider (--provider echo), not spent; ~sim: partly</tspan></text>
+<clipPath id="c2"><rect id="k2" x="0" y="374" width="898" height="18"/></clipPath>
+<text xml:space="preserve" class="r" style="animation-delay:5.44s" clip-path="url(#c2)" x="20" y="388"><tspan class="p">$ </tspan><tspan class="cmd">forge ledger --by agent</tspan></text>
+<text xml:space="preserve" class="r" style="animation-delay:7.12s" x="20" y="406">agent         calls  input  cache read  cache write  output  cache hit  cache saved  cost     avg latency</text>
+<text xml:space="preserve" class="r" style="animation-delay:7.15s" x="20" y="424">────────────  ─────  ─────  ──────────  ───────────  ──────  ─────────  ───────────  ───────  ───────────</text>
+<text xml:space="preserve" class="r" style="animation-delay:7.18s" x="20" y="442">explorer         25    412        386k          52k     543        88%        $1.47   $0.351          0ms</text>
+<text xml:space="preserve" class="r" style="animation-delay:7.21s" x="20" y="460">assistant        13      0         15k          14k     159        53%       $0.058   $0.075          0ms</text>
+<text xml:space="preserve" class="r" style="animation-delay:7.24s" x="20" y="478">auditor           3      0        1.9k         5.2k      84        27%      $0.0073   $0.028          0ms</text>
+<text xml:space="preserve" class="r" style="animation-delay:7.27s" x="20" y="496">cartographer      3      0        2.7k         2.3k     117        55%       $0.010   $0.014          0ms</text>
+<text xml:space="preserve" class="r" style="animation-delay:7.30s" x="20" y="514">researcher        1      0           0         1.6k      27       0.0%           $0  $0.0083          0ms</text>
+<text xml:space="preserve" class="r" style="animation-delay:7.33s" x="20" y="532">lead              3      0        1.3k          778     206        62%      $0.0049  $0.0083          0ms</text>
+<text xml:space="preserve" class="r" style="animation-delay:7.36s" x="20" y="550">writer            1      0           0         1.1k      97       0.0%           $0  $0.0073          0ms</text>
+<text xml:space="preserve" class="r" style="animation-delay:7.39s" x="20" y="568">critic            1      0           0         1.3k      43       0.0%           $0  $0.0073          0ms</text>
+<text xml:space="preserve" class="r" style="animation-delay:7.42s" x="20" y="586">eval-judge        2    289           0            0      24       0.0%           $0  $0.0016          0ms</text>
+<text xml:space="preserve" class="r" style="animation-delay:7.45s" x="20" y="604"><tspan class="b">TOTAL</tspan>            52    701        408k          78k    1.3k        84%        $1.55   $0.501          0ms</text>
+<text xml:space="preserve" class="r" style="animation-delay:7.48s" x="20" y="622"><tspan class="g">488k tokens across 52 calls (list prices).</tspan></text>
+<text xml:space="preserve" class="r" style="animation-delay:7.51s" x="20" y="640"><tspan class="yellow">52 of these calls ($0.501) were simulated by an offline provider (--provider echo, scripted): not real spend, </tspan></text>
+<text xml:space="preserve" class="r" style="animation-delay:7.51s" x="20" y="658"><tspan class="yellow">though budgets count them.</tspan></text>
+<text class="r" style="animation-delay:8.64s" x="20" y="685"><tspan class="p">$ </tspan></text>
+<rect class="r cur" style="animation-delay:8.64s,8.64s" x="35.6" y="672" width="7.8" height="15"/>
+</svg>

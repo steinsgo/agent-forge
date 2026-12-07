@@ -23,6 +23,7 @@ npx tsx scripts/demo-workspace.mts <dir>            # realistic workspace from o
 npx tsx scripts/e2e-dashboard.mts <dir> <shots-dir> # Chromium check of every dashboard page
 npx tsx scripts/navigation-sizes.mts [repo] [query]  # measured repo_map/list_files/search_text sizes
 npx tsx scripts/readme-images.mts <ws> <out-dir>    # README screenshots (light/dark) from the demo workspace
+npx tsx scripts/readme-terminal.mts <ws> <out.svg>  # README animated terminal (real CLI output, demo workspace)
 npx tsx examples/live-smoke.ts                      # live API smoke test (needs a key)
 ```
 
