@@ -145,9 +145,11 @@ describe("temporary failures on the model API's side (issue #1)", () => {
     const resumed = await start({ task: "A note on caching", resume: true });
     expect(resumed.status).toBe(202);
     expect(await resumed.json()).toMatchObject({ status: "started", resumed: true });
-    await until("the resumed run to finish", async () => ((await workflows())?.unfinished ? undefined : true));
+    // Finished = its saved progress is cleared. (Not "gone from the list": a run in flight is hidden from it
+    // from the moment it starts, so that would return before the resumed run is done.)
+    await until("the resumed run to finish", async () => ((await listCheckpoints(join(dir, ".forge"))).length === 0 ? true : undefined));
     expect(calls).toEqual({ drafter: 1, reviewer: 2 }); // the draft was reused, not run (or paid for) again
-    expect(await listCheckpoints(join(dir, ".forge"))).toEqual([]);
+    expect((await workflows())?.unfinished).toBeUndefined();
 
     // Nothing to resume: said so, nothing started.
     const nothing = await start({ task: "Never ran", resume: true });
