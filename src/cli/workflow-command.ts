@@ -2,7 +2,9 @@ import { join } from "node:path";
 import { describeFileError } from "../storage/workspace.js";
 import { ValidationError } from "../core/errors.js";
 import { Forge, type ForgeOptions } from "../forge.js";
+import { fileArtifactStore } from "../orchestration/artifacts.js";
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
+import type { ResolvedOutput } from "../orchestration/workflow.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings } from "./session.js";
@@ -17,7 +19,9 @@ export const workflowCommand: Command = {
     "Nodes reference agents from .forge/agents (or the built-in assistant). Prompts may use {{task}} and {{<node id>}}.\n" +
     "Progress is checkpointed per (workflow, task), also for runs started from the dashboard; --resume re-uses nodes that\n" +
     "already succeeded and runs only the rest. `list` shows runs that stopped part-way. A step that failed with a temporary\n" +
-    "error on the model API's side (an agent CLI's broken-off stream, overload, a 5xx) is marked so: resuming usually works.",
+    "error on the model API's side (an agent CLI's broken-off stream, overload, a 5xx) is marked so: resuming usually works.\n" +
+    "A workflow that declares outputs: prints their text (stdout) and where its images are (.forge/artifacts/<trace>/, stderr);\n" +
+    "when a declared step fails, the result that stands in for it is printed and marked partial.",
   options: { ...providerOptions, concurrency: { type: "string" }, resume: { type: "boolean" }, yes: { type: "boolean", short: "y" } },
   async run(args, io) {
     const paths = resolvePaths(args, io);
@@ -66,7 +70,17 @@ export const workflowCommand: Command = {
         if (args.values["json"]) printJson(io, { ...def, layers: wf.layers });
         else {
           io.out(style(io, "bold", `${def.name}${def.description ? ` — ${def.description}` : ""}`));
-          wf.layers.forEach((layer, i) => io.out(`  step ${i + 1}: ${layer.map((id) => `${id} (${def.nodes.find((n) => n.id === id)?.agent})`).join(" ∥ ")}`));
+          wf.layers.forEach((layer, i) =>
+            io.out(
+              `  step ${i + 1}: ${layer
+                .map((id) => {
+                  const n = def.nodes.find((x) => x.id === id);
+                  return `${id} (${n?.render ? `renders a ${n.render.template}` : n?.agent})`;
+                })
+                .join(" ∥ ")}`,
+            ),
+          );
+          if (wf.outputs.length) io.out(`  outputs: ${wf.outputs.map((o) => `${o.label ? `${o.label} ← ` : ""}${o.node}${o.type === "image" ? " (image)" : ""}`).join(" · ")}`);
         }
         return 0;
       }
@@ -77,7 +91,7 @@ export const workflowCommand: Command = {
       if (!Number.isInteger(concurrency) || concurrency < 1) throw new ValidationError("--concurrency must be a positive integer");
       const checkpoint = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task });
       if (!args.values["resume"]) await checkpoint.clear();
-      const r = await wf.run(forge.runtime, task, { concurrency, checkpoint });
+      const r = await wf.run(forge.runtime, task, { concurrency, checkpoint, artifacts: fileArtifactStore({ root: paths.root, forgeDir: paths.forgeDir }) });
       if (r.status === "ok") await checkpoint.clear();
       else {
         // A step that failed on the model API's side (an agent CLI's broken-off stream, overload, a 5xx) is worth running again.
@@ -87,9 +101,10 @@ export const workflowCommand: Command = {
         else io.err(`progress saved — rerun with --resume to skip the ${Object.values(r.nodes).filter((n) => n.status === "ok").length} finished node(s) and run only the rest`);
       }
       if (args.values["json"]) {
-        printJson(io, { status: r.status, output: r.output, nodes: r.nodes, traceId: r.traceId, costUsd: r.totalCostUsd, modelCalls: r.modelCalls, ...(r.simulatedCalls ? { simulatedCalls: r.simulatedCalls, simulatedCostUsd: r.simulatedCostUsd } : {}) });
+        printJson(io, { status: r.status, output: r.output, ...(r.outputs ? { outputs: r.outputs } : {}), nodes: r.nodes, traceId: r.traceId, costUsd: r.totalCostUsd, modelCalls: r.modelCalls, ...(r.simulatedCalls ? { simulatedCalls: r.simulatedCalls, simulatedCostUsd: r.simulatedCostUsd } : {}) });
       } else {
-        io.out(r.output);
+        if (r.outputs) printOutputs(io, r.outputs);
+        else io.out(r.output);
         io.err(
           table(
             ["node", "status", "attempts", "time"],
@@ -104,3 +119,18 @@ export const workflowCommand: Command = {
     }
   },
 };
+
+/**
+ * Declared outputs: text on stdout (a partial stand-in too, so nothing that was made is lost),
+ * and on stderr where each image is and which outputs are partial or missing.
+ */
+function printOutputs(io: Parameters<Command["run"]>[1], outputs: ResolvedOutput[]): void {
+  const texts = outputs.filter((o) => o.type === "text" && o.status !== "missing").map((o) => o.text ?? "");
+  if (texts.length) io.out(texts.join("\n\n"));
+  for (const o of outputs) {
+    const name = o.label ? `${o.label} (${o.node})` : o.node;
+    if (o.status === "missing") io.err(style(io, "red", `${name}: missing — ${o.reason}`));
+    else if (o.status === "partial") io.err(style(io, "yellow", `${name}: partial — ${o.reason}; ${o.type === "image" ? "images" : "printed"}: ${o.from}'s result instead`));
+    for (const a of o.artifacts ?? []) io.err(`${name}: .forge/artifacts/${a.path}${a.width && a.height ? ` (${a.width}×${a.height})` : ""}`);
+  }
+}

@@ -40,7 +40,7 @@ a library, the `forge` CLI and a local dashboard. Two runtime dependencies.
 - 🪶 **Pay for less context.** Skills load on demand (one index line each), bulky tool output is trimmed or summarized at safe points, and prompts are laid out for caching. Offline benchmark: **−90%** tokens with a 100-skill catalog, **−72%** on a long file-reading session.
 - 🔭 **See every call.** Each model and tool call lands in a trace and a cost ledger. `forge trace`, `forge ledger` and the dashboard show where the tokens and dollars went; `forge export` sends OpenTelemetry spans to Jaeger, Tempo or Langfuse.
 - 💸 **Budgets that stop runs.** Limits per run, trace, agent or workspace, per day or month: a warning first, then a hard stop. Agent and workspace limits hold across several `forge` processes.
-- 🤝 **Many agents, one trace.** Supervisor and `delegate`, handoffs, pipelines, parallel fan-out, evaluator loops, and YAML workflows (DAGs) that resume after a failure.
+- 🤝 **Many agents, one trace.** Supervisor and `delegate`, handoffs, pipelines, parallel fan-out, evaluator loops, and YAML workflows (DAGs) that resume after a failure and put their final outputs first: the text to copy, and cover images rendered without a model call.
 - 🔀 **Any model, or any agent CLI.** Claude with an API key; any OpenAI-compatible API (OpenAI, Ollama, vLLM, LM Studio, OpenRouter); or Claude Code, Codex CLI and Gemini CLI with their own logins. One workflow can mix them.
 - 🧠 **Memory that recalls instead of replaying.** Scoped memories with BM25 recall (CJK-aware): **−99%** tokens against replaying the history in the benchmark.
 - ✅ **Evals you can gate on.** YAML suites with checks and an LLM judge; compare models, skills or context settings case by case; a GitHub Action fails a pull request when a case fails or the cost grows past a limit.
@@ -76,7 +76,7 @@ forge runs && forge trace latest              # what happened, and what it cost
 | `forge init [--template team\|cross-vendor]` | create `.forge/` (agents, budgets, gitignore for runtime data) |
 | `forge run "<task>"` | run an agent (`--agent`, `--model`, `--context off\|light\|balanced\|aggressive\|server`, `--budget-usd`, `--timeout`, `--cache-ttl 1h`, `--allow-write`, `--allow-exec`, `--yes`, `--json`; `--provider anthropic\|openai\|echo\|claude-code\|codex\|gemini`, `--access read-only\|workspace-write\|full` for agent CLIs) |
 | `forge chat` | interactive session in one trace (`/new`, `/cost`, `/exit`) |
-| `forge workflow list\|show\|run` | declarative YAML workflows (`--resume` after a failure) |
+| `forge workflow list\|show\|run` | declarative YAML workflows (`--resume` after a failure; declared final outputs printed, images saved with the trace) |
 | `forge eval list\|run\|history\|show\|compare\|add` | eval suites in `.forge/evals/*.yaml`: pass rate, cost and tokens per case, run-to-run comparison; `--model a,b --context x,y --skills on,off` compares side by side (`--repeat`, `--max-cost`, `--label`; for CI `--junit`, `--baseline` with `--max-cost-increase` / `--max-token-increase` gates); `add --from-trace latest` turns a real run into a case |
 | `forge new agent\|workflow\|eval\|skill\|plugin <name>` | a commented starting point that loads as written; `plugin` makes a shareable Claude Code-format plugin folder |
 | `forge agents [import <dir>\|export]` | agent definitions in `.forge/agents/*.md`; `import .claude/agents` converts Claude Code subagents, `export` writes them back as subagents |
@@ -276,7 +276,7 @@ The full model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model).
 |-----|---------------|
 | [Architecture](docs/ARCHITECTURE.md) | modules, data flow, the safety model |
 | [Skills](docs/SKILLS.md) | progressive loading, writing and installing skills |
-| [Workflows](docs/WORKFLOWS.md) | YAML workflows, checkpoints, resume |
+| [Workflows](docs/WORKFLOWS.md) | YAML workflows, checkpoints, resume, final outputs, cover images |
 | [Evals](docs/EVALS.md) | suites, checks, the LLM judge, comparisons, CI |
 | [Providers](docs/PROVIDERS.md) | Anthropic, OpenAI-compatible and offline providers, prices |
 | [Backends](docs/BACKENDS.md) | Claude Code, Codex CLI and Gemini CLI as backends, access modes |

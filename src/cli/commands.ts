@@ -72,6 +72,7 @@ runs.jsonl
 traces/
 memory/
 checkpoints/
+artifacts/
 eval-runs/
 plugin-data/
 *.state.json
@@ -100,11 +101,12 @@ export function docPath(name: string): string {
 }
 
 export const initCommand: Command = {
-  usage: "init [--force] [--template team|cross-vendor]",
+  usage: "init [--force] [--template team|cross-vendor|promo]",
   summary: "Create .forge/ (agents, skills, budgets) in the current directory",
   help:
     "--template team adds a lead/researcher/critic/writer team and a `report` workflow.\n" +
-    "--template cross-vendor adds agents that run in Codex CLI, Gemini CLI and Claude Code, and a `second-opinion` workflow (one implements, the other two check).",
+    "--template cross-vendor adds agents that run in Codex CLI, Gemini CLI and Claude Code, and a `second-opinion` workflow (one implements, the other two check).\n" +
+    "--template promo adds a `promote` workflow: a social post drafted and edited, plus its cover rendered as an image (final outputs in the dashboard trace).",
   options: { force: { type: "boolean" }, template: { type: "string" } },
   async run(args, io) {
     const root = typeof args.values["root"] === "string" ? (args.values["root"] as string) : io.cwd;
@@ -152,6 +154,9 @@ export const initCommand: Command = {
     if (template === "team") {
       io.out(`      forge workflow run report "How is this project structured?"`);
       io.out(`      forge eval run team-smoke   (checks the agents; edit .forge/evals/team-smoke.yaml for your project)`);
+    }
+    if (template === "promo") {
+      io.out(`      forge workflow run promote "<what to promote>"   (then open the trace in forge dashboard: copy the post, download the cover)`);
     }
     if (template === "cross-vendor") {
       io.out(`      forge doctor   (shows which agent CLIs are installed)`);
@@ -269,7 +274,9 @@ export function describeEvent(e: ForgeEvent): string {
     case "workflow.start":
       return `  ▣ workflow ${e.workflow} (${e.nodes.length} nodes): ${truncate(e.task, 60)}`;
     case "workflow.node":
-      return `  ▢ node ${e.workflow}/${e.node} ${e.status}${e.detail ? ` ${e.detail}` : ""}`;
+      return `  ▢ node ${e.workflow}/${e.node} ${e.status}${e.detail ? ` ${e.detail}` : ""}${e.artifacts?.length ? ` · ${e.artifacts.map((a) => a.path).join(", ")}` : ""}`;
+    case "workflow.end":
+      return `  ▣ workflow ${e.workflow} ${e.status} · ${formatDuration(e.durationMs)}`;
     case "log":
       return `  [${e.level}] ${e.message}`;
   }

@@ -1,0 +1,373 @@
+/**
+ * A local cover renderer: title, subtitle, a small label and a footer laid out on a
+ * themed background, as an SVG (no dependencies, no network, no model call). Text is
+ * wrapped and sized to fit: CJK text breaks between characters (keeping closing
+ * punctuation off the start of a line), other text between words.
+ */
+
+export const COVER_THEMES = {
+  warm: { bg1: "#FFF4EC", bg2: "#FFD5C2", blob1: "#FF8A65", blob2: "#FFC46B", ink: "#2B1A14", muted: "#6B4B3E", accent: "#F2552C", accentInk: "#FFFFFF" },
+  cool: { bg1: "#EEF4FF", bg2: "#CADCFF", blob1: "#5B8CFF", blob2: "#8FD3FF", ink: "#0F1B33", muted: "#3D4E6E", accent: "#2F6BFF", accentInk: "#FFFFFF" },
+  mint: { bg1: "#EEFBF4", bg2: "#C6EFD9", blob1: "#34C38F", blob2: "#A6E8C9", ink: "#0E2A1E", muted: "#3B5E4E", accent: "#12A06B", accentInk: "#FFFFFF" },
+  dark: { bg1: "#15161C", bg2: "#2A2340", blob1: "#7C5CFF", blob2: "#FF5C8A", ink: "#FFFFFF", muted: "#C9C6D8", accent: "#FF5C8A", accentInk: "#FFFFFF" },
+  mono: { bg1: "#FAFAFA", bg2: "#E9E9E9", blob1: "#B5B5B5", blob2: "#D0D0D0", ink: "#111111", muted: "#555555", accent: "#111111", accentInk: "#FFFFFF" },
+} as const;
+
+export type CoverTheme = keyof typeof COVER_THEMES;
+export const COVER_FIELD_NAMES = ["title", "subtitle", "kicker", "footer", "theme"] as const;
+export type CoverFieldName = (typeof COVER_FIELD_NAMES)[number];
+
+export interface CoverFields {
+  title: string;
+  subtitle?: string;
+  /** A short label above the title ("新品 · 测评", "Release notes"). */
+  kicker?: string;
+  /** A line at the bottom (an account name, a date). */
+  footer?: string;
+  theme?: CoverTheme;
+}
+
+export interface CoverSize {
+  width: number;
+  height: number;
+}
+
+/** 3:4 portrait, the usual cover for image-and-text social posts. */
+export const DEFAULT_COVER_SIZE: CoverSize = { width: 1080, height: 1440 };
+export const COVER_SIZE_LIMITS = { min: 200, max: 4096 };
+const FIELD_LIMITS: Record<Exclude<CoverFieldName, "theme">, number> = { title: 200, subtitle: 300, kicker: 40, footer: 80 };
+const FONT_STACK = "'PingFang SC','Hiragino Sans GB','Noto Sans CJK SC','Source Han Sans SC','Microsoft YaHei','Helvetica Neue',Arial,sans-serif";
+
+export function isCoverTheme(v: unknown): v is CoverTheme {
+  return typeof v === "string" && Object.prototype.hasOwnProperty.call(COVER_THEMES, v);
+}
+
+/** Parse "1080x1440" (also "1080×1440"); undefined when it is not a size within the limits. */
+export function parseCoverSize(v: unknown): CoverSize | undefined {
+  const m = typeof v === "string" ? /^\s*(\d{2,5})\s*[x×]\s*(\d{2,5})\s*$/i.exec(v) : null;
+  if (!m) return undefined;
+  const width = Number(m[1]);
+  const height = Number(m[2]);
+  const ok = (n: number) => n >= COVER_SIZE_LIMITS.min && n <= COVER_SIZE_LIMITS.max;
+  return ok(width) && ok(height) ? { width, height } : undefined;
+}
+
+/**
+ * The first JSON object in a model's answer: the whole text, a fenced ```json block,
+ * or the span from the first `{` to the last `}`.
+ */
+export function jsonObjectIn(text: string): Record<string, unknown> | undefined {
+  const tryParse = (s: string): Record<string, unknown> | undefined => {
+    try {
+      const v: unknown = JSON.parse(s);
+      return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const whole = tryParse(text.trim());
+  if (whole) return whole;
+  for (const m of text.matchAll(/```[A-Za-z0-9_-]*\s*\n([\s\S]*?)```/g)) {
+    const v = tryParse((m[1] ?? "").trim());
+    if (v) return v;
+  }
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  return start >= 0 && end > start ? tryParse(text.slice(start, end + 1)) : undefined;
+}
+
+/** Cover fields from untrusted values (a model's JSON): known keys, strings only, cleaned and capped. */
+export function coverFields(raw: Record<string, unknown>): Partial<CoverFields> {
+  const lower: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) lower[k.toLowerCase()] = v;
+  const out: Partial<CoverFields> = {};
+  for (const k of ["title", "subtitle", "kicker", "footer"] as const) {
+    const v = lower[k];
+    if (typeof v !== "string") continue;
+    const clean = cleanText(v, FIELD_LIMITS[k]);
+    if (clean) out[k] = clean;
+  }
+  const theme = typeof lower["theme"] === "string" ? lower["theme"].trim().toLowerCase() : undefined;
+  if (isCoverTheme(theme)) out.theme = theme;
+  return out;
+}
+
+function cleanText(s: string, max: number): string {
+  const text = s
+    .replace(/\r\n?/g, "\n")
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0008\u000B-\u001F\u007F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, " ")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{2,}/g, "\n")
+    .trim();
+  const chars = [...text];
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : text;
+}
+
+function escapeXml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c] as string);
+}
+
+// ---------------------------------------------------------------- measuring and wrapping
+
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+const NO_LINE_START = new Set([..."，。！？、；：」』）》〉】〕〗”’…—～·．｜,.!?;:)]}%‰"]);
+const NO_LINE_END = new Set([..."「『（《〈【〔〖“‘([{"]);
+
+function isWide(cp: number): boolean {
+  return (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe30 && cp <= 0xfe4f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x20000 && cp <= 0x3fffd)
+  );
+}
+
+function isEmoji(cp: number): boolean {
+  return (cp >= 0x1f000 && cp <= 0x1faff) || (cp >= 0x2600 && cp <= 0x27bf) || (cp >= 0x2b00 && cp <= 0x2bff);
+}
+
+/** Approximate advance of one grapheme, in em (system sans-serif fonts). */
+function graphemeEm(g: string): number {
+  const cp = g.codePointAt(0) ?? 0x20;
+  if ([...g].some((c) => isEmoji(c.codePointAt(0) ?? 0))) return 1.15;
+  if (isWide(cp)) return 1;
+  if (cp === 0x20) return 0.28;
+  if (cp < 0x80) {
+    if ("iljtfI.,;:!|'`()[]{}".includes(g)) return 0.32;
+    if ("mwMW@%".includes(g)) return 0.9;
+    if (g >= "A" && g <= "Z") return 0.7;
+    if (g >= "0" && g <= "9") return 0.62;
+    return 0.58;
+  }
+  if (cp === 0x2026 || cp === 0x2014) return 1; // … —
+  return 0.6;
+}
+
+const breaksAnywhere = (g: string) => {
+  const cp = g.codePointAt(0) ?? 0;
+  return isWide(cp) || isEmoji(cp);
+};
+
+interface Token {
+  text: string;
+  em: number;
+  space: boolean;
+}
+
+function tokenize(paragraph: string): Token[] {
+  const raw: Token[] = [];
+  let word: Token | undefined;
+  const flushWord = () => {
+    if (word) raw.push(word);
+    word = undefined;
+  };
+  const em = (s: string) => [...segmenter.segment(s)].reduce((a, g) => a + graphemeEm(g.segment), 0);
+  // Word boundaries (ICU's dictionaries split Chinese and Japanese into words) keep "不再" on one line.
+  for (const { segment } of wordSegmenter.segment(paragraph)) {
+    if (/^\s+$/.test(segment)) {
+      flushWord();
+      raw.push({ text: " ", em: graphemeEm(" "), space: true });
+    } else if (breaksAnywhere([...segmenter.segment(segment)][0]?.segment ?? "")) {
+      // A CJK word or an emoji: a line may break before or after it.
+      flushWord();
+      raw.push({ text: segment, em: em(segment), space: false });
+    } else {
+      // Anything else (Latin words, digits, ASCII punctuation) joins the word it touches: "agent-forge:" stays whole.
+      word = word ? { text: word.text + segment, em: word.em + em(segment), space: false } : { text: segment, em: em(segment), space: false };
+    }
+  }
+  flushWord();
+  // Keep closing punctuation with what precedes it, opening punctuation with what follows.
+  const out: Token[] = [];
+  for (const t of raw) {
+    const prev = out[out.length - 1];
+    const first = [...t.text][0] ?? "";
+    const prevLast = prev ? ([...prev.text].pop() ?? "") : "";
+    if (prev && !prev.space && !t.space && (NO_LINE_START.has(first) || NO_LINE_END.has(prevLast))) {
+      out[out.length - 1] = { text: prev.text + t.text, em: prev.em + t.em, space: false };
+    } else out.push({ ...t });
+  }
+  return out;
+}
+
+/** Split one token wider than a line into line-sized pieces. */
+function hardSplit(t: Token, maxEm: number): Token[] {
+  const pieces: Token[] = [];
+  let cur: Token = { text: "", em: 0, space: false };
+  for (const { segment: g } of segmenter.segment(t.text)) {
+    const w = graphemeEm(g);
+    // Closing punctuation stays on the line it closes, even a little past the width.
+    if (cur.text && cur.em + w > maxEm && !NO_LINE_START.has(g)) {
+      pieces.push(cur);
+      cur = { text: "", em: 0, space: false };
+    }
+    cur = { text: cur.text + g, em: cur.em + w, space: false };
+  }
+  if (cur.text) pieces.push(cur);
+  return pieces;
+}
+
+interface Line {
+  text: string;
+  em: number;
+}
+
+/** Greedy line breaking of `text` (newlines kept) into lines at most `maxEm` wide. */
+export function wrapText(text: string, maxEm: number): Line[] {
+  const lines: Line[] = [];
+  for (const paragraph of text.split("\n")) {
+    let cur: Token[] = [];
+    let curEm = 0;
+    const flush = () => {
+      while (cur.length && cur[cur.length - 1]?.space) curEm -= (cur.pop() as Token).em;
+      if (cur.length) lines.push({ text: cur.map((t) => t.text).join(""), em: curEm });
+      cur = [];
+      curEm = 0;
+    };
+    for (const t of tokenize(paragraph)) {
+      if (t.space) {
+        if (cur.length) {
+          cur.push(t);
+          curEm += t.em;
+        }
+        continue;
+      }
+      if (cur.length && curEm + t.em > maxEm) flush();
+      if (t.em > maxEm) {
+        const pieces = hardSplit(t, maxEm);
+        pieces.slice(0, -1).forEach((p) => lines.push({ text: p.text, em: p.em }));
+        const last = pieces[pieces.length - 1] as Token;
+        cur = [last];
+        curEm = last.em;
+        continue;
+      }
+      cur.push(t);
+      curEm += t.em;
+    }
+    flush();
+  }
+  return lines;
+}
+
+/** The largest font size from `max` down to `min` at which `text` fits in `maxLines`; at `min`, cut with "…". */
+function fitText(text: string, widthPx: number, sizes: { max: number; min: number }, maxLines: number, widthFactor: number): { size: number; lines: Line[] } {
+  const step = Math.max(1, Math.round((sizes.max - sizes.min) / 12));
+  for (let size = sizes.max; size >= sizes.min; size -= step) {
+    const maxEm = widthPx / (size * widthFactor);
+    const lines = wrapText(text, maxEm);
+    if (lines.length <= maxLines) return { size, lines: balance(text, lines, maxEm) };
+  }
+  const size = sizes.min;
+  const maxEm = widthPx / (size * widthFactor);
+  const lines = wrapText(text, maxEm).slice(0, maxLines);
+  const last = lines[lines.length - 1];
+  if (last) {
+    const gs = [...segmenter.segment(last.text)].map((s) => s.segment);
+    let em = last.em;
+    while (gs.length && em + 1 > maxEm) em -= graphemeEm(gs.pop() as string);
+    lines[lines.length - 1] = { text: `${gs.join("").trimEnd()}…`, em: em + 1 };
+  }
+  return { size, lines };
+}
+
+/**
+ * Even out the lines of a wrapped block (as CSS `text-wrap: balance` does): the narrowest
+ * width that still gives the same number of lines, so a title does not end in an orphan.
+ */
+function balance(text: string, lines: Line[], maxEm: number): Line[] {
+  if (lines.length < 2) return lines;
+  let lo = 0;
+  let hi = maxEm;
+  while (hi - lo > 0.05) {
+    const mid = (lo + hi) / 2;
+    if (wrapText(text, mid).length <= lines.length) hi = mid;
+    else lo = mid;
+  }
+  return wrapText(text, hi);
+}
+
+// ---------------------------------------------------------------- the cover
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+
+/** The cover as an SVG document of exactly `size` pixels. */
+export function renderCoverSvg(fields: CoverFields, size: CoverSize = DEFAULT_COVER_SIZE): string {
+  const { width, height } = size;
+  const t = COVER_THEMES[fields.theme ?? "warm"];
+  const S = Math.min(width, height);
+  const pad = Math.round(S * 0.08);
+  const contentW = width - pad * 2;
+  const parts: string[] = [];
+
+  // Kicker: one line in a pill, top left.
+  let top = pad;
+  if (fields.kicker) {
+    const fs = Math.round(S * 0.034);
+    const padX = fs * 0.8;
+    const fitted = fitText(fields.kicker.replace(/\n/g, " "), contentW - padX * 2, { max: fs, min: fs }, 1, 1.04);
+    const line = fitted.lines[0] as Line;
+    const pillH = Math.round(fs * 1.9);
+    const pillW = Math.min(contentW, Math.round(line.em * fs * 1.04 + padX * 2));
+    parts.push(
+      `<rect x="${pad}" y="${top}" width="${pillW}" height="${pillH}" rx="${pillH / 2}" fill="${t.accent}"/>`,
+      `<text x="${r1(pad + padX)}" y="${r1(top + pillH / 2 + fs * 0.36)}" font-size="${fs}" font-weight="700" fill="${t.accentInk}">${escapeXml(line.text)}</text>`,
+    );
+    top += pillH + Math.round(S * 0.06);
+  }
+
+  // Footer: one line at the bottom, after an accent dot.
+  let bottom = height - pad;
+  if (fields.footer) {
+    const fs = Math.round(S * 0.03);
+    const dot = fs * 0.32;
+    const fitted = fitText(fields.footer.replace(/\n/g, " "), contentW - dot * 4, { max: fs, min: fs }, 1, 1);
+    parts.push(
+      `<circle cx="${r1(pad + dot)}" cy="${r1(bottom - fs * 0.36)}" r="${r1(dot)}" fill="${t.accent}"/>`,
+      `<text x="${r1(pad + dot * 3.2)}" y="${bottom}" font-size="${fs}" font-weight="600" fill="${t.muted}">${escapeXml((fitted.lines[0] as Line).text)}</text>`,
+    );
+    bottom -= Math.round(fs * 2.4);
+  }
+
+  // Title, accent bar and subtitle as one block, a little above the middle of what is left.
+  const title = fitText(fields.title, contentW, { max: Math.round(S * 0.13), min: Math.round(S * 0.058) }, fields.subtitle ? 4 : 5, 1.08);
+  const titleLH = title.size * 1.2;
+  const barW = Math.round(S * 0.11);
+  const barH = Math.max(4, Math.round(S * 0.012));
+  const gapA = Math.round(S * 0.045);
+  const gapB = Math.round(S * 0.05);
+  const sub = fields.subtitle ? fitText(fields.subtitle, contentW, { max: Math.round(S * 0.046), min: Math.round(S * 0.034) }, 3, 1.02) : undefined;
+  const subLH = sub ? sub.size * 1.45 : 0;
+  const blockH = title.lines.length * titleLH + gapA + barH + (sub ? gapB + sub.lines.length * subLH : 0);
+  const y0 = Math.max(top, top + (bottom - top - blockH) * 0.42);
+  title.lines.forEach((line, i) => {
+    parts.push(`<text x="${pad}" y="${r1(y0 + i * titleLH + title.size * 0.98)}" font-size="${title.size}" font-weight="800" fill="${t.ink}">${escapeXml(line.text)}</text>`);
+  });
+  const barY = y0 + title.lines.length * titleLH + gapA;
+  parts.push(`<rect x="${pad}" y="${r1(barY)}" width="${barW}" height="${barH}" rx="${r1(barH / 2)}" fill="${t.accent}"/>`);
+  if (sub) {
+    const subY = barY + barH + gapB;
+    sub.lines.forEach((line, i) => {
+      parts.push(`<text x="${pad}" y="${r1(subY + i * subLH + sub.size * 1.05)}" font-size="${sub.size}" font-weight="500" fill="${t.muted}">${escapeXml(line.text)}</text>`);
+    });
+  }
+
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
+    `<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${t.bg1}"/><stop offset="1" stop-color="${t.bg2}"/></linearGradient></defs>`,
+    `<rect width="${width}" height="${height}" fill="url(#bg)"/>`,
+    `<circle cx="${r1(width * 0.94)}" cy="${r1(height * 0.05)}" r="${r1(S * 0.42)}" fill="${t.blob1}" opacity="0.28"/>`,
+    `<circle cx="${r1(width * 0.02)}" cy="${r1(height * 0.99)}" r="${r1(S * 0.36)}" fill="${t.blob2}" opacity="0.32"/>`,
+    `<g font-family="${FONT_STACK}">`,
+    ...parts,
+    `</g>`,
+    `</svg>`,
+    "",
+  ].join("\n");
+}

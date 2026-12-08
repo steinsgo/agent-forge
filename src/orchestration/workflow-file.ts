@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { AgentSpec } from "../agents/agent.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
-import { Workflow, type NodeInputs, type WorkflowNode } from "./workflow.js";
+import { COVER_FIELD_NAMES, coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, renderCoverSvg, type CoverFieldName, type CoverFields, type CoverSize } from "./cover.js";
+import { Workflow, type NodeInputs, type WorkflowNode, type WorkflowOutput } from "./workflow.js";
 
 /**
  * Declarative multi-agent workflows, e.g. `.forge/workflows/report.yaml`:
@@ -26,14 +27,47 @@ import { Workflow, type NodeInputs, type WorkflowNode } from "./workflow.js";
  *
  * Templates: `{{task}}` is the run's task, `{{<node id>}}` a dependency's
  * output. `when` supports `contains` / `notContains` on one dependency output.
+ *
+ * A node can render an image instead of running an agent, and the workflow can
+ * name the results it is for (shown first in the dashboard, printed by the CLI):
+ *
+ *   - id: cover
+ *     deps: [cover-spec]
+ *     render: { template: cover, from: cover-spec, size: 1080x1440 }
+ * outputs:
+ *   - { node: review, label: Reviewed draft }
+ *   - { node: cover, type: image, label: Cover }
  */
 export interface WorkflowFileNode {
   id: string;
-  agent: string;
+  /** The agent that runs the node (absent on render nodes). */
+  agent?: string;
   deps: string[];
   prompt?: string;
   when?: { node: string; contains?: string; notContains?: string };
   retries?: number;
+  /** Render an image (no model call) instead of running an agent. */
+  render?: RenderSpec;
+}
+
+/** A render node: the built-in cover template, filled from a dependency's JSON and/or field templates. */
+export interface RenderSpec {
+  template: "cover";
+  /** A dependency whose output holds a JSON object of cover fields ({"title", "subtitle", "kicker", "footer", "theme"}). */
+  from?: string;
+  /** Field templates (`{{task}}`, `{{<dep>}}`), over what `from` gives. */
+  fields?: Partial<Record<CoverFieldName, string>>;
+  size?: CoverSize;
+}
+
+/** A declared final output (see {@link WorkflowOutput}); `file` names the image an agent node writes. */
+export interface WorkflowFileOutput {
+  node: string;
+  type: "text" | "image";
+  label?: string;
+  fallback?: string[];
+  /** With type image on an agent node: the workspace path (.svg / .png) the agent writes the image to. */
+  file?: string;
 }
 
 export interface WorkflowFile {
@@ -41,10 +75,12 @@ export interface WorkflowFile {
   description?: string;
   concurrency?: number;
   nodes: WorkflowFileNode[];
+  outputs?: WorkflowFileOutput[];
   file?: string;
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const isMapping = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export function parseWorkflowFile(text: string, file?: string): WorkflowFile {
   const where = file ? ` (${file})` : "";
@@ -63,10 +99,16 @@ export function parseWorkflowFile(text: string, file?: string): WorkflowFile {
     if (!n || typeof n !== "object" || Array.isArray(n)) throw new ValidationError(`${at} must be a mapping`);
     const o = n as Record<string, unknown>;
     if (typeof o["id"] !== "string" || !ID_RE.test(o["id"])) throw new ValidationError(`${at}.id must match ${ID_RE}`);
-    if (typeof o["agent"] !== "string" || !o["agent"]) throw new ValidationError(`${at}.agent must be an agent name`);
     const deps = o["deps"] ?? [];
     if (!Array.isArray(deps) || !deps.every((d) => typeof d === "string")) throw new ValidationError(`${at}.deps must be a list of node ids`);
-    const node: WorkflowFileNode = { id: o["id"], agent: o["agent"], deps: deps as string[] };
+    const node: WorkflowFileNode = { id: o["id"], deps: deps as string[] };
+    if (o["render"] !== undefined) {
+      if (o["agent"] !== undefined || o["prompt"] !== undefined) throw new ValidationError(`${at}: a render node has no agent or prompt`);
+      node.render = parseRender(o["render"], node.deps, `${at}.render`);
+    } else {
+      if (typeof o["agent"] !== "string" || !o["agent"]) throw new ValidationError(`${at}.agent must be an agent name (or give the node a render: block)`);
+      node.agent = o["agent"];
+    }
     if (o["prompt"] !== undefined) {
       if (typeof o["prompt"] !== "string") throw new ValidationError(`${at}.prompt must be a string`);
       node.prompt = o["prompt"];
@@ -90,6 +132,7 @@ export function parseWorkflowFile(text: string, file?: string): WorkflowFile {
     return node;
   });
   const wf: WorkflowFile = { name: r["name"], nodes };
+  if (r["outputs"] !== undefined) wf.outputs = parseOutputs(r["outputs"], nodes, `workflow${where}: outputs`);
   if (typeof r["description"] === "string") wf.description = r["description"];
   if (r["concurrency"] !== undefined) {
     if (typeof r["concurrency"] !== "number" || !Number.isInteger(r["concurrency"]) || r["concurrency"] < 1) throw new ValidationError(`workflow${where}: concurrency must be a positive integer`);
@@ -97,6 +140,82 @@ export function parseWorkflowFile(text: string, file?: string): WorkflowFile {
   }
   if (file) wf.file = file;
   return wf;
+}
+
+function parseRender(v: unknown, deps: string[], at: string): RenderSpec {
+  if (!isMapping(v)) throw new ValidationError(`${at} must be a mapping, e.g. { template: cover, from: <dep> }`);
+  for (const k of Object.keys(v)) {
+    if (!["template", "from", "fields", "size"].includes(k)) throw new ValidationError(`${at}: unknown key "${k}" (template, from, fields, size)`);
+  }
+  if (v["template"] !== "cover") throw new ValidationError(`${at}.template must be "cover" (the built-in cover template)`);
+  const spec: RenderSpec = { template: "cover" };
+  if (v["from"] !== undefined) {
+    if (typeof v["from"] !== "string" || !deps.includes(v["from"])) throw new ValidationError(`${at}.from must be one of the node's deps`);
+    spec.from = v["from"];
+  }
+  if (v["fields"] !== undefined) {
+    const f = v["fields"];
+    if (!isMapping(f)) throw new ValidationError(`${at}.fields must be a mapping of ${COVER_FIELD_NAMES.join(" / ")}`);
+    const fields: Partial<Record<CoverFieldName, string>> = {};
+    for (const [k, val] of Object.entries(f)) {
+      if (!(COVER_FIELD_NAMES as readonly string[]).includes(k)) throw new ValidationError(`${at}.fields: unknown field "${k}" (${COVER_FIELD_NAMES.join(", ")})`);
+      if (typeof val !== "string") throw new ValidationError(`${at}.fields.${k} must be a string`);
+      if (k === "theme" && !val.includes("{{") && !isCoverTheme(val)) throw new ValidationError(`${at}.fields.theme must be one of warm, cool, mint, dark, mono`);
+      fields[k as CoverFieldName] = val;
+    }
+    spec.fields = fields;
+  }
+  if (spec.from === undefined && spec.fields?.title === undefined) throw new ValidationError(`${at} needs a title: from (a dep whose output is a JSON object with "title") or fields.title`);
+  if (v["size"] !== undefined) {
+    const size = parseCoverSize(String(v["size"]));
+    if (!size) throw new ValidationError(`${at}.size must look like 1080x1440 (each side 200–4096 px)`);
+    spec.size = size;
+  }
+  return spec;
+}
+
+function parseOutputs(v: unknown, nodes: WorkflowFileNode[], at: string): WorkflowFileOutput[] {
+  if (!Array.isArray(v) || v.length === 0) throw new ValidationError(`${at} must be a non-empty list of { node, type?, label? }`);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const seen = new Set<string>();
+  return v.map((o: unknown, i: number): WorkflowFileOutput => {
+    const where = `${at}[${i}]`;
+    if (typeof o === "string") o = { node: o };
+    if (!isMapping(o)) throw new ValidationError(`${where} must be a node id or { node, type?, label? }`);
+    for (const k of Object.keys(o)) {
+      if (!["node", "type", "label", "fallback", "file"].includes(k)) throw new ValidationError(`${where}: unknown key "${k}" (node, type, label, fallback, file)`);
+    }
+    const node = typeof o["node"] === "string" ? byId.get(o["node"]) : undefined;
+    if (!node) throw new ValidationError(`${where}.node must be the id of one of the workflow's nodes`);
+    const type = o["type"] ?? "text";
+    if (type !== "text" && type !== "image") throw new ValidationError(`${where}.type must be text or image`);
+    const key = `${type}:${node.id}`;
+    if (seen.has(key)) throw new ValidationError(`${where}: ${node.id} is already declared as a ${type} output`);
+    seen.add(key);
+    const out: WorkflowFileOutput = { node: node.id, type };
+    if (o["label"] !== undefined) {
+      if (typeof o["label"] !== "string" || !o["label"].trim() || o["label"].length > 80) throw new ValidationError(`${where}.label must be a short text (≤ 80 chars)`);
+      out.label = o["label"].trim();
+    }
+    if (o["fallback"] !== undefined) {
+      const fb = typeof o["fallback"] === "string" ? [o["fallback"]] : o["fallback"];
+      if (!Array.isArray(fb) || !fb.every((f) => typeof f === "string" && f !== node.id && byId.has(f))) throw new ValidationError(`${where}.fallback must name other nodes of the workflow`);
+      out.fallback = fb as string[];
+    }
+    if (type === "image") {
+      if (node.render) {
+        if (o["file"] !== undefined) throw new ValidationError(`${where}.file: a render node saves its own image`);
+      } else {
+        const file = o["file"];
+        if (typeof file !== "string" || !file.trim()) throw new ValidationError(`${where}: an agent node's image output needs file: (the .svg or .png path the agent writes, relative to the workspace)`);
+        if (!/\.(?:svg|png)$/i.test(file) || file.startsWith("/") || /^[A-Za-z]:/.test(file) || file.split(/[\\/]/).includes("..")) {
+          throw new ValidationError(`${where}.file must be a relative .svg or .png path inside the workspace`);
+        }
+        out.file = file;
+      }
+    } else if (o["file"] !== undefined) throw new ValidationError(`${where}.file goes with type: image`);
+    return out;
+  });
 }
 
 /** Replace `{{task}}` and `{{node}}` placeholders; unknown placeholders are left as-is. */
@@ -110,7 +229,9 @@ export function renderTemplate(template: string, task: string, inputs: NodeInput
 /** Turn a parsed definition into a runnable Workflow using agent specs from `resolveAgent`. */
 export function buildWorkflow(def: WorkflowFile, resolveAgent: (name: string) => AgentSpec): Workflow {
   const nodes: WorkflowNode[] = def.nodes.map((n) => {
-    const node: WorkflowNode = { id: n.id, deps: n.deps, agent: resolveAgent(n.agent) };
+    const node: WorkflowNode = n.render ? { id: n.id, deps: n.deps, fn: renderNode(n.id, n.render) } : { id: n.id, deps: n.deps, agent: resolveAgent(n.agent ?? "") };
+    const collect = (def.outputs ?? []).filter((o) => o.node === n.id && o.file).map((o) => o.file as string);
+    if (collect.length) node.collect = collect;
     if (n.prompt !== undefined) {
       const tpl = n.prompt;
       node.prompt = (inputs, task) => renderTemplate(tpl, task, inputs);
@@ -125,7 +246,29 @@ export function buildWorkflow(def: WorkflowFile, resolveAgent: (name: string) =>
     }
     return node;
   });
-  return new Workflow(def.name, nodes);
+  const outputs: WorkflowOutput[] = (def.outputs ?? []).map((o) => ({ node: o.node, type: o.type, ...(o.label ? { label: o.label } : {}), ...(o.fallback ? { fallback: o.fallback } : {}) }));
+  return new Workflow(def.name, nodes, outputs.length ? { outputs } : {});
+}
+
+/** A render node's function: cover fields from `from`'s JSON and the field templates, saved as `<id>.svg`. */
+function renderNode(id: string, spec: RenderSpec): NonNullable<WorkflowNode["fn"]> {
+  return async (inputs, ctx) => {
+    const json = spec.from !== undefined ? jsonObjectIn(inputs[spec.from] ?? "") : undefined;
+    const templated: Record<string, string> = {};
+    for (const [k, t] of Object.entries(spec.fields ?? {})) templated[k] = renderTemplate(t, ctx.task, inputs);
+    const fields = { ...coverFields(json ?? {}), ...coverFields(templated) };
+    if (!fields.title) {
+      throw new ValidationError(
+        spec.from !== undefined && !json
+          ? `node ${spec.from}'s output has no JSON object: the cover needs at least {"title": "…"}`
+          : `the cover has no title (${spec.from !== undefined ? `no "title" in ${spec.from}'s JSON` : "fields.title is empty"})`,
+      );
+    }
+    if (!ctx.artifacts) throw new ValidationError(`node ${id} renders an image: run the workflow with an artifacts store (forge workflow run, the dashboard and forge mcp serve do)`);
+    const size = spec.size ?? DEFAULT_COVER_SIZE;
+    const ref = await ctx.artifacts.save(`${id}.svg`, renderCoverSvg(fields as CoverFields, size), size);
+    return { output: `.forge/artifacts/${ref.path} (${size.width}×${size.height} cover: ${fields.title.replace(/\n/g, " ")})`, artifacts: [ref] };
+  };
 }
 
 export interface LoadedWorkflows {

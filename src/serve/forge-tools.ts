@@ -6,6 +6,8 @@ import type { Forge } from "../forge.js";
 import type { McpServedPrompts, McpServedResult, McpServedTools } from "../mcp/server.js";
 import { renderSkillBody } from "../skills/disclosure.js";
 import { isMemoryKind, MEMORY_KINDS, type MemoryKind } from "../memory/types.js";
+import { artifactsDir, fileArtifactStore } from "../orchestration/artifacts.js";
+import { describeOutputs } from "../orchestration/workflow.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { formatUsd } from "../pricing/models.js";
 import { skillTools } from "../skills/tools.js";
@@ -246,7 +248,7 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       const { workflows: current } = await loadWorkflowFiles(workflowsDir);
       const def = current.find((w) => w.name === name);
       if (!def) return { content: `Unknown workflow "${name}". Workflows: ${current.map((w) => w.name).join(", ") || "(none)"}`, isError: true };
-      const outside = def.nodes.flatMap((n) => [...closure(n.agent)]).filter((a) => !allowedAgents.includes(a));
+      const outside = def.nodes.flatMap((n) => (n.agent ? [...closure(n.agent)] : [])).filter((a) => !allowedAgents.includes(a));
       if (outside.length > 0) return { content: `Workflow "${name}" uses agents this server does not offer: ${[...new Set(outside)].join(", ")}`, isError: true };
       const wf = buildWorkflow(def, (agentName) => forge.agent(agentName));
       const controller = new AbortController();
@@ -255,13 +257,15 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       signal?.addEventListener("abort", onAbort, { once: true });
       log(`run_workflow ${name}: ${task.slice(0, 80).replace(/\s+/g, " ")}`);
       try {
-        const r = await wf.run(forge.runtime, task, { concurrency: def.concurrency ?? 4, signal: controller.signal });
+        const artifacts = fileArtifactStore({ root: forge.paths.root, forgeDir: forge.paths.forgeDir });
+        const r = await wf.run(forge.runtime, task, { concurrency: def.concurrency ?? 4, signal: controller.signal, artifacts });
         log(`run_workflow ${name}: ${r.status} · ${formatUsd(r.totalCostUsd)} · trace ${r.traceId}`);
         const nodes = Object.entries(r.nodes)
           .map(([id, n]) => `${id}: ${n.status}${n.status === "error" && n.error ? ` (${n.error})` : ""}`)
           .join("; ");
         const tail = footer({ status: r.status, modelCalls: r.modelCalls, costUsd: r.totalCostUsd, traceId: r.traceId, ...(r.simulatedCalls ? { simulatedCalls: r.simulatedCalls } : {}) });
-        return { content: `${r.output}\n\nnodes: ${nodes}\n${tail}`, isError: r.status !== "ok" };
+        const body = r.outputs ? describeOutputs(r.outputs, artifactsDir(forge.paths.forgeDir)) : r.output;
+        return { content: `${body}\n\nnodes: ${nodes}\n${tail}`, isError: r.status !== "ok" };
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
@@ -270,7 +274,12 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
     list_workflows: async () => {
       const { workflows: current, errors } = await loadWorkflowFiles(workflowsDir);
       return json({
-        workflows: current.map((w) => ({ name: w.name, description: w.description ?? "", steps: w.nodes.map((n) => ({ id: n.id, agent: n.agent, after: n.deps })) })),
+        workflows: current.map((w) => ({
+          name: w.name,
+          description: w.description ?? "",
+          steps: w.nodes.map((n) => ({ id: n.id, ...(n.render ? { render: n.render.template } : { agent: n.agent }), after: n.deps })),
+          ...(w.outputs ? { outputs: w.outputs.map((o) => ({ node: o.node, type: o.type, ...(o.label ? { label: o.label } : {}) })) } : {}),
+        })),
         ...(errors.length ? { errors: errors.map((e) => e.message) } : {}),
       });
     },

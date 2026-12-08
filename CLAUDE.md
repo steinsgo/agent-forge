@@ -54,7 +54,9 @@ src/
   budget/        CostLedger (ledger.jsonl), BudgetGuard, policies
   agents/        AgentSpec, AgentRuntime (tool loop), definitions (.md), approval
   orchestration/ pipeline, parallel, supervisor/delegate, handoffs, evaluator,
-                 Workflow (DAG) + YAML workflows + checkpoints
+                 Workflow (DAG) + YAML workflows + checkpoints; declared final
+                 outputs (resolveOutputs), render steps (cover.ts: SVG cover
+                 template), artifacts.ts (images per trace in .forge/artifacts)
   mcp/           MCP clients: stdio (client.ts) and Streamable HTTP (http-client.ts),
                  config (.forge/mcp.json / .mcp.json), plugin,
                  HTTP tool server (server.ts: the tool bridge for CLI agents),
@@ -80,6 +82,7 @@ bench/run.ts     writes docs/BENCHMARKS.md
 examples/        research-team (offline multi-agent), live-smoke
 templates/team/  `forge init --template team` (agents + report workflow + eval suite)
 templates/cross-vendor/  `forge init --template cross-vendor` (second-opinion workflow)
+templates/promo/ `forge init --template promo` (post + rendered cover as final outputs)
 skills/          bundled example skills
 scripts/         demo workspace + dashboard e2e, README images, asset copy for build
 docs/            ROADMAP, ARCHITECTURE, ECOSYSTEM, SKILLS, WORKFLOWS, EVALS, PROVIDERS, BACKENDS, BENCHMARKS, RESEARCH,
@@ -96,7 +99,7 @@ docs/            ROADMAP, ARCHITECTURE, ECOSYSTEM, SKILLS, WORKFLOWS, EVALS, PRO
   use `ScriptedProvider` and temp dirs. Fixtures live in `__fixtures__/`
   (excluded from the build).
 - Runtime state lives in `.forge/` (agents/, skills/, workflows/, evals/, budgets.json,
-  mcp.json, pricing.json are config; ledger/runs/traces/memory/checkpoints/eval-runs are runtime data).
+  mcp.json, pricing.json are config; ledger/runs/traces/memory/checkpoints/eval-runs/artifacts are runtime data).
 - Token numbers are estimates unless they come from the provider's usage or
   `AnthropicTokenCounter`; label estimates. Never use tiktoken for Claude counts.
 - Default model id `claude-opus-5-5`; model ids/prices live only in

@@ -13,6 +13,7 @@ import { getPricing, hasPrice } from "../pricing/models.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import { newId, nowIso } from "../core/ids.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
+import { fileArtifactStore, parseArtifactPath, readArtifact } from "../orchestration/artifacts.js";
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
@@ -469,7 +470,8 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             runningCheckpoints.add(checkpoint.file);
             startJob(async () => {
               try {
-                const r = await workflow.run(forge.runtime, task, { traceId, signal: shutdown.signal, checkpoint, ...(def.concurrency ? { concurrency: def.concurrency } : {}) });
+                const artifacts = fileArtifactStore({ root: paths.root, forgeDir: paths.forgeDir });
+                const r = await workflow.run(forge.runtime, task, { traceId, signal: shutdown.signal, checkpoint, artifacts, ...(def.concurrency ? { concurrency: def.concurrency } : {}) });
                 if (r.status === "ok") await checkpoint.clear();
               } finally {
                 runningCheckpoints.delete(checkpoint.file);
@@ -596,7 +598,13 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
         return sendJson(res, 200, {
           workflows: loaded.workflows.map((w) => {
             const open = unfinished(w);
-            return { name: w.name, ...(w.description ? { description: w.description } : {}), nodes: w.nodes.map((n) => ({ id: n.id, agent: n.agent, deps: n.deps })), ...(open.length ? { unfinished: open } : {}) };
+            return {
+              name: w.name,
+              ...(w.description ? { description: w.description } : {}),
+              nodes: w.nodes.map((n) => ({ id: n.id, ...(n.render ? { render: n.render.template } : { agent: n.agent ?? "" }), deps: n.deps })),
+              ...(w.outputs ? { outputs: w.outputs.map((o) => ({ node: o.node, type: o.type, ...(o.label ? { label: o.label } : {}) })) } : {}),
+              ...(open.length ? { unfinished: open } : {}),
+            };
           }),
           errors: loaded.errors.map((e) => describeFileError(paths.root, e.file, e.message)),
           runsEnabled,
@@ -605,6 +613,34 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
       if (p.startsWith("/static/")) return await serveStatic(res, dir, p.slice("/static/".length));
       if (p === "/api/overview") return sendJson(res, 200, await api.overview());
       if (p === "/api/runs") return sendJson(res, 200, await api.runs(clampInt(url.searchParams.get("limit"), 200, 1, 2000)));
+      if (p.startsWith("/api/artifacts/")) {
+        // A file a workflow step made (an image), kept with its trace: .forge/artifacts/<traceId>/<name>.
+        let rel: string;
+        try {
+          rel = decodeURIComponent(p.slice("/api/artifacts/".length));
+        } catch {
+          return sendJson(res, 400, { error: "invalid artifact path" });
+        }
+        if (!parseArtifactPath(rel)) return sendJson(res, 400, { error: "invalid artifact path" });
+        let found;
+        try {
+          found = await readArtifact(paths.root, paths.forgeDir, rel);
+        } catch (err) {
+          return sendJson(res, err instanceof ValidationError ? 403 : 500, { error: errorMessage(err) });
+        }
+        if (!found) return sendJson(res, 404, { error: "no such file (traces pruned with forge prune take their files with them)" });
+        res.writeHead(200, {
+          "content-type": found.mime,
+          "content-length": String(found.data.length),
+          // A trace's images do not change once a step has reported them: no refetch on every live re-render.
+          "cache-control": "private, max-age=3600",
+          "x-content-type-options": "nosniff",
+          // An SVG opened on its own must not run script on the dashboard's origin (where the control token is).
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+          "content-disposition": `${url.searchParams.has("download") ? "attachment" : "inline"}; filename="${rel.split("/")[1]}"`,
+        });
+        return res.end(found.data);
+      }
       if (p.startsWith("/api/traces/")) {
         const id = decodeURIComponent(p.slice("/api/traces/".length));
         if (!/^[A-Za-z0-9_.-]+$/.test(id)) return sendJson(res, 400, { error: "invalid trace id" });

@@ -1,0 +1,36 @@
+name: promote
+description: draft a social post → edit it into the final version, and render its cover (3:4 PNG/SVG)
+concurrency: 2
+nodes:
+  - id: draft
+    agent: copywriter
+    prompt: "Write a post about: {{task}}"
+  - id: review
+    agent: editor
+    deps: [draft]
+    prompt: |
+      Edit this draft into its final version (brief: {{task}}):
+
+      {{draft}}
+  - id: cover-spec
+    agent: designer
+    deps: [draft]
+    prompt: |
+      Plan the cover of this post:
+
+      {{draft}}
+  # No model call: the built-in cover template draws the title, subtitle and label as an SVG.
+  - id: cover
+    deps: [cover-spec]
+    render:
+      template: cover
+      from: cover-spec
+      size: 1080x1440
+# Shown first in the dashboard trace (copy the post, download the cover as PNG or SVG);
+# `forge workflow run` prints the post and where the cover is.
+outputs:
+  - node: review
+    label: Final post
+  - node: cover
+    type: image
+    label: Cover

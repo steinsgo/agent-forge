@@ -90,6 +90,13 @@ export interface TraceResponse {
   runs: RunRow[];
 }
 
+/**
+ * GET /api/artifacts/:traceId/:file — an image a workflow step made (`.svg` / `.png`), from
+ * `.forge/artifacts/` (regular files only, content checked); `?download` sends it as an attachment.
+ * SVGs come with a `sandbox` content security policy: one opened on its own runs no script.
+ * Not JSON: the image itself (400 for a bad path, 403 for a symlink, 404 when it is gone).
+ */
+
 /** GET /api/skills */
 export interface SkillsResponse {
   skills: {
@@ -182,7 +189,15 @@ export interface UnfinishedWorkflowRun {
 
 /** GET /api/workflows */
 export interface WorkflowsResponse {
-  workflows: { name: string; description?: string; nodes: { id: string; agent: string; deps: string[] }[]; unfinished?: UnfinishedWorkflowRun[] }[];
+  workflows: {
+    name: string;
+    description?: string;
+    /** `agent` for agent nodes, `render` (the template) for nodes that render an image. */
+    nodes: { id: string; agent?: string; render?: string; deps: string[] }[];
+    /** The results the workflow is for, in the order declared. */
+    outputs?: { node: string; type: "text" | "image"; label?: string }[];
+    unfinished?: UnfinishedWorkflowRun[];
+  }[];
   errors: { file: string; message: string }[];
   runsEnabled: boolean;
 }

@@ -1828,7 +1828,10 @@ function renderTrace(pg, resp) {
 
   const failedSteps = workflow && !running ? T.events.filter((e) => e.type === "workflow.node" && e.status === "error" && typeof e.node === "string") : [];
   const resume = failedSteps.length && typeof wfStart?.task === "string" && wfStart.task ? workflowResumeCallout(workflow, wfStart.task, failedSteps) : null;
-  return [head, resume, waterfallCard(pg, T), compositionCard(pg, T), eventFilters(pg, T, sections), sections].filter(Boolean);
+  // The results the workflow is for, first: a run that never logged its end is over once it has been quiet a long time.
+  const ended = T.events.some((e) => e.type === "workflow.end") || stale || (!running && quietMs > 15 * 60_000);
+  const outputs = wfStart ? finalOutputsCard(pg, T, workflowOutputs(T, wfStart, ended)) : null;
+  return [head, resume, outputs, waterfallCard(pg, T), compositionCard(pg, T), eventFilters(pg, T, sections), sections].filter(Boolean);
 }
 
 /** A workflow run that failed part-way: finished steps are saved, so offer to run only the rest. */
@@ -1879,6 +1882,263 @@ function resumeAction(workflow, task, label = "Retry unfinished steps") {
     }
   });
   return h("div", { class: "flow-run" }, btn, msg.el);
+}
+
+// ---------------------------------------------------------------- final outputs
+
+/** How a declared output stands (a final one needs no chip). */
+const OUTPUT_STATE = {
+  partial: { tone: "warning", icon: "bang", label: "Partial" },
+  missing: { tone: "critical", icon: "cross", label: "Not produced" },
+  pending: { tone: "info", icon: "dot", label: "Pending" },
+};
+
+/**
+ * The declared outputs of a workflow trace, in the order declared (never the order steps finished),
+ * by the rules the server uses (resolveOutputs): a step that did not succeed is stood in for by its
+ * fallbacks' results, marked partial; one skipped because its condition was false is left out.
+ * While the run goes on, a step not done yet is pending.
+ */
+function workflowOutputs(T, wfStart, ended) {
+  const decl = (Array.isArray(wfStart?.outputs) ? wfStart.outputs : []).filter((o) => o && typeof o.node === "string");
+  if (!decl.length) return [];
+  const last = new Map();
+  for (const e of T.events) if (e.type === "workflow.node" && typeof e.node === "string" && e.workflow === wfStart.workflow) last.set(e.node, e);
+  const runEnds = new Map(T.events.filter((e) => e.type === "run.end" && e.runId).map((e) => [e.runId, e]));
+  const textOf = (e) => {
+    const full = e.nodeRunId ? runEnds.get(e.nodeRunId)?.output : undefined;
+    if (typeof e.output === "string" && !(e.outputTruncated && typeof full === "string")) return e.output;
+    return typeof full === "string" ? full : "";
+  };
+  const images = (e) => (Array.isArray(e?.artifacts) ? e.artifacts.filter((a) => a && typeof a.path === "string" && (a.mime === "image/svg+xml" || a.mime === "image/png")) : []);
+  const typeOf = (o) => (o.type === "image" ? "image" : "text");
+  const declared = new Set(decl.map((o) => `${typeOf(o)}:${o.node}`));
+  const out = [];
+  for (const o of decl) {
+    const type = typeOf(o);
+    const base = { node: o.node, label: typeof o.label === "string" ? o.label : "", type };
+    const e = last.get(o.node);
+    if (e?.status === "skipped" && e.detail === "condition false") continue;
+    if (e?.status === "ok") {
+      if (type === "text") out.push({ ...base, state: "final", from: o.node, ev: e, text: textOf(e) });
+      else if (images(e).length) out.push({ ...base, state: "final", from: o.node, ev: e, artifacts: images(e) });
+      else out.push({ ...base, state: "missing", ev: e, reason: `${o.node} finished without saving an image` });
+      continue;
+    }
+    if (e?.status !== "error" && e?.status !== "skipped" && !ended) {
+      out.push({ ...base, state: "pending", reason: e?.status === "start" ? `${o.node} is running` : `Waiting for ${o.node}` });
+      continue;
+    }
+    const reason = !e
+      ? `${o.node} did not run`
+      : e.status === "error"
+        ? `${o.node} failed${e.detail ? `: ${e.detail}` : ""}`
+        : e.status === "skipped"
+          ? `${o.node} was skipped: ${e.detail || "dependency did not succeed"}`
+          : `${o.node} did not finish`;
+    let stoodIn = false;
+    for (const f of Array.isArray(o.fallback) ? o.fallback : []) {
+      const fe = last.get(f);
+      if (fe?.status !== "ok") continue;
+      const imgs = type === "image" ? images(fe) : [];
+      if (declared.has(`${imgs.length ? "image" : "text"}:${f}`)) continue;
+      out.push(imgs.length ? { ...base, type: "image", state: "partial", from: f, ev: fe, artifacts: imgs, reason } : { ...base, type: "text", state: "partial", from: f, ev: fe, text: textOf(fe), reason });
+      stoodIn = true;
+    }
+    if (!stoodIn) out.push({ ...base, state: "missing", ev: e, reason });
+  }
+  return out;
+}
+
+function finalOutputsCard(pg, T, entries) {
+  if (!entries.length) return null;
+  const incomplete = entries.some((x) => x.state === "partial" || x.state === "missing");
+  return h(
+    "section",
+    { class: "card fo", "aria-labelledby": "fo-title" },
+    h(
+      "div",
+      { class: "card-head" },
+      h(
+        "div",
+        null,
+        h("h2", { class: "card-title", id: "fo-title" }, "Final outputs"),
+        h("div", { class: "card-sub" }, incomplete ? "Not every step finished: what is shown instead is marked partial" : "What this workflow is for, in the order it declares them"),
+      ),
+    ),
+    h("div", { class: "fo-list" }, entries.map((x, i) => outputItem(pg, T, x, i))),
+  );
+}
+
+/** The type tag of an output entry: what it holds. */
+function outputKind(x) {
+  const a = x.artifacts ?? [];
+  if (a.length) return a.every((i) => i.mime === "image/png") ? "PNG" : a.every((i) => i.mime === "image/svg+xml") ? "SVG" : "Images";
+  return x.type === "image" ? "Image" : "Text";
+}
+
+function outputItem(pg, T, x, i) {
+  const title = x.label || x.node;
+  const shown = x.state === "final" || x.state === "partial";
+  const actions = [];
+  if (shown && x.text !== undefined) actions.push(copyButton(() => x.text, "Copy text"));
+  if (shown) for (const a of x.artifacts ?? []) actions.push(...imageActions(a));
+  const note =
+    x.state === "partial"
+      ? h("p", { class: "fo-note" }, `${x.reason}. This is ${x.from}'s result, not the final version.`)
+      : x.reason
+        ? h("p", { class: ["fo-note", x.state === "pending" ? "muted" : ""] }, x.reason)
+        : null;
+  return h(
+    "article",
+    { class: ["fo-item", `fo-${x.state}`], id: `fo-${i}`, "aria-label": `${title}${x.state === "final" ? "" : ` (${OUTPUT_STATE[x.state]?.label ?? x.state})`}` },
+    h(
+      "header",
+      { class: "fo-head" },
+      h("h3", { class: "fo-title" }, title),
+      h("span", { class: "tag" }, outputKind(x)),
+      OUTPUT_STATE[x.state] ? chip(OUTPUT_STATE[x.state]) : null,
+      x.from ? h("span", { class: "fo-from" }, x.state === "partial" ? "stand-in from " : "from ", nodeLink(pg, T, x.from, x.ev)) : x.ev ? h("span", { class: "fo-from" }, "step ", nodeLink(pg, T, x.node, x.ev)) : null,
+      actions.length ? h("span", { class: "fo-actions" }, actions) : null,
+    ),
+    note,
+    shown ? (x.artifacts?.length ? h("div", { class: "fo-images" }, x.artifacts.map((a) => imagePreview(a, title))) : outputText(pg, `${x.node}:${x.from}`, x.text ?? "")) : null,
+  );
+}
+
+/** Link to the step that made an output: its run section, or (a step without a run in this trace) its event. */
+function nodeLink(pg, T, node, ev) {
+  const runId = ev?.nodeRunId;
+  if (runId && T.runMap.has(runId)) return runLink(pg, runId, node);
+  return h(
+    "a",
+    {
+      class: "jump",
+      href: "#",
+      onclick: (e) => {
+        e.preventDefault();
+        const el = document.getElementById(`wf-node-${node}`);
+        if (!el) return;
+        el.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" });
+        el.classList.remove("flash");
+        void el.offsetWidth;
+        el.classList.add("flash");
+      },
+    },
+    node,
+  );
+}
+
+/** A text output, open; a long one is clamped until "Show all" (which survives live re-renders). */
+function outputText(pg, key, text) {
+  const long = text.length > 2400 || text.split("\n").length > 40;
+  pg.state.foOpen ??= new Set();
+  const open = !long || pg.state.foOpen.has(key);
+  const body = h("div", { class: ["fo-text", open ? "" : "fo-clamped"] }, text || h("span", { class: "muted" }, "(empty)"));
+  if (!long) return body;
+  const more = `Show all (${fmtInt(text.length)} chars)`;
+  const btn = h("button", { class: "btn fo-more", type: "button", "aria-expanded": String(open) }, open ? "Show less" : more);
+  btn.addEventListener("click", () => {
+    const clamp = !body.classList.contains("fo-clamped");
+    body.classList.toggle("fo-clamped", clamp);
+    if (clamp) pg.state.foOpen.delete(key);
+    else pg.state.foOpen.add(key);
+    btn.setAttribute("aria-expanded", String(!clamp));
+    btn.textContent = clamp ? more : "Show less";
+  });
+  return h("div", null, body, btn);
+}
+
+const artifactUrl = (a, download) => `/api/artifacts/${a.path.split("/").map(encodeURIComponent).join("/")}${download ? "?download" : ""}`;
+
+function fmtSize(bytes) {
+  const b = num(bytes);
+  return b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} B`;
+}
+
+function imagePreview(a, title) {
+  const name = a.path.split("/").pop();
+  const img = h("img", { src: artifactUrl(a), alt: `${title} (${name})`, loading: "lazy", decoding: "async", ...(a.width && a.height ? { width: a.width, height: a.height } : {}) });
+  img.addEventListener("error", () => img.replaceWith(h("p", { class: "fo-gone muted small" }, "This file is not on disk any more (forge prune removes the files of old traces).")), { once: true });
+  const meta = [name, a.width && a.height ? `${a.width}×${a.height}` : null, a.bytes ? fmtSize(a.bytes) : null].filter(Boolean).join(" · ");
+  return h("figure", { class: "fo-figure" }, img, h("figcaption", { class: "muted small" }, meta));
+}
+
+/** Download buttons for an image: a PNG as it is; an SVG as SVG, or as a PNG the browser draws at the image's size. */
+function imageActions(a) {
+  const name = a.path.split("/").pop();
+  const file = h("a", { class: "btn", href: artifactUrl(a, true), download: name }, a.mime === "image/png" ? "Download PNG" : "Download SVG");
+  if (a.mime === "image/png") return [file];
+  const msg = formMsg(`fo-png-${name}-${Math.random().toString(36).slice(2, 8)}`);
+  const png = h("button", { class: "btn", type: "button", title: "Drawn by your browser at the image's size, with your system's fonts" }, "Download PNG");
+  png.addEventListener("click", async () => {
+    if (png.disabled) return;
+    png.disabled = true;
+    msg.clear();
+    try {
+      await downloadPng(artifactUrl(a), name.replace(/\.svg$/i, ".png"), num(a.width), num(a.height));
+    } catch (err) {
+      msg.error(`Could not make a PNG: ${err?.message ?? err}`);
+    } finally {
+      png.disabled = false;
+    }
+  });
+  return [png, file, msg.el];
+}
+
+/** Draw an SVG at its size on a canvas and save it as a PNG. */
+async function downloadPng(url, name, width, height) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const w = width || img.naturalWidth || 1080;
+  const ht = height || img.naturalHeight || Math.round((w * 4) / 3);
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = ht;
+  canvas.getContext("2d").drawImage(img, 0, 0, w, ht);
+  const blob = await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("the browser could not encode it"))), "image/png"));
+  const href = URL.createObjectURL(blob);
+  const link = h("a", { href, download: name, class: "sr-only" });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 30_000);
+}
+
+function copyButton(getText, label) {
+  const btn = h("button", { class: "btn", type: "button" }, label);
+  const live = h("span", { class: "sr-only", "aria-live": "polite" });
+  btn.addEventListener("click", async () => {
+    const ok = await copyText(getText());
+    btn.textContent = ok ? "Copied" : "Copy failed";
+    live.textContent = ok ? "Copied to the clipboard" : "Could not copy: select the text and copy it";
+    setTimeout(() => {
+      btn.textContent = label;
+    }, 1600);
+  });
+  return h("span", { class: "fo-copy" }, btn, live);
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // no clipboard API here (an http:// address that is not localhost) or not allowed: fall back to a selection
+  }
+  const ta = h("textarea", { class: "sr-only", readonly: true });
+  ta.value = text;
+  document.body.append(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
 }
 
 function scrollToRun(pg, runId, smooth) {
@@ -2469,9 +2729,23 @@ function eventRow(pg, T, it) {
         "workflow",
         h("div", null, h("div", { class: "ev-line" }, h("span", { class: "ev-title" }, `${e.workflow} started`), h("span", { class: "muted" }, ` · ${Array.isArray(e.nodes) ? e.nodes.length : 0} nodes`)), e.task ? h("p", { class: "ev-text" }, e.task) : null),
       );
+    case "workflow.end":
+      return evRow(
+        T,
+        "other",
+        e.ts,
+        "workflow",
+        h(
+          "div",
+          { class: "ev-line" },
+          h("span", { class: "ev-title" }, `${e.workflow} ${e.status === "ok" ? "finished" : "ended with a failed step"}`),
+          chip(statusInfo(e.status === "ok" ? "ok" : "error")),
+          h("span", { class: "muted" }, fmtDur(num(e.durationMs))),
+        ),
+      );
     case "workflow.node": {
       const tone = { start: "info", ok: "good", error: "critical", skipped: "neutral" }[e.status] ?? "neutral";
-      return evRow(
+      const row = evRow(
         T,
         "other",
         e.ts,
@@ -2487,8 +2761,12 @@ function eventRow(pg, T, it) {
             e.errorCode === "backend_transient" ? chip(STEP_STATE.transient, "A temporary failure on the model API's side: running the step again usually works") : null,
           ),
           e.detail ? h("p", { class: "ev-text" }, e.detail) : null,
+          Array.isArray(e.artifacts) && e.artifacts.length ? h("p", { class: "ev-text muted" }, `Saved ${e.artifacts.map((a) => String(a?.path ?? "").split("/").pop()).join(", ")}`) : null,
         ),
       );
+      // A step's outcome (not its start): what "from <step>" in Final outputs links to.
+      if (e.status !== "start" && typeof e.node === "string") row.id = `wf-node-${e.node}`;
+      return row;
     }
     case "log": {
       const lvl = e.level === "error" ? chip({ tone: "critical", icon: "cross", label: "error" }) : e.level === "warn" ? chip({ tone: "warning", icon: "bang", label: "warn" }) : h("span", { class: "tag" }, e.level ?? "log");
@@ -3078,21 +3356,31 @@ function flowLevels(nodes) {
 function flowItem(w, enabled) {
   const nodes = (Array.isArray(w.nodes) ? w.nodes : []).filter((n) => n && typeof n.id === "string");
   const levels = flowLevels(nodes);
-  const agentsUsed = new Set(nodes.map((n) => n.agent));
+  const agentsUsed = new Set(nodes.filter((n) => n.agent).map((n) => n.agent));
   const step = (n) => {
     const deps = (Array.isArray(n.deps) ? n.deps : []).filter(Boolean);
+    const what = n.render ? `renders a ${n.render} image (no model call)` : `agent ${n.agent}`;
     return h(
       "span",
-      { class: "flow-step", title: `${n.id}: agent ${n.agent}${deps.length ? ` · after ${deps.join(", ")}` : " · starts first"}` },
+      { class: "flow-step", title: `${n.id}: ${what}${deps.length ? ` · after ${deps.join(", ")}` : " · starts first"}` },
       h("span", { class: "flow-step-id" }, n.id),
-      n.agent && n.agent !== n.id ? h("span", { class: "flow-step-agent" }, n.agent) : null,
+      n.render ? h("span", { class: "flow-step-agent" }, `render · ${n.render}`) : n.agent && n.agent !== n.id ? h("span", { class: "flow-step-agent" }, n.agent) : null,
     );
   };
+  const outs = (Array.isArray(w.outputs) ? w.outputs : []).filter((o) => o && typeof o.node === "string");
   return h(
     "li",
     { class: "flow" },
     h("div", { class: "flow-head" }, h("h3", { class: "flow-name mono" }, w.name), h("span", { class: "muted small" }, `${plural(nodes.length, "step")} · ${plural(agentsUsed.size, "agent")}`)),
     w.description ? h("p", { class: "flow-desc" }, w.description) : null,
+    outs.length
+      ? h(
+          "p",
+          { class: "flow-outputs" },
+          "Final outputs: ",
+          outs.map((o, i) => [i ? " · " : "", h("b", null, o.label || o.node), o.label || o.type === "image" ? ` (${[o.label ? o.node : null, o.type === "image" ? "image" : null].filter(Boolean).join(", ")})` : ""]),
+        )
+      : null,
     h(
       "ol",
       { class: "flow-steps", "aria-label": `Steps of ${w.name}, in dependency order` },

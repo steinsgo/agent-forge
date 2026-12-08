@@ -87,7 +87,14 @@ export type ForgeEventBody =
   | { type: "budget.exceeded"; scope: string; metric: BudgetMetric; used: number; limit: number }
   | { type: "agent.delegate"; from: string; to: string; task: string; childRunId: string }
   | { type: "agent.handoff"; from: string; to: string; reason?: string }
-  | { type: "workflow.start"; workflow: string; task: string; nodes: string[] }
+  | {
+      type: "workflow.start";
+      workflow: string;
+      task: string;
+      nodes: string[];
+      /** The results the workflow is for, in the order declared (absent when it declares none). */
+      outputs?: { node: string; type: "text" | "image"; label?: string; fallback: string[] }[];
+    }
   | {
       type: "workflow.node";
       workflow: string;
@@ -96,7 +103,16 @@ export type ForgeEventBody =
       detail?: string;
       /** With "error": the error's code (`backend_transient` means running the node again usually works). */
       errorCode?: string;
+      /** With "ok"/"error" on an agent node: its (last) run. */
+      nodeRunId?: string;
+      /** With "ok", for nodes a declared output shows (the output itself or a stand-in): the node's output. */
+      output?: string;
+      /** Set when `output` was cut to fit the trace (the run's own output has it all). */
+      outputTruncated?: true;
+      /** With "ok": files the node made (images), under `.forge/artifacts/`. */
+      artifacts?: { path: string; mime: "image/svg+xml" | "image/png"; bytes: number; width?: number; height?: number }[];
     }
+  | { type: "workflow.end"; workflow: string; status: "ok" | "error"; durationMs: number }
   | {
       type: "log";
       level: "debug" | "info" | "warn" | "error";

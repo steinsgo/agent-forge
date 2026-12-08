@@ -99,6 +99,119 @@ placeholders are left as-is); `when` supports `contains` / `notContains` on one
 dependency's output; a failed node marks its dependents `skipped`. Without a
 `prompt`, a node receives the task followed by each dependency's output.
 
+### Final outputs: what the workflow is for
+
+A workflow can name the results it exists to produce. They are shown first —
+the **Final outputs** card right below the summary of the run's trace page —
+instead of in collapsed `Output` sections inside each step:
+
+```yaml
+outputs:
+  - node: review              # its text output (type: text is the default)
+    label: Final post
+  - node: cover               # the image(s) it made
+    type: image
+    label: Cover
+  - node: figure              # an agent step that writes an image file itself
+    type: image
+    file: out/figure.svg      # .svg or .png, relative to the workspace
+  - draft                     # short form: { node: draft }
+```
+
+- **Order.** Outputs are listed in the order declared, never in the order steps
+  finished: parallel steps cannot reorder them.
+- **Text** is shown open, with **Copy text**; a very long one is clamped until
+  **Show all**.
+- **Images** get a preview, **Download SVG**/**Download PNG** for an SVG (the PNG
+  is drawn by your browser at the image's size, with your system's fonts) and
+  **Download PNG** for a PNG.
+- **Each output says which step made it** and links to it: the step's run
+  section, or its event for a step without a model run (a render step).
+- **A failed step's output is not lost.** When a declared step fails (or is
+  skipped because a step before it failed), the results it was given stand in,
+  marked **Partial** with the reason: if `review` fails, the `draft` shows,
+  labelled as the draft and not the final version. Stand-ins are the step's
+  `deps` unless you set `fallback: [node, …]` (or `fallback: []` for none); a
+  stand-in that is itself a declared output is not shown twice. With nothing to
+  stand in, the output shows as **Not produced** with the reason.
+- **A step skipped by its `when` condition** was not this run's path: its output
+  is left out, not marked missing.
+- While the run is going, outputs whose step has not finished show as
+  **Pending**.
+- A trace without declared outputs (older traces, workflows without `outputs:`)
+  looks as before.
+
+`forge workflow run` prints the text outputs on stdout (partial stand-ins too,
+each flagged on stderr: `Final post (review): partial — review failed: …`) and
+where each image is on stderr (`Cover (cover): .forge/artifacts/<trace>/cover.svg
+(1080×1440)`); `--json` adds `outputs` (status `final` / `partial` / `missing`,
+`from`, `text`, `artifacts`). The run's `output` field keeps only the final text
+outputs, joined. `forge workflow show` lists the outputs; `forge mcp serve`'s
+`run_workflow` answers with a heading per output and the images' full paths.
+
+An agent step's `file:` image is checked when the step ends: it must exist inside
+the workspace (no symlinks out, no secrets files), be the PNG or SVG its name
+says, at most 16 MB, and be written during the step — a file older than the step
+fails it (with `retries`, the step runs again).
+
+### Render steps: a cover image without a model call
+
+```yaml
+  - id: cover-spec
+    agent: designer         # answers with JSON: {"title", "subtitle", "kicker", "footer", "theme"}
+    deps: [draft]
+    prompt: "Plan the cover of this post:\n{{draft}}"
+  - id: cover
+    deps: [cover-spec]
+    render:
+      template: cover       # the built-in cover template (the only one so far)
+      from: cover-spec      # a dep whose output holds a JSON object of fields
+      fields:               # optional, over `from`; {{task}} and {{<dep>}} work
+        footer: "@my-shop"
+      size: 1080x1440       # default 1080x1440 (3:4); each side 200–4096 px
+```
+
+The cover is an SVG: the title (large, bold), a short accent bar, the subtitle,
+an optional `kicker` label in a pill above the title and a `footer` line, on one
+of five themes (`warm` — the default —, `cool`, `mint`, `dark`, `mono`). Text is
+wrapped and sized to fit: CJK text breaks between words (Node's ICU
+dictionaries), closing punctuation never starts a line, lines are balanced so a
+title does not end in a lone character, and a title too long even at the
+smallest size is cut with `…`. The JSON may be the whole answer, a fenced
+```` ```json ```` block, or embedded in prose; unknown keys are ignored, an
+unknown theme falls back to `warm`, and no JSON or no `title` fails the step
+(its stand-in — the designer's answer — then shows as partial).
+
+Honest limits: text widths are estimated (no font metrics), so the layout leaves
+margin rather than filling the line exactly; the SVG names common system fonts
+(PingFang SC, Noto Sans CJK, Microsoft YaHei, Helvetica, Arial), so how it looks
+depends on the fonts of the machine that draws it — the PNG download uses the
+viewer's. There is no image-generation model integration yet: an agent that
+creates images (an MCP image tool, a plotting script) can hand them over with
+`file:` today.
+
+`forge init --template promo` adds the use case this was built for: a
+`promote` workflow (copywriter → editor, and designer → cover) whose final
+outputs are the edited post and its cover.
+
+### Where the files are
+
+Images live with their trace in `.forge/artifacts/<traceId>/` (render steps save
+`<node>.svg`; collected files are named `<node>-<file name>`). It is runtime data:
+`forge init` lists it in `.forge/.gitignore` (add `artifacts/` there in a
+workspace made before). A resumed run
+copies the images of the steps it reuses into its own trace's folder, so each
+trace stays complete; a reused step whose image is gone runs again. `forge prune
+--older-than 30d` deletes a pruned trace's images with it. The dashboard serves
+them read-only at `/api/artifacts/<traceId>/<file>` (regular files under
+`.forge/artifacts` only, PNG/SVG content checked, `nosniff`, and SVGs under a
+`sandbox` content security policy so one opened on its own runs no script);
+`?download` sends them as attachments.
+
+In TypeScript, a function node can return `{ output, artifacts }` and save files
+with `ctx.artifacts.save(name, data)`; pass `artifacts: fileArtifactStore({ root,
+forgeDir })` to `Workflow.run`, and `outputs` to the `Workflow` constructor.
+
 ## 3. Library patterns (TypeScript)
 
 ```ts
@@ -128,4 +241,4 @@ for the whole job, sub-agents included.
 | `runSupervisor` / `delegateTool` | open-ended work with exploration | workers get fresh, isolated contexts |
 | `runWithHandoffs` | routing a conversation to specialists | history carries over; `maxHandoffs` stops ping-pong |
 | `runEvaluatorLoop` | quality bar matters more than latency | stops on `PASS` or after `maxRounds` |
-| `Workflow` | known dependency graph | concurrency limit, retries, conditions, function nodes |
+| `Workflow` | known dependency graph | concurrency limit, retries, conditions, function nodes, declared final outputs |

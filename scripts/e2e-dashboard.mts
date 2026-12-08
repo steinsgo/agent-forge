@@ -18,12 +18,17 @@ const runs = await listRuns(workspacePaths(ws));
 const delegated = runs.find((r) => r.agent === "lead") ?? runs[0];
 const compacted = runs.find((r) => r.agent === "explorer") ?? runs[0];
 const latestEval = (await listEvalRuns(join(ws, ".forge")))[0];
+// The promotion workflow's two runs (scripts/demo-workspace.mts): all outputs final, and one whose edit failed.
+const promoted = runs.find((r) => r.agent === "editor" && r.status === "ok");
+const partial = runs.find((r) => r.agent === "editor" && r.status !== "ok");
 const problems: string[] = [];
 const pages: [string, string][] = [
   ["overview", "#/"],
   ["runs", "#/runs"],
   ["trace-delegation", `#/trace/${delegated?.traceId}`],
   ["trace-compaction", `#/trace/${compacted?.traceId}`],
+  ...(promoted ? ([["trace-outputs", `#/trace/${promoted.traceId}`]] as [string, string][]) : []),
+  ...(partial ? ([["trace-partial", `#/trace/${partial.traceId}`]] as [string, string][]) : []),
   ["skills", "#/skills"],
   ["memory", "#/memory"],
   ["budgets", "#/budgets"],
@@ -32,6 +37,7 @@ const pages: [string, string][] = [
   ...(latestEval ? ([["eval-run", `#/evals/${latestEval.suite}/${latestEval.id}`]] as [string, string][]) : []),
 ];
 if (!latestEval) problems.push("the workspace has no saved eval run to show");
+if (!promoted || !partial) problems.push("the workspace has no promotion workflow runs (final outputs) to show");
 
 const browser = await chromium.launch();
 for (const [vpName, viewport] of [["desktop", { width: 1280, height: 800 }], ["mobile", { width: 390, height: 844 }]] as const) {
@@ -53,6 +59,45 @@ for (const [vpName, viewport] of [["desktop", { width: 1280, height: 800 }], ["m
     await page.screenshot({ path: join(shots, `${name}-${vpName}.png`), fullPage: name.startsWith("trace") ? false : true });
   }
   await page.close();
+}
+
+// Final outputs (issue #2): right below the summary, the post (copyable) and the cover (previewed,
+// downloadable as SVG and as a PNG the browser draws); a failed edit leaves the draft, marked partial.
+if (promoted && partial) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true, permissions: ["clipboard-read", "clipboard-write"] });
+  const fo = await ctx.newPage();
+  fo.on("pageerror", (err: Error) => problems.push(`[final outputs] pageerror: ${err.message}`));
+  await fo.goto(`${dash.url}/#/trace/${promoted.traceId}`, { waitUntil: "networkidle" });
+  await fo.waitForTimeout(400);
+  const layout = await fo.evaluate(() => {
+    const next = document.querySelector(".trace-title")?.closest("section")?.nextElementSibling;
+    const img = document.querySelector<HTMLImageElement>(".fo-figure img");
+    return { second: next?.classList.contains("fo") ? "fo" : (next?.className ?? "nothing"), items: document.querySelectorAll(".fo-item").length, partial: document.querySelectorAll(".fo-partial").length, img: img ? [img.naturalWidth, img.naturalHeight] : null };
+  });
+  if (layout.second !== "fo") problems.push(`final outputs: not right below the trace summary (got ${layout.second})`);
+  if (layout.items !== 2 || layout.partial !== 0) problems.push(`final outputs: expected 2 final items, got ${layout.items} (${layout.partial} partial)`);
+  if (!layout.img || layout.img[0] !== 1080 || layout.img[1] !== 1440) problems.push(`final outputs: the cover preview did not load at 1080×1440 (${JSON.stringify(layout.img)})`);
+  await fo.getByRole("button", { name: "Copy text" }).click();
+  const copied = await fo.evaluate(() => navigator.clipboard.readText());
+  if (!copied.includes("agent-forge") || !copied.startsWith("🔥")) problems.push(`final outputs: Copy text copied ${JSON.stringify(copied.slice(0, 40))}`);
+  const [png] = await Promise.all([fo.waitForEvent("download"), fo.getByRole("button", { name: "Download PNG" }).click()]);
+  const pngPath = join(shots, "cover-download.png");
+  await png.saveAs(pngPath);
+  const bytes = await (await import("node:fs/promises")).readFile(pngPath);
+  const isPng = bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  if (!isPng || bytes.readUInt32BE(16) !== 1080 || bytes.readUInt32BE(20) !== 1440 || png.suggestedFilename() !== "cover.png") {
+    problems.push(`final outputs: Download PNG gave ${png.suggestedFilename()} (${isPng ? `${bytes.readUInt32BE(16)}×${bytes.readUInt32BE(20)}` : "not a PNG"})`);
+  }
+  const [svgFile] = await Promise.all([fo.waitForEvent("download"), fo.getByRole("link", { name: "Download SVG" }).click()]);
+  if (svgFile.suggestedFilename() !== "cover.svg") problems.push(`final outputs: Download SVG gave ${svgFile.suggestedFilename()}`);
+  await fo.getByRole("link", { name: "review" }).first().click();
+  await fo.waitForTimeout(600);
+  if (!(await fo.evaluate(() => document.querySelector(".run-sec.flash h2")?.textContent === "editor"))) problems.push("final outputs: 'from review' does not lead to the editor's run");
+  await fo.goto(`${dash.url}/#/trace/${partial.traceId}`, { waitUntil: "networkidle" });
+  await fo.waitForTimeout(400);
+  const shown = await fo.evaluate(() => ({ partial: document.querySelectorAll(".fo-partial").length, text: document.querySelector(".fo-partial")?.textContent ?? "" }));
+  if (shown.partial !== 1 || !shown.text.includes("Partial") || !shown.text.includes("review failed") || !shown.text.includes("draft's result")) problems.push(`final outputs: the failed run's draft is not marked partial (${JSON.stringify(shown)})`);
+  await ctx.close();
 }
 
 // Live refresh: append a run while the page is open and check that the runs list updates.
@@ -97,4 +142,4 @@ try {
 
 await browser.close();
 await dash.close();
-console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, live refresh works, config problems shown");
+console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, final outputs (copy, PNG/SVG download, partial) work, live refresh works, config problems shown");

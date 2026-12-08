@@ -602,7 +602,24 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       (400 without saved progress, 409 while the same task runs), and `forge workflow list` / `--resume`
       pick up dashboard runs. Tests fail on the old code (a fake CLI that breaks off once, end to end through
       the CLI and the dashboard); Chromium check of both pages. The real error was not reproduced (no
-      deterministic trigger, no live API calls in this session); forge still does not auto-retry CLI runs
+      deterministic trigger, no live API calls in this session); forge still does not auto-retry CLI runs.
+- [x] 143. Issue #2 (final text and image outputs at the top of workflow traces): workflows declare
+      `outputs:` (text or image, label, `fallback`, `file:` for an image an agent step writes); the trace
+      page shows a **Final outputs** card right below the summary, in declaration order (not completion
+      order): text open with Copy text, images previewed with Download SVG / Download PNG (the PNG drawn by
+      the viewer's browser), each linked to the step that made it; a failed declared step is stood in for by
+      what it was given, marked Partial with the reason (Not produced when nothing stands in, Pending while
+      running); traces without declarations look as before. `render:` steps draw a cover SVG (title,
+      subtitle, label, footer; five themes; CJK word-aware wrapping, kinsoku, balanced lines, auto-fit) from
+      a step's JSON with no model call; images are kept per trace in `.forge/artifacts/` (confined,
+      symlink-safe, PNG/SVG content checked, adopted into a resumed run's trace, pruned with their trace)
+      and served at `/api/artifacts/…` with nosniff and a sandbox CSP. CLI prints the outputs (and image
+      paths), `--json` and `forge mcp serve` include them; `forge init --template promo` adds the issue's
+      use case (post + cover). Also fixed in passing: `forge prune` no longer deletes through a symlinked
+      `.forge/traces` or `checkpoints` folder. Tests fail on the old code; Chromium e2e checks copy, the
+      PNG download (1080×1440), the partial state and mobile layout. Not done: image-generation model
+      integrations (an agent can hand over its image with `file:`), font metrics (widths are estimated;
+      the look depends on the viewer's fonts); not run against a live model.
 
 ## Later / ideas
 

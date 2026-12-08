@@ -54,6 +54,14 @@ nodes:
       Task: {{task}}
       Review this draft; list concrete problems, or say LGTM:
       {{draft}}
+# What the workflow is for: shown first on the run's trace page (copy buttons, image downloads)
+# and printed by forge workflow run. A step that fails is stood in for by what it was given,
+# marked partial. type: image shows pictures (a render: step draws a cover; see docs/WORKFLOWS.md).
+outputs:
+  - node: draft
+    label: Draft
+  - node: review
+    label: Review
 `;
 }
 

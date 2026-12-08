@@ -40,7 +40,7 @@
 - 🪶 **上下文更省。** 技能按需加载（每个只占一行索引），大段工具输出会被截断，或在安全切点做摘要，提示词按利于缓存的顺序排布。离线基准：100 个技能的目录省 **90%** token，长时间读文件的会话省 **72%**。
 - 🔭 **每次调用都看得见。** 每次模型调用和工具调用都记进 trace 和成本台账。`forge trace`、`forge ledger` 和面板告诉你 token 和钱花在了哪里；`forge export` 把 OpenTelemetry span 发到 Jaeger、Tempo 或 Langfuse。
 - 💸 **真能叫停的预算。** 按单次运行、trace、agent 或整个工作区设上限，可以按日或按月：先预警，再硬性停止。agent 和工作区级别的上限在多个 `forge` 进程之间同样有效。
-- 🤝 **多个 agent，一条 trace。** 主管加 `delegate`、handoff、流水线、并行扇出、评审-改进循环，以及失败后能续跑的 YAML 工作流（DAG）。
+- 🤝 **多个 agent，一条 trace。** 主管加 `delegate`、handoff、流水线、并行扇出、评审-改进循环，以及失败后能续跑的 YAML 工作流（DAG）；最终产出放在最前面：可一键复制的文案，和不调用模型就能渲染的封面图。
 - 🔀 **任意模型，或任意 agent CLI。** 用 API key 调 Claude；接任何 OpenAI 兼容 API（OpenAI、Ollama、vLLM、LM Studio、OpenRouter）；或者直接用 Claude Code、Codex CLI、Gemini CLI 各自的登录态。同一个工作流里可以混用。
 - 🧠 **记忆靠召回，不靠回放。** 分作用域的记忆加 BM25 召回（支持中日韩文本）：基准里比回放历史省 **99%** token。
 - ✅ **能卡住 PR 的评测。** 用 YAML 写用例、检查项和 LLM 评审；逐个用例对比换模型、换技能或换上下文设置的效果；GitHub Action 在用例失败或成本超出上限时让 PR 不通过。
@@ -274,7 +274,7 @@ await forge.close();
 |------|------|
 | [Architecture](docs/ARCHITECTURE.md) | 模块、数据流、安全模型 |
 | [Skills](docs/SKILLS.md) | 渐进式加载，编写和安装技能 |
-| [Workflows](docs/WORKFLOWS.md) | YAML 工作流、断点、续跑 |
+| [Workflows](docs/WORKFLOWS.md) | YAML 工作流、断点、续跑、最终产出、封面图 |
 | [Evals](docs/EVALS.md) | 评测套件、检查项、LLM 评审、对比、CI |
 | [Providers](docs/PROVIDERS.md) | Anthropic、OpenAI 兼容和离线 provider，价格 |
 | [Backends](docs/BACKENDS.md) | 把 Claude Code、Codex CLI、Gemini CLI 当作后端，访问模式 |

@@ -226,6 +226,7 @@ out when forge cannot tell (a local model behind an OpenAI-style server).
   ledger.jsonl       one line per model call (runtime data)
   runs.jsonl         one summary per finished run
   traces/<id>.jsonl  every event of a trace
+  artifacts/<id>/    images a workflow's steps made (rendered covers, collected files), per trace
   memory/            memory operation log
   eval-runs/<suite>/ one JSON file per eval run (runtime data)
 ```

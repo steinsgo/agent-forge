@@ -1,8 +1,10 @@
+import { join } from "node:path";
 import { errorMessage, ForgeError, ValidationError } from "../core/errors.js";
 import type { ContextEmitter } from "../core/events.js";
 import { newId } from "../core/ids.js";
 import type { AgentSpec } from "../agents/agent.js";
 import type { AgentRuntime } from "../agents/runtime.js";
+import type { ArtifactRef, ArtifactStore } from "./artifacts.js";
 import { TraceMeter } from "./meter.js";
 import type { PatternTotals } from "./patterns.js";
 
@@ -17,6 +19,9 @@ class NodeRunError extends Error {
   }
 }
 
+/** Longest node output a `workflow.node` event carries (a declared output's text; the run keeps all of it). */
+const EVENT_OUTPUT_MAX = 200_000;
+
 /** Inputs of a node: outputs of its dependencies keyed by node id. */
 export type NodeInputs = Record<string, string>;
 
@@ -26,12 +31,69 @@ export interface WorkflowNode {
   /** Agent node: runs this agent with `prompt(inputs, task)` (default: task + dep outputs). */
   agent?: AgentSpec;
   prompt?: (inputs: NodeInputs, task: string) => string;
-  /** Function node (deterministic glue: parsing, routing, formatting). */
-  fn?: (inputs: NodeInputs, ctx: { task: string; events: ContextEmitter }) => string | Promise<string>;
+  /** Function node (deterministic glue: parsing, routing, formatting, rendering an image). */
+  fn?: (inputs: NodeInputs, ctx: WorkflowFnContext) => string | WorkflowFnResult | Promise<string | WorkflowFnResult>;
+  /**
+   * Agent node: images the agent writes in the workspace (paths relative to its root), kept with
+   * the trace when the node succeeds. A file missing, not an image, or older than the step fails it.
+   */
+  collect?: string[];
   /** Skip the node (and propagate "skipped") when this returns false. */
   when?: (inputs: NodeInputs) => boolean;
   /** Extra attempts after a failure (default 0). */
   retries?: number;
+}
+
+/** What a function node gets besides its inputs. */
+export interface WorkflowFnContext {
+  task: string;
+  events: ContextEmitter;
+  traceId: string;
+  /** Keeps files the node makes (images) with the trace; set when the run has an artifacts store. */
+  artifacts?: { save(name: string, data: Uint8Array | string, meta?: { width?: number; height?: number }): Promise<ArtifactRef> };
+}
+
+/** A function node's result when it made files besides its text output. */
+export interface WorkflowFnResult {
+  output: string;
+  artifacts?: ArtifactRef[];
+}
+
+export type OutputType = "text" | "image";
+
+/** A result the workflow is for: shown first (the dashboard's "Final outputs"), in the order declared. */
+export interface WorkflowOutput {
+  node: string;
+  /** "text" (default): the node's output; "image": the images it made. */
+  type?: OutputType;
+  label?: string;
+  /** Nodes whose results stand in, marked partial, when `node` does not succeed (default: the nodes it depends on). */
+  fallback?: string[];
+}
+
+/** A declared output with its defaults filled in. */
+export interface DeclaredOutput {
+  node: string;
+  type: OutputType;
+  label?: string;
+  fallback: string[];
+}
+
+/** A declared output once the run is over. */
+export interface ResolvedOutput {
+  /** The node the output was declared for. */
+  node: string;
+  label?: string;
+  /** What the entry holds: text, or images. */
+  type: OutputType;
+  /** final: the node's own result; partial: a stand-in's, because the node did not succeed; missing: nothing to show. */
+  status: "final" | "partial" | "missing";
+  /** The node the content comes from (the declared node itself when final). */
+  from?: string;
+  text?: string;
+  artifacts?: ArtifactRef[];
+  /** Why the declared node has no result of its own (partial, missing). */
+  reason?: string;
 }
 
 export type NodeStatus = "ok" | "error" | "skipped";
@@ -45,14 +107,21 @@ export interface NodeResult {
   /** With "error": the error's code; `backend_transient` means running the node again usually works. */
   errorCode?: string;
   runId?: string;
+  /** Files the node made (images), kept in `.forge/artifacts/<traceId>/`. */
+  artifacts?: ArtifactRef[];
   attempts: number;
   durationMs: number;
 }
 
 export interface WorkflowResult {
   status: "ok" | "error";
-  /** Output of the sink nodes (nodes nobody depends on), joined. */
+  /**
+   * The declared text outputs that finished (in the order declared), joined; for a workflow
+   * that declares none, the outputs of its sink nodes (nodes nobody depends on).
+   */
   output: string;
+  /** The declared outputs, in the order declared (absent when the workflow declares none). */
+  outputs?: ResolvedOutput[];
   nodes: Record<string, NodeResult>;
   order: string[][];
   /** Set when the last checkpoint save failed: progress on disk is stale or missing. */
@@ -67,6 +136,8 @@ export interface WorkflowRunOptions {
   continueOnError?: boolean;
   /** Persist node results as they finish; on resume, successful nodes are not re-run. */
   checkpoint?: WorkflowCheckpoint;
+  /** Where nodes keep the files they make (render nodes, agent nodes that `collect` images). */
+  artifacts?: ArtifactStore;
 }
 
 /** Storage for node results so an interrupted or failed workflow can resume. */
@@ -83,10 +154,13 @@ export class Workflow {
   readonly nodes: Map<string, WorkflowNode>;
   /** Topological layers; nodes in a layer are independent. */
   readonly layers: string[][];
+  /** The results the workflow is for, in the order declared. */
+  readonly outputs: DeclaredOutput[];
 
   constructor(
     readonly name: string,
     nodes: WorkflowNode[],
+    opts: { outputs?: WorkflowOutput[] } = {},
   ) {
     this.nodes = new Map();
     for (const n of nodes) {
@@ -100,6 +174,16 @@ export class Workflow {
       }
     }
     this.layers = topoLayers(nodes, name);
+    this.outputs = (opts.outputs ?? []).map((o): DeclaredOutput => {
+      const node = this.nodes.get(o.node);
+      if (!node) throw new ValidationError(`workflow ${name}: an output names unknown node "${o.node}"`);
+      if (o.type !== undefined && o.type !== "text" && o.type !== "image") throw new ValidationError(`workflow ${name}: output ${o.node}: type must be text or image`);
+      const fallback = [...(o.fallback ?? node.deps ?? [])];
+      for (const f of fallback) {
+        if (f === o.node || !this.nodes.has(f)) throw new ValidationError(`workflow ${name}: output ${o.node}: fallback "${f}" is not another node of the workflow`);
+      }
+      return { node: o.node, type: o.type ?? "text", ...(o.label ? { label: o.label } : {}), fallback };
+    });
   }
 
   run(runtime: AgentRuntime, task: string, opts: WorkflowRunOptions = {}): Promise<WorkflowResult & PatternTotals> {
@@ -107,13 +191,16 @@ export class Workflow {
     const meter = new TraceMeter(runtime.bus, traceId);
     const events = runtime.bus.withContext({ traceId, agent: `workflow:${this.name}` });
     // Carries the task the user gave: node runs only see their rendered prompts.
-    events.emit({ type: "workflow.start", workflow: this.name, task, nodes: [...this.nodes.keys()] });
+    events.emit({ type: "workflow.start", workflow: this.name, task, nodes: [...this.nodes.keys()], ...(this.outputs.length ? { outputs: structuredClone(this.outputs) } : {}) });
+    const started = Date.now();
     return this.execute(runtime, task, traceId, events, opts).then(
       (r) => {
+        events.emit({ type: "workflow.end", workflow: this.name, status: r.status, durationMs: Date.now() - started });
         const t = meter.stop();
         return { ...r, traceId, totalCostUsd: t.costUsd, totalUsage: t.usage, modelCalls: t.calls, ...(t.simulated ? { simulatedCalls: t.simulated, simulatedCostUsd: t.simulatedCostUsd } : {}) };
       },
       (err: unknown) => {
+        events.emit({ type: "workflow.end", workflow: this.name, status: "error", durationMs: Date.now() - started });
         meter.stop();
         throw err;
       },
@@ -130,17 +217,40 @@ export class Workflow {
     // Null-prototype maps: node ids such as "constructor" must not read inherited properties.
     const results: Record<string, NodeResult> = Object.create(null) as Record<string, NodeResult>;
     const pending = new Set(this.nodes.keys());
-    // Restore successful nodes from a checkpoint (their dependencies must be restored too).
+    // Nodes whose output a declared output shows (the node itself or a stand-in): their events carry it.
+    const shown = new Set(this.outputs.flatMap((o) => [o.node, ...o.fallback]));
+    const emit = (node: string, status: "start" | "ok" | "error" | "skipped", extra: { detail?: string; errorCode?: string; nodeRunId?: string; result?: NodeResult } = {}) => {
+      const r = extra.result;
+      const output = r && shown.has(node) ? r.output : undefined;
+      events.emit({
+        type: "workflow.node",
+        workflow: this.name,
+        node,
+        status,
+        ...(extra.detail !== undefined ? { detail: extra.detail } : {}),
+        ...(extra.errorCode !== undefined ? { errorCode: extra.errorCode } : {}),
+        ...(extra.nodeRunId !== undefined ? { nodeRunId: extra.nodeRunId } : {}),
+        ...(output !== undefined ? { output: output.slice(0, EVENT_OUTPUT_MAX), ...(output.length > EVENT_OUTPUT_MAX ? { outputTruncated: true as const } : {}) } : {}),
+        ...(r?.artifacts?.length ? { artifacts: r.artifacts } : {}),
+      });
+    };
+    // Restore successful nodes from a checkpoint (their dependencies must be restored too). The files a
+    // restored node made are copied into this trace; a node whose files are gone runs again.
     const restored: Record<string, NodeResult> = Object.assign(Object.create(null) as Record<string, NodeResult>, await opts.checkpoint?.load());
     for (const layer of this.layers) {
       for (const id of layer) {
         const prev = restored[id];
         const deps = this.nodes.get(id)?.deps ?? [];
-        if (prev?.status === "ok" && deps.every((d) => results[d]?.status === "ok")) {
-          results[id] = { ...prev, restored: true };
-          pending.delete(id);
-          events.emit({ type: "workflow.node", workflow: this.name, node: id, status: "ok", detail: "restored from checkpoint" });
+        if (prev?.status !== "ok" || !deps.every((d) => results[d]?.status === "ok")) continue;
+        let artifacts = prev.artifacts;
+        if (artifacts?.length && opts.artifacts) {
+          const store = opts.artifacts;
+          artifacts = await Promise.all(artifacts.map((a) => store.adopt(traceId, a))).catch(() => undefined);
+          if (!artifacts) continue;
         }
+        results[id] = { ...prev, ...(artifacts ? { artifacts } : {}), restored: true };
+        pending.delete(id);
+        emit(id, "ok", { detail: "restored from checkpoint", ...(prev.runId ? { nodeRunId: prev.runId } : {}), result: results[id] });
       }
     }
     let saving: Promise<void> = Promise.resolve();
@@ -167,8 +277,6 @@ export class Workflow {
     let failed = false;
 
     const ready = (id: string) => (this.nodes.get(id)?.deps ?? []).every((d) => results[d] !== undefined);
-    const emit = (node: string, status: "start" | "ok" | "error" | "skipped", detail?: string, errorCode?: string) =>
-      events.emit({ type: "workflow.node", workflow: this.name, node, status, ...(detail !== undefined ? { detail } : {}), ...(errorCode !== undefined ? { errorCode } : {}) });
 
     const runNode = async (id: string): Promise<void> => {
       try {
@@ -185,35 +293,45 @@ export class Workflow {
       for (const d of deps) inputs[d] = results[d]?.output ?? "";
       if (deps.some((d) => results[d]?.status !== "ok") || (failed && !continueOnError)) {
         results[id] = { status: "skipped", attempts: 0, durationMs: 0, error: "dependency did not succeed" };
-        emit(id, "skipped", "dependency did not succeed");
+        emit(id, "skipped", { detail: "dependency did not succeed" });
         return;
       }
       if (node.when && !node.when(inputs)) {
         results[id] = { status: "skipped", attempts: 0, durationMs: 0 };
-        emit(id, "skipped", "condition false");
+        emit(id, "skipped", { detail: "condition false" });
         return;
       }
       emit(id, "start");
       const attemptsAllowed = 1 + Math.max(0, node.retries ?? 0);
       let lastError = "";
       let lastCode: string | undefined;
+      let lastRunId: string | undefined;
+      const store = opts.artifacts;
       for (let attempt = 1; attempt <= attemptsAllowed; attempt++) {
         if (opts.signal?.aborted) {
           lastError = "aborted";
           break;
         }
+        const attemptStarted = Date.now();
         try {
           if (node.fn) {
-            const output = await node.fn(inputs, { task, events });
-            results[id] = { status: "ok", output, attempts: attempt, durationMs: Date.now() - started };
+            const ctx: WorkflowFnContext = { task, events, traceId, ...(store ? { artifacts: { save: (name, data, meta) => store.save(traceId, name, data, meta) } } : {}) };
+            const out = fnResult(id, await node.fn(inputs, ctx));
+            results[id] = { status: "ok", output: out.output, ...(out.artifacts?.length ? { artifacts: out.artifacts } : {}), attempts: attempt, durationMs: Date.now() - started };
           } else {
             const agent = node.agent as AgentSpec;
             const prompt = node.prompt ? node.prompt(inputs, task) : defaultPrompt(task, inputs);
             const r = await runtime.run(agent, prompt, { traceId, ...(opts.signal ? { signal: opts.signal } : {}) });
+            lastRunId = r.runId;
             if (r.status !== "ok") throw new NodeRunError(`${agent.name} ended with ${r.status}${r.error ? `: ${r.error}` : ""}`, r.errorCode ?? (r.status === "error" ? undefined : r.status));
-            results[id] = { status: "ok", output: r.output, runId: r.runId, attempts: attempt, durationMs: Date.now() - started };
+            const artifacts: ArtifactRef[] = [];
+            for (const file of node.collect ?? []) {
+              if (!store) throw new ValidationError(`node ${id} keeps ${file} as an output: run the workflow with an artifacts store`);
+              artifacts.push(await store.collect(traceId, file, { name: `${id}-${file.split(/[\\/]/).pop() ?? file}`, notBefore: attemptStarted }));
+            }
+            results[id] = { status: "ok", output: r.output, runId: r.runId, ...(artifacts.length ? { artifacts } : {}), attempts: attempt, durationMs: Date.now() - started };
           }
-          emit(id, "ok");
+          emit(id, "ok", { ...(lastRunId ? { nodeRunId: lastRunId } : {}), result: results[id] });
           return;
         } catch (err) {
           lastError = errorMessage(err);
@@ -221,8 +339,8 @@ export class Workflow {
         }
       }
       failed = true;
-      results[id] = { status: "error", error: lastError, ...(lastCode !== undefined ? { errorCode: lastCode } : {}), attempts: attemptsAllowed, durationMs: Date.now() - started };
-      emit(id, "error", lastError, lastCode);
+      results[id] = { status: "error", error: lastError, ...(lastCode !== undefined ? { errorCode: lastCode } : {}), ...(lastRunId ? { runId: lastRunId } : {}), attempts: attemptsAllowed, durationMs: Date.now() - started };
+      emit(id, "error", { detail: lastError, ...(lastCode !== undefined ? { errorCode: lastCode } : {}), ...(lastRunId ? { nodeRunId: lastRunId } : {}) });
     };
 
     while (pending.size > 0 || running.size > 0) {
@@ -238,6 +356,15 @@ export class Workflow {
     }
 
     await saving;
+    const status = Object.values(results).some((r) => r.status === "error") ? "error" : "ok";
+    if (this.outputs.length) {
+      const outputs = resolveOutputs(this.outputs, results);
+      const output = outputs
+        .filter((o) => o.status === "final" && o.type === "text")
+        .map((o) => o.text ?? "")
+        .join("\n\n");
+      return { status, output, outputs, nodes: results, order: this.layers, ...(checkpointError !== undefined ? { checkpointError } : {}) };
+    }
     const dependedOn = new Set([...this.nodes.values()].flatMap((n) => n.deps ?? []));
     const sinks = [...this.nodes.keys()].filter((id) => !dependedOn.has(id));
     const output = sinks
@@ -245,9 +372,69 @@ export class Workflow {
       .filter((r): r is NodeResult => r?.status === "ok")
       .map((r) => r.output ?? "")
       .join("\n\n");
-    const status = Object.values(results).some((r) => r.status === "error") ? "error" : "ok";
     return { status, output, nodes: results, order: this.layers, ...(checkpointError !== undefined ? { checkpointError } : {}) };
   }
+}
+
+/**
+ * The declared outputs of a finished run, in the order declared (never in the order nodes
+ * finished). A node that did not succeed is stood in for by its fallbacks' results, marked
+ * partial; one skipped because its condition was false is left out (it was not this run's
+ * path). A stand-in that is itself declared for the same kind of content is not repeated.
+ */
+export function resolveOutputs(outputs: readonly DeclaredOutput[], results: Record<string, NodeResult>): ResolvedOutput[] {
+  const declared = new Set(outputs.map((o) => `${o.type}:${o.node}`));
+  const resolved: ResolvedOutput[] = [];
+  for (const o of outputs) {
+    const base = { node: o.node, ...(o.label ? { label: o.label } : {}) };
+    const r = results[o.node];
+    if (r?.status === "skipped" && r.error === undefined) continue;
+    if (r?.status === "ok") {
+      if (o.type === "text") resolved.push({ ...base, type: "text", status: "final", from: o.node, text: r.output ?? "" });
+      else if (r.artifacts?.length) resolved.push({ ...base, type: "image", status: "final", from: o.node, artifacts: r.artifacts });
+      else resolved.push({ ...base, type: "image", status: "missing", reason: `${o.node} finished without saving an image` });
+      continue;
+    }
+    const reason = !r ? `${o.node} did not run` : r.status === "error" ? `${o.node} failed${r.error ? `: ${r.error}` : ""}` : `${o.node} was skipped: ${r.error ?? "dependency did not succeed"}`;
+    let stoodIn = false;
+    for (const f of o.fallback) {
+      const rf = results[f];
+      if (rf?.status !== "ok") continue;
+      const images = o.type === "image" && Boolean(rf.artifacts?.length);
+      if (declared.has(`${images ? "image" : "text"}:${f}`)) continue;
+      resolved.push(images ? { ...base, type: "image", status: "partial", from: f, artifacts: rf.artifacts ?? [], reason } : { ...base, type: "text", status: "partial", from: f, text: rf.output ?? "", reason });
+      stoodIn = true;
+    }
+    if (!stoodIn) resolved.push({ ...base, type: o.type, status: "missing", reason });
+  }
+  return resolved;
+}
+
+/**
+ * Declared outputs as text for people and agents: a heading per output, then its text or its
+ * image files (as paths under `artifactsRoot`, the workspace's `.forge/artifacts`).
+ */
+export function describeOutputs(outputs: readonly ResolvedOutput[], artifactsRoot: string): string {
+  return outputs
+    .map((o) => {
+      const name = o.label ? `${o.label} (${o.node})` : o.node;
+      const head = o.status === "final" ? `## ${name}` : o.status === "partial" ? `## ${name} — partial: ${o.reason}; this is ${o.from}'s result` : `## ${name} — missing: ${o.reason}`;
+      const body = o.artifacts?.length
+        ? o.artifacts.map((a) => `${join(artifactsRoot, ...a.path.split("/"))} (${a.mime === "image/png" ? "PNG" : "SVG"}${a.width && a.height ? `, ${a.width}×${a.height}` : ""})`).join("\n")
+        : (o.text ?? "");
+      return body ? `${head}\n${body}` : head;
+    })
+    .join("\n\n");
+}
+
+function fnResult(id: string, out: unknown): WorkflowFnResult {
+  if (typeof out === "string") return { output: out };
+  if (out && typeof out === "object" && typeof (out as WorkflowFnResult).output === "string") {
+    const artifacts = (out as WorkflowFnResult).artifacts;
+    if (artifacts !== undefined && !Array.isArray(artifacts)) throw new ValidationError(`node ${id}: artifacts must be a list`);
+    return { output: (out as WorkflowFnResult).output, ...(artifacts?.length ? { artifacts } : {}) };
+  }
+  throw new ValidationError(`node ${id}: a function node returns a string or { output, artifacts }`);
 }
 
 function defaultPrompt(task: string, inputs: NodeInputs): string {

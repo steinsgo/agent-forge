@@ -1,5 +1,6 @@
 // Builds a realistic agent-forge workspace from real (offline, scripted) runs: delegation,
-// a compacted long session, a workflow, memory, budgets and two eval runs.
+// a compacted long session, workflows (one with final outputs: a post and a rendered cover),
+// memory, budgets and two eval runs.
 // Usage: npx tsx scripts/demo-workspace.mts <dir>
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -8,7 +9,10 @@ import { main } from "../src/cli/main.ts";
 import {
   Forge,
   ScriptedProvider,
+  buildWorkflow,
   defineTool,
+  fileArtifactStore,
+  loadWorkflowFiles,
   parseEvalSuite,
   requireString,
   runEvalSuite,
@@ -65,6 +69,57 @@ const skilled = new ScriptedProvider((): string | ScriptedReply => {
 const forgeSkilled = await Forge.open({ root: dir, provider: skilled, userSkills: false });
 await forgeSkilled.run("assistant", "Outline a research report on our budget enforcement");
 await forgeSkilled.close();
+
+// 3c) a promotion workflow (forge init --template promo) with final outputs: the edited post and its
+// rendered cover; then a run whose edit step fails, so the draft stands in for the post, marked partial.
+await main(["init", "--template", "promo"], quiet);
+const promote = (await loadWorkflowFiles(join(dir, ".forge", "workflows"))).workflows.find((w) => w.name === "promote");
+if (!promote) throw new Error("the promo template has no promote workflow");
+const draftPost = [
+  "🔥 做 AI agent 的朋友看过来！",
+  "",
+  "每次跑完 agent 都不知道钱花在哪？agent-forge 把每一次模型调用、每一次工具调用都记下来：",
+  "✅ 每个 agent 花了多少钱，一眼看清",
+  "✅ 预算超了自动停，不再半夜烧钱",
+  "✅ 多个 agent 协作，一个面板全看到",
+  "",
+  "本地运行，不上传任何数据。",
+  "",
+  "#AI工具 #开发者 #效率神器 #开源",
+].join("\n");
+const finalPost = [
+  "🔥 跑 agent 最怕什么？钱花了，却不知道花在哪。",
+  "",
+  "agent-forge 把每一次模型调用、每一次工具调用都记清楚：",
+  "✅ 每个 agent 花了多少，一眼看清",
+  "✅ 设好预算，超了自动停",
+  "✅ 多个 agent 协作，一个面板看全流程",
+  "",
+  "全部在本地运行，数据不出你的电脑。",
+  "",
+  "#AI工具 #开发者 #效率工具 #开源",
+].join("\n");
+for (const [task, editFails] of [
+  ["agent-forge 发布：帮开发者看清 agent 的每一分钱（小红书）", false],
+  ["agent-forge 预算功能：超了自动停（小红书）", true],
+] as const) {
+  const promo = new ScriptedProvider((req): string => {
+    const system = req.system.map((b) => b.text).join("\n");
+    if (system.includes("You design covers")) {
+      return editFails
+        ? JSON.stringify({ title: "预算超了，agent 自动停", subtitle: "再也不怕半夜烧钱", kicker: "开源 · 预算", theme: "dark" })
+        : JSON.stringify({ title: "跑 agent 不再糊涂花钱", subtitle: "每一次调用、每一分钱，一个面板看清", kicker: "开源 · 开发者工具", theme: "warm" });
+    }
+    if (system.includes("You edit drafts")) {
+      if (editFails) throw new Error("Overloaded (529): the model API is busy, try again shortly");
+      return finalPost;
+    }
+    return draftPost;
+  });
+  const f = await Forge.open({ root: dir, provider: promo, userSkills: false });
+  await buildWorkflow(promote, (name) => f.agent(name)).run(f.runtime, task, { artifacts: fileArtifactStore({ root: dir, forgeDir: join(dir, ".forge") }) });
+  await f.close();
+}
 
 // 4) an eval suite run twice: a baseline that misses two answers, then a run that gets them
 const faq = [

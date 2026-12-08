@@ -22,3 +22,8 @@ nodes:
       {{research}}
       Reviewer notes (address them):
       {{critique}}
+# The result the workflow is for: shown first in the dashboard trace. If `write` fails, the findings
+# and notes it was given stand in, marked partial.
+outputs:
+  - node: write
+    label: Report
