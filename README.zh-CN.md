@@ -214,7 +214,7 @@ forge new plugin my-pack
 
 ```yaml
 # 把评测套件作为 GitHub Actions 检查（JUnit 报告、成本和 token 门禁）
-- uses: steinsgo/agent-forge@main
+- uses: steinsgo/agent-forge@v0.1.0
   with:
     suite: team-smoke
 ```
@@ -223,6 +223,24 @@ forge new plugin my-pack
 
 每项怎么配置、怎么验证的：[docs/ECOSYSTEM.md](docs/ECOSYSTEM.md)、
 [docs/BACKENDS.md](docs/BACKENDS.md)、[docs/PROVIDERS.md](docs/PROVIDERS.md)。
+
+## GitHub Action
+
+在每个 PR 上把评测套件当作检查来跑：有用例失败、或成本超出上限时这一步就失败，并生成 JUnit 报告和汇总表。
+
+```yaml
+- uses: actions/checkout@v4
+- uses: steinsgo/agent-forge@v0.1.0
+  with:
+    suite: team-smoke                          # .forge/evals/team-smoke.yaml
+    baseline: evals-baseline/team-smoke.json   # 提交到仓库里的一次运行记录
+    max-cost-increase: 20                      # 成本比基线高出 20% 以上就失败
+  env:
+    ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+全部输入项（`provider`、`model`、`max-cost`、`junit`、`args` 等）以及怎样保存基线：
+[docs/ECOSYSTEM.md](docs/ECOSYSTEM.md#evals-in-ci-github-action)。
 
 ## 作为库使用
 

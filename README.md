@@ -215,7 +215,7 @@ forge new plugin my-pack
 
 ```yaml
 # An eval suite as a GitHub Actions check (JUnit report, cost and token gates)
-- uses: steinsgo/agent-forge@main
+- uses: steinsgo/agent-forge@v0.1.0
   with:
     suite: team-smoke
 ```
@@ -224,6 +224,25 @@ forge new plugin my-pack
 
 Setup for each, and what was verified how: [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md),
 [docs/BACKENDS.md](docs/BACKENDS.md), [docs/PROVIDERS.md](docs/PROVIDERS.md).
+
+## GitHub Action
+
+Run an eval suite as a check on every pull request: the step fails when a case fails or the cost
+grows past a limit, and it writes a JUnit report and a summary table.
+
+```yaml
+- uses: actions/checkout@v4
+- uses: steinsgo/agent-forge@v0.1.0
+  with:
+    suite: team-smoke                          # .forge/evals/team-smoke.yaml
+    baseline: evals-baseline/team-smoke.json   # a saved run you committed
+    max-cost-increase: 20                      # fail when the cases cost >20% more than the baseline
+  env:
+    ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+Every input (`provider`, `model`, `max-cost`, `junit`, `args`…) and how to save a baseline:
+[docs/ECOSYSTEM.md](docs/ECOSYSTEM.md#evals-in-ci-github-action).
 
 ## Library
 

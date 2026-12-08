@@ -213,7 +213,7 @@ same marketplace: `forge plugin add https://github.com/steinsgo/agent-forge.git 
 Code 2.1.337 installs the plugin from a local checkout with all six skills in
 its inventory (`claude plugin details forge-skills`: about 500 always-on
 tokens). Installing it as `steinsgo/agent-forge` (and the GitHub Action's
-`uses: steinsgo/agent-forge@main`) needs read access to this repository —
+`uses: steinsgo/agent-forge@v0.1.0`) needs read access to this repository —
 everyone's, once it is public.
 
 ## From forge to Claude Code: export and pack
@@ -274,7 +274,7 @@ This repository is also a GitHub Action that runs an eval suite
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: steinsgo/agent-forge@main
+- uses: steinsgo/agent-forge@v0.1.0
   with:
     suite: team-smoke                 # .forge/evals/team-smoke.yaml
     baseline: evals-baseline/team-smoke.json   # a saved run you committed (EVALS.md: baselines)
@@ -296,7 +296,8 @@ The step fails when a case fails or a gate trips. It writes a JUnit report
 `junit`, `node-version`, and `args` for anything else `forge eval run`
 takes (`--repeat 3`, `--case id`). Inputs reach the script as environment
 variables, never as shell text. The action builds forge from its own
-checkout, so pin a commit (`@<sha>`) for reproducible CI.
+checkout at the ref you use: a release tag (`@v0.1.0`) or a commit (`@<sha>`) keeps CI
+reproducible, `@main` follows the latest code.
 
 **Verified:** this repository's CI runs the action on every push with the
 offline `echo` provider (`.github/workflows/ci.yml`, job "GitHub Action

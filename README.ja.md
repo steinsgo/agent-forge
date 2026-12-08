@@ -214,7 +214,7 @@ forge new plugin my-pack
 
 ```yaml
 # 評価スイートを GitHub Actions のチェックに（JUnit レポート、コストとトークンのゲート）
-- uses: steinsgo/agent-forge@main
+- uses: steinsgo/agent-forge@v0.1.0
   with:
     suite: team-smoke
 ```
@@ -223,6 +223,24 @@ forge new plugin my-pack
 
 それぞれの設定方法と、どう検証したか：[docs/ECOSYSTEM.md](docs/ECOSYSTEM.md)、
 [docs/BACKENDS.md](docs/BACKENDS.md)、[docs/PROVIDERS.md](docs/PROVIDERS.md)。
+
+## GitHub Action
+
+プルリクエストごとに評価スイートをチェックとして実行します。ケースが失敗するか、コストが上限を超えるとこのステップが失敗し、JUnit レポートと集計表を出力します。
+
+```yaml
+- uses: actions/checkout@v4
+- uses: steinsgo/agent-forge@v0.1.0
+  with:
+    suite: team-smoke                          # .forge/evals/team-smoke.yaml
+    baseline: evals-baseline/team-smoke.json   # コミットしておいた実行記録
+    max-cost-increase: 20                      # ベースラインより 20% 以上高くなったら失敗
+  env:
+    ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+すべての入力（`provider`、`model`、`max-cost`、`junit`、`args` など）とベースラインの保存方法：
+[docs/ECOSYSTEM.md](docs/ECOSYSTEM.md#evals-in-ci-github-action)。
 
 ## ライブラリとして使う
 

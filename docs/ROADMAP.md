@@ -586,6 +586,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       named after its repository, and `forge mcp add/remove` refuse a symlinked config
 - [x] 140. MIT license (`LICENSE`, `package.json`, the plugin marketplace entry, a badge in the three
       READMEs); `package.json` keeps `private: true` until there is a decision to publish to npm
+- [ ] 141. List the GitHub Action on GitHub Marketplace ("agent-forge eval"): the repository is public,
+      `action.yml` is the only action metadata file, `v0.1.0` is tagged with a draft release, and the
+      READMEs show the action pinned to it. Left: the owner opens the release, ticks "Publish this Action
+      to the GitHub Marketplace" (2FA, Marketplace Developer Agreement) and publishes — a session's
+      GitHub access cannot
 
 ## Later / ideas
 
