@@ -586,12 +586,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       named after its repository, and `forge mcp add/remove` refuse a symlinked config
 - [x] 140. MIT license (`LICENSE`, `package.json`, the plugin marketplace entry, a badge in the three
       READMEs); `package.json` keeps `private: true` until there is a decision to publish to npm
-- [ ] 141. List the GitHub Action on GitHub Marketplace ("agent-forge eval"): the repository is public,
-      `action.yml` is the only action metadata file, the name is not a GitHub user or organization, and
-      the READMEs show the action pinned to `v0.1.0`. Left, on GitHub by the owner: a release `v0.1.0`
-      (new tag on `main`) with "Publish this Action to the GitHub Marketplace" ticked (2FA, Marketplace
-      Developer Agreement). A session cannot do it: pushing a tag and creating a release were both refused
-      (HTTP 403); until the release exists, `@v0.1.0` does not resolve
+- [x] 141. The GitHub Action is released for GitHub Marketplace ("agent-forge eval"): the owner published
+      release `v0.1.0` on 2026-12-08 (tag on `95ffb7e`, CI green there) from the release page, which
+      a session cannot do (pushing a tag and creating a release are refused with HTTP 403); the READMEs
+      and ECOSYSTEM.md pin `@v0.1.0`. The listing page itself was not opened from the build session
+      (GitHub's web pages are blocked there)
 
 ## Later / ideas
 
