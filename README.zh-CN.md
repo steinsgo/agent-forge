@@ -13,6 +13,7 @@
 一个库、`forge` 命令行和本地可视化面板。运行时依赖只有两个。
 
 [![CI](https://github.com/steinsgo/agent-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/steinsgo/agent-forge/actions/workflows/ci.yml)
+[![GitHub Marketplace: agent-forge eval](https://img.shields.io/badge/Marketplace-agent--forge%20eval-2088FF?logo=githubactions&logoColor=white)](https://github.com/marketplace/actions/agent-forge-eval)
 ![Node 22.6+](https://img.shields.io/badge/node-22.6%2B-339933?logo=nodedotjs&logoColor=white)
 ![TypeScript strict](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
 ![Runtime deps: 2](https://img.shields.io/badge/runtime%20deps-2-0a7ea4)
@@ -239,7 +240,7 @@ forge new plugin my-pack
     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-全部输入项（`provider`、`model`、`max-cost`、`junit`、`args` 等）以及怎样保存基线：
+已上架 GitHub Marketplace：[agent-forge eval](https://github.com/marketplace/actions/agent-forge-eval)。全部输入项（`provider`、`model`、`max-cost`、`junit`、`args` 等）以及怎样保存基线：
 [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md#evals-in-ci-github-action)。
 
 ## 作为库使用

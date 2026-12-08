@@ -589,8 +589,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 141. The GitHub Action is released for GitHub Marketplace ("agent-forge eval"): the owner published
       release `v0.1.0` on 2026-12-08 (tag on `95ffb7e`, CI green there) from the release page, which
       a session cannot do (pushing a tag and creating a release are refused with HTTP 403); the READMEs
-      and ECOSYSTEM.md pin `@v0.1.0`. The listing page itself was not opened from the build session
-      (GitHub's web pages are blocked there)
+      and ECOSYSTEM.md pin `@v0.1.0`. The owner confirmed the listing,
+      https://github.com/marketplace/actions/agent-forge-eval (the build session cannot open GitHub's web pages);
+      the READMEs link it with a Marketplace badge
 
 ## Later / ideas
 

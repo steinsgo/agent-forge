@@ -270,7 +270,8 @@ set `omitClaudeMd: true`.
 ## Evals in CI (GitHub Action)
 
 This repository is also a GitHub Action that runs an eval suite
-([EVALS.md](EVALS.md)) as a check:
+([EVALS.md](EVALS.md)) as a check — on GitHub Marketplace as
+[agent-forge eval](https://github.com/marketplace/actions/agent-forge-eval):
 
 ```yaml
 - uses: actions/checkout@v4

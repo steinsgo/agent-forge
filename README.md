@@ -13,6 +13,7 @@ Skills, memory, multi-agent workflows, budgets, traces and evals in one small Ty
 a library, the `forge` CLI and a local dashboard. Two runtime dependencies.
 
 [![CI](https://github.com/steinsgo/agent-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/steinsgo/agent-forge/actions/workflows/ci.yml)
+[![GitHub Marketplace: agent-forge eval](https://img.shields.io/badge/Marketplace-agent--forge%20eval-2088FF?logo=githubactions&logoColor=white)](https://github.com/marketplace/actions/agent-forge-eval)
 ![Node 22.6+](https://img.shields.io/badge/node-22.6%2B-339933?logo=nodedotjs&logoColor=white)
 ![TypeScript strict](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
 ![Runtime deps: 2](https://img.shields.io/badge/runtime%20deps-2-0a7ea4)
@@ -241,7 +242,8 @@ grows past a limit, and it writes a JUnit report and a summary table.
     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-Every input (`provider`, `model`, `max-cost`, `junit`, `args`…) and how to save a baseline:
+On GitHub Marketplace: [agent-forge eval](https://github.com/marketplace/actions/agent-forge-eval). Every input (`provider`, `model`, `max-cost`,
+`junit`, `args`…) and how to save a baseline:
 [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md#evals-in-ci-github-action).
 
 ## Library
