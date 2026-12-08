@@ -56,7 +56,9 @@ src/
   orchestration/ pipeline, parallel, supervisor/delegate, handoffs, evaluator,
                  Workflow (DAG) + YAML workflows + checkpoints; declared final
                  outputs (resolveOutputs), render steps (cover.ts: SVG cover
-                 template), artifacts.ts (images per trace in .forge/artifacts)
+                 template), artifacts.ts (images per trace in .forge/artifacts),
+                 node-settings.ts (model/effort per node for one run, kept in
+                 checkpoints; providers' describeModel says what each effort is sent as)
   mcp/           MCP clients: stdio (client.ts) and Streamable HTTP (http-client.ts),
                  config (.forge/mcp.json / .mcp.json), plugin,
                  HTTP tool server (server.ts: the tool bridge for CLI agents),

@@ -226,10 +226,13 @@ export function renderTemplate(template: string, task: string, inputs: NodeInput
   });
 }
 
-/** Turn a parsed definition into a runnable Workflow using agent specs from `resolveAgent`. */
-export function buildWorkflow(def: WorkflowFile, resolveAgent: (name: string) => AgentSpec): Workflow {
+/**
+ * Turn a parsed definition into a runnable Workflow using agent specs from `resolveAgent`, which
+ * also gets the node's id (a run can give one node other model settings than its agent's).
+ */
+export function buildWorkflow(def: WorkflowFile, resolveAgent: (name: string, nodeId: string) => AgentSpec): Workflow {
   const nodes: WorkflowNode[] = def.nodes.map((n) => {
-    const node: WorkflowNode = n.render ? { id: n.id, deps: n.deps, fn: renderNode(n.id, n.render) } : { id: n.id, deps: n.deps, agent: resolveAgent(n.agent ?? "") };
+    const node: WorkflowNode = n.render ? { id: n.id, deps: n.deps, fn: renderNode(n.id, n.render) } : { id: n.id, deps: n.deps, agent: resolveAgent(n.agent ?? "", n.id) };
     const collect = (def.outputs ?? []).filter((o) => o.node === n.id && o.file).map((o) => o.file as string);
     if (collect.length) node.collect = collect;
     if (n.prompt !== undefined) {

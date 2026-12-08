@@ -39,6 +39,9 @@ export const claudeCodeBackend: CliBackend = {
   acceptsModel(model) {
     return /^claude-/.test(model) || ["fable", "opus", "sonnet", "haiku"].includes(model);
   },
+  // `claude --effort <level>` takes low, medium, high, xhigh and max (checked against Claude Code 2.1.339's --help).
+  effortValue: (effort) => effort,
+  effortNote: "Claude Code's --effort takes every level as it is (low, medium, high, xhigh, max)",
   supportsToolBridge: true,
   supportsNoNativeTools: true,
   supportsResume: true,
@@ -56,7 +59,7 @@ export const claudeCodeBackend: CliBackend = {
     if (input.resumeSession && /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/.test(input.resumeSession)) args.push("--resume", input.resumeSession);
     else if (!input.persistSession) args.push("--no-session-persistence");
     if (input.model) args.push("--model", input.model);
-    if (input.effort) args.push("--effort", input.effort);
+    if (input.effort) args.push("--effort", claudeCodeBackend.effortValue?.(input.effort) ?? input.effort);
     // No built-in tools at all (a grader reading untrusted text); bridged forge tools still come via --mcp-config.
     if (input.noNativeTools) args.push("--tools", "");
 

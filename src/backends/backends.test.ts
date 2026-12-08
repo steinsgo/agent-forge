@@ -191,8 +191,12 @@ describe("codex backend", () => {
     const inv = codexBackend.invocation(input({ model: "gpt-5.2-codex", effort: "max" }));
     expect(inv.args).toEqual([
       "-a", "never", "exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C", "/work",
-      "-m", "gpt-5.2-codex", "-c", 'model_reasoning_effort="high"', "-",
+      "-m", "gpt-5.2-codex", "-c", 'model_reasoning_effort="max"', "-",
     ]);
+    // Codex documents the levels as model-dependent (low … xhigh, max): each one goes as it is, never quietly lowered.
+    for (const effort of ["low", "medium", "high", "xhigh", "max"] as const) {
+      expect(codexBackend.invocation(input({ effort })).args).toContain(`model_reasoning_effort="${effort}"`);
+    }
     expect(inv.stdin).toBe("<instructions>\nBe brief.\n</instructions>\n\nSay hi");
     expect(codexBackend.invocation(input({ access: "workspace-write" })).args).toContain("workspace-write");
     expect(codexBackend.invocation(input({ access: "full" })).args).toContain("danger-full-access");

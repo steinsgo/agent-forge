@@ -1,8 +1,9 @@
 import { ForgeError, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
-import type { ContentBlock, Message, ModelRequest, ModelResponse, StopReason, Usage } from "../core/types.js";
+import type { ContentBlock, Effort, Message, ModelRequest, ModelResponse, StopReason, Usage } from "../core/types.js";
+import { getPricing } from "../pricing/models.js";
 import { estimateBlockTokens, estimatePrompt } from "../tokens/estimate.js";
-import type { CompleteOptions, ModelProvider } from "./provider.js";
+import { effortTable, type CompleteOptions, type ModelProvider, type ModelRoute } from "./provider.js";
 
 /**
  * Any server that speaks the OpenAI Chat Completions API: OpenAI itself,
@@ -247,7 +248,8 @@ export class OpenAICompatibleProvider implements ModelProvider {
     }
     if (req.stopSequences?.length) body["stop"] = req.stopSequences.slice(0, 4);
     // Only OpenAI's reasoning models take it; others (and other servers) may reject the field.
-    if (req.effort && this.isOpenAI && REASONING_MODEL.test(model)) body["reasoning_effort"] = req.effort === "xhigh" || req.effort === "max" ? "high" : req.effort;
+    const effort = req.effort ? this.effortFor(model, req.effort) : null;
+    if (effort) body["reasoning_effort"] = effort;
     if (stream) {
       body["stream"] = true;
       body["stream_options"] = { include_usage: true };
@@ -279,7 +281,37 @@ export class OpenAICompatibleProvider implements ModelProvider {
       throw err;
     }
     // A model without a price is reported by the runtime (once per model, for every provider).
-    return { ...out, latencyMs: Date.now() - started };
+    return {
+      ...out,
+      latencyMs: Date.now() - started,
+      ...(req.effort ? { effortSent: this.effortFor(stripOpenAIPrefix(req.model), req.effort) } : {}),
+    };
+  }
+
+  /**
+   * The `reasoning_effort` OpenAI gets for a level: OpenAI's reasoning models take low, medium and
+   * high (forge's xhigh and max are sent as high); other models and other servers get none.
+   */
+  effortFor(model: string, effort: Effort): string | null {
+    if (!this.isOpenAI || !REASONING_MODEL.test(model)) return null;
+    return effort === "xhigh" || effort === "max" ? "high" : effort;
+  }
+
+  describeModel(model: string): ModelRoute {
+    const id = stripOpenAIPrefix(model);
+    const reasoning = this.isOpenAI && REASONING_MODEL.test(id);
+    return {
+      backend: "openai",
+      label: this.isOpenAI ? "OpenAI API" : `OpenAI-compatible server (${this.name})`,
+      model: id,
+      known: getPricing(id)?.vendor === "openai",
+      efforts: effortTable((e) => this.effortFor(id, e)),
+      effortNote: reasoning
+        ? "OpenAI reasoning models take low, medium and high: xhigh and max are sent as high"
+        : this.isOpenAI
+          ? `${id} is not one of OpenAI's reasoning models: no effort is sent`
+          : "an OpenAI-compatible server other than OpenAI: no effort is sent",
+    };
   }
 
   private async parseBody(res: Response): Promise<unknown> {
@@ -360,9 +392,11 @@ export class OpenAICompatibleProvider implements ModelProvider {
     for (const c of Array.isArray(msg["tool_calls"]) ? msg["tool_calls"].filter(isObj) : []) calls.add(c);
     content.push(...calls.blocks());
     const hasCalls = content.some((b) => b.type === "tool_use");
+    const reported = str(json["model"]);
     return {
       id: str(json["id"]) ?? newId("msg"),
-      model: str(json["model"]) ?? stripOpenAIPrefix(req.model),
+      model: reported ?? stripOpenAIPrefix(req.model),
+      ...(reported ? { reportedModel: reported } : {}),
       content,
       stopReason: stopReasonOf(str(choice["finish_reason"]), hasCalls),
       usage: usageOf(json["usage"]) ?? estimatedUsage(req, content),
@@ -451,6 +485,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
     return {
       id: id ?? newId("msg"),
       model: model ?? stripOpenAIPrefix(req.model),
+      ...(model ? { reportedModel: model } : {}),
       content,
       stopReason: stopReasonOf(finish, hasCalls),
       usage: usage ?? estimatedUsage(req, content),

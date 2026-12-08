@@ -4,6 +4,7 @@ import { ValidationError } from "../core/errors.js";
 import { Forge, type ForgeOptions } from "../forge.js";
 import { fileArtifactStore } from "../orchestration/artifacts.js";
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
+import { applyNodeSettings, checkNodeSettings, parseNodeSettings, resolveNodeSettings, type ResolvedNodeSettings } from "../orchestration/node-settings.js";
 import type { ResolvedOutput } from "../orchestration/workflow.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
@@ -13,7 +14,8 @@ import { initTeamHint, printJson, resolvePaths, type Command } from "./commands.
 import { formatDuration, simulatedNote, style, table, truncate } from "./format.js";
 
 export const workflowCommand: Command = {
-  usage: 'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume] [--yes]',
+  usage:
+    'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume] [--node-model <node>=<model>] [--node-effort <node>=<level>] [--yes]',
   summary: "Run declarative multi-agent workflows from .forge/workflows/*.yaml",
   help:
     "Nodes reference agents from .forge/agents (or the built-in assistant). Prompts may use {{task}} and {{<node id>}}.\n" +
@@ -21,8 +23,17 @@ export const workflowCommand: Command = {
     "already succeeded and runs only the rest. `list` shows runs that stopped part-way. A step that failed with a temporary\n" +
     "error on the model API's side (an agent CLI's broken-off stream, overload, a 5xx) is marked so: resuming usually works.\n" +
     "A workflow that declares outputs: prints their text (stdout) and where its images are (.forge/artifacts/<trace>/, stderr);\n" +
-    "when a declared step fails, the result that stands in for it is printed and marked partial.",
-  options: { ...providerOptions, concurrency: { type: "string" }, resume: { type: "boolean" }, yes: { type: "boolean", short: "y" } },
+    "when a declared step fails, the result that stands in for it is printed and marked partial.\n" +
+    "--node-model implement=codex:gpt-5.5 / --node-effort implement=max set one node's model or effort for this run only\n" +
+    "(repeatable; the YAML and agent files stay as they are). --resume goes on with the settings the run started with.",
+  options: {
+    ...providerOptions,
+    concurrency: { type: "string" },
+    resume: { type: "boolean" },
+    yes: { type: "boolean", short: "y" },
+    "node-model": { type: "string", multiple: true },
+    "node-effort": { type: "string", multiple: true },
+  },
   async run(args, io) {
     const paths = resolvePaths(args, io);
     const [action = "list", name, ...taskParts] = args.positionals;
@@ -65,9 +76,26 @@ export const workflowCommand: Command = {
     printWorkspaceWarnings(forge, io.err);
     printWarnings(forge, io.err);
     try {
-      const wf = buildWorkflow(def, (agentName) => forge.agent(agentName));
+      // Model settings per node for this run: --node-model <node>=<model>, --node-effort <node>=<level>.
+      const raw: Record<string, Record<string, string>> = {};
+      for (const [flag, key] of [["node-model", "model"], ["node-effort", "effort"]] as const) {
+        for (const pair of (args.values[flag] as string[] | undefined) ?? []) {
+          const eq = pair.indexOf("=");
+          if (eq <= 0) throw new ValidationError(`--${flag} takes <node>=<${key === "model" ? "model" : "level"}>, e.g. --${flag} implement=${key === "model" ? "codex:gpt-5.5" : "max"}`);
+          (raw[pair.slice(0, eq).trim()] ??= {})[key] = pair.slice(eq + 1).trim();
+        }
+      }
+      const overrides = parseNodeSettings(raw, def.name, def.nodes);
+      const task = taskParts.join(" ").trim();
+      const checkpointFile = action === "run" && task ? checkpointPath(paths.forgeDir, def.name, task) : undefined;
+      // A resume goes on with the settings the run started with (an agent file edited since does not change them).
+      const saved = checkpointFile && args.values["resume"] ? await fileCheckpoint(checkpointFile, { workflow: def.name, task }).loadSettings() : undefined;
+      const settings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), overrides, saved);
+      const problems = checkNodeSettings(settings, (m) => forge.describeModel(m));
+      if (problems.length) throw new ValidationError(`model settings: ${problems.join("; ")}`);
+      const wf = buildWorkflow(def, (agentName, nodeId) => applyNodeSettings(forge.agent(agentName), settings[nodeId]));
       if (action === "show") {
-        if (args.values["json"]) printJson(io, { ...def, layers: wf.layers });
+        if (args.values["json"]) printJson(io, { ...def, layers: wf.layers, settings });
         else {
           io.out(style(io, "bold", `${def.name}${def.description ? ` — ${def.description}` : ""}`));
           wf.layers.forEach((layer, i) =>
@@ -75,7 +103,7 @@ export const workflowCommand: Command = {
               `  step ${i + 1}: ${layer
                 .map((id) => {
                   const n = def.nodes.find((x) => x.id === id);
-                  return `${id} (${n?.render ? `renders a ${n.render.template}` : n?.agent})`;
+                  return `${id} (${n?.render ? `renders a ${n.render.template}` : `${n?.agent} · ${describeSettings(settings[id])}`})`;
                 })
                 .join(" ∥ ")}`,
             ),
@@ -85,13 +113,14 @@ export const workflowCommand: Command = {
         return 0;
       }
       if (action !== "run") throw new ValidationError(`unknown workflow action "${action}"`);
-      const task = taskParts.join(" ").trim();
       if (!task) throw new ValidationError('workflow run needs a task, e.g. forge workflow run report "Q3 churn"');
       const concurrency = Number(args.values["concurrency"] ?? def.concurrency ?? 4);
       if (!Number.isInteger(concurrency) || concurrency < 1) throw new ValidationError("--concurrency must be a positive integer");
-      const checkpoint = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task });
+      const checkpoint = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task, settings });
       if (!args.values["resume"]) await checkpoint.clear();
-      const r = await wf.run(forge.runtime, task, { concurrency, checkpoint, artifacts: fileArtifactStore({ root: paths.root, forgeDir: paths.forgeDir }) });
+      const changed = Object.entries(settings).filter(([, s]) => s.overridden?.length);
+      if (changed.length) io.err(`for this run: ${changed.map(([id, s]) => `${id} → ${describeSettings(s)}`).join(", ")}`);
+      const r = await wf.run(forge.runtime, task, { concurrency, checkpoint, nodeSettings: settings, artifacts: fileArtifactStore({ root: paths.root, forgeDir: paths.forgeDir }) });
       if (r.status === "ok") await checkpoint.clear();
       else {
         // A step that failed on the model API's side (an agent CLI's broken-off stream, overload, a 5xx) is worth running again.
@@ -119,6 +148,12 @@ export const workflowCommand: Command = {
     }
   },
 };
+
+/** "codex:gpt-5.5 · effort max" for a node's settings. */
+function describeSettings(s: ResolvedNodeSettings | undefined): string {
+  if (!s) return "?";
+  return `${s.model}${s.effort ? ` · effort ${s.effort}` : ""}`;
+}
 
 /**
  * Declared outputs: text on stdout (a partial stand-in too, so nothing that was made is lost),

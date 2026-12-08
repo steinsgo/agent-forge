@@ -2,11 +2,14 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { NodeResult, WorkflowCheckpoint } from "./workflow.js";
+import type { ResolvedNodeSettings } from "./node-settings.js";
 import { writeFileAtomic } from "../storage/safe-write.js";
 
 export interface FileCheckpoint extends WorkflowCheckpoint {
   readonly file: string;
   clear(): Promise<void>;
+  /** The model settings the saved run started with (absent in checkpoints written before they were kept). */
+  loadSettings(): Promise<Record<string, unknown> | undefined>;
 }
 
 interface CheckpointDoc {
@@ -14,27 +17,36 @@ interface CheckpointDoc {
   task: string;
   savedAt: string;
   nodes: Record<string, NodeResult>;
+  /** Each agent node's model and effort for this run: a resume goes on with them. */
+  settings?: Record<string, ResolvedNodeSettings>;
 }
 
 /**
  * JSON checkpoint for one (workflow, task) pair. A file written for a different
  * workflow or task is ignored on load, so a resume never mixes up jobs.
  */
-export function fileCheckpoint(file: string, meta: { workflow: string; task: string }): FileCheckpoint {
+export function fileCheckpoint(file: string, meta: { workflow: string; task: string; settings?: Record<string, ResolvedNodeSettings> }): FileCheckpoint {
+  const read = async (): Promise<CheckpointDoc | undefined> => {
+    try {
+      const doc = JSON.parse(await readFile(file, "utf8")) as CheckpointDoc;
+      return doc && doc.workflow === meta.workflow && doc.task === meta.task ? doc : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   return {
     file,
     async load() {
-      try {
-        const doc = JSON.parse(await readFile(file, "utf8")) as CheckpointDoc;
-        if (doc.workflow !== meta.workflow || doc.task !== meta.task) return undefined;
-        return doc.nodes;
-      } catch {
-        return undefined;
-      }
+      return (await read())?.nodes;
+    },
+    async loadSettings() {
+      const settings = (await read())?.settings;
+      return settings && typeof settings === "object" && !Array.isArray(settings) ? (settings as Record<string, unknown>) : undefined;
     },
     async save(nodes) {
       await mkdir(dirname(file), { recursive: true });
-      const doc: CheckpointDoc = { ...meta, savedAt: new Date().toISOString(), nodes };
+      const { settings, ...rest } = meta;
+      const doc: CheckpointDoc = { ...rest, savedAt: new Date().toISOString(), nodes, ...(settings ? { settings } : {}) };
       await writeFileAtomic(file, JSON.stringify(doc, null, 2));
     },
     async clear() {

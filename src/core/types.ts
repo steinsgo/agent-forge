@@ -89,6 +89,12 @@ export interface ToolSpec {
 }
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+/** forge's reasoning-effort levels, lowest first. */
+export const EFFORT_LEVELS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
+
+export function isEffort(v: unknown): v is Effort {
+  return typeof v === "string" && (EFFORT_LEVELS as readonly string[]).includes(v);
+}
 
 export interface ModelRequest {
   model: string;
@@ -151,6 +157,14 @@ export interface ModelResponse {
    * are simulated at list prices, nothing was spent.
    */
   simulated?: boolean;
+  /**
+   * The reasoning-effort value the provider sent for the request's `effort` (mapped to the
+   * backend's own levels), or null when it sent none (the backend or the model has no effort
+   * setting). Absent when the request asked for no effort, or the provider does not say.
+   */
+  effortSent?: string | null;
+  /** The model the backend reports having used, when it reports one (an alias resolved, a dated id). */
+  reportedModel?: string;
 }
 
 export function emptyUsage(): Usage {

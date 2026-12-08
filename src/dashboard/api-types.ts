@@ -6,7 +6,9 @@
  * Anthropic; estimated when the ScriptedProvider/offline mode produced them).
  */
 import type { ForgeEvent } from "../core/events.js";
-import type { Usage } from "../core/types.js";
+import type { Effort, Usage } from "../core/types.js";
+import type { ResolvedNodeSettings } from "../orchestration/node-settings.js";
+import type { ModelRoute } from "../providers/provider.js";
 import type { EvalComparison, EvalRunRecord, EvalRunSummary } from "../evals/index.js";
 
 export interface UsageRow {
@@ -192,14 +194,26 @@ export interface WorkflowsResponse {
   workflows: {
     name: string;
     description?: string;
-    /** `agent` for agent nodes, `render` (the template) for nodes that render an image. */
-    nodes: { id: string; agent?: string; render?: string; deps: string[] }[];
+    /**
+     * `agent` for agent nodes, `render` (the template) for nodes that render an image. With runs on,
+     * an agent node's `settings`: the model and effort its agent runs with, and how that model is served.
+     */
+    nodes: { id: string; agent?: string; render?: string; deps: string[]; settings?: { model: string; effort?: Effort; route?: ModelRoute } }[];
     /** The results the workflow is for, in the order declared. */
     outputs?: { node: string; type: "text" | "image"; label?: string }[];
     unfinished?: UnfinishedWorkflowRun[];
   }[];
   errors: { file: string; message: string }[];
   runsEnabled: boolean;
+  /** With runs on: model ids to offer in a run form (forge's model table, routed the ways forge runs them). */
+  models?: string[];
+}
+
+/** GET /api/models/describe?model=… (runs on) — how that model id would be served, and what each effort level is sent as. */
+export interface DescribeModelResponse {
+  model: string;
+  /** Absent when the provider does not say. */
+  route?: ModelRoute;
 }
 
 /** POST /api/runs — start an agent run in the background. */
@@ -218,6 +232,13 @@ export interface StartRunRequest {
 export interface StartWorkflowRequest {
   task: string;
   resume?: boolean;
+  /**
+   * Model and effort per agent node, for this run only (the workflow and agent files stay as they are);
+   * nodes left out keep their agent's. 400 when a node is unknown, renders an image, or the backend cannot
+   * take the setting (a model it does not run, an effort it would not send). A resume goes on with the
+   * settings the run started with, with these on top.
+   */
+  settings?: Record<string, { model?: string; effort?: Effort }>;
 }
 
 /** 202 response of both POST endpoints; follow progress at /api/traces/:traceId and via SSE. */
@@ -226,6 +247,8 @@ export interface StartRunResponse {
   status: "started";
   /** A workflow run that picked up saved progress. */
   resumed?: boolean;
+  /** A workflow run: the model and effort each agent node runs with. */
+  settings?: Record<string, ResolvedNodeSettings>;
 }
 
 /** GET /api/evals[?suite=name] — suites in .forge/evals and saved runs (newest first, at most 200; `?suite` narrows to one suite). */

@@ -19,7 +19,7 @@ import { fileMcpTrustStore, mcpConfigDigest, McpManager, mcpPlugin, parseMcpConf
 import { delegateTool } from "./orchestration/patterns.js";
 import { TraceMeter } from "./orchestration/meter.js";
 import { AnthropicProvider, hasAnthropicCredentials } from "./providers/anthropic.js";
-import type { ModelProvider } from "./providers/provider.js";
+import type { ModelProvider, ModelRoute } from "./providers/provider.js";
 import { EchoProvider } from "./providers/scripted.js";
 import { loadPricingFile } from "./pricing/file.js";
 import { clearWorkspacePricing, setWorkspacePricing } from "./pricing/models.js";
@@ -30,7 +30,7 @@ import { execTool } from "./tools/exec.js";
 import { fsTools } from "./tools/fs.js";
 import { repoMapTool } from "./tools/repomap.js";
 import { TraceRecorder } from "./tracing/recorder.js";
-import type { Usage } from "./core/types.js";
+import type { Effort, Usage } from "./core/types.js";
 
 export type ContextPreset = "off" | "light" | "balanced" | "aggressive" | "server";
 
@@ -367,6 +367,17 @@ export class Forge {
       mcp: false,
       delegates: [],
     };
+  }
+
+  /** The model and effort an agent runs with by default: its definition's, else the workspace default model. */
+  agentSettings(name: string): { model: string; effort?: Effort } {
+    const def = this.agents.get(name) ?? (name === "assistant" ? this.defaultDefinition() : undefined);
+    return { model: def?.model ?? this.runtime.defaultModel, ...(def?.effort ? { effort: def.effort } : {}) };
+  }
+
+  /** How a model id would be served (backend, model, the value each effort level is sent as), if the provider says. */
+  describeModel(model: string): ModelRoute | undefined {
+    return this.runtime.provider.describeModel?.(model);
   }
 
   /** Resolve a definition (by name) into a runnable AgentSpec. */

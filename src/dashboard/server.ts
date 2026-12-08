@@ -15,6 +15,7 @@ import { newId, nowIso } from "../core/ids.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { fileArtifactStore, parseArtifactPath, readArtifact } from "../orchestration/artifacts.js";
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
+import { applyNodeSettings, checkNodeSettings, modelSuggestions, parseNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
@@ -453,32 +454,41 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             const { workflows } = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
             const def = workflows.find((w) => w.name === wf[1]);
             if (!def) return sendJson(res, 404, { error: `unknown workflow ${wf[1]}` });
+            // Model and effort per node for this run only ("settings": { "<node>": { "model", "effort" } }).
+            const overrides = parseNodeSettings(body["settings"], def.name, def.nodes);
             await dashboardBudget(); // budgets.json as it is now
             const forge = await getForge();
             await forge.reloadPricing(); // and pricing.json
-            const workflow = buildWorkflow(def, (n) => forge.agent(n));
             const traceId = newId("trace");
             // Progress is checkpointed per (workflow, task), as `forge workflow run` does: a run that fails
             // part-way can be resumed here ("resume": true runs only the steps that did not finish) or with
             // `forge workflow run <name> "<task>" --resume`, and the CLI can pick up a dashboard run the same way.
             const resume = body["resume"] === true;
-            const checkpoint = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task });
-            if (runningCheckpoints.has(checkpoint.file)) return sendJson(res, 409, { error: `workflow ${def.name} is already running this task` });
-            if (resume && !(await checkpoint.load())) throw new ValidationError(`no saved progress for workflow ${def.name} and this task: run it without resume`);
+            const file = checkpointPath(paths.forgeDir, def.name, task);
+            if (runningCheckpoints.has(file)) return sendJson(res, 409, { error: `workflow ${def.name} is already running this task` });
+            const prior = fileCheckpoint(file, { workflow: def.name, task });
+            if (resume && !(await prior.load())) throw new ValidationError(`no saved progress for workflow ${def.name} and this task: run it without resume`);
+            // A resume goes on with the settings the run started with, so an agent file edited since cannot
+            // quietly change the steps still to run; settings given now apply on top.
+            const settings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), overrides, resume ? await prior.loadSettings() : undefined);
+            const problems = checkNodeSettings(settings, (m) => forge.describeModel(m));
+            if (problems.length) throw new ValidationError(`model settings: ${problems.join("; ")}`);
+            const workflow = buildWorkflow(def, (name, nodeId) => applyNodeSettings(forge.agent(name), settings[nodeId]));
+            const checkpoint = fileCheckpoint(file, { workflow: def.name, task, settings });
             if (closing) return sendJson(res, 503, { error: "the dashboard is shutting down" });
             if (!resume) await checkpoint.clear();
             runningCheckpoints.add(checkpoint.file);
             startJob(async () => {
               try {
                 const artifacts = fileArtifactStore({ root: paths.root, forgeDir: paths.forgeDir });
-                const r = await workflow.run(forge.runtime, task, { traceId, signal: shutdown.signal, checkpoint, artifacts, ...(def.concurrency ? { concurrency: def.concurrency } : {}) });
+                const r = await workflow.run(forge.runtime, task, { traceId, signal: shutdown.signal, checkpoint, artifacts, nodeSettings: settings, ...(def.concurrency ? { concurrency: def.concurrency } : {}) });
                 if (r.status === "ok") await checkpoint.clear();
               } finally {
                 runningCheckpoints.delete(checkpoint.file);
               }
             });
             started = true;
-            return sendJson(res, 202, { traceId, status: "started", ...(resume ? { resumed: true } : {}) });
+            return sendJson(res, 202, { traceId, status: "started", ...(resume ? { resumed: true } : {}), settings });
           } finally {
             if (!started) active--;
           }
@@ -595,20 +605,45 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
                 return { id: n.id, status: r?.status ?? "pending", ...(r?.error ? { error: r.error.slice(0, 500) } : {}), ...(r?.errorCode ? { errorCode: r.errorCode } : {}) };
               }),
             }));
+        // With runs on: what each agent node runs with by default (its agent's model and effort) and how
+        // that model is served, for the run form's model settings. A workspace that does not open (a
+        // malformed mcp.json) still lists its workflows.
+        const forge = runsEnabled ? await getForge().catch(() => undefined) : undefined;
+        if (forge) await forge.reloadPricing().catch(() => undefined);
+        const defaults = (agent: string) => {
+          if (!forge) return undefined;
+          const s = forge.agentSettings(agent);
+          const route = forge.describeModel(s.model);
+          return { ...s, ...(route ? { route } : {}) };
+        };
         return sendJson(res, 200, {
           workflows: loaded.workflows.map((w) => {
             const open = unfinished(w);
             return {
               name: w.name,
               ...(w.description ? { description: w.description } : {}),
-              nodes: w.nodes.map((n) => ({ id: n.id, ...(n.render ? { render: n.render.template } : { agent: n.agent ?? "" }), deps: n.deps })),
+              nodes: w.nodes.map((n) => {
+                const settings = n.agent ? defaults(n.agent) : undefined;
+                return { id: n.id, ...(n.render ? { render: n.render.template } : { agent: n.agent ?? "" }), deps: n.deps, ...(settings ? { settings } : {}) };
+              }),
               ...(w.outputs ? { outputs: w.outputs.map((o) => ({ node: o.node, type: o.type, ...(o.label ? { label: o.label } : {}) })) } : {}),
               ...(open.length ? { unfinished: open } : {}),
             };
           }),
           errors: loaded.errors.map((e) => describeFileError(paths.root, e.file, e.message)),
           runsEnabled,
+          ...(forge ? { models: modelSuggestions() } : {}),
         });
+      }
+      if (p === "/api/models/describe") {
+        // How a model id typed into a run form would be served (backend, what each effort becomes).
+        if (!runsEnabled) return sendJson(res, 404, { error: "start the dashboard with --allow-runs to run workflows" });
+        const model = (url.searchParams.get("model") ?? "").trim();
+        if (!/^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$/.test(model)) return sendJson(res, 400, { error: "not a model id (letters, digits and . _ : / @ [ ] -)" });
+        const forge = await getForge();
+        await forge.reloadPricing();
+        const route = forge.describeModel(model);
+        return sendJson(res, 200, { model, ...(route ? { route } : {}) });
       }
       if (p.startsWith("/static/")) return await serveStatic(res, dir, p.slice("/static/".length));
       if (p === "/api/overview") return sendJson(res, 200, await api.overview());

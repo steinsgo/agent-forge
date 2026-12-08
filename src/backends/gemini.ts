@@ -36,6 +36,8 @@ export const geminiBackend: CliBackend = {
   acceptsModel(model) {
     return /^gemini-/.test(model);
   },
+  // No effortValue: the CLI has no effort flag, so a level is never sent.
+  effortNote: "Gemini CLI has no effort setting: none is sent",
 
   // Gemini CLI reads MCP servers from settings files only; registering one
   // per run would mean writing to the user's or the workspace's settings.

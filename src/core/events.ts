@@ -1,5 +1,5 @@
 import { newId, nowIso } from "./ids.js";
-import type { StopReason, Usage } from "./types.js";
+import type { Effort, StopReason, Usage } from "./types.js";
 
 /**
  * Every observable thing in agent-forge is an event on an EventBus. Tracing,
@@ -22,6 +22,8 @@ export type ForgeEventBody =
       type: "run.start";
       task: string;
       model: string;
+      /** The reasoning effort the run asks for (absent: the provider's default). */
+      effort?: Effort;
       /** Messages of an earlier conversation this run continues (a chat turn, a multi-turn eval case); 0 when it starts one. Absent in traces recorded before 2026-12-04. */
       history?: number;
     }
@@ -44,6 +46,8 @@ export type ForgeEventBody =
       /** Estimated prompt tokens by segment label (system parts, history, tools). */
       segments: Record<string, number>;
       estInputTokens: number;
+      /** The reasoning effort asked for (forge's level; what was sent is on the response). */
+      effort?: Effort;
     }
   | {
       type: "model.response";
@@ -60,6 +64,10 @@ export type ForgeEventBody =
       simulated?: true;
       /** This call's id (set by the bus when the emitter gives none): the ledger writes it, budget guards match it. */
       callId?: string;
+      /** The effort value the provider sent (mapped to the backend's levels), or null when it sent none; absent: not reported. */
+      effortSent?: string | null;
+      /** The model the backend reports having used, when it reports one. */
+      reportedModel?: string;
     }
   | { type: "tool.call"; tool: string; toolUseId: string; input: Record<string, unknown> }
   | {
@@ -94,6 +102,11 @@ export type ForgeEventBody =
       nodes: string[];
       /** The results the workflow is for, in the order declared (absent when it declares none). */
       outputs?: { node: string; type: "text" | "image"; label?: string; fallback: string[] }[];
+      /**
+       * The model and effort each agent node runs with; `overridden` names what was set for this run,
+       * `saved` marks settings a resumed run took from its saved progress. Absent in older traces.
+       */
+      settings?: Record<string, { model: string; effort?: Effort; overridden?: ("model" | "effort")[]; saved?: true }>;
     }
   | {
       type: "workflow.node";

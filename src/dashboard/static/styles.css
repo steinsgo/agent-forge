@@ -3075,3 +3075,125 @@ kbd {
     flex-basis: 100%;
   }
 }
+
+/* ---------------------------------------------------------------- workflows: model settings for one run */
+
+.flow-run .ms {
+  flex: 1 1 100%;
+  margin-top: 2px;
+}
+
+.ms > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  width: fit-content;
+}
+
+.ms-help {
+  margin: 6px 0 8px;
+}
+
+.ms-table th,
+.ms-table td {
+  vertical-align: top;
+}
+
+.ms-table th[scope="row"] {
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.flow-run .ms-table .input {
+  flex: none;
+  max-width: none;
+  height: 30px;
+  font-size: 12.5px;
+}
+
+.ms-model {
+  width: 100%;
+  min-width: 190px;
+  font-family: var(--mono);
+}
+
+.ms-effort {
+  min-width: 150px;
+}
+
+.ms-route {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--ink-2);
+  max-width: 46ch;
+  overflow-wrap: anywhere;
+}
+
+.ms-bad {
+  color: var(--critical);
+}
+
+.tag.tag-warn {
+  border-color: color-mix(in srgb, var(--warning) 60%, var(--border));
+  background: color-mix(in srgb, var(--warning) 14%, var(--surface));
+  color: var(--ink);
+}
+
+.ms-row.ms-changed {
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
+.ms-row.ms-changed th[scope="row"]::after {
+  content: "set for this run";
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.ms-reset {
+  margin-top: 4px;
+  height: 24px;
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .ms-table thead {
+    display: none;
+  }
+
+  .ms-table tr {
+    display: grid;
+    gap: 6px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .ms-table th,
+  .ms-table td {
+    padding: 0;
+    border: 0;
+  }
+
+  .ms-model,
+  .ms-effort {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+.tag.tag-accent {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+}
+
+.ms-warn {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+  border-radius: 4px;
+  padding: 0 4px;
+}

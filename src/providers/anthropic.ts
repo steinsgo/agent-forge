@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type {
   ContentBlock,
+  Effort,
   Message,
   ModelRequest,
   ModelResponse,
@@ -12,9 +13,9 @@ import type {
 import { userMessage } from "../core/types.js";
 import { ForgeError } from "../core/errors.js";
 import { validateConversation } from "../core/validate.js";
-import { acceptsEffort, costOf, DEFAULT_MODEL } from "../pricing/models.js";
+import { acceptsEffort, costOf, DEFAULT_MODEL, getPricing } from "../pricing/models.js";
 import type { CountableRequest, TokenCounter } from "../tokens/counter.js";
-import type { CompleteOptions, ModelProvider } from "./provider.js";
+import { effortTable, NO_EFFORT, type CompleteOptions, type ModelProvider, type ModelRoute } from "./provider.js";
 
 export interface AnthropicProviderOptions {
   /** Pre-built client (tests inject a fake). Otherwise one is created from env. */
@@ -144,7 +145,21 @@ export class AnthropicProvider implements ModelProvider {
         for (const b of message.content) if (b.type === "text") opts.onText(b.text);
       }
     }
-    return fromAnthropicMessage(message, Date.now() - started);
+    const res = fromAnthropicMessage(message, Date.now() - started);
+    return { ...res, reportedModel: message.model, ...(req.effort ? { effortSent: anthropicEffort(req.model, req.effort) } : {}) };
+  }
+
+  describeModel(model: string): ModelRoute {
+    const takes = acceptsEffort(model);
+    return {
+      backend: "anthropic",
+      label: "Anthropic API",
+      model,
+      known: /^claude-/.test(model) && getPricing(model) !== undefined,
+      ...(/^claude-/.test(model) ? {} : { rejects: `${model} is not a Claude model: write codex:${model}, gemini:${model} or openai:${model} to run it elsewhere` }),
+      efforts: takes ? effortTable((e) => anthropicEffort(model, e)) : NO_EFFORT,
+      ...(takes ? {} : { effortNote: `${model} takes no effort setting: none is sent` }),
+    };
   }
 
   async countTokens(req: Omit<ModelRequest, "maxTokens">): Promise<number> {
@@ -182,6 +197,11 @@ export class AnthropicTokenCounter implements TokenCounter {
 }
 
 // ---------------------------------------------------------------------------
+/** The `output_config.effort` the API gets for a level: the level itself, or null for a model without the parameter. */
+export function anthropicEffort(model: string, effort: Effort): string | null {
+  return acceptsEffort(model) ? effort : null;
+}
+
 // Mapping between agent-forge's neutral model and the SDK types.
 // ---------------------------------------------------------------------------
 
@@ -194,7 +214,8 @@ export function toAnthropicParams(req: ModelRequest): Anthropic.MessageCreatePar
   if (req.system.length > 0) params.system = req.system.map(toSystemParam);
   if (req.tools && req.tools.length > 0) params.tools = req.tools.map(toToolParam);
   // Models without the parameter (Claude Haiku 4.5) reject requests that carry it.
-  if (req.effort && acceptsEffort(req.model)) params.output_config = { effort: req.effort };
+  const effort = req.effort ? anthropicEffort(req.model, req.effort) : null;
+  if (effort) params.output_config = { effort: effort as Effort };
   if (req.stopSequences && req.stopSequences.length > 0) params.stop_sequences = req.stopSequences;
   if (req.cacheTail) params.cache_control = req.cacheTtl === "1h" ? { type: "ephemeral", ttl: "1h" } : { type: "ephemeral" };
   return params;

@@ -5,6 +5,7 @@ import { newId } from "../core/ids.js";
 import type { AgentSpec } from "../agents/agent.js";
 import type { AgentRuntime } from "../agents/runtime.js";
 import type { ArtifactRef, ArtifactStore } from "./artifacts.js";
+import type { ResolvedNodeSettings } from "./node-settings.js";
 import { TraceMeter } from "./meter.js";
 import type { PatternTotals } from "./patterns.js";
 
@@ -138,6 +139,8 @@ export interface WorkflowRunOptions {
   checkpoint?: WorkflowCheckpoint;
   /** Where nodes keep the files they make (render nodes, agent nodes that `collect` images). */
   artifacts?: ArtifactStore;
+  /** The model settings each agent node runs with (see node-settings.ts): recorded on `workflow.start`. */
+  nodeSettings?: Record<string, ResolvedNodeSettings>;
 }
 
 /** Storage for node results so an interrupted or failed workflow can resume. */
@@ -191,7 +194,14 @@ export class Workflow {
     const meter = new TraceMeter(runtime.bus, traceId);
     const events = runtime.bus.withContext({ traceId, agent: `workflow:${this.name}` });
     // Carries the task the user gave: node runs only see their rendered prompts.
-    events.emit({ type: "workflow.start", workflow: this.name, task, nodes: [...this.nodes.keys()], ...(this.outputs.length ? { outputs: structuredClone(this.outputs) } : {}) });
+    events.emit({
+      type: "workflow.start",
+      workflow: this.name,
+      task,
+      nodes: [...this.nodes.keys()],
+      ...(this.outputs.length ? { outputs: structuredClone(this.outputs) } : {}),
+      ...(opts.nodeSettings && Object.keys(opts.nodeSettings).length ? { settings: structuredClone(opts.nodeSettings) } : {}),
+    });
     const started = Date.now();
     return this.execute(runtime, task, traceId, events, opts).then(
       (r) => {

@@ -4,7 +4,8 @@ import { validateConversation } from "../core/validate.js";
 import type { ContentBlock, ModelRequest, ModelResponse, StopReason, Usage } from "../core/types.js";
 import { estimateBlockTokens, estimatePrompt } from "../tokens/estimate.js";
 import { PromptCacheSimulator } from "./cache-sim.js";
-import type { CompleteOptions, ModelProvider } from "./provider.js";
+import { getPricing } from "../pricing/models.js";
+import { NO_EFFORT, type CompleteOptions, type ModelProvider, type ModelRoute } from "./provider.js";
 
 /** What a script step may return; omitted fields are derived. */
 export interface ScriptedReply {
@@ -52,6 +53,19 @@ export class ScriptedProvider implements ModelProvider {
       simulateCache: opts.simulateCache ?? true,
       latencyMs: opts.latencyMs ?? 0,
       validate: opts.validate ?? true,
+    };
+  }
+
+  /** Offline: whatever the model id, this provider answers and sends nothing anywhere. */
+  describeModel(model: string): ModelRoute {
+    return {
+      backend: this.name,
+      label: `offline (${this.name})`,
+      model,
+      known: getPricing(model) !== undefined,
+      efforts: NO_EFFORT,
+      effortNote: "an offline provider answers: nothing is sent to a model, so the level is only recorded",
+      offline: true,
     };
   }
 

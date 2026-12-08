@@ -138,6 +138,13 @@ export interface CliBackend {
   readonly loginHint: string;
   /** True when an unprefixed model id plausibly belongs to this vendor. */
   acceptsModel(model: string): boolean;
+  /**
+   * The value the CLI gets for a reasoning-effort level; absent when the CLI has no effort
+   * setting (nothing is sent). The invocation and the settings shown before a run both use it.
+   */
+  effortValue?(effort: Effort): string;
+  /** About effort on this CLI: what decides which levels work, or why none is sent. */
+  readonly effortNote?: string;
   /** Whether `invocation()` can register a CliToolBridge with this CLI. */
   readonly supportsToolBridge: boolean;
   /** The CLI can run with none of its own tools (`noNativeTools`; Claude Code `--tools ""`). */

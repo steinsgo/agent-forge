@@ -99,6 +99,65 @@ placeholders are left as-is); `when` supports `contains` / `notContains` on one
 dependency's output; a failed node marks its dependents `skipped`. Without a
 `prompt`, a node receives the task followed by each dependency's output.
 
+### Model settings for one run
+
+Each step runs with its agent's `model` and `effort` (`.forge/agents/*.md`, or
+the workspace default model). A run can change them for some steps without
+touching any file:
+
+- **Dashboard** (`forge dashboard --allow-runs`): a workflow's run form has a
+  collapsed **Model settings** section listing every agent step with its
+  agent's model and effort, where the model goes (Anthropic API, Claude Code,
+  Codex CLI, Gemini CLI, OpenAI API, offline) and what each effort level is
+  sent as there. Type another model (suggestions come from forge's model table,
+  routed the ways forge runs them: `claude-opus-5-5`, `claude-code:opus`,
+  `codex:gpt-5.5`, `openai:gpt-5.5`, `gemini:gemini-3.1-pro`) or pick an effort;
+  empty fields keep the agent's. A model forge's table lists is marked **known
+  model**; any other is **unverified** — only the backend can tell whether it
+  exists, and whether your account can use a model is never checked.
+- **CLI**: `forge workflow run build "add caching" --node-model implement=codex:gpt-5.5
+  --node-effort implement=max` (repeatable). `forge workflow show build` lists
+  each step's model and effort.
+- **API**: `POST /api/workflows/<name>/runs` with `{"task": …, "settings":
+  {"implement": {"model": "codex:gpt-5.5", "effort": "max"}}}`; the 202 answer
+  lists the settings each step runs with.
+
+What can never work is refused before anything runs (400 / exit 1, naming the
+step): a step that does not exist or renders an image, an effort level that is
+not one of `low medium high xhigh max`, a model the backend does not run
+(`claude-opus-5-5` reaching Codex, which would quietly run its own default
+instead), or an effort set for a backend that would not send it (Gemini CLI,
+Claude Haiku 4.5). An unusual id written for a CLI on purpose
+(`codex:my-local-model`) is passed on with a warning. Whatever the backend
+rejects at run time (a model your account lacks, a level the model does not
+offer) fails that step with the backend's message, like any other failure.
+
+**What each effort level is sent as** — the same mapping the adapters use, so
+the form and the trace never claim more than was sent:
+
+| Backend | low | medium | high | xhigh | max |
+| --- | --- | --- | --- | --- | --- |
+| Anthropic API | low | medium | high | xhigh | max (models without the parameter, e.g. Claude Haiku 4.5: none) |
+| Claude Code (`--effort`) | low | medium | high | xhigh | max |
+| Codex CLI (`model_reasoning_effort`) | low | medium | high | xhigh | max (levels depend on the model: one it lacks fails the step) |
+| OpenAI API (`reasoning_effort`, reasoning models) | low | medium | high | **high** | **high** |
+| Gemini CLI | none | none | none | none | none |
+
+**In the trace**: `workflow.start` lists each step's model and effort (`overridden`
+names what was set for this run, `saved` marks a resume); `run.start` and each
+`model.request` carry the effort asked for; each `model.response` carries
+`effortSent` (the value sent, or `null` when nothing was) and `reportedModel`
+(the model the backend reports, when it does). The trace page shows them on each
+run: `effort max · sent`, `effort max → sent as high`, `effort max (not sent)`,
+`reported: …`, and **set for this run**. Traces from before have none of these
+fields and look as they did.
+
+**Resume**: the checkpoint keeps the settings every step started with, and a
+resumed run (dashboard "Retry unfinished steps", `--resume`) goes on with them,
+so an agent file edited since cannot quietly change the steps still to run;
+settings given with the resume apply on top. A checkpoint written before this
+existed has no settings: the agents' current ones are used.
+
 ### Final outputs: what the workflow is for
 
 A workflow can name the results it exists to produce. They are shown first —

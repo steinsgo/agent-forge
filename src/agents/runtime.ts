@@ -137,7 +137,7 @@ export class AgentRuntime {
       ...(this.budget ? { budget: this.budget } : {}),
       ...(opts.history?.length ? { history: opts.history.length } : {}),
     };
-    events.emit({ type: "run.start", task, model, history: opts.history?.length ?? 0 });
+    events.emit({ type: "run.start", task, model, history: opts.history?.length ?? 0, ...(agent.effort ? { effort: agent.effort } : {}) });
 
     let usage: Usage = emptyUsage();
     let costUsd = 0;
@@ -202,7 +202,7 @@ export class AgentRuntime {
           metadata: { runId, traceId, agent: agent.name, ...(agent.access ? { access: agent.access } : {}), ...(agent.nativeTools === false ? { nativeTools: "none" } : {}) },
         };
         const estimate = estimatePrompt(req);
-        events.emit({ type: "model.request", model, turn: turns, segments: estimate.segments, estInputTokens: estimate.total });
+        events.emit({ type: "model.request", model, turn: turns, segments: estimate.segments, estInputTokens: estimate.total, ...(req.effort ? { effort: req.effort } : {}) });
         this.budget?.check({ traceId, runId, agent: agent.name }, estimate.total, model);
         await this.hooks.beforeModel?.({ system: req.system, messages, tools: toolSpecs, turn: turns }, run);
 
@@ -251,6 +251,8 @@ export class AgentRuntime {
           ...(replyText ? { text: replyText.slice(0, 2000) } : {}),
           ...(priced.unpriced ? { unpriced: true as const } : {}),
           ...(res.simulated ? { simulated: true as const } : {}),
+          ...(res.effortSent !== undefined ? { effortSent: res.effortSent } : {}),
+          ...(res.reportedModel ? { reportedModel: res.reportedModel } : {}),
         });
         await this.hooks.afterModel?.(res, run);
 

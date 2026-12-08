@@ -620,6 +620,24 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       PNG download (1080×1440), the partial state and mobile layout. Not done: image-generation model
       integrations (an agent can hand over its image with `file:`), font metrics (widths are estimated;
       the look depends on the viewer's fonts); not run against a live model.
+- [x] 144. Issue #3 (model and reasoning settings per workflow node for one run): the dashboard's run form
+      has a collapsed Model settings section (each agent step with its agent's model and effort, where the
+      model goes, what each effort level is sent as there, known vs unverified models, suggestions from the
+      model table routed the ways forge runs them); `settings` on `POST /api/workflows/<name>/runs` and
+      `--node-model` / `--node-effort` on `forge workflow run` set them for one run, leaving the YAML and
+      agent files as they are. Impossible settings are refused per step before anything runs (unknown or
+      render steps, bad levels, a model the backend does not run, an effort the backend would not send);
+      backend rejections at run time fail the step. Every provider says what it sends from the same mapping
+      its adapter uses (`describeModel`); traces record the effort asked for (`run.start`, `model.request`),
+      the value sent (`effortSent`, `null` when none) and the model the backend reports (`reportedModel`),
+      and `workflow.start` lists each step's settings (`overridden`, `saved`); the trace page shows them, old
+      traces render as before. Checkpoints keep the resolved settings and a resume goes on with them, even
+      after an agent file changed. Fidelity fix: Codex got `xhigh`/`max` as `high`; its docs now list the
+      levels as model-dependent (low … xhigh, max), so they are passed as they are (Claude Code's `--effort`
+      takes all five, checked against its `--help`; OpenAI's API still gets `high`, and says so). Tests fail
+      on the old code (dashboard runs, resume after an agent edit, fake Codex/Gemini/Claude Code through the
+      CLI); Chromium check of the form (light/dark, phone width) and the trace. Not verified against live
+      backends: whether a given Codex model takes `xhigh`/`max`, and account availability of any model.
 
 ## Later / ideas
 

@@ -193,6 +193,17 @@ changes. The consequences:
   continuity — the agent keeps its own tool results, plan and edits between
   turns, which matters most for multi-step coding work. Use `--replay` for
   short question-and-answer chats where cost matters more.
+- **Effort** goes to Claude Code as `--effort <level>` (it takes `low`,
+  `medium`, `high`, `xhigh` and `max`) and to Codex as `-c
+  model_reasoning_effort="<level>"`, both as they are. Codex documents the
+  levels as depending on the model ("such as low, medium, high, xhigh, max …
+  Available levels depend on the model and client"), so a level the model does
+  not offer fails the step with Codex's error instead of quietly running lower
+  (until 2026-12-08 forge sent `xhigh` and `max` to Codex as `high`). Gemini CLI
+  has no effort flag: nothing is sent. Each response in the trace records the
+  value sent (`effortSent`, `null` for Gemini) and the model the CLI reports
+  (`reportedModel`); a workflow run can set model and effort per step
+  ([WORKFLOWS.md](WORKFLOWS.md#model-settings-for-one-run)).
 - **Activity**: the tool calls a CLI makes show up as log events
   (`coder [codex] command_execution: npm test`) in `forge run` output, the
   run's trace (`forge trace`) and the dashboard's live stream.

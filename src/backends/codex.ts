@@ -8,8 +8,6 @@ const SANDBOX: Record<AccessMode, string> = {
   full: "danger-full-access",
 };
 
-/** Codex reasoning levels; forge's two highest levels map onto its highest documented one. */
-const REASONING: Record<Effort, string> = { low: "low", medium: "medium", high: "high", xhigh: "high", max: "high" };
 
 /**
  * OpenAI Codex CLI in non-interactive mode: `codex exec --json`.
@@ -33,6 +31,14 @@ export const codexBackend: CliBackend = {
     return /^(gpt-|o\d|codex)/.test(model);
   },
 
+  // Codex documents model_reasoning_effort as "reasoning effort advertised by the selected model,
+  // such as low, medium, high, xhigh, max, or ultra. Available levels depend on the model and
+  // client" (developers.openai.com → learn.chatgpt.com config reference, read 2026-12-08). So the
+  // level goes as it is, and a model that does not offer it fails the step with Codex's error,
+  // instead of quietly running at another level.
+  effortValue: (effort: Effort) => effort,
+  effortNote: "sent as model_reasoning_effort as it is; which levels a model offers is up to Codex (a level the model lacks fails the step with Codex's error)",
+
   // Registered through config overrides (streamable HTTP + bearer token from
   // an env var). Not yet exercised against a logged-in Codex CLI.
   supportsToolBridge: true,
@@ -46,7 +52,7 @@ export const codexBackend: CliBackend = {
     // session history; forge keeps its own traces.
     const args = ["-a", "never", "exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", SANDBOX[input.access], "-C", input.cwd];
     if (input.model) args.push("-m", input.model);
-    if (input.effort) args.push("-c", `model_reasoning_effort="${REASONING[input.effort]}"`);
+    if (input.effort) args.push("-c", `model_reasoning_effort="${codexBackend.effortValue?.(input.effort) ?? input.effort}"`);
     let env: Record<string, string> | undefined;
     if (input.mcp) {
       // forge's tools as an HTTP MCP server; the token is read from an env var

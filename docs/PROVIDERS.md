@@ -68,7 +68,9 @@ forge chat --provider openai --model meta-llama/llama-3.3-70b-instruct
 - **Effort.** An agent's `effort` is sent as `reasoning_effort` only to
   OpenAI's own hosts and only for reasoning models (GPT-5 family, o-series —
   not chat-tuned ones like `gpt-5-chat-latest` or `gpt-4.1`), `xhigh`/`max` →
-  `high`; other servers may reject unknown fields, so they get none.
+  `high`; other servers may reject unknown fields, so they get none. The trace
+  says which: each response's `effortSent` is the value sent (`high` for a `max`
+  request) or `null`, and the dashboard shows `effort max → sent as high`.
 - **Strict streams.** A stream that stops without a finish reason or
   `[DONE]` is an error, not a short answer; error events (OpenAI's, or
   llama.cpp's `error:` lines) fail the call with their message; events split

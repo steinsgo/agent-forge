@@ -8,6 +8,7 @@ import { renderSkillBody } from "../skills/disclosure.js";
 import { isMemoryKind, MEMORY_KINDS, type MemoryKind } from "../memory/types.js";
 import { artifactsDir, fileArtifactStore } from "../orchestration/artifacts.js";
 import { describeOutputs } from "../orchestration/workflow.js";
+import { resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { formatUsd } from "../pricing/models.js";
 import { skillTools } from "../skills/tools.js";
@@ -258,7 +259,9 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       log(`run_workflow ${name}: ${task.slice(0, 80).replace(/\s+/g, " ")}`);
       try {
         const artifacts = fileArtifactStore({ root: forge.paths.root, forgeDir: forge.paths.forgeDir });
-        const r = await wf.run(forge.runtime, task, { concurrency: def.concurrency ?? 4, signal: controller.signal, artifacts });
+        // Each step on its agent's model and effort, recorded in the trace like dashboard and CLI runs.
+        const nodeSettings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a));
+        const r = await wf.run(forge.runtime, task, { concurrency: def.concurrency ?? 4, signal: controller.signal, artifacts, nodeSettings });
         log(`run_workflow ${name}: ${r.status} · ${formatUsd(r.totalCostUsd)} · trace ${r.traceId}`);
         const nodes = Object.entries(r.nodes)
           .map(([id, n]) => `${id}: ${n.status}${n.status === "error" && n.error ? ` (${n.error})` : ""}`)

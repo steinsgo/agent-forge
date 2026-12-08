@@ -2545,6 +2545,47 @@ function eventFilters(pg, T, sections) {
   );
 }
 
+/**
+ * What a run asked for and got: its effort (and the value actually sent, when the provider says),
+ * the model the backend reports, and whether a workflow run set them for this run only. Older
+ * traces carry none of this: nothing is shown.
+ */
+function runModelInfo(T, run) {
+  const evs = T.events.filter((e) => e.runId === run.runId);
+  const start = evs.find((e) => e.type === "run.start");
+  const effort = typeof start?.effort === "string" ? start.effort : undefined;
+  const responses = evs.filter((e) => e.type === "model.response");
+  const sentValues = [...new Set(responses.filter((e) => e.effortSent !== undefined).map((e) => (e.effortSent === null ? null : String(e.effortSent))))];
+  const reported = responses.map((e) => e.reportedModel).find((m) => typeof m === "string" && m);
+  // The workflow step this run was, and the settings the workflow recorded for it.
+  const nodeEv = T.events.find((e) => e.type === "workflow.node" && e.nodeRunId === run.runId && typeof e.node === "string");
+  const wfStart = T.events.find((e) => e.type === "workflow.start");
+  const settings = nodeEv && wfStart?.settings && typeof wfStart.settings === "object" ? wfStart.settings[nodeEv.node] : undefined;
+  return { effort, sent: sentValues.length === 1 ? sentValues[0] : undefined, mixed: sentValues.length > 1, reported, overridden: Array.isArray(settings?.overridden) ? settings.overridden : [], saved: settings?.saved === true };
+}
+
+function runModelTags(T, run) {
+  const m = runModelInfo(T, run);
+  const tags = [];
+  if (m.effort) {
+    const text = m.sent === undefined ? `effort ${m.effort}` : m.sent === null ? `effort ${m.effort} (not sent)` : m.sent === m.effort ? `effort ${m.effort} · sent` : `effort ${m.effort} → sent as ${m.sent}`;
+    const title =
+      m.sent === undefined
+        ? m.mixed
+          ? "The provider sent different values on different calls"
+          : "Asked for this effort; the provider did not say what it sent"
+        : m.sent === null
+          ? "Nothing was sent: this backend or model has no effort setting"
+          : `Sent to the backend as ${m.sent}`;
+    tags.push(h("span", { class: ["tag", m.sent === null || (m.sent && m.sent !== m.effort) ? "tag-warn" : ""], title }, text));
+  }
+  const asked = String(run.model ?? "").replace(/^(?:openai|codex|gemini|claude-code):/, "");
+  if (m.reported && m.reported !== asked && m.reported !== run.model) tags.push(h("span", { class: "tag mono", title: "The model the backend reports having used" }, `reported: ${m.reported}`));
+  if (m.overridden.length) tags.push(h("span", { class: "tag tag-accent", title: "Set in the run form (or with --node-model / --node-effort) for this run only; the agent file says otherwise" }, `${m.overridden.join(" & ")} set for this run`));
+  if (m.saved) tags.push(h("span", { class: "tag", title: "A resumed run: the settings it started with, from its saved progress" }, "saved settings"));
+  return tags;
+}
+
 function runSection(pg, T, run, depth) {
   const st = statusInfo(run.status);
   const u = run.usage;
@@ -2560,6 +2601,7 @@ function runSection(pg, T, run, depth) {
       chip(st, run.error),
       h("h2", { class: "run-sec-title" }, run.agent),
       run.model ? h("span", { class: "tag mono" }, run.model) : null,
+      ...runModelTags(T, run),
       h("span", { class: "muted mono small", title: run.runId }, shortId(run.runId)),
       parent ? h("span", { class: "small muted" }, "delegated by ", runLink(pg, parent.runId, parent.agent)) : null,
       kids.length ? h("span", { class: "small muted sp" }, "sub-agents: ", kids.map((k, i) => [i ? ", " : "", runLink(pg, k.runId, k.agent)])) : null,
@@ -2721,14 +2763,30 @@ function eventRow(pg, T, it) {
         ),
       );
     }
-    case "workflow.start":
+    case "workflow.start": {
+      // Steps whose model or effort was set for this run, or taken from saved progress (a resume).
+      const set = e.settings && typeof e.settings === "object" ? Object.entries(e.settings).filter(([, s]) => s && (Array.isArray(s.overridden) && s.overridden.length || s.saved)) : [];
       return evRow(
         T,
         "other",
         e.ts,
         "workflow",
-        h("div", null, h("div", { class: "ev-line" }, h("span", { class: "ev-title" }, `${e.workflow} started`), h("span", { class: "muted" }, ` · ${Array.isArray(e.nodes) ? e.nodes.length : 0} nodes`)), e.task ? h("p", { class: "ev-text" }, e.task) : null),
+        h(
+          "div",
+          null,
+          h("div", { class: "ev-line" }, h("span", { class: "ev-title" }, `${e.workflow} started`), h("span", { class: "muted" }, ` · ${Array.isArray(e.nodes) ? e.nodes.length : 0} nodes`)),
+          e.task ? h("p", { class: "ev-text" }, e.task) : null,
+          set.length
+            ? h(
+                "p",
+                { class: "ev-text muted" },
+                "Model settings: ",
+                set.map(([node, s], i) => [i ? " · " : "", h("b", null, node), ` → ${s.model}${s.effort ? `, effort ${s.effort}` : ""}`, s.overridden?.length ? " (set for this run)" : " (saved)"]),
+              )
+            : null,
+        ),
       );
+    }
     case "workflow.end":
       return evRow(
         T,
@@ -3310,7 +3368,7 @@ function renderAgents(pg, d) {
     "Workflows",
     h("span", null, "Multi-agent DAGs from ", h("code", null, ".forge/workflows/*.yaml"), " · steps run once their dependencies finish"),
     workflows.length
-      ? h("ul", { class: "flow-list" }, workflows.map((w) => flowItem(w, enabled)))
+      ? h("ul", { class: "flow-list" }, workflows.map((w) => flowItem(w, enabled, { pg, models: Array.isArray(W.models) ? W.models.filter((m) => typeof m === "string") : [] })))
       : emptyState("No workflows defined", "Add a YAML file (name, description, nodes with id, agent and deps) to .forge/workflows/.", "forge init --template team"),
   );
 
@@ -3353,7 +3411,7 @@ function flowLevels(nodes) {
   return levels.filter(Boolean);
 }
 
-function flowItem(w, enabled) {
+function flowItem(w, enabled, ctx = {}) {
   const nodes = (Array.isArray(w.nodes) ? w.nodes : []).filter((n) => n && typeof n.id === "string");
   const levels = flowLevels(nodes);
   const agentsUsed = new Set(nodes.filter((n) => n.agent).map((n) => n.agent));
@@ -3394,7 +3452,7 @@ function flowItem(w, enabled) {
       ),
     ),
     unfinishedRuns(w),
-    enabled ? workflowRunForm(w) : null,
+    enabled ? workflowRunForm(w, ctx) : null,
   );
 }
 
@@ -3435,21 +3493,232 @@ function unfinishedRuns(w) {
   );
 }
 
-function workflowRunForm(w) {
+function workflowRunForm(w, ctx = {}) {
   const id = `wf-task-${w.name}`;
-  const field = h("input", { class: "input", id, type: "text", name: "task", maxlength: 20000, autocomplete: "off", placeholder: "Task for this workflow…", "aria-describedby": `${id}-msg` });
+  // Drafts live on the page: a live refresh re-renders the form without losing what was typed.
+  const drafts = ctx.pg ? (ctx.pg.state.wfDrafts ??= new Map()) : new Map();
+  const draft = drafts.get(w.name) ?? { task: "", settings: {}, open: false };
+  drafts.set(w.name, draft);
+  const field = h("input", { class: "input", id, type: "text", name: "task", maxlength: 20000, autocomplete: "off", placeholder: "Task for this workflow…", "aria-describedby": `${id}-msg`, value: draft.task });
+  field.addEventListener("input", () => (draft.task = field.value));
   const btn = h("button", { class: "btn btn-primary", type: "submit" }, "Run");
   const msg = formMsg(`${id}-msg`);
-  const form = h("form", { class: "flow-run", novalidate: true, "aria-label": `Run workflow ${w.name}` }, h("label", { class: "sr-only", for: id }, `Task for workflow ${w.name}`), field, btn, msg.el);
+  const settings = modelSettings(w, draft, ctx.models ?? []);
+  const form = h(
+    "form",
+    { class: "flow-run", novalidate: true, "aria-label": `Run workflow ${w.name}` },
+    h("label", { class: "sr-only", for: id }, `Task for workflow ${w.name}`),
+    field,
+    btn,
+    msg.el,
+    settings?.el ?? null,
+  );
   wireStartForm({
     form,
     field,
     btn,
     msg,
-    start: (text) => postJson(`/api/workflows/${encodeURIComponent(w.name)}/runs`, { task: text }),
+    start: (text) => {
+      const chosen = settings?.value() ?? {};
+      return postJson(`/api/workflows/${encodeURIComponent(w.name)}/runs`, { task: text, ...(Object.keys(chosen).length ? { settings: chosen } : {}) });
+    },
     describe: () => ({ workflow: w.name }),
   });
   return form;
+}
+
+/** What an effort level becomes on a route: "max", "max → sent as high", or null when nothing is sent. */
+function effortSentLabel(route, level) {
+  if (!route?.efforts || !(level in route.efforts)) return level;
+  const sent = route.efforts[level];
+  if (sent === null) return null;
+  return sent === level ? level : `${level} → sent as ${sent}`;
+}
+
+/** "Codex CLI · gpt-5.5" for a route; "Claude Code · its default model" when the CLI picks. */
+function routeText(route) {
+  if (!route) return "";
+  return `${route.label} · ${route.model ? route.model : "its default model"}`;
+}
+
+/**
+ * The run form's collapsed "Model settings": each agent step with the model and effort its agent
+ * runs with, and fields to set either for this run only. Changes are checked against the backend
+ * the model goes to (what each effort level is sent as, models it does not run); the server checks
+ * again and refuses what cannot work. Null when the server sent no settings (runs off).
+ */
+function modelSettings(w, draft, models) {
+  const nodes = (Array.isArray(w.nodes) ? w.nodes : []).filter((n) => n && typeof n.id === "string" && n.agent && n.settings && typeof n.settings.model === "string");
+  if (!nodes.length) return null;
+  const listId = "forge-model-list";
+  if (!document.getElementById(listId) && models.length) document.body.append(h("datalist", { id: listId }, models.map((m) => h("option", { value: m }))));
+  const rows = nodes.map((n) => settingsRow(w, n, draft));
+  const changedCount = () => rows.filter((r) => r.changed()).length;
+  const summary = h("summary", null, "Model settings", h("span", { class: "muted small ms-count" }));
+  const count = summary.querySelector(".ms-count");
+  const refreshCount = () => {
+    const c = changedCount();
+    count.textContent = c ? ` · ${plural(c, "step")} set for this run` : ` · ${plural(nodes.length, "step")} on their agents' settings`;
+  };
+  rows.forEach((r) => r.onChange(refreshCount));
+  refreshCount();
+  const el = h(
+    "details",
+    { class: "ms", open: draft.open },
+    summary,
+    h(
+      "p",
+      { class: "muted small ms-help" },
+      "For this run only: the workflow and agent files stay as they are. Leave a field empty to keep the agent's. A resumed run goes on with the settings it started with.",
+    ),
+    h(
+      "div",
+      { class: "table-wrap" },
+      h(
+        "table",
+        { class: "data ms-table" },
+        h("caption", { class: "sr-only" }, `Model settings of ${w.name}`),
+        h("thead", null, h("tr", null, ["Step", "Model", "Effort", "Runs on"].map((l) => h("th", { scope: "col" }, l)))),
+        h("tbody", null, rows.map((r) => r.el)),
+      ),
+    ),
+  );
+  el.addEventListener("toggle", () => (draft.open = el.open));
+  return {
+    el,
+    value() {
+      const out = {};
+      for (const r of rows) {
+        const v = r.value();
+        if (v) out[r.node] = v;
+      }
+      return out;
+    },
+  };
+}
+
+function settingsRow(w, n, draft) {
+  const base = n.settings;
+  const saved = (draft.settings[n.id] ??= { model: "", effort: "" });
+  const fid = `ms-${w.name}-${n.id}`;
+  const listeners = [];
+  const model = h("input", {
+    class: "input ms-model",
+    id: `${fid}-model`,
+    type: "text",
+    list: "forge-model-list",
+    autocomplete: "off",
+    spellcheck: "false",
+    placeholder: base.model,
+    value: saved.model,
+    "aria-label": `Model for step ${n.id} (empty: ${base.model})`,
+  });
+  const effort = h("select", { class: "input ms-effort", id: `${fid}-effort`, "aria-label": `Effort for step ${n.id}` });
+  const where = h("div", { class: "ms-route small" });
+  let route = base.route;
+  const fillEffort = () => {
+    const keep = saved.effort;
+    const agentLevel = base.effort ? effortSentLabel(base.route, base.effort) : null;
+    effort.replaceChildren(h("option", { value: "" }, base.effort ? `agent's: ${agentLevel ?? `${base.effort} (not sent)`}` : "agent's: provider default"));
+    for (const level of ["low", "medium", "high", "xhigh", "max"]) {
+      const label = effortSentLabel(route, level);
+      // Offline providers send nothing at all: a level is only recorded, so it stays selectable.
+      const unsent = label === null && !route?.offline;
+      effort.append(h("option", { value: level, disabled: unsent }, label ?? `${level} (${route?.offline ? "recorded, offline" : "not sent"})`));
+    }
+    // A level the new model would not send is dropped, not quietly kept.
+    const opt = [...effort.options].find((o) => o.value === keep);
+    if (opt && !opt.disabled) effort.value = keep;
+    else {
+      effort.value = "";
+      saved.effort = "";
+    }
+  };
+  const showRoute = () => {
+    const bits = [];
+    if (route) {
+      bits.push(h("span", null, routeText(route)));
+      bits.push(
+        route.model && route.known
+          ? h("span", { class: "tag", title: "forge's model table lists this model (whether your account can use it is not checked)" }, "known model")
+          : route.model
+            ? h("span", { class: "tag tag-warn", title: "Not in forge's model table: only the backend can tell whether it exists and your account can use it" }, "unverified")
+            : null,
+      );
+      if (route.rejects) bits.push(h("span", { class: "ms-bad", role: "note" }, route.rejects));
+      else {
+        if (route.warning) bits.push(h("span", { class: "ms-warn", role: "note" }, route.warning));
+        if (route.effortNote) bits.push(h("span", { class: "muted" }, route.effortNote));
+      }
+    } else bits.push(h("span", { class: "muted" }, "the provider does not say how it serves this model"));
+    where.replaceChildren(...bits.filter(Boolean));
+  };
+  let pending = 0;
+  const describe = async () => {
+    const typed = model.value.trim();
+    saved.model = typed;
+    const ask = ++pending;
+    if (!typed) {
+      route = base.route;
+    } else {
+      try {
+        const res = await getJson(`/api/models/describe?model=${encodeURIComponent(typed)}`);
+        if (ask !== pending) return;
+        route = res?.route;
+      } catch (err) {
+        if (ask !== pending) return;
+        route = { label: "", rejects: String(err?.message ?? err).replace(/^GET \S+ failed: HTTP \d+ — /, "") };
+      }
+    }
+    fillEffort();
+    showRoute();
+    paint();
+    listeners.forEach((f) => f());
+  };
+  let timer;
+  model.addEventListener("input", () => {
+    saved.model = model.value.trim();
+    paint();
+    listeners.forEach((f) => f());
+    clearTimeout(timer);
+    timer = setTimeout(describe, 300);
+  });
+  effort.addEventListener("change", () => {
+    saved.effort = effort.value;
+    paint();
+    listeners.forEach((f) => f());
+  });
+  const reset = h("button", { class: "btn btn-sm ms-reset", type: "button", title: `Back to ${n.agent}'s settings` }, "Reset");
+  reset.addEventListener("click", () => {
+    model.value = "";
+    saved.model = "";
+    saved.effort = "";
+    void describe();
+  });
+  const el = h(
+    "tr",
+    { class: "ms-row" },
+    h("th", { scope: "row" }, h("span", { class: "mono" }, n.id), h("div", { class: "muted small" }, n.agent)),
+    h("td", null, model),
+    h("td", null, effort),
+    h("td", null, where, reset),
+  );
+  const changed = () => Boolean(saved.model || saved.effort);
+  const paint = () => {
+    el.classList.toggle("ms-changed", changed());
+    reset.hidden = !changed();
+  };
+  fillEffort();
+  showRoute();
+  paint();
+  if (saved.model) void describe();
+  return {
+    el,
+    node: n.id,
+    changed,
+    onChange: (f) => listeners.push(f),
+    value: () => (changed() ? { ...(saved.model ? { model: saved.model } : {}), ...(saved.effort ? { effort: saved.effort } : {}) } : null),
+  };
 }
 
 // ===========================================================================

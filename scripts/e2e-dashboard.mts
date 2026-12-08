@@ -100,6 +100,39 @@ if (promoted && partial) {
   await ctx.close();
 }
 
+// Model settings for one run (issue #3): with runs on, each agent step of a workflow shows its agent's
+// model and effort and where the model goes; a step set for this run is tagged so in its trace.
+{
+  const runDash = await startDashboard({ root: ws, port: 0, pollMs: 200, runs: { provider: "echo" } });
+  const ms = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  ms.on("pageerror", (err: Error) => problems.push(`[model settings] pageerror: ${err.message}`));
+  ms.on("console", (msg: { type(): string; text(): string }) => {
+    if (msg.type() === "error") problems.push(`[model settings] console error: ${msg.text()}`);
+  });
+  await ms.goto(`${runDash.url}/#/agents`, { waitUntil: "networkidle" });
+  const model = ms.locator("#ms-report-research-model");
+  await model.locator("xpath=ancestor::details[1]/summary").click();
+  await model.fill("codex:gpt-5.5");
+  await ms.waitForTimeout(700);
+  const route = (await model.locator("xpath=ancestor::tr[1]").locator(".ms-route").textContent()) ?? "";
+  if (!route.includes("Codex CLI · gpt-5.5")) problems.push(`model settings: typing codex:gpt-5.5 shows ${JSON.stringify(route.slice(0, 80))}`);
+  const maxLabel = await ms.locator("#ms-report-research-effort option[value=max]").textContent();
+  if (maxLabel !== "max") problems.push(`model settings: Codex max is offered as ${JSON.stringify(maxLabel)}`);
+  // Back to an offline model, then run with only the effort set for this step.
+  await model.fill("");
+  await ms.waitForTimeout(500);
+  await ms.selectOption("#ms-report-research-effort", "max");
+  await ms.fill("#wf-task-report", "What does the budget guard check?");
+  await ms.locator("form[aria-label='Run workflow report'] button[type=submit]").click();
+  await ms.waitForURL(/#\/trace\//);
+  await ms.waitForTimeout(1500);
+  const tags = await ms.evaluate(() => [...document.querySelectorAll(".run-sec-head")].map((el) => el.textContent ?? ""));
+  if (!tags.some((t) => t.includes("researcher") && t.includes("effort max") && t.includes("effort set for this run"))) problems.push(`model settings: the trace does not tag the researcher's effort as set for this run (${JSON.stringify(tags)})`);
+  await ms.screenshot({ path: join(shots, "trace-settings-desktop.png") });
+  await ms.close();
+  await runDash.close();
+}
+
 // Live refresh: append a run while the page is open and check that the runs list updates.
 // A marker of its own, so the script can run again on the same workspace.
 const marker = `live-refresh-check-${Date.now().toString(36)}`;
@@ -142,4 +175,4 @@ try {
 
 await browser.close();
 await dash.close();
-console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, final outputs (copy, PNG/SVG download, partial) work, live refresh works, config problems shown");
+console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, final outputs (copy, PNG/SVG download, partial) work, model settings work, live refresh works, config problems shown");

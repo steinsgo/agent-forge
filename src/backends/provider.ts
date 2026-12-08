@@ -3,10 +3,11 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cliAgentEnv } from "../core/env.js";
-import { ForgeError, ModelCallError, ValidationError } from "../core/errors.js";
+import { errorMessage, ForgeError, ModelCallError, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
 import { text, type Message, type ModelRequest, type ModelResponse } from "../core/types.js";
-import type { CompleteOptions, ModelProvider } from "../providers/provider.js";
+import { getPricing, resolveModelAlias } from "../pricing/models.js";
+import { effortTable, NO_EFFORT, type CompleteOptions, type ModelProvider, type ModelRoute } from "../providers/provider.js";
 import { claudeCodeBackend } from "./claude-code.js";
 import { codexBackend } from "./codex.js";
 import { geminiBackend } from "./gemini.js";
@@ -159,6 +160,34 @@ export class CliAgentProvider implements ModelProvider {
       throw new ValidationError(`invalid model id "${model}" for ${this.backend.label}: use letters, digits and . _ : / @ [ ] - (not starting with "-")`);
     }
     return model;
+  }
+
+  /** How this CLI would run `model`: the `--model` it gets (or its default) and each effort level's value. */
+  describeModel(model: string): ModelRoute {
+    const { backend } = this;
+    let cliModel: string | undefined;
+    let rejects: string | undefined;
+    try {
+      cliModel = this.resolveModel(model);
+    } catch (err) {
+      rejects = errorMessage(err);
+    }
+    const parsed = parseBackendModel(model);
+    // A plain id of another vendor (claude-opus-5-5 reaching Codex) is not passed on: the CLI would run its own default.
+    if (!rejects && cliModel === undefined && !parsed) rejects = `${backend.label} does not take ${model}: it would run its own default model instead`;
+    // Written for this CLI on purpose (codex:claude-…): passed on, but probably a mistake.
+    const warning = !rejects && parsed?.model && !backend.acceptsModel(parsed.model) ? `${backend.label} usually runs other models: check that it can run ${parsed.model}` : undefined;
+    const effortValue = backend.effortValue;
+    return {
+      backend: backend.id,
+      label: backend.label,
+      ...(cliModel !== undefined ? { model: cliModel } : {}),
+      known: cliModel !== undefined && getPricing(resolveModelAlias(cliModel)) !== undefined,
+      ...(rejects ? { rejects } : {}),
+      ...(warning ? { warning } : {}),
+      efforts: effortValue ? effortTable((e) => effortValue(e)) : NO_EFFORT,
+      ...(backend.effortNote ? { effortNote: backend.effortNote } : {}),
+    };
   }
 
   async complete(req: ModelRequest, opts?: CompleteOptions): Promise<ModelResponse> {
@@ -323,6 +352,9 @@ export class CliAgentProvider implements ModelProvider {
       usage: out.usage,
       latencyMs,
       ...(out.costUsd !== undefined ? { costUsd: out.costUsd } : {}),
+      ...(out.model ? { reportedModel: out.model } : {}),
+      // What the CLI got for the level (the same mapping the invocation used), or null: this CLI has no effort setting.
+      ...(req.effort ? { effortSent: backend.effortValue ? backend.effortValue(req.effort) : null } : {}),
     };
   }
 }
@@ -394,6 +426,10 @@ export class RouterProvider implements ModelProvider {
 
   complete(req: ModelRequest, opts?: CompleteOptions): Promise<ModelResponse> {
     return this.route(req.model).complete(req, opts);
+  }
+
+  describeModel(model: string): ModelRoute | undefined {
+    return this.route(model).describeModel?.(model);
   }
 
   async countTokens(req: Omit<ModelRequest, "maxTokens">): Promise<number> {

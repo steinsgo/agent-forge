@@ -666,7 +666,8 @@ describe("workflow command", () => {
     expect(list.stdout.join("\n")).toContain("echo2");
     const show = testIo(dir);
     expect(await main(["workflow", "show", "echo2"], show)).toBe(0);
-    expect(show.stdout.join("\n")).toContain("step 2: b (assistant)");
+    // Each step with its agent and the model (and effort) it runs with.
+    expect(show.stdout.join("\n")).toContain("step 2: b (assistant · claude-opus-5-5)");
     const run = testIo(dir);
     expect(await main(["workflow", "run", "echo2", "hello", "--provider", "echo", "--json"], run)).toBe(0);
     expect(JSON.parse(run.stdout.join("\n")).output).toBe("echo: again: echo: hello");
@@ -740,7 +741,7 @@ describe("init --template team", () => {
     expect(JSON.parse(agents.stdout.join("\n")).agents.map((a: { name: string }) => a.name).sort()).toEqual(["assistant", "critic", "lead", "researcher", "writer"]);
     const show = testIo(dir);
     expect(await main(["workflow", "show", "report"], show)).toBe(0);
-    expect(show.stdout.join("\n")).toContain("step 3: write (writer)");
+    expect(show.stdout.join("\n")).toMatch(/step 3: write \(writer · [\w.:-]+/);
     const doctor = testIo(dir);
     expect(await main(["doctor"], doctor)).toBe(0);
     expect(await main(["init", "--template", "nope"], testIo(dir))).toBe(1);
