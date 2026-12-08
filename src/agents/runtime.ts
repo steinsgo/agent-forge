@@ -1,4 +1,4 @@
-import { BudgetExceededError, errorMessage, ModelCallError } from "../core/errors.js";
+import { BudgetExceededError, errorMessage, ForgeError, ModelCallError } from "../core/errors.js";
 import { EventBus, type ContextEmitter, type RunStatus } from "../core/events.js";
 import { newId } from "../core/ids.js";
 import type { BudgetGate, ContextPolicy, RunInfo, RunOutcome, RunnerHooks } from "../core/plugin.js";
@@ -55,6 +55,11 @@ export interface RunResult extends RunOutcome {
   agent: string;
   durationMs: number;
   error?: string;
+  /**
+   * The error's code when the run ended in an error, e.g. `backend_transient`: a temporary failure on
+   * the model API's side, reported by an agent CLI, that is worth running again.
+   */
+  errorCode?: string;
   /** Set when a tool requested a handoff to another agent. */
   handoff?: { to: string; reason?: string };
 }
@@ -140,6 +145,7 @@ export class AgentRuntime {
     let status: RunStatus = "ok";
     let output = "";
     let error: string | undefined;
+    let errorCode: string | undefined;
     let handoff: RunResult["handoff"];
     // Thinking blocks are bound to the exact system prompt, tools and prefix that
     // produced them. A new run rebuilds system/tools (memory recall, another
@@ -295,6 +301,7 @@ export class AgentRuntime {
       } else {
         status = "error";
         error = errorMessage(err);
+        if (err instanceof ForgeError) errorCode = err.code;
       }
     }
 
@@ -317,9 +324,11 @@ export class AgentRuntime {
       turns,
       durationMs,
       ...(error !== undefined ? { error } : {}),
+      ...(errorCode !== undefined ? { errorCode } : {}),
     });
     const result: RunResult = { ...outcome, runId, traceId, agent: agent.name, durationMs };
     if (error !== undefined) result.error = error;
+    if (errorCode !== undefined) result.errorCode = errorCode;
     if (handoff) result.handoff = handoff;
     return result;
   }

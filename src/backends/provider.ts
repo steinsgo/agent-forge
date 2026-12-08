@@ -302,6 +302,10 @@ export class CliAgentProvider implements ModelProvider {
     if (proc.aborted) fail("aborted", `${backend.label} run was aborted`);
     if (proc.timedOut) fail("backend_timeout", `${backend.label} did not finish within ${Math.round((this.opts.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS) / 1000)}s and was stopped`);
     if (!out.ok) {
+      // A temporary failure on the API's side gets its own code: callers (workflows, the dashboard)
+      // can tell it apart and offer to run just this step again.
+      const transient = transientFailure(out.error ?? "");
+      if (transient) fail("backend_transient", `${backend.label} failed: ${out.error} — a temporary error on the model API's side (${transient}); running the step again usually works`);
       const hint = /auth|login|credential|api[ _-]?key|unauthorized|401/i.test(out.error ?? "") ? ` — ${backend.loginHint}` : "";
       fail("backend_failed", `${backend.label} failed: ${out.error ?? "unknown error"}${hint}`);
     }
@@ -321,6 +325,23 @@ export class CliAgentProvider implements ModelProvider {
       ...(out.costUsd !== undefined ? { costUsd: out.costUsd } : {}),
     };
   }
+}
+
+/**
+ * Failures on the model API's side that an agent CLI reports and that usually go away when the
+ * step runs again: a broken-off response stream (Claude Code: "The response stream was malformed
+ * and no response was produced"), overload, a 5xx, a dropped connection, a rate limit. A usage or
+ * quota limit, a login or permission problem is not one of them: those last until something changes.
+ * Returns a short reason, or undefined.
+ */
+export function transientFailure(error: string): string | undefined {
+  if (/usage limit|limit reached|hit your .{0,24}limit|quota|credit balance|billing|api[ _-]?key|unauthori[sz]ed|\b40[13]\b|forbidden|permission|not logged in|log ?in/i.test(error)) return undefined;
+  if (/response stream (?:was )?malformed|stream (?:ended|closed|was cut off) (?:unexpectedly|early)|incomplete (?:response|stream)|no response was produced/i.test(error)) return "the response stream broke off";
+  if (/overloaded|\b529\b/i.test(error)) return "the API was overloaded";
+  if (/\b50[0234]\b|internal server error|bad gateway|service unavailable|gateway time-?out/i.test(error)) return "the API had a server error";
+  if (/ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|connection (?:error|reset|closed|refused)|network error|fetch failed|request timed out/i.test(error)) return "the connection to the API failed";
+  if (/\b429\b|rate[ _-]?limit/i.test(error)) return "the API rate-limited the request";
+  return undefined;
 }
 
 /**

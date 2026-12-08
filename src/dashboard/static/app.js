@@ -1826,7 +1826,59 @@ function renderTrace(pg, resp) {
   const orphan = T.items.get("");
   if (orphan?.length) sections.append(h("section", { class: "card" }, h("h3", { class: "run-sec-title" }, "Trace-level events"), eventList(pg, T, orphan)));
 
-  return [head, waterfallCard(pg, T), compositionCard(pg, T), eventFilters(pg, T, sections), sections];
+  const failedSteps = workflow && !running ? T.events.filter((e) => e.type === "workflow.node" && e.status === "error" && typeof e.node === "string") : [];
+  const resume = failedSteps.length && typeof wfStart?.task === "string" && wfStart.task ? workflowResumeCallout(workflow, wfStart.task, failedSteps) : null;
+  return [head, resume, waterfallCard(pg, T), compositionCard(pg, T), eventFilters(pg, T, sections), sections].filter(Boolean);
+}
+
+/** A workflow run that failed part-way: finished steps are saved, so offer to run only the rest. */
+function workflowResumeCallout(workflow, task, failedSteps) {
+  const names = [...new Set(failedSteps.map((e) => e.node))];
+  const transient = failedSteps.some((e) => e.errorCode === "backend_transient");
+  return h(
+    "div",
+    { class: ["callout", transient ? "tone-warning" : "tone-critical"] },
+    h("span", { class: "chip-dot" }, icon(transient ? "bang" : "cross")),
+    h(
+      "div",
+      null,
+      h("strong", null, `${names.length === 1 ? "Step" : "Steps"} ${names.join(", ")} failed${transient ? " with a temporary error on the model API's side" : ""}`),
+      h(
+        "p",
+        null,
+        transient ? "Running it again usually works. " : "",
+        "Steps that finished are saved and reused: a resumed run does only what did not finish, and does not pay for the rest again.",
+      ),
+      resumeAction(workflow, task),
+    ),
+  );
+}
+
+/** "Retry unfinished steps" for a saved workflow run (with --allow-runs), or the CLI command that does the same. */
+function resumeAction(workflow, task, label = "Retry unfinished steps") {
+  if (!forgeToken()) {
+    return h("p", { class: "muted small" }, "From a terminal, with the same task: ", h("code", null, `forge workflow run ${workflow} "…" --resume`), " (or start the dashboard with ", h("code", null, "--allow-runs"), ").");
+  }
+  const btn = h("button", { class: "btn btn-primary", type: "button" }, label);
+  const msg = formMsg(`wf-resume-${workflow}-${Math.random().toString(36).slice(2, 8)}`);
+  btn.addEventListener("click", async () => {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = "Starting…";
+    msg.clear();
+    try {
+      const res = await postJson(`/api/workflows/${encodeURIComponent(workflow)}/runs`, { task, resume: true });
+      if (!res || typeof res.traceId !== "string" || !res.traceId) throw new Error("The server did not return a trace id");
+      launched.set(res.traceId, { task, workflow });
+      location.hash = traceHref(res.traceId);
+    } catch (err) {
+      msg.error(startErrorText(err));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  });
+  return h("div", { class: "flow-run" }, btn, msg.el);
 }
 
 function scrollToRun(pg, runId, smooth) {
@@ -2424,7 +2476,18 @@ function eventRow(pg, T, it) {
         "other",
         e.ts,
         "workflow",
-        h("div", null, h("div", { class: "ev-line" }, h("span", { class: "ev-title" }, `${e.workflow} › ${e.node}`), chip({ tone, icon: tone === "good" ? "check" : tone === "critical" ? "cross" : "dot", label: e.status })), e.detail ? h("p", { class: "ev-text" }, e.detail) : null),
+        h(
+          "div",
+          null,
+          h(
+            "div",
+            { class: "ev-line" },
+            h("span", { class: "ev-title" }, `${e.workflow} › ${e.node}`),
+            chip({ tone, icon: tone === "good" ? "check" : tone === "critical" ? "cross" : "dot", label: e.status }),
+            e.errorCode === "backend_transient" ? chip(STEP_STATE.transient, "A temporary failure on the model API's side: running the step again usually works") : null,
+          ),
+          e.detail ? h("p", { class: "ev-text" }, e.detail) : null,
+        ),
       );
     }
     case "log": {
@@ -3042,7 +3105,45 @@ function flowItem(w, enabled) {
         ),
       ),
     ),
+    unfinishedRuns(w),
     enabled ? workflowRunForm(w) : null,
+  );
+}
+
+/** How a step of a saved run ended; "transient" = failed with a temporary error on the model API's side. */
+const STEP_STATE = {
+  ok: { tone: "good", icon: "check", label: "done" },
+  error: { tone: "critical", icon: "cross", label: "failed" },
+  transient: { tone: "warning", icon: "bang", label: "temporary API error" },
+  skipped: { tone: "neutral", icon: "dot", label: "skipped" },
+  pending: { tone: "neutral", icon: "dot", label: "not run" },
+};
+
+/** Runs of this workflow that stopped part-way (their checkpoints), each with what finished and a resume action. */
+function unfinishedRuns(w) {
+  const runs = (Array.isArray(w.unfinished) ? w.unfinished : []).filter((u) => u && typeof u.task === "string" && Array.isArray(u.nodes));
+  if (!runs.length) return null;
+  const item = (u) => {
+    const nodes = u.nodes.filter((n) => n && typeof n.id === "string");
+    const todo = nodes.filter((n) => n.status !== "ok").length;
+    const steps = nodes.map((n) => {
+      const state = n.status === "error" && n.errorCode === "backend_transient" ? "transient" : STEP_STATE[n.status] ? n.status : "pending";
+      const info = STEP_STATE[state];
+      return chip({ ...info, label: `${n.id}: ${info.label}` }, typeof n.error === "string" ? truncate(n.error, 400) : undefined);
+    });
+    return h(
+      "li",
+      { class: "flow-unfinished-item" },
+      h("div", { class: "flow-unfinished-head" }, h("span", { class: "flow-unfinished-task", title: u.task }, truncate(u.task, 140)), h("span", { class: "muted small" }, fmtAgo(u.savedAt))),
+      h("div", { class: "flow-unfinished-steps" }, steps),
+      resumeAction(w.name, u.task, `Retry ${plural(todo, "unfinished step")}`),
+    );
+  };
+  return h(
+    "div",
+    { class: "flow-unfinished" },
+    h("p", { class: "flow-unfinished-title" }, `Stopped part-way · ${plural(runs.length, "run")} · finished steps are reused`),
+    h("ul", { class: "flow-unfinished-list" }, runs.map(item)),
   );
 }
 

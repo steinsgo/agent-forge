@@ -592,6 +592,17 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       and ECOSYSTEM.md pin `@v0.1.0`. The owner confirmed the listing,
       https://github.com/marketplace/actions/agent-forge-eval (the build session cannot open GitHub's web pages);
       the READMEs link it with a Marketplace badge
+- [x] 142. Issue #1 (a Claude Code review step failing with "API Error: The response stream was malformed…"):
+      such CLI failures — and overload, 5xx, dropped connections, rate limits — are `backend_transient`
+      ("a temporary error on the model API's side … running the step again usually works"), while usage
+      limits and login problems are not; the code reaches run results, `run.end`, workflow node results
+      and `workflow.node` events. Dashboard workflow runs are now checkpointed like CLI ones: a run that
+      stopped part-way is listed under its workflow with each step's state and "Retry N unfinished steps",
+      a failed run's trace page offers the same, `POST /api/workflows/<name>/runs` takes `resume: true`
+      (400 without saved progress, 409 while the same task runs), and `forge workflow list` / `--resume`
+      pick up dashboard runs. Tests fail on the old code (a fake CLI that breaks off once, end to end through
+      the CLI and the dashboard); Chromium check of both pages. The real error was not reproduced (no
+      deterministic trigger, no live API calls in this session); forge still does not auto-retry CLI runs
 
 ## Later / ideas
 

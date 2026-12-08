@@ -31,6 +31,17 @@ The CLI started but refused to work, usually because it is not logged in. Run
 the CLI once by itself and log in. Gemini CLI may also refuse a folder it does
 not trust: trust it in Gemini CLI, or opt in with `FORGE_GEMINI_ARGS=--skip-trust`.
 
+**`Claude Code failed: API Error: The response stream was malformed and no response was produced. Try again. — a temporary error on the model API's side (the response stream broke off); running the step again usually works`**
+The API's answer broke off on its way to Claude Code (the same holds for
+"overloaded", 5xx and dropped-connection errors from any agent CLI). Nothing
+is wrong with the workspace or the prompt, and the call's tokens are already
+in the ledger. Run the step again: in a workflow, resume instead of starting
+over — `forge workflow run <name> "<the same task>" --resume`, or **Retry
+unfinished steps** in the dashboard — so the steps that finished are reused,
+not paid for again. If it keeps happening, check
+[Claude Code's error reference](https://code.claude.com/docs/en/errors) and the
+API status page.
+
 **`request to http://localhost:11434/v1 failed: …`, `HTTP 401: …`, `no complete reply from … within …s`**
 The OpenAI-compatible server is down, refused the key, or is too slow.
 Check `FORGE_OPENAI_BASE_URL` (it wins over `OPENAI_BASE_URL`) and

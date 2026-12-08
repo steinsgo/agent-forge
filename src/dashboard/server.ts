@@ -13,6 +13,7 @@ import { getPricing, hasPrice } from "../pricing/models.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import { newId, nowIso } from "../core/ids.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
+import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
@@ -366,6 +367,8 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
   };
 
   /** Start a job in the slot guardMutation reserved. */
+  /** Checkpoint files of the workflow runs in flight: one run per (workflow, task) at a time. */
+  const runningCheckpoints = new Set<string>();
   const startJob = (fn: () => Promise<unknown>) => {
     const job = fn()
       .catch((err: unknown) => broadcast({ type: "log", level: "error", message: `dashboard run failed: ${errorMessage(err)}`, ts: new Date().toISOString() }))
@@ -454,10 +457,26 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             await forge.reloadPricing(); // and pricing.json
             const workflow = buildWorkflow(def, (n) => forge.agent(n));
             const traceId = newId("trace");
+            // Progress is checkpointed per (workflow, task), as `forge workflow run` does: a run that fails
+            // part-way can be resumed here ("resume": true runs only the steps that did not finish) or with
+            // `forge workflow run <name> "<task>" --resume`, and the CLI can pick up a dashboard run the same way.
+            const resume = body["resume"] === true;
+            const checkpoint = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task });
+            if (runningCheckpoints.has(checkpoint.file)) return sendJson(res, 409, { error: `workflow ${def.name} is already running this task` });
+            if (resume && !(await checkpoint.load())) throw new ValidationError(`no saved progress for workflow ${def.name} and this task: run it without resume`);
             if (closing) return sendJson(res, 503, { error: "the dashboard is shutting down" });
-            startJob(() => workflow.run(forge.runtime, task, { traceId, signal: shutdown.signal, ...(def.concurrency ? { concurrency: def.concurrency } : {}) }));
+            if (!resume) await checkpoint.clear();
+            runningCheckpoints.add(checkpoint.file);
+            startJob(async () => {
+              try {
+                const r = await workflow.run(forge.runtime, task, { traceId, signal: shutdown.signal, checkpoint, ...(def.concurrency ? { concurrency: def.concurrency } : {}) });
+                if (r.status === "ok") await checkpoint.clear();
+              } finally {
+                runningCheckpoints.delete(checkpoint.file);
+              }
+            });
             started = true;
-            return sendJson(res, 202, { traceId, status: "started" });
+            return sendJson(res, 202, { traceId, status: "started", ...(resume ? { resumed: true } : {}) });
           } finally {
             if (!started) active--;
           }
@@ -557,8 +576,28 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
       if (p === "/api/integrations") return sendJson(res, 200, await integrations(paths));
       if (p === "/api/workflows") {
         const loaded = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
+        // Which runs are in flight, taken before the files are read: a run that ends during the read must not
+        // show its half-written progress as "stopped part-way".
+        const running = new Set(runningCheckpoints);
+        const saved = await listCheckpoints(paths.forgeDir);
+        // Runs that stopped part-way (a failed step, a stop): what finished, what failed and why, so a run can resume.
+        const unfinished = (w: { name: string; nodes: { id: string }[] }) =>
+          saved
+            .filter((c) => c.workflow === w.name && !running.has(c.file) && w.nodes.some((n) => c.nodes[n.id]?.status !== "ok"))
+            .slice(0, 5)
+            .map((c) => ({
+              task: c.task,
+              savedAt: c.savedAt,
+              nodes: w.nodes.map((n) => {
+                const r = c.nodes[n.id];
+                return { id: n.id, status: r?.status ?? "pending", ...(r?.error ? { error: r.error.slice(0, 500) } : {}), ...(r?.errorCode ? { errorCode: r.errorCode } : {}) };
+              }),
+            }));
         return sendJson(res, 200, {
-          workflows: loaded.workflows.map((w) => ({ name: w.name, ...(w.description ? { description: w.description } : {}), nodes: w.nodes.map((n) => ({ id: n.id, agent: n.agent, deps: n.deps })) })),
+          workflows: loaded.workflows.map((w) => {
+            const open = unfinished(w);
+            return { name: w.name, ...(w.description ? { description: w.description } : {}), nodes: w.nodes.map((n) => ({ id: n.id, agent: n.agent, deps: n.deps })), ...(open.length ? { unfinished: open } : {}) };
+          }),
           errors: loaded.errors.map((e) => describeFileError(paths.root, e.file, e.message)),
           runsEnabled,
         });

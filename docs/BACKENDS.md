@@ -200,6 +200,21 @@ changes. The consequences:
   `forge run --timeout`. Budgets are checked between model calls, so a budget
   cannot interrupt a CLI run that is already going.
 
+## When a CLI run fails
+
+A failed CLI run ends the forge run with an error whose code says what kind of
+failure it was. `backend_transient`: the CLI reported a temporary failure on the
+model API's side — Claude Code's "The response stream was malformed and no
+response was produced", overload (529), a 5xx, a dropped connection, a rate
+limit — which running the step again usually fixes; the message says so, and a
+workflow marks the step (see [WORKFLOWS.md](WORKFLOWS.md): resume runs only the
+steps that did not finish, from the CLI or the dashboard). Usage or quota limits
+and login problems stay `backend_failed` (with the login hint where it applies).
+Also: `backend_timeout` (forge stopped a run that outlived its timeout),
+`backend_missing` (the CLI is not installed). Whatever a failed run reported
+spending is still booked. forge does not retry a CLI run on its own: a retry
+re-sends the whole prompt and is billed again, so it is the user's call.
+
 ## Cost and tokens
 
 | Backend | Tokens | Cost |

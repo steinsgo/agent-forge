@@ -30,6 +30,8 @@ export type ForgeEventBody =
       status: RunStatus;
       output?: string;
       error?: string;
+      /** The error's code (e.g. `backend_transient`: a temporary failure on the model API's side). */
+      errorCode?: string;
       usage: Usage;
       costUsd: number;
       turns: number;
@@ -92,6 +94,8 @@ export type ForgeEventBody =
       node: string;
       status: "start" | "ok" | "error" | "skipped";
       detail?: string;
+      /** With "error": the error's code (`backend_transient` means running the node again usually works). */
+      errorCode?: string;
     }
   | {
       type: "log";

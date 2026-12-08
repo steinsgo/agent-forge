@@ -172,9 +172,17 @@ export interface AgentsResponse {
   mcp?: { file: string; servers: string[]; trusted: boolean; error?: string };
 }
 
+/** A workflow run that stopped part-way (its checkpoint), newest first, at most 5 per workflow. */
+export interface UnfinishedWorkflowRun {
+  task: string;
+  savedAt: string;
+  /** Every node of the workflow: "pending" = not reached; `errorCode` "backend_transient" = worth running again. */
+  nodes: { id: string; status: "ok" | "error" | "skipped" | "pending"; error?: string; errorCode?: string }[];
+}
+
 /** GET /api/workflows */
 export interface WorkflowsResponse {
-  workflows: { name: string; description?: string; nodes: { id: string; agent: string; deps: string[] }[] }[];
+  workflows: { name: string; description?: string; nodes: { id: string; agent: string; deps: string[] }[]; unfinished?: UnfinishedWorkflowRun[] }[];
   errors: { file: string; message: string }[];
   runsEnabled: boolean;
 }
@@ -187,15 +195,22 @@ export interface StartRunRequest {
   context?: "off" | "light" | "balanced" | "aggressive";
 }
 
-/** POST /api/workflows/:name/runs — start a workflow run in the background. */
+/**
+ * POST /api/workflows/:name/runs — start a workflow run in the background. Progress is checkpointed per
+ * (workflow, task); `resume: true` runs only the steps that did not finish last time (400 without saved
+ * progress), otherwise the run starts over. 409 while the same workflow is running the same task.
+ */
 export interface StartWorkflowRequest {
   task: string;
+  resume?: boolean;
 }
 
 /** 202 response of both POST endpoints; follow progress at /api/traces/:traceId and via SSE. */
 export interface StartRunResponse {
   traceId: string;
   status: "started";
+  /** A workflow run that picked up saved progress. */
+  resumed?: boolean;
 }
 
 /** GET /api/evals[?suite=name] — suites in .forge/evals and saved runs (newest first, at most 200; `?suite` narrows to one suite). */

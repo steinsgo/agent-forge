@@ -2740,6 +2740,50 @@ kbd {
   font-size: 12px;
 }
 
+.flow-unfinished {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-2);
+}
+
+.flow-unfinished-title {
+  margin: 0 0 6px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.flow-unfinished-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-unfinished-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.flow-unfinished-task {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.flow-unfinished-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.flow-unfinished .flow-run {
+  margin-top: 8px;
+}
+
 .flow-run {
   display: flex;
   flex-wrap: wrap;

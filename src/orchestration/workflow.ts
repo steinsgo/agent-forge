@@ -1,10 +1,21 @@
-import { errorMessage, ValidationError } from "../core/errors.js";
+import { errorMessage, ForgeError, ValidationError } from "../core/errors.js";
 import type { ContextEmitter } from "../core/events.js";
 import { newId } from "../core/ids.js";
 import type { AgentSpec } from "../agents/agent.js";
 import type { AgentRuntime } from "../agents/runtime.js";
 import { TraceMeter } from "./meter.js";
 import type { PatternTotals } from "./patterns.js";
+
+/** An agent node whose run did not end ok, with the run's error code (if any) kept for the node result. */
+class NodeRunError extends Error {
+  constructor(
+    message: string,
+    readonly errorCode: string | undefined,
+  ) {
+    super(message);
+    this.name = "NodeRunError";
+  }
+}
 
 /** Inputs of a node: outputs of its dependencies keyed by node id. */
 export type NodeInputs = Record<string, string>;
@@ -31,6 +42,8 @@ export interface NodeResult {
   restored?: boolean;
   output?: string;
   error?: string;
+  /** With "error": the error's code; `backend_transient` means running the node again usually works. */
+  errorCode?: string;
   runId?: string;
   attempts: number;
   durationMs: number;
@@ -154,8 +167,8 @@ export class Workflow {
     let failed = false;
 
     const ready = (id: string) => (this.nodes.get(id)?.deps ?? []).every((d) => results[d] !== undefined);
-    const emit = (node: string, status: "start" | "ok" | "error" | "skipped", detail?: string) =>
-      events.emit({ type: "workflow.node", workflow: this.name, node, status, ...(detail !== undefined ? { detail } : {}) });
+    const emit = (node: string, status: "start" | "ok" | "error" | "skipped", detail?: string, errorCode?: string) =>
+      events.emit({ type: "workflow.node", workflow: this.name, node, status, ...(detail !== undefined ? { detail } : {}), ...(errorCode !== undefined ? { errorCode } : {}) });
 
     const runNode = async (id: string): Promise<void> => {
       try {
@@ -183,6 +196,7 @@ export class Workflow {
       emit(id, "start");
       const attemptsAllowed = 1 + Math.max(0, node.retries ?? 0);
       let lastError = "";
+      let lastCode: string | undefined;
       for (let attempt = 1; attempt <= attemptsAllowed; attempt++) {
         if (opts.signal?.aborted) {
           lastError = "aborted";
@@ -196,18 +210,19 @@ export class Workflow {
             const agent = node.agent as AgentSpec;
             const prompt = node.prompt ? node.prompt(inputs, task) : defaultPrompt(task, inputs);
             const r = await runtime.run(agent, prompt, { traceId, ...(opts.signal ? { signal: opts.signal } : {}) });
-            if (r.status !== "ok") throw new Error(`${agent.name} ended with ${r.status}${r.error ? `: ${r.error}` : ""}`);
+            if (r.status !== "ok") throw new NodeRunError(`${agent.name} ended with ${r.status}${r.error ? `: ${r.error}` : ""}`, r.errorCode ?? (r.status === "error" ? undefined : r.status));
             results[id] = { status: "ok", output: r.output, runId: r.runId, attempts: attempt, durationMs: Date.now() - started };
           }
           emit(id, "ok");
           return;
         } catch (err) {
           lastError = errorMessage(err);
+          lastCode = err instanceof NodeRunError ? err.errorCode : err instanceof ForgeError ? err.code : undefined;
         }
       }
       failed = true;
-      results[id] = { status: "error", error: lastError, attempts: attemptsAllowed, durationMs: Date.now() - started };
-      emit(id, "error", lastError);
+      results[id] = { status: "error", error: lastError, ...(lastCode !== undefined ? { errorCode: lastCode } : {}), attempts: attemptsAllowed, durationMs: Date.now() - started };
+      emit(id, "error", lastError, lastCode);
     };
 
     while (pending.size > 0 || running.size > 0) {

@@ -69,10 +69,29 @@ forge workflow show report        # execution steps (parallel layers)
 forge workflow run report "Q3 churn drivers"
 ```
 
-Progress is checkpointed after every node (`.forge/checkpoints/`). If a run
-fails, `forge workflow run report "Q3 churn drivers" --resume` re-uses the nodes
-that already succeeded — they are not re-run or re-billed. A successful run
-deletes its checkpoint.
+Progress is checkpointed after every node (`.forge/checkpoints/`, one file per
+workflow and task). If a run fails, `forge workflow run report "Q3 churn
+drivers" --resume` re-uses the nodes that already succeeded — they are not
+re-run or re-billed — and runs only the rest. A successful run deletes its
+checkpoint.
+
+Runs started from the dashboard (`forge dashboard --allow-runs`) are
+checkpointed the same way. A run that stopped part-way is listed under its
+workflow on the **Agents & workflows** page, step by step, with **Retry N
+unfinished steps**; a failed run's trace page offers the same button. Either
+side can resume the other's run: `forge workflow list` lists the runs that
+stopped part-way, wherever they started (API: `POST /api/workflows/<name>/runs`
+with `{"task": …, "resume": true}`; one run per workflow and task at a time).
+
+A step that failed with a **temporary error on the model API's side** is marked
+so (`errorCode: "backend_transient"` in the node result, "temporary API error"
+in the dashboard). Agent CLIs report these: Claude Code's `API Error: The
+response stream was malformed and no response was produced. Try again.`,
+overload (529), 5xx server errors, dropped connections, rate limits. Running the
+step again usually works, so resume rather than start over. Usage or quota
+limits and login problems are not marked transient: they last until something
+changes. Every attempt that reached the API is billed in the ledger, the failed
+one included.
 
 Rules: node ids and workflow names match `[A-Za-z0-9_-]`; `deps` must exist and
 form no cycle; `{{task}}` and `{{<dep id>}}` are substituted (unknown

@@ -25,6 +25,23 @@ if (stdin.includes("FAKE:billed-fail") && args.includes("--output-format")) {
   line({ type: "result", subtype: "error_max_turns", is_error: true, num_turns: 3, total_cost_usd: 0.02, session_id: "session-fake", usage: { input_tokens: 100, output_tokens: 50, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }, errors: ["Reached maximum number of turns (3)"] });
   process.exit(1);
 }
+// `FAKE:flaky-stream <marker file>`: the first run (no marker yet) breaks off like FAKE:stream-malformed, later ones answer.
+const flaky = /FAKE:flaky-stream (\S+)/.exec(stdin);
+let brokeOff = false;
+if (flaky) {
+  const { existsSync, writeFileSync } = await import("node:fs");
+  if (!existsSync(flaky[1])) {
+    writeFileSync(flaky[1], "broke off once");
+    brokeOff = true;
+  }
+}
+if ((brokeOff || stdin.includes("FAKE:stream-malformed")) && args.includes("--output-format")) {
+  // Claude Code's report of an API stream that broke off (issue #1): an error result that still spent tokens.
+  const line = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+  line({ type: "system", subtype: "init", session_id: "session-fake", model: "claude-sonnet-5-5" });
+  line({ type: "result", subtype: "success", is_error: true, num_turns: 1, total_cost_usd: 0.03, session_id: "session-fake", usage: { input_tokens: 900, output_tokens: 40, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }, result: "API Error: The response stream was malformed and no response was produced. Try again." });
+  process.exit(1);
+}
 if (stdin.includes("FAKE:fail")) {
   process.stderr.write("warming up\nfatal: not logged in, run the login command first\n");
   process.exit(3);

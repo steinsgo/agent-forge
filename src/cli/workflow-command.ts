@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { describeFileError } from "../storage/workspace.js";
 import { ValidationError } from "../core/errors.js";
 import { Forge, type ForgeOptions } from "../forge.js";
-import { checkpointPath, fileCheckpoint } from "../orchestration/checkpoint.js";
+import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings } from "./session.js";
@@ -15,7 +15,9 @@ export const workflowCommand: Command = {
   summary: "Run declarative multi-agent workflows from .forge/workflows/*.yaml",
   help:
     "Nodes reference agents from .forge/agents (or the built-in assistant). Prompts may use {{task}} and {{<node id>}}.\n" +
-    "Progress is checkpointed per (workflow, task); --resume re-uses nodes that already succeeded.",
+    "Progress is checkpointed per (workflow, task), also for runs started from the dashboard; --resume re-uses nodes that\n" +
+    "already succeeded and runs only the rest. `list` shows runs that stopped part-way. A step that failed with a temporary\n" +
+    "error on the model API's side (an agent CLI's broken-off stream, overload, a 5xx) is marked so: resuming usually works.",
   options: { ...providerOptions, concurrency: { type: "string" }, resume: { type: "boolean" }, yes: { type: "boolean", short: "y" } },
   async run(args, io) {
     const paths = resolvePaths(args, io);
@@ -29,7 +31,22 @@ export const workflowCommand: Command = {
     if (action === "list") {
       if (args.values["json"]) printJson(io, workflows);
       else if (workflows.length === 0) io.out(`No workflows yet. ${initTeamHint(paths, io)} adds one to start from (.forge/workflows/report.yaml: research, critique, write).`);
-      else io.out(table(["name", "nodes", "description"], workflows.map((w) => [w.name, String(w.nodes.length), truncate(w.description ?? "", 60)])));
+      else {
+        io.out(table(["name", "nodes", "description"], workflows.map((w) => [w.name, String(w.nodes.length), truncate(w.description ?? "", 60)])));
+        // Runs that stopped part-way (also ones started from the dashboard): resume them instead of starting over.
+        const saved = (await listCheckpoints(paths.forgeDir)).filter((c) => workflows.some((w) => w.name === c.workflow && w.nodes.some((n) => c.nodes[n.id]?.status !== "ok")));
+        if (saved.length) {
+          io.out("\nStopped part-way (forge workflow run <name> \"<the same task>\" --resume runs only what did not finish):");
+          for (const c of saved.slice(0, 10)) {
+            const def = workflows.find((w) => w.name === c.workflow);
+            const steps = (def?.nodes ?? []).map((n) => {
+              const r = c.nodes[n.id];
+              return `${n.id} ${r?.status === "ok" ? "done" : r?.status === "error" ? (r.errorCode === "backend_transient" ? "failed (temporary API error)" : "failed") : r?.status === "skipped" ? "skipped" : "not run"}`;
+            });
+            io.out(`  ${c.workflow}  ${JSON.stringify(truncate(c.task, 70))}  ${steps.join(" · ")}  (${c.savedAt.slice(0, 16).replace("T", " ")})`);
+          }
+        }
+      }
       return errors.length ? 1 : 0;
     }
 
@@ -62,8 +79,13 @@ export const workflowCommand: Command = {
       if (!args.values["resume"]) await checkpoint.clear();
       const r = await wf.run(forge.runtime, task, { concurrency, checkpoint });
       if (r.status === "ok") await checkpoint.clear();
-      else if (r.checkpointError) io.err(`could not save progress (${r.checkpointError}); --resume will start over`);
-      else io.err(`progress saved — rerun with --resume to skip the ${Object.values(r.nodes).filter((n) => n.status === "ok").length} finished node(s)`);
+      else {
+        // A step that failed on the model API's side (an agent CLI's broken-off stream, overload, a 5xx) is worth running again.
+        const transient = Object.entries(r.nodes).filter(([, n]) => n.status === "error" && n.errorCode === "backend_transient").map(([id]) => id);
+        if (transient.length) io.err(`${transient.join(", ")}: a temporary error on the model API's side — running it again usually works`);
+        if (r.checkpointError) io.err(`could not save progress (${r.checkpointError}); --resume will start over`);
+        else io.err(`progress saved — rerun with --resume to skip the ${Object.values(r.nodes).filter((n) => n.status === "ok").length} finished node(s) and run only the rest`);
+      }
       if (args.values["json"]) {
         printJson(io, { status: r.status, output: r.output, nodes: r.nodes, traceId: r.traceId, costUsd: r.totalCostUsd, modelCalls: r.modelCalls, ...(r.simulatedCalls ? { simulatedCalls: r.simulatedCalls, simulatedCostUsd: r.simulatedCostUsd } : {}) });
       } else {
