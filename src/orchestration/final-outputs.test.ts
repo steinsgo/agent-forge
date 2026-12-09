@@ -91,6 +91,12 @@ describe("final outputs from the CLI", () => {
     expect(io.stdout.join("\n")).toContain("echo: Edit this draft into its final version (brief: Spring launch)");
     expect(io.stdout.join("\n")).toContain("echo: Plan the cover of this post");
     expect(io.stderr).toContain("Cover (cover): partial — cover failed: node cover-spec's output has no JSON object: the cover needs at least {\"title\": \"…\"}; printed: cover-spec's result instead");
+    // Its eval suite gates on that: the cover is a stand-in, so the case fails (and no judge is paid for).
+    expect(await readdir(join(dir, ".forge", "evals"))).toEqual(["promote-check.yaml"]);
+    const ev = testIo(dir);
+    expect(await main(["eval", "run", "promote-check", "--provider", "echo"], ev)).toBe(1);
+    expect(ev.stderr.join("\n")).toMatch(/finalOutputs all: Cover is partial — cover failed/);
+    expect(ev.stdout.join("\n")).toMatch(/launch\s+FAIL/);
   });
 });
 

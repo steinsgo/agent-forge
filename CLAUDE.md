@@ -90,7 +90,7 @@ bench/run.ts     writes docs/BENCHMARKS.md
 examples/        research-team (offline multi-agent), live-smoke
 templates/team/  `forge init --template team` (agents + report workflow + eval suite)
 templates/cross-vendor/  `forge init --template cross-vendor` (second-opinion workflow)
-templates/promo/ `forge init --template promo` (post + rendered cover as final outputs)
+templates/promo/ `forge init --template promo` (post + rendered cover as final outputs, promote-check eval suite)
 skills/          bundled example skills
 scripts/         demo workspace + dashboard e2e, README images, asset copy for build
 docs/            ROADMAP, ARCHITECTURE, ECOSYSTEM, SKILLS, WORKFLOWS, EVALS, PROVIDERS, BACKENDS, BENCHMARKS, RESEARCH,

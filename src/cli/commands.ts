@@ -162,6 +162,7 @@ export const initCommand: Command = {
     }
     if (template === "promo") {
       io.out(`      forge workflow run promote "<what to promote>"   (then open the trace in forge dashboard: copy the post, download the cover)`);
+      io.out(`      forge eval run promote-check   (the post and cover come out final, the post within the length limit)`);
     }
     if (template === "cross-vendor") {
       io.out(`      forge doctor   (shows which agent CLIs are installed)`);

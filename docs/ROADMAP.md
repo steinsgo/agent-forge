@@ -905,7 +905,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       as a reader counts characters (graphemes: an emoji, even a ZWJ family, or a CJK character is one; the
       answer trimmed); `output: <label or step>` checks one declared text output of a workflow case (an image
       output, a missing one or a run without outputs fails with the reason). Docs: the checks table and the
-      workflow example (`maxChars: 1000` on the Final post).
+      workflow example (`maxChars: 1000` on the Final post). The promo template gains an eval suite,
+      `promote-check` (`forge init --template promo`): the post and the cover final, the post between 120 and
+      1000 characters, no placeholders, and a judge for "a finished post" — tested to fail on the echo
+      provider's stand-in cover without paying for the judge.
 
 ## Later / ideas
 

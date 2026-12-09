@@ -388,7 +388,9 @@ creates images (an MCP image tool, a plotting script) can hand them over with
 
 `forge init --template promo` adds the use case this was built for: a
 `promote` workflow (copywriter → editor, and designer → cover) whose final
-outputs are the edited post and its cover.
+outputs are the edited post and its cover, and an eval suite, `promote-check`,
+that fails a run whose post or cover is a stand-in or whose post is longer than
+the platform allows (`maxChars` on the Final post; set your platform's limit).
 
 ### Render steps: text cards after the cover
 

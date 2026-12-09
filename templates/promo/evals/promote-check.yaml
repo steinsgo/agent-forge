@@ -1,0 +1,20 @@
+# Checks that the promote workflow delivers: the post and its cover come out final, and the post fits
+# the platform's length limit.
+#   forge eval run promote-check            (add --provider claude-code without an API key)
+#   forge eval run promote-check --model claude-haiku-5-5 --label haiku
+#   forge eval compare promote-check        (the latest two runs, case by case)
+# Put your own briefs in the tasks and your platform's limits in maxChars; see docs/EVALS.md.
+name: promote-check
+description: The post and the cover come out final, the post within the platform's length limit
+workflow: promote
+cases:
+  - id: launch
+    task: "The spring launch of our app: three new features, aimed at small shops"
+    expect:
+      - finalOutputs: all            # the post and the cover, not stand-ins
+      - maxChars: 1000               # most platforms cap a post near this: set yours
+        output: Final post
+      - minChars: 120                # an empty or cut-off post fails
+        output: Final post
+      - notContains: ["TODO", "lorem", "{{"]
+      - judge: Reads as a finished social post (a hook, concrete points, a call to action), not a draft or notes about one.
