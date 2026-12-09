@@ -541,6 +541,11 @@ describe("saved runs", () => {
     expect(wfCmp.cases.find((c) => c.id === "same")?.base).toMatchObject({ traceId: "evaltrace_eval_1_0", workflowOutputs: true });
     expect(wfCmp.cases.find((c) => c.id === "same")?.head).toMatchObject({ traceId: "evaltrace_eval_2_0" });
     expect(wfCmp.cases.find((c) => c.id === "same")?.head?.workflowOutputs).toBeUndefined();
+    // With several attempts, the first that passed and the first that failed: a change is compared on those (R24).
+    const flaky = wfCmp.cases.find((c) => c.id === "flaky");
+    expect(flaky?.base).toMatchObject({ traceId: "evaltrace_eval_1_4", passedTraceId: "evaltrace_eval_1_4", failedTraceId: "evaltrace_eval_1_5" });
+    expect(flaky?.head).toMatchObject({ passedTraceId: "evaltrace_eval_2_6", failedTraceId: "evaltrace_eval_2_5" });
+    expect(wfCmp.cases.find((c) => c.id === "fixed")?.head?.passedTraceId).toBeUndefined(); // one attempt: its trace is enough
   });
 });
 

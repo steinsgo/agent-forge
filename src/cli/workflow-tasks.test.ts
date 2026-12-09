@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -36,7 +36,7 @@ describe("forge workflow run --tasks", () => {
     expect(r.err).toContain("[2/2] Tuesday: budgets");
     expect(r.out).toMatch(/Monday: spring launch\s+ok\s+\$[\d.]+ sim\s+trace_\w+/);
     expect(r.out).toContain("2/2 ok · ");
-    expect(r.out).toContain("simulated by an offline provider: not spent");
+    expect(r.out).toContain("simulated (offline provider, not spent)");
     const json = JSON.parse((await cli("workflow", "run", "promote", "--tasks", "week.txt", "--provider", "echo", "--note", "draft=short", "--json")).out) as { task: string; status: string; traceId: string }[];
     expect(json.map((x) => [x.task, x.status])).toEqual([["Monday: spring launch", "ok"], ["Tuesday: budgets", "ok"]]);
     // Each is a run of its own: its trace has the task, and the note reached its prompt.
@@ -61,6 +61,42 @@ describe("forge workflow run --tasks", () => {
     const one = await cli("workflow", "run", "promote", "Friday", "--provider", "echo", "--save", "friday");
     expect(one.err).toContain("saved 3 files to friday");
     expect((await cli("workflow", "run", "promote", "Friday", "--force")).err).toContain("--force is for --save");
+  });
+
+  it("checks before anything runs what would fail every run, and keeps what a run cost when saving fails (R24)", async () => {
+    await writeFile(join(dir, "week.txt"), "Monday\nTuesday\n");
+    const traces = async () => (await readdir(join(dir, ".forge", "traces")).catch(() => [])).length;
+    // A file on the way to the folder, a link where a task's folder goes, a step that is not there.
+    expect((await cli("workflow", "run", "promote", "--tasks", "week.txt", "--provider", "echo", "--save", "week.txt/posts")).err).toContain("--save: cannot use week.txt/posts: a file is in its way");
+    await mkdir(join(dir, "posts"));
+    await mkdir(join(dir, "elsewhere"));
+    await symlink(join(dir, "elsewhere"), join(dir, "posts", "01 Monday"));
+    expect((await cli("workflow", "run", "promote", "--tasks", "week.txt", "--provider", "echo", "--save", "posts", "--force")).err).toContain("01 Monday is a link");
+    expect((await cli("workflow", "run", "promote", "--tasks", "week.txt", "--provider", "echo", "--node-model", "nosuch=x")).err).toContain("nosuch");
+    // A UTF-16 file (Windows PowerShell's >) would run garbled tasks.
+    await writeFile(join(dir, "utf16.txt"), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("Monday\r\nTuesday", "utf16le")]));
+    expect((await cli("workflow", "run", "promote", "--tasks", "utf16.txt", "--provider", "echo")).err).toContain("--tasks: utf16.txt is not UTF-8 text (save it as UTF-8)");
+    expect(await traces()).toBe(0);
+  });
+
+  it("names the command that finishes each run that stopped part-way, and --force clears what an earlier save wrote", async () => {
+    // The cover is drawn from the draft's JSON, which an echo draft does not have: each run stops at the cover.
+    await writeFile(join(dir, ".forge", "workflows", "spec.yaml"), 'name: spec\nnodes:\n  - { id: draft, agent: assistant, prompt: "{{task}}" }\n  - { id: cover, deps: [draft], render: { template: cover, from: draft } }\noutputs:\n  - { node: draft, label: Post }\n  - { node: cover, type: image, label: Cover }\n');
+    await writeFile(join(dir, "week.txt"), "Monday\nTuesday's post\n");
+    const r = await cli("workflow", "run", "spec", "--tasks", "week.txt", "--provider", "echo", "--save", "out");
+    expect(r.code).toBe(1);
+    expect(r.err).not.toContain("rerun with --resume");
+    expect(r.out).toContain("Progress saved — to finish those runs (only the steps that did not end ok run):");
+    expect(r.out).toContain("  forge workflow run spec Monday --resume --save 'out/01 Monday' --force");
+    expect(r.out).toContain("  forge workflow run spec 'Tuesday'\\''s post' --resume --save 'out/02 Tuesday's post' --force".replace("'out/02 Tuesday's post'", "'out/02 Tuesday'\\''s post'"));
+    // An earlier save's files go when --force writes there again; a file of your own stays.
+    const folder = join(dir, "out", "01 Monday");
+    await writeFile(join(folder, "01 Post (partial).txt"), "old stand-in");
+    await writeFile(join(folder, "outputs.txt"), (await readFile(join(folder, "outputs.txt"), "utf8")) + "\n   01 Post (partial).txt\n");
+    await writeFile(join(folder, "my notes.md"), "mine");
+    const id = (JSON.parse((await cli("workflow", "run", "promote", "Monday", "--provider", "echo", "--json")).out) as { traceId: string }).traceId;
+    expect((await cli("trace", id, "--save", "out/01 Monday", "--force")).code).toBe(0);
+    expect((await readdir(folder)).sort()).toEqual(["01 Post.txt", "02 cover.svg", "my notes.md", "outputs.txt"]);
   });
 
   it("refuses what is for one run, and says what is wrong with the file", async () => {

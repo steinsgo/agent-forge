@@ -80,8 +80,15 @@ and `--given` are for one run. `--save posts/` puts each run's outputs in a
 folder of its own (`01 <task>/`, laid out as **Download all** lays them out:
 `01 Final post.txt`, the images, `outputs.txt`); on a single run, `--save <dir>`
 writes its outputs into that folder. The folder must be new or empty
-(`--force` writes into it) — checked before anything runs. `--png` adds a PNG
-next to each SVG, ready to post (see below).
+(`--force` writes into it, replacing what an earlier save wrote there — the
+files its `outputs.txt` lists; files of your own stay). Checked before anything
+runs, so a run is not paid for and then not saved: a folder that cannot be made
+or written, a link or a file where a task's folder goes, outputs to save, the
+steps `--note` and `--node-model` name. The tasks file must be UTF-8. A run that
+stops part-way keeps its progress, and the summary names the command that
+finishes it (`forge workflow run <wf> '<task>' --resume --save '<its folder>'
+--force`: only the steps that did not end ok run). `--png` adds a PNG next to
+each SVG, ready to post (see below).
 
 **PNG files from the command line.** `--png` (with `--save` on `forge workflow
 run` and `forge trace`, and on `forge render`) draws each SVG as a PNG at the
@@ -208,8 +215,9 @@ rerun` (the newest run against the run it re-ran), `forge trace <id> --compare
 latest` (against the newest other run of that workflow) or `forge trace <id>
 --compare <id>` — text as a line difference with two lines around each change
 (at most 400 printed per output), `--json` for scripts. A long text with few
-changes is still told apart line by line; only a near-total rewrite of a long
-text shows as everything removed and added.
+changes is still told apart line by line; when more than 2,000 lines differ
+between the first and the last change of a long text, that part shows as
+removed and added whole.
 
 A step that failed with a **temporary error on the model API's side** is marked
 so (`errorCode: "backend_transient"` in the node result, "temporary API error"

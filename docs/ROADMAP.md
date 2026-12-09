@@ -996,8 +996,31 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       with Chrome for Testing 158 on Linux (a two-task list with a CJK cover and cards, a dark cover with a
       logo); macOS and Windows places are not tested. `forge doctor` says which browser `--png` draws with
       (where a workflow makes images), and `forge init --template promo` names the week-of-posts command.
+      The README shows the compare page (a post's review step re-run on another model with a note).
+- [x] 183. Fix the twenty-fourth review (two independent reads: 178 and 180, and the fixes 179 and 181 — 15
+      findings, 4 medium, each reproduced with a script). Medium: an output with several stand-ins (the team
+      template's Report) split into rows marked "not declared" when one run had it final (one row now, paired
+      with the first stand-in; a row per stand-in only when both runs stood in with the same steps), and
+      unlabelled outputs were always split by kind (counted per run now) — both regressions of 181, on the page
+      too; `--save` treated any error as "a new folder" and did not check it could be written, so runs were paid
+      for and then not saved, and a task list reported them as $0 errors without a trace (only a missing folder
+      is new, the nearest folder above must be writable, a run's result is kept when saving fails); a task list
+      that stopped part-way could only be run again whole (the summary names the `--resume` command for each run
+      that kept its progress). Low: `--force` left an earlier save's files next to new ones (what its
+      outputs.txt lists goes first); a UTF-16 tasks file ran garbled tasks (refused); a link where a task's
+      folder goes was followed (refused); real spend in a list was labelled simulated (per-task sums); outputs,
+      `--node-model` and `--note` steps are checked once before a list runs; folder names keep whole emoji,
+      drop C1 and bidi controls and are numbered as wide as the list; error lines are escaped; settings for a
+      step that runs because it failed before were refused, and a resume recorded settings for steps it did
+      not run (`stepsRunning`: notes and settings are checked against the steps that really run, resume too);
+      "Make cards" on a second stand-in opened the first one's text; the eval comparison's "compare outputs"
+      shows a passing attempt next to a failing one when a case changed; docs on the 2,000-edit cap.
 
 ## Later / ideas
+
+- Dashboard: run a task list (the run form's counterpart of `forge workflow run --tasks`), one run after
+  another on the server, with a way to cancel the rest — the run handler would first need to become a
+  function a queue can call
 
 - SQLite storage backend for large ledgers — measured on a 100,000-call (29 MB) ledger: the
   dashboard overview takes ~0.4 s per refresh (aggregation; parsing is cached since 99) and

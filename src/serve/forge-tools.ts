@@ -10,7 +10,7 @@ import { artifactsDir, fileArtifactStore, readArtifact } from "../orchestration/
 import { describeOutputs } from "../orchestration/workflow.js";
 import { applyNodeSettings, checkNodeSettings, parseNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { checkEditsRestorable, checkSettingsRun, givenAgain, latestFinishedRun, parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { checkEditsRestorable, checkSettingsRun, givenAgain, latestFinishedRun, parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, stepsRunning, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { compareRuns, diffHunks, markSameImages } from "../orchestration/compare.js";
 import { formatUsd } from "../pricing/models.js";
 import { readTrace } from "../tracing/recorder.js";
@@ -331,12 +331,14 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       if (input["given"] !== undefined && recorded) throw new ValidationError('"given" is for a new run (a re-run takes "edits")');
       // A re-run gives again the text its run was given for steps that run again only because of what came before.
       const given = recorded ? givenAgain(recorded, (asked as string[] | undefined) ?? []) : parseGiven(input["given"], def.nodes);
-      const notes = parseStepNotes(input["notes"], (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
+      // The steps that run: notes and settings for the others would not be used, yet would be recorded as set.
+      const running = stepsRunning(def.nodes, recorded ? { recorded, again } : {}, given, Object.keys(edits));
+      const notes = parseStepNotes(input["notes"], running, new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
       // Each step on its agent's model and effort — a re-run on the settings its run was recorded with —
       // applied to the steps that run and recorded in the trace, like dashboard and CLI runs.
       // `settings` override a step's model or effort for this run only, checked as for any run.
       const overrides = parseNodeSettings(input["settings"], def.name, def.nodes);
-      checkSettingsRun(overrides, (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined));
+      checkSettingsRun(overrides, running);
       const nodeSettings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), overrides, recorded?.settings);
       const problems = checkNodeSettings(nodeSettings, (m) => forge.describeModel(m));
       if (problems.length) throw new ValidationError(`settings: ${problems.join("; ")}`);

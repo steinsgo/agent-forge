@@ -1,5 +1,5 @@
-import { readdir, readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { access, constants, lstat, readdir, readFile, stat } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { describeFileError } from "../storage/workspace.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
@@ -8,8 +8,8 @@ import { fileArtifactStore } from "../orchestration/artifacts.js";
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
 import { applyNodeSettings, checkNodeSettings, parseNodeSettings, resolveNodeSettings, type ResolvedNodeSettings } from "../orchestration/node-settings.js";
 import type { ResolvedOutput } from "../orchestration/workflow.js";
-import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { checkEditsRestorable, checkSettingsRun, EDIT_MAX, givenAgain, givenStillFits, latestFinishedRun, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedOutputs, recordedWorkflowRun, rerunCheckpoint, stepsReused, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { buildWorkflow, loadWorkflowFiles, type WorkflowFile } from "../orchestration/workflow-file.js";
+import { checkEditsRestorable, checkSettingsRun, EDIT_MAX, givenAgain, givenStillFits, latestFinishedRun, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedOutputs, recordedWorkflowRun, rerunCheckpoint, stepsReused, stepsRunning, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { readTrace } from "../tracing/recorder.js";
 import { requirePngDrawer } from "../orchestration/png.js";
 import { outputFileName, printOutputs, saveOutputs } from "./trace-outputs.js";
@@ -101,7 +101,7 @@ export const workflowCommand: Command = {
     if (args.values["png"] && saveDir === undefined) throw new ValidationError("--png goes with --save: a PNG next to each SVG saved");
     const png = saveDir !== undefined && args.values["png"] ? await requirePngDrawer(io.env) : undefined;
     // --tasks <file>: the workflow on each task of a file, each a run of its own.
-    if (action === "run" && args.values["tasks"] !== undefined) return runTaskList(args, io, def.name, taskParts);
+    if (action === "run" && args.values["tasks"] !== undefined) return runTaskList(args, io, def, taskParts);
     const opts: ForgeOptions = { root: paths.root, ...parseProviderFlags(args.values, io.env), cliEnv: io.env };
     // Workflows run unattended: side-effecting tools need --yes, otherwise they are denied.
     if (args.values["yes"]) opts.approve = cliApprover({ yes: true, err: io.err });
@@ -112,15 +112,7 @@ export const workflowCommand: Command = {
     printWarnings(forge, io.err);
     try {
       // Model settings per node for this run: --node-model <node>=<model>, --node-effort <node>=<level>.
-      const raw: Record<string, Record<string, string>> = {};
-      for (const [flag, key] of [["node-model", "model"], ["node-effort", "effort"]] as const) {
-        for (const pair of (args.values[flag] as string[] | undefined) ?? []) {
-          const eq = pair.indexOf("=");
-          if (eq <= 0) throw new ValidationError(`--${flag} takes <node>=<${key === "model" ? "model" : "level"}>, e.g. --${flag} implement=${key === "model" ? "codex:gpt-5.5" : "max"}`);
-          (raw[pair.slice(0, eq).trim()] ??= {})[key] = pair.slice(eq + 1).trim();
-        }
-      }
-      const overrides = parseNodeSettings(raw, def.name, def.nodes);
+      const overrides = parseNodeSettings(nodeSettingFlags(args), def.name, def.nodes);
       // --rerun <step>: that step and the ones after it run again; the rest comes from the recorded run.
       const rerunAsked = ((args.values["rerun"] as string[] | undefined) ?? []).flatMap((s) => s.split(",")).map((s) => s.trim()).filter(Boolean);
       // --edit / --given <step>=@file (or =text): a step's text written by hand.
@@ -192,10 +184,11 @@ export const workflowCommand: Command = {
         if (fits.dropped.length) io.err(`warning: the text saved for ${fits.dropped.join(", ")} is not given again: ${fits.dropped.length === 1 ? "that step is" : "those steps are"} no longer an agent step of ${def.name}`);
         given = fits.given;
       }
-      const running = (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined);
+      // The steps that run: what is set for the others would not be used, yet would be recorded as set.
+      const savedNodes = args.values["resume"] && task ? await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).load() : undefined;
+      const running = stepsRunning(def.nodes, recorded ? { recorded, again } : savedNodes ? { saved: savedNodes } : {}, given, Object.keys(edits));
       const notes = savedNotes ?? parseStepNotes(Object.fromEntries(notePairs), running, agentSteps);
-      // A resume goes on with what its run started with: only new runs and re-runs check where settings apply.
-      if (!args.values["resume"]) checkSettingsRun(overrides, running);
+      checkSettingsRun(overrides, running);
       const checkpointFile = action === "run" && task ? checkpointPath(paths.forgeDir, def.name, task) : undefined;
       // A resume goes on with the settings the run started with (an agent file edited since does not change them).
       const saved = recorded ? recorded.settings : checkpointFile && args.values["resume"] ? await fileCheckpoint(checkpointFile, { workflow: def.name, task }).loadSettings() : undefined;
@@ -314,19 +307,23 @@ const TASKS_MAX = 100;
  * progress, the command's other flags applied to every one. A line per run as it ends, then a summary; exit 1
  * when any run did not end ok.
  */
-async function runTaskList(args: CommandArgs, io: Io, workflow: string, taskParts: readonly string[]): Promise<number> {
+async function runTaskList(args: CommandArgs, io: Io, def: WorkflowFile, taskParts: readonly string[]): Promise<number> {
   const file = args.values["tasks"];
   if (typeof file !== "string" || !file.trim()) throw new ValidationError("--tasks needs a file: one task per line");
   if (taskParts.length) throw new ValidationError("give the tasks in the --tasks file or one task on the command line, not both");
   for (const flag of ["resume", "rerun", "edit", "given", "trace"]) {
     const v = args.values[flag];
-    if (v !== undefined && v !== false) throw new ValidationError(`--tasks starts new runs: --${flag} is for one run`);
+    if (v !== undefined && v !== false) throw new ValidationError(`--tasks starts new runs: --${flag} is for one run (the summary names the command that finishes a run that stopped)`);
   }
   const path = resolve(io.cwd, file);
   const st = await stat(path).catch(() => undefined);
   if (!st?.isFile()) throw new ValidationError(`--tasks: no such file: ${file}`);
   if (st.size > 1_000_000) throw new ValidationError(`--tasks: ${file} is over 1 MB`);
-  const tasks = (await readFile(path, "utf8"))
+  const bytes = await readFile(path);
+  // UTF-16 (Windows PowerShell's > writes it) would run garbled tasks, each a paid run.
+  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff) || bytes.includes(0)) throw new ValidationError(`--tasks: ${file} is not UTF-8 text (save it as UTF-8)`);
+  const tasks = bytes
+    .toString("utf8")
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("#"));
@@ -334,40 +331,116 @@ async function runTaskList(args: CommandArgs, io: Io, workflow: string, taskPart
   if (tasks.length > TASKS_MAX) throw new ValidationError(`--tasks: at most ${TASKS_MAX} tasks in one command (${file} has ${tasks.length})`);
   // A run's progress is saved under its workflow and task: the same task twice would share it.
   const twice = tasks.find((t, i) => tasks.indexOf(t) !== i);
-  if (twice !== undefined) throw new ValidationError(`--tasks: "${truncate(twice, 60)}" is in ${file} twice (each task is one run; its progress is saved under its text)`);
-  const results: { task: string; status: string; traceId?: string; costUsd: number; simulated?: boolean; error?: string; saved?: string }[] = [];
+  if (twice !== undefined) throw new ValidationError(`--tasks: "${terminalSafe(cutChars(twice, 60))}" is in ${file} twice (each task is one run; its progress is saved under its text)`);
+  // What would fail every run is said once, before any runs: outputs to save, the steps settings and notes name.
   const save = typeof args.values["save"] === "string" ? args.values["save"] : undefined;
-  for (const [i, task] of tasks.entries()) {
-    io.err(style(io, "gray", `[${i + 1}/${tasks.length}] ${terminalSafe(truncate(task, 90))}`));
-    const out: string[] = [];
-    const sub: Io = { ...io, out: (s) => out.push(s) };
-    // Each run's outputs in a folder of its own: "01 <task>", "02 <task>" …
-    const folder = save !== undefined ? join(save, `${String(i + 1).padStart(2, "0")} ${outputFileName(truncate(task, 60))}`) : undefined;
-    try {
-      const code = await workflowCommand.run({ values: { ...args.values, tasks: undefined, json: true, ...(folder ? { save: folder } : {}) }, positionals: ["run", workflow, task] }, sub);
-      const r = JSON.parse(out.join("\n")) as { status?: string; traceId?: string; costUsd?: number; modelCalls?: number; simulatedCalls?: number };
-      const status = r.status ?? (code === 0 ? "ok" : "error");
-      results.push({ task, status, ...(r.traceId ? { traceId: r.traceId } : {}), costUsd: r.costUsd ?? 0, ...(r.simulatedCalls ? { simulated: true } : {}), ...(folder ? { saved: folder } : {}) });
-      io.err(`  ${status === "ok" ? style(io, "green", "ok") : style(io, "red", status)} · ${formatUsd(r.costUsd ?? 0)}${r.simulatedCalls ? " simulated" : ""} · trace ${r.traceId ?? "?"}`);
-    } catch (err) {
-      // One task's failure (a budget, a check before the run) does not stop the others.
-      results.push({ task, status: "error", costUsd: 0, error: errorMessage(err) });
-      io.err(`  ${style(io, "red", "error")}: ${errorMessage(err)}`);
-    }
+  if (save !== undefined && !def.outputs?.length) throw new ValidationError(`--save writes a run's declared outputs, and ${def.name} declares none (add outputs: to the workflow)`);
+  parseNodeSettings(nodeSettingFlags(args), def.name, def.nodes);
+  const notePairs = ((args.values["note"] as string[] | undefined) ?? []).map((pair) => {
+    const eq = pair.indexOf("=");
+    if (eq <= 0) throw new ValidationError(`--note takes <step>=<text>, e.g. --note cover='a darker background'`);
+    return [pair.slice(0, eq).trim(), pair.slice(eq + 1)] as const;
+  });
+  parseStepNotes(Object.fromEntries(notePairs), def.nodes.map((n) => n.id), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
+  // Each run's outputs in a folder of its own: "01 <task>", "02 <task>" … (numbered as wide as the list, so they
+  // sort in order); one that is a link, or a file, is refused before anything runs.
+  const width = Math.max(2, String(tasks.length).length);
+  const folders = tasks.map((task, i) => (save !== undefined ? join(save, `${String(i + 1).padStart(width, "0")} ${outputFileName(cutChars(task, 60))}`) : undefined));
+  for (const folder of folders) {
+    if (!folder) continue;
+    const f = await lstat(resolve(io.cwd, folder)).catch(() => undefined);
+    if (f && !f.isDirectory()) throw new ValidationError(`--save: ${terminalSafe(folder)} is ${f.isSymbolicLink() ? "a link" : "a file"}: each task's outputs go into a folder of their own there`);
   }
-  const ok = results.filter((r) => r.status === "ok").length;
+  const results: { task: string; status: string; traceId?: string; costUsd: number; modelCalls?: number; simulatedCalls?: number; simulatedCostUsd?: number; error?: string; saved?: string }[] = [];
+  for (const [i, task] of tasks.entries()) {
+    io.err(style(io, "gray", `[${i + 1}/${tasks.length}] ${terminalSafe(cutChars(task, 90))}`));
+    const out: string[] = [];
+    // The run's own "--resume" hint is for one run: the summary names the command for each task instead.
+    const sub: Io = { ...io, out: (s) => out.push(s), err: (s) => (s.startsWith("progress saved") ? undefined : io.err(s)) };
+    const folder = folders[i];
+    let code = 1;
+    let failure: unknown;
+    try {
+      code = await workflowCommand.run({ values: { ...args.values, tasks: undefined, json: true, ...(folder ? { save: folder } : {}) }, positionals: ["run", def.name, task] }, sub);
+    } catch (err) {
+      // One task's failure (a budget, a check before the run, saving its outputs) does not stop the others.
+      failure = err;
+    }
+    // A run that ran and then could not save its outputs still cost what it cost: its result is kept.
+    let r: { status?: string; traceId?: string; costUsd?: number; modelCalls?: number; simulatedCalls?: number; simulatedCostUsd?: number } | undefined;
+    try {
+      r = out.length ? (JSON.parse(out.join("\n")) as typeof r) : undefined;
+    } catch {
+      r = undefined;
+    }
+    const status = failure && !r ? "error" : (r?.status ?? (code === 0 ? "ok" : "error"));
+    const error = failure ? (r ? `outputs not saved: ${errorMessage(failure)}` : errorMessage(failure)) : undefined;
+    results.push({
+      task,
+      status,
+      ...(r?.traceId ? { traceId: r.traceId } : {}),
+      costUsd: r?.costUsd ?? 0,
+      ...(r?.modelCalls !== undefined ? { modelCalls: r.modelCalls } : {}),
+      ...(r?.simulatedCalls ? { simulatedCalls: r.simulatedCalls, simulatedCostUsd: r.simulatedCostUsd ?? 0 } : {}),
+      ...(error ? { error } : {}),
+      ...(folder && r && !failure ? { saved: folder } : {}),
+    });
+    const sim = simulatedNote({ costUsd: r?.costUsd ?? 0, simulatedCostUsd: r?.simulatedCostUsd ?? 0, simulatedCalls: r?.simulatedCalls ?? 0, ...(r?.modelCalls !== undefined ? { calls: r.modelCalls } : {}) });
+    if (r) io.err(`  ${status === "ok" ? style(io, "green", "ok") : style(io, "red", status)} · ${formatUsd(r.costUsd ?? 0)}${sim} · trace ${r.traceId ?? "?"}`);
+    if (error) io.err(`  ${style(io, "red", "error")}: ${terminalSafe(error)}`);
+  }
+  const ok = results.filter((r) => r.status === "ok" && !r.error).length;
   const total = results.reduce((sum, r) => sum + r.costUsd, 0);
+  const totals = { costUsd: total, simulatedCostUsd: results.reduce((sum, r) => sum + (r.simulatedCostUsd ?? 0), 0), simulatedCalls: results.reduce((sum, r) => sum + (r.simulatedCalls ?? 0), 0), calls: results.reduce((sum, r) => sum + (r.modelCalls ?? 0), 0) };
+  // A task that did not end ok and kept its progress: the command that finishes it, not a new list run.
+  const unfinished: { task: string; command: string }[] = [];
+  for (const [i, r] of results.entries()) {
+    if (r.status === "ok") continue;
+    const cp = fileCheckpoint(checkpointPath(resolvePaths(args, io).forgeDir, def.name, r.task), { workflow: def.name, task: r.task });
+    if (!progressWorthKeeping(await cp.load(), await cp.loadGiven(), await cp.loadNotes())) continue;
+    const folder = folders[i];
+    unfinished.push({ task: r.task, command: `forge workflow run ${def.name} ${shellQuote(r.task)} --resume${folder ? ` --save ${shellQuote(folder)} --force` : ""}` });
+  }
   if (args.values["json"]) printJson(io, results);
   else {
-    io.out(table(["task", "status", "cost", "trace"], results.map((r) => [terminalSafe(truncate(r.task, 60)), r.status, `${formatUsd(r.costUsd)}${r.simulated ? " sim" : ""}`, r.traceId ?? (r.error ? truncate(r.error, 60) : "")])));
-    io.out(`${ok}/${results.length} ok · ${formatUsd(total)}${results.some((r) => r.simulated) ? " (simulated by an offline provider: not spent)" : ""} · ${save !== undefined ? `outputs in ${terminalSafe(save)}/` : "outputs: forge trace <trace> --outputs"}`);
+    io.out(table(["task", "status", "cost", "trace"], results.map((r) => [terminalSafe(cutChars(r.task, 60)), r.error && r.status === "ok" ? "ok (not saved)" : r.status, `${formatUsd(r.costUsd)}${r.simulatedCalls ? " sim" : ""}`, r.traceId ?? (r.error ? terminalSafe(cutChars(r.error, 60)) : "")])));
+    const saved = results.filter((r) => r.saved).length;
+    io.out(`${ok}/${results.length} ok · ${formatUsd(total)}${simulatedNote(totals)} · ${save !== undefined && saved ? `outputs in ${terminalSafe(save)}/` : "outputs: forge trace <trace> --outputs"}`);
+    if (unfinished.length) {
+      io.out(`\nProgress saved — to finish ${unfinished.length === 1 ? "that run" : "those runs"} (only the steps that did not end ok run):`);
+      for (const u of unfinished) io.out(`  ${terminalSafe(u.command)}`);
+    }
   }
   return ok === results.length ? 0 : 1;
 }
 
+/** The first `max` characters (code points, so an emoji is never cut in half), "…" when cut. */
+function cutChars(s: string, max: number): string {
+  const chars = [...s];
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : s;
+}
+
+/** A word for a POSIX shell: as it is when plain, else in single quotes. */
+function shellQuote(s: string): string {
+  return /^[A-Za-z0-9_./:-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+/** --node-model <node>=<model> and --node-effort <node>=<level> as { node: { model, effort } }. */
+function nodeSettingFlags(args: CommandArgs): Record<string, Record<string, string>> {
+  const raw: Record<string, Record<string, string>> = {};
+  for (const [flag, key] of [["node-model", "model"], ["node-effort", "effort"]] as const) {
+    for (const pair of (args.values[flag] as string[] | undefined) ?? []) {
+      const eq = pair.indexOf("=");
+      if (eq <= 0) throw new ValidationError(`--${flag} takes <node>=<${key === "model" ? "model" : "level"}>, e.g. --${flag} implement=${key === "model" ? "codex:gpt-5.5" : "max"}`);
+      (raw[pair.slice(0, eq).trim()] ??= {})[key] = pair.slice(eq + 1).trim();
+    }
+  }
+  return raw;
+}
+
 /**
  * `--save <dir>` (with `--force` to write into a folder that has files): the folder, checked before anything
- * runs — a run that would end in "not empty" is not paid for. Undefined without --save.
+ * runs — a run that would end in "not empty" or "cannot write there" is not paid for. Undefined without --save.
  */
 async function saveTarget(args: CommandArgs, io: Io): Promise<string | undefined> {
   const save = args.values["save"];
@@ -375,8 +448,24 @@ async function saveTarget(args: CommandArgs, io: Io): Promise<string | undefined
   if (save === undefined) return undefined;
   if (typeof save !== "string" || !save.trim()) throw new ValidationError("--save needs a folder");
   const dir = resolve(io.cwd, save);
-  const st = await stat(dir).catch(() => undefined);
+  // Only a folder that is not there yet is new: any other error (a file on the way, no permission) is said now.
+  const look = (p: string) =>
+    stat(p).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT") return undefined;
+      throw new ValidationError(`--save: cannot use ${save}: ${err.code === "ENOTDIR" ? "a file is in its way" : (err.code ?? err.message)}`);
+    });
+  const st = await look(dir);
   if (st && !st.isDirectory()) throw new ValidationError(`--save: ${save} is a file, not a folder`);
   if (st && !args.values["force"] && (await readdir(dir)).length) throw new ValidationError(`--save: ${save} is not empty (--force writes into it)`);
+  // The folder, or the nearest one above it that is there, must take new files.
+  let at = dir;
+  for (let s = st; !s; ) {
+    const up = dirname(at);
+    if (up === at) break;
+    at = up;
+    s = await look(at);
+    if (s && !s.isDirectory()) throw new ValidationError(`--save: cannot make ${save}: ${at} is a file`);
+  }
+  if (!(await access(at, constants.W_OK).then(() => true, () => false))) throw new ValidationError(`--save: cannot write in ${at === dir ? save : at}`);
   return dir;
 }

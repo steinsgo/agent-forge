@@ -245,13 +245,20 @@ export function compareRuns(first: { traceId: string; events: readonly ForgeEven
   const nodes = [...new Set([...A.start.nodes, ...B.start.nodes])];
   const recorded = Boolean(A.start.settings && B.start.settings);
   // By label (or step), not kind: an image output a run could only stand in for with text is the same output.
-  // Unlabelled outputs declared twice on one step (its text and its images) are told apart by kind; an output
-  // declared with several stand-ins gets a row per stand-in, paired by the step it came from.
-  const declared = [...(A.start.outputs ?? []), ...(B.start.outputs ?? [])];
-  const onStep = (node: string) => declared.filter((d) => d.node === node && !d.label);
-  const standIn = (o: ResolvedOutput) => (o.status === "partial" && declared.some((d) => d.node === o.node && (d.fallback?.length ?? 0) > 1) ? (o.from ?? "") : "");
-  const key = (o: ResolvedOutput) => JSON.stringify([o.label ?? o.node, !o.label && onStep(o.node).length > 1 ? o.type : "", standIn(o)]);
-  const keys = [...new Set([...A.outputs.map(key), ...B.outputs.map(key)])];
+  // Unlabelled outputs declared twice on one step in one run (its text and its images) are told apart by kind.
+  const twice = (s: Side, node: string) => (s.start.outputs ?? []).filter((d) => d.node === node && !d.label).length > 1;
+  const key = (o: ResolvedOutput) => JSON.stringify([o.label ?? o.node, !o.label && (twice(A, o.node) || twice(B, o.node)) ? o.type : ""]);
+  // A row per output: each run's entry, or its first stand-in. When both runs stood in for it with the same
+  // several steps, a row per stand-in, paired by the step it came from.
+  const pairs: { oa: ResolvedOutput | undefined; ob: ResolvedOutput | undefined; standIn: string }[] = [];
+  for (const k of new Set([...A.outputs.map(key), ...B.outputs.map(key)])) {
+    const la = A.outputs.filter((o) => key(o) === k);
+    const lb = B.outputs.filter((o) => key(o) === k);
+    const froms = (l: ResolvedOutput[]) => l.map((o) => o.from ?? "").sort().join("\n");
+    if (la.length > 1 && [...la, ...lb].every((o) => o.status === "partial") && froms(la) === froms(lb)) {
+      for (const oa of la) pairs.push({ oa, ob: lb.find((o) => o.from === oa.from), standIn: oa.from ?? "" });
+    } else pairs.push({ oa: la[0], ob: lb[0], standIn: "" });
+  }
   // Reused: the re-run took that step over from the other run, and both runs' output came from that step.
   const reusedBy = (s: Side, o: ResolvedOutput | undefined, other: Side, oo: ResolvedOutput | undefined) =>
     Boolean(o?.from && o.from === oo?.from && s.restored.has(o.from) && s.start.rerunOf?.traceId === other.run.traceId);
@@ -260,9 +267,7 @@ export function compareRuns(first: { traceId: string; events: readonly ForgeEven
     x
       ? { type: x.type, status: x.status, ...(x.reason ? { reason: x.reason } : {}), ...(x.text !== undefined ? { text: x.text } : {}), ...(x.artifacts ? { images: files(x), paths: x.artifacts.map((f) => f.path) } : {}) }
       : null;
-  const outputs = keys.map((k): ComparedOutput => {
-    const oa = A.outputs.find((o) => key(o) === k);
-    const ob = B.outputs.find((o) => key(o) === k);
+  const outputs = pairs.map(({ oa, ob, standIn }): ComparedOutput => {
     const o = (oa ?? ob) as ResolvedOutput;
     const reused = reusedBy(B, ob, A, oa) ? "B reused A's" : reusedBy(A, oa, B, ob) ? "A reused B's" : undefined;
     const mixed = Boolean(oa && ob && oa.type !== ob.type);
@@ -273,7 +278,7 @@ export function compareRuns(first: { traceId: string; events: readonly ForgeEven
         ? oa?.text !== undefined && oa.text === ob?.text
         : Boolean(reused) || (files(oa).length > 0 && JSON.stringify(oa?.artifacts?.map((f) => f.path)) === JSON.stringify(ob?.artifacts?.map((f) => f.path)));
     // A row per stand-in says which one it is.
-    const label = `${o.label ?? o.node}${standIn(o) ? ` (stand-in from ${standIn(o)})` : ""}`;
+    const label = `${o.label ?? o.node}${standIn ? ` (stand-in from ${standIn})` : ""}`;
     return { label, node: o.node, type: o.type, a: state(oa), b: state(ob), same, ...(reused ? { reused } : {}), ...(diff ? { diff } : {}) };
   });
   return {

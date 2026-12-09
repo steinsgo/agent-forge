@@ -117,6 +117,9 @@ export interface EvalCaseSummary {
   /** The first attempt that ran: its trace, and whether it ran a workflow that declares outputs (two runs' can be compared). */
   traceId?: string;
   workflowOutputs?: true;
+  /** With several attempts, the first that passed and the first that failed (a change is compared on those). */
+  passedTraceId?: string;
+  failedTraceId?: string;
 }
 
 export function summarizeCases(cases: readonly EvalCaseResult[]): EvalCaseSummary[] {
@@ -128,6 +131,8 @@ export function summarizeCases(cases: readonly EvalCaseResult[]): EvalCaseSummar
     const passed = ran.filter((r) => r.pass).length;
     const unpriced = [...new Set(ran.flatMap((r) => r.unpriced ?? []))].sort();
     const first = ran.find((r) => r.traceId);
+    const firstPassed = ran.find((r) => r.traceId && r.pass);
+    const firstFailed = ran.find((r) => r.traceId && !r.pass);
     return {
       id,
       attempts: ran.length,
@@ -139,6 +144,8 @@ export function summarizeCases(cases: readonly EvalCaseResult[]): EvalCaseSummar
       ...(unpriced.length ? { unpriced } : {}),
       ...(first?.traceId ? { traceId: first.traceId } : {}),
       ...(first?.outputs?.length ? { workflowOutputs: true as const } : {}),
+      ...(ran.length > 1 && firstPassed?.traceId ? { passedTraceId: firstPassed.traceId } : {}),
+      ...(ran.length > 1 && firstFailed?.traceId ? { failedTraceId: firstFailed.traceId } : {}),
     };
   });
 }

@@ -1,4 +1,4 @@
-import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import type { ForgeEvent } from "../core/events.js";
@@ -32,7 +32,8 @@ export function printOutputs(io: Io, outputs: readonly ResolvedOutput[]): void {
  * (255 bytes, with the "01 " and " (partial).txt" put around it).
  */
 export function outputFileName(s: string): string {
-  const clean = s.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+  // Path and control characters, C1 controls and the marks that turn text around (a name that reads "txt.exe").
+  const clean = s.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
   const ext = /\.[A-Za-z0-9]{1,8}$/.exec(clean)?.[0] ?? "";
   let stem = "";
   let bytes = Buffer.byteLength(ext);
@@ -76,6 +77,18 @@ export async function saveOutputs(
 ): Promise<string[]> {
   await mkdir(dir, { recursive: true });
   if (!force && (await readdir(dir)).length) throw new ValidationError(`${dir} is not empty (--force writes into it)`);
+  if (force) {
+    // What an earlier save wrote here (the numbered files its outputs.txt lists) goes first: a partial stand-in
+    // left next to this run's final text would read as part of it. Other files are left as they are.
+    const before = await readFile(join(dir, "outputs.txt"), "utf8").catch(() => undefined);
+    if (before !== undefined) {
+      for (const name of await readdir(dir)) {
+        if (!/^\d{2,3} /.test(name) || !before.includes(name)) continue;
+        const s = await lstat(join(dir, name)).catch(() => undefined);
+        if (s && !s.isDirectory()) await unlink(join(dir, name));
+      }
+    }
+  }
   const written: string[] = [];
   const used = new Set<string>();
   const put = async (name: string, data: Uint8Array | string): Promise<string> => {

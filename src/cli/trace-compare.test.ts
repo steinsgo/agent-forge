@@ -141,6 +141,30 @@ describe("compareRuns rows", () => {
   });
 });
 
+describe("compareRuns rows after the twenty-fourth review", () => {
+  const ts = (s: number) => new Date(Date.UTC(2026, 11, 9, 12, 0, s)).toISOString();
+  const node = (t: number, id: string, extra: Record<string, unknown>) => ({ type: "workflow.node", workflow: "w", node: id, status: "ok", ...extra, ts: ts(t) });
+  const run = (t: number, outputs: unknown[], nodes: Record<string, unknown>[]) =>
+    [{ type: "workflow.start", workflow: "w", task: "t", nodes: ["research", "critique", "write", "spec", "cover"], outputs, ts: ts(t) }, ...nodes, { type: "workflow.end", workflow: "w", status: "ok", durationMs: 1, ts: ts(t + 9) }] as unknown as ForgeEvent[];
+
+  it("pairs a final output with the other run's first stand-in on one row, not three 'not declared' ones", () => {
+    const outputs = [{ node: "write", type: "text", fallback: ["research", "critique"], label: "Report" }];
+    const a = run(0, outputs, [node(1, "research", { output: "facts" }), node(2, "critique", { output: "notes" }), node(3, "write", { status: "error", detail: "token cap" })]);
+    const b = run(20, outputs, [node(21, "research", { output: "facts" }), node(22, "critique", { output: "notes" }), node(23, "write", { output: "the report" })]);
+    const c = compareRuns({ traceId: "trace_a", events: a }, { traceId: "trace_b", events: b });
+    expect(c.outputs.map((o) => [o.label, o.a?.status, o.a && "text" in o.a ? o.a.text : undefined, o.b?.status])).toEqual([["Report", "partial", "facts", "final"]]);
+    expect(c.outputs[0]?.diff?.map((d) => `${d.op}${d.line}`)).toEqual(["-facts", "+the report"]);
+  });
+
+  it("keeps an unlabelled image output on one row when a run could only stand in for it with text", () => {
+    const outputs = [{ node: "cover", type: "image", fallback: ["spec"] }];
+    const a = run(0, outputs, [node(1, "spec", { output: '{"title":"T"}' }), node(2, "cover", { artifacts: [{ path: "trace_a/cover.svg", mime: "image/svg+xml", bytes: 10 }] })]);
+    const b = run(20, outputs, [node(21, "spec", { output: "no JSON here" }), node(22, "cover", { status: "error", detail: "no title" })]);
+    const c = compareRuns({ traceId: "trace_a", events: a }, { traceId: "trace_b", events: b });
+    expect(c.outputs.map((o) => [o.label, o.a?.type, o.b?.type])).toEqual([["cover", "image", "text"]]);
+  });
+});
+
 describe("forge trace --compare", () => {
   let dir: string;
   beforeEach(async () => {

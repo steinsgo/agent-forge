@@ -12,7 +12,7 @@ import { ScriptedProvider } from "../providers/scripted.js";
 import { forgeMcpTools } from "../serve/forge-tools.js";
 import { workspacePaths } from "../storage/workspace.js";
 import { readTrace } from "../tracing/recorder.js";
-import { checkEditsRestorable, EDIT_MAX, givenAgain, givenStillFits, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedWorkflowRun, stepsToRerun, type RecordedWorkflowRun } from "./rerun.js";
+import { checkEditsRestorable, checkSettingsRun, EDIT_MAX, givenAgain, givenStillFits, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedWorkflowRun, stepsRunning, stepsToRerun, type RecordedWorkflowRun } from "./rerun.js";
 
 // Running steps of a finished workflow run again (ROADMAP 149): the chosen steps and the ones after
 // them run; every other step's result — its text and its images — comes from the run's trace.
@@ -277,6 +277,25 @@ describe("a note through a failed re-run and its retry (R17)", () => {
     expect(t.events.find((e) => e.type === "workflow.start")).toMatchObject({ notes: { review: "warmer" } });
     // A new note is for a new run or a re-run, not a retry.
     expect((await post({ task: "Launch day", resume: true, notes: { review: "x" } })).error).toBeDefined();
+  });
+});
+
+describe("the steps that run, for notes and settings (R24)", () => {
+  const nodes = [{ id: "research" }, { id: "draft", deps: ["research"] }, { id: "review", deps: ["draft"] }, { id: "cover", deps: ["draft"] }];
+  const ok = { status: "ok" as const, attempts: 1, durationMs: 0, output: "x" };
+  it("in a re-run, a step that failed in the recorded run runs again too; in a resume, what did not finish", () => {
+    // research failed: only nothing is reused, so research runs again although only review was named.
+    const failed = { workflow: "w", task: "t", nodes: {}, ended: true } as RecordedWorkflowRun;
+    expect(stepsRunning(nodes, { recorded: failed, again: ["review"] }, {})).toEqual(["research", "draft", "review", "cover"]);
+    expect(() => checkSettingsRun({ research: { effort: "low" } }, stepsRunning(nodes, { recorded: failed, again: ["review"] }, {}))).not.toThrow();
+    // All ok: only the step named and what follows it; a given or edited step does not run.
+    const done = { workflow: "w", task: "t", nodes: { research: ok, draft: ok, review: ok, cover: ok }, ended: true } as RecordedWorkflowRun;
+    expect(stepsRunning(nodes, { recorded: done, again: ["review"] }, {})).toEqual(["review"]);
+    expect(stepsRunning(nodes, { recorded: done, again: ["review", "cover"] }, {}, ["draft"])).toEqual(["review", "cover"]);
+    expect(stepsRunning(nodes, {}, { draft: "mine" })).toEqual(["research", "review", "cover"]);
+    // A resume: the steps whose saved result is not ok.
+    expect(stepsRunning(nodes, { saved: { research: ok, draft: ok, review: { status: "error" } } }, {})).toEqual(["review", "cover"]);
+    expect(() => checkSettingsRun({ draft: { effort: "low" } }, stepsRunning(nodes, { saved: { research: ok, draft: ok } }, {}))).toThrow("draft does not run in this run");
   });
 });
 

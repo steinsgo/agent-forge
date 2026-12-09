@@ -2275,7 +2275,9 @@ function outputItem(pg, T, x, i) {
     actions.push(copyButton(() => x.text, "Copy text"));
     // The post as numbered image cards, on the Covers & cards page (nothing is run or saved).
     // The declared output's step: in a workflow, cards drawn from it (a stand-in's text now, its own later).
-    if (x.text.trim()) actions.push(h("a", { class: "btn", href: `#/render?trace=${encodeURIComponent(T.traceId)}&node=${encodeURIComponent(x.node)}`, title: "Open this text on the Covers & cards page" }, "Make cards"));
+    // A stand-in names the step it came from: an output with several stand-ins has an entry for each.
+    const fromStep = x.state === "partial" && x.from ? `&from=${encodeURIComponent(x.from)}` : "";
+    if (x.text.trim()) actions.push(h("a", { class: "btn", href: `#/render?trace=${encodeURIComponent(T.traceId)}&node=${encodeURIComponent(x.node)}${fromStep}`, title: "Open this text on the Covers & cards page" }, "Make cards"));
   }
   if (shown && !several) for (const a of x.artifacts ?? []) actions.push(...imageActions(a));
   const note =
@@ -4670,7 +4672,7 @@ function renderEvalRun(pg, d) {
                 h("span", { class: "mono" }, c.id),
                 // A workflow case in both runs: what each delivered, side by side.
                 c.base?.workflowOutputs && c.head?.workflowOutputs && typeof c.base.traceId === "string" && typeof c.head.traceId === "string"
-                  ? [" ", h("a", { class: "small", href: compareHref(c.base.traceId, c.head.traceId), title: "This case's outputs in both runs, side by side" }, "compare outputs")]
+                  ? [" ", evalCompareLink(c)]
                   : null,
               ),
               chip(EVAL_CHANGE[c.change] ?? { tone: "neutral", icon: "dot", label: String(c.change) }),
@@ -4913,7 +4915,7 @@ function studioPage(route) {
     liveRefresh: false,
     fetch: async () => null,
     // "Make cards" on a workflow run's text output: ?trace=<id>&node=<step> fills in that text.
-    from: { trace: route?.query.get("trace") ?? "", node: route?.query.get("node") ?? "" },
+    from: { trace: route?.query.get("trace") ?? "", node: route?.query.get("node") ?? "", step: route?.query.get("from") ?? "" },
     controls: (pg) => studio(pg),
     render: () => null,
     destroy: (pg) => {
@@ -5240,7 +5242,9 @@ function studio(pg) {
         const T = prepareTrace(resp, pg.from.trace);
         const wfStart = T.events.find((e) => e.type === "workflow.start");
         const entries = workflowOutputs(T, wfStart, T.events.some((e) => e.type === "workflow.end")).filter((x) => typeof x.text === "string" && x.text.trim());
-        const entry = entries.find((x) => x.node === pg.from.node) ?? entries.find((x) => x.from === pg.from.node);
+        const entry = pg.from.step
+          ? entries.find((x) => x.node === pg.from.node && x.from === pg.from.step)
+          : (entries.find((x) => x.node === pg.from.node) ?? entries.find((x) => x.from === pg.from.node));
         if (!entry) throw new Error(`step ${pg.from.node} of that run has no text output`);
         text.value = entry.text;
         prefilled = entry.text;
@@ -5518,22 +5522,29 @@ function renderCompare({ a, b }) {
       : h("p", { class: "muted small" }, "Every step ran with the same model and effort settings.");
   // Outputs by label (or step), in A's order, then B's extra ones — not by kind: an image output a run
   // could only stand in for with text is still the same output. Unlabelled outputs declared twice on one step
-  // (its text and its images) are told apart by kind; one with several stand-ins gets a row per stand-in.
-  const declared = [a, b].flatMap((s) => (Array.isArray(s.start.outputs) ? s.start.outputs : [])).filter((d) => d && typeof d.node === "string");
-  const standIn = (x) => (x.state === "partial" && declared.some((d) => d.node === x.node && Array.isArray(d.fallback) && d.fallback.length > 1) ? String(x.from ?? "") : "");
-  const key = (x) => JSON.stringify([x.label || x.node, !x.label && declared.filter((d) => d.node === x.node && !d.label).length > 1 ? x.type : "", standIn(x)]);
-  const keys = [...new Set([...a.outputs.map(key), ...b.outputs.map(key)])];
+  // in one run (its text and its images) are told apart by kind — as compare.ts pairs them.
+  const twice = (s, node) => (Array.isArray(s.start.outputs) ? s.start.outputs : []).filter((d) => d && d.node === node && !d.label).length > 1;
+  const key = (x) => JSON.stringify([x.label || x.node, !x.label && (twice(a, x.node) || twice(b, x.node)) ? x.type : ""]);
+  // A row per output: each run's entry, or its first stand-in; a row per stand-in when both runs stood in
+  // for it with the same several steps, paired by the step it came from.
+  const pairs = [];
+  for (const k of new Set([...a.outputs.map(key), ...b.outputs.map(key)])) {
+    const la = a.outputs.filter((x) => key(x) === k);
+    const lb = b.outputs.filter((x) => key(x) === k);
+    const froms = (l) => l.map((x) => String(x.from ?? "")).sort().join("\n");
+    if (la.length > 1 && [...la, ...lb].every((x) => x.state === "partial") && froms(la) === froms(lb)) {
+      for (const xa of la) pairs.push({ xa, xb: lb.find((x) => x.from === xa.from), standIn: String(xa.from ?? "") });
+    } else pairs.push({ xa: la[0], xb: lb[0], standIn: "" });
+  }
   const stateNote = (x) => (!x ? "Not declared in this run" : x.state === "final" ? "" : x.state === "partial" ? `Partial: ${x.reason}` : x.reason || x.state);
   // Each cell says which run it is: on a narrow screen B's comes under A's.
   const cellHead = (name, x) => h("div", { class: "cmp-cell-head" }, h("span", { class: "cmp-badge" }, name), stateNote(x) ? h("span", { class: "muted small" }, stateNote(x)) : null);
   // A step a re-run took over from the other run as it was (its files are copied, so their paths differ) —
   // when both runs' output came from that step.
   const reusedFrom = (s, x, o, ox) => x?.ev?.detail === "restored from checkpoint" && x.from === ox?.from && s.start.rerunOf?.traceId === o.T.traceId;
-  const rows = keys.map((k) => {
-    const xa = a.outputs.find((x) => key(x) === k);
-    const xb = b.outputs.find((x) => key(x) === k);
+  const rows = pairs.map(({ xa, xb, standIn }) => {
     const x = xa ?? xb;
-    const title = `${x.label || x.node}${standIn(x) ? ` (stand-in from ${standIn(x)})` : ""}`;
+    const title = `${x.label || x.node}${standIn ? ` (stand-in from ${standIn})` : ""}`;
     const reused = reusedFrom(b, xb, a, xa) ? " (B reused A's: not run again)" : reusedFrom(a, xa, b, xb) ? " (A reused B's: not run again)" : "";
     let cells;
     let summary = "";
@@ -5582,6 +5593,21 @@ function renderCompare({ a, b }) {
       rows.length ? rows : h("p", { class: "muted" }, "Neither run declares outputs."),
     ),
   ];
+}
+
+/**
+ * "compare outputs" for a workflow case in two eval runs: the first attempt of each — or, when the case got
+ * better or worse over several attempts, an attempt that passed next to one that failed.
+ */
+function evalCompareLink(c) {
+  const pick = (s, want) => (typeof s?.[want] === "string" ? s[want] : s.traceId);
+  const [a, b, which] =
+    c.change === "regressed"
+      ? [pick(c.base, "passedTraceId"), pick(c.head, "failedTraceId"), "an attempt that passed before, one that failed now"]
+      : c.change === "improved"
+        ? [pick(c.base, "failedTraceId"), pick(c.head, "passedTraceId"), "an attempt that failed before, one that passes now"]
+        : [c.base.traceId, c.head.traceId, "the first attempt of each"];
+  return h("a", { class: "small", href: compareHref(a, b), title: `This case's outputs in both runs, side by side: ${which}` }, "compare outputs");
 }
 
 /**

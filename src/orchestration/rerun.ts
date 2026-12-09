@@ -117,6 +117,23 @@ export function stepsReused(nodes: readonly { id: string; deps?: readonly string
   return nodes.filter((n) => reused.has(n.id)).map((n) => n.id);
 }
 
+/**
+ * The steps that run in this run, for checking what is set for them (notes, a model or effort): in a re-run
+ * every step not reused from the recorded run (a step that failed there runs again too), in a resume every
+ * step whose saved result is not ok, else all — minus steps edited or given by hand.
+ */
+export function stepsRunning(
+  nodes: readonly { id: string; deps?: readonly string[] }[],
+  run: { recorded?: RecordedWorkflowRun; again?: readonly string[]; saved?: Readonly<Record<string, { status: string }>> },
+  given: Readonly<Record<string, string>>,
+  edited: readonly string[] = [],
+): string[] {
+  const reused = run.recorded ? new Set(stepsReused(nodes, run.recorded, run.again ?? [])) : new Set<string>();
+  return nodes
+    .map((n) => n.id)
+    .filter((id) => !reused.has(id) && !edited.includes(id) && given[id] === undefined && (!run.saved || run.saved[id]?.status !== "ok"));
+}
+
 /** The steps a re-run of `steps` runs: those, and every step that depends on them (directly or not), in the definition's order. */
 export function stepsToRerun(nodes: readonly { id: string; deps?: readonly string[] }[], steps: readonly string[]): string[] {
   const known = new Set(nodes.map((n) => n.id));

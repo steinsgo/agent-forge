@@ -18,7 +18,7 @@ import { fileArtifactStore, parseArtifactPath, readArtifact } from "../orchestra
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
 import { applyNodeSettings, checkNodeSettings, modelSuggestions, parseNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles, workflowFileProblems } from "../orchestration/workflow-file.js";
-import { checkEditsRestorable, checkSettingsRun, givenAgain, givenStillFits, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedWorkflowRun, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { checkEditsRestorable, checkSettingsRun, givenAgain, givenStillFits, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedWorkflowRun, rerunCheckpoint, stepsRunning, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { isRecord } from "../mcp/jsonrpc.js";
 import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
@@ -638,10 +638,13 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
               : body["resume"] === true
                 ? givenStillFits(await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).loadGiven(), def.nodes).given
                 : parseGiven(body["given"], def.nodes);
-            const notes = savedNotes ?? parseStepNotes(body["notes"], (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
+            // The steps that run: notes and settings for the others would not be used, yet would be recorded as set.
+            const savedNodes = body["resume"] === true ? await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).load() : undefined;
+            const running = stepsRunning(def.nodes, recorded ? { recorded, again } : savedNodes ? { saved: savedNodes } : {}, given, Object.keys(edits));
+            const notes = savedNotes ?? parseStepNotes(body["notes"], running, new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
             // Model and effort per node for this run only ("settings": { "<node>": { "model", "effort" } }).
             const overrides = parseNodeSettings(body["settings"], def.name, def.nodes);
-            if (body["resume"] !== true) checkSettingsRun(overrides, (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined));
+            checkSettingsRun(overrides, running);
             await dashboardBudget(); // budgets.json as it is now
             const forge = await getForge();
             await forge.reloadPricing(); // and pricing.json
