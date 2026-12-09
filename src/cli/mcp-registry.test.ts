@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
@@ -22,11 +23,12 @@ const ENTRIES = [
     remotes: [{ type: "streamable-http", url: "https://mcp.acme.dev/mcp", headers: [{ name: "Authorization", isRequired: true, isSecret: true, value: "Bearer {api_key}", variables: { api_key: { isRequired: true, isSecret: true, description: "Your Acme key" } } }] }],
     packages: [{ registryType: "npm", identifier: "@acme/weather-mcp", version: "2.1.0", transport: { type: "stdio" }, environmentVariables: [{ name: "ACME_API_KEY", isRequired: true, isSecret: true }, { name: "ACME_UNITS", description: "metric or imperial" }] }],
   }),
-  entry("com.example/weather-sse", { remotes: [{ type: "sse", url: "https://example.com/sse" }] }),
+  entry("com.example/weather-sse", { description: "SSE only \u202etxt.exe \u009b2J", remotes: [{ type: "sse", url: "https://example.com/sse" }] }),
   entry("dev.old/weather", { remotes: [{ type: "streamable-http", url: "https://old.dev/mcp" }] }, "deprecated"),
   entry("ai.region/weather-eu", { remotes: [{ type: "streamable-http", url: "https://{host}/mcp", variables: { host: { isRequired: true, choices: ["eu.region.ai", "us.region.ai"] } } }] }),
 ];
 
+const TAG = createHash("sha256").update("io.github.acme/weather").digest("hex").slice(0, 8).toUpperCase();
 let dir: string;
 let ws: string;
 let registry: Server;
@@ -89,12 +91,18 @@ describe("forge mcp search", () => {
     expect(lines.map((l) => l.split(/\s+/)[0] ?? "").filter((n) => n.includes("/"))).toEqual(["io.github.acme/weather", "dev.old/weather", "ai.region/weather-eu", "com.example/weather-sse"]);
     expect(row("io.github.acme/weather")).toMatch(/2\.1\.0 +remote, npm +Forecasts \\u001b\[31mand alerts\\u001b\[0m/);
     expect(row("dev.old/weather")).toContain("remote (deprecated)");
-    expect(row("com.example/weather-sse")).toMatch(/1\.0\.0 +- +A server/);
+    expect(row("com.example/weather-sse")).toMatch(/1\.0\.0 +- +SSE only \\u202etxt\.exe \\u009b2J$/);
     expect(io.stdout.join("\n")).toContain('"-" means forge cannot add it, and forge mcp add says why');
 
     const json = testIo();
     expect(await main(["mcp", "search", "weather-eu", "--json"], json)).toBe(0);
     expect(JSON.parse(json.stdout.join("\n"))).toMatchObject({ servers: [{ name: "ai.region/weather-eu", ways: ["remote"] }], more: false });
+    // --json too: bidi and C1 characters come out as \u escapes (the same JSON, inert on a terminal).
+    const raw = testIo();
+    expect(await main(["mcp", "search", "weather-sse", "--json"], raw)).toBe(0);
+    expect(raw.stdout.join("\n")).not.toMatch(/[\u202e\u009b]/);
+    expect(raw.stdout.join("\n")).toContain("\\u202e");
+    expect((JSON.parse(raw.stdout.join("\n")) as { servers: { description: string }[] }).servers[0]?.description).toBe("SSE only \u202etxt.exe \u009b2J");
   });
 });
 
@@ -107,10 +115,10 @@ describe("forge mcp add <namespace/name>", () => {
     expect(io.stdout).toEqual([
       "added weather in .forge/mcp.json from the MCP Registry: io.github.acme/weather 2.1.0",
       "  connects to remote https://mcp.acme.dev/mcp",
-      "  set MCP_WEATHER_API_KEY where forge runs (secret) — Your Acme key",
+      `  set MCP_WEATHER_${TAG}_API_KEY where forge runs (secret) — Your Acme key`,
       "  registry entries are their publishers', not forge's: review it (forge mcp list), then forge mcp trust",
     ]);
-    expect((await config()).mcpServers["weather"]).toEqual({ type: "http", url: "https://mcp.acme.dev/mcp", headers: { Authorization: "Bearer ${MCP_WEATHER_API_KEY}" } });
+    expect((await config()).mcpServers["weather"]).toEqual({ type: "http", url: "https://mcp.acme.dev/mcp", headers: { Authorization: `Bearer \${MCP_WEATHER_${TAG}_API_KEY}` } });
     expect(await trusted()).toBe(false);
     const list = testIo();
     expect(await main(["mcp", "list"], list)).toBe(0);
@@ -137,6 +145,10 @@ describe("forge mcp add <namespace/name>", () => {
     const sse = testIo();
     expect(await main(["mcp", "add", "com.example/weather-sse"], sse)).toBe(1);
     expect(sse.stderr[0]).toBe("forge mcp: forge cannot add com.example/weather-sse: its remote uses the legacy SSE transport (forge connects over Streamable HTTP)");
+    // A secret variable that is already set would be sent to this server: said so.
+    const set = testIo({ FORGE_MCP_REGISTRY: base, [`MCP_ACME2_${TAG}_API_KEY`]: "sk-already" });
+    expect(await main(["mcp", "add", "io.github.acme/weather", "--name", "acme2"], set)).toBe(0);
+    expect(set.stdout).toContain(`  warning: MCP_ACME2_${TAG}_API_KEY is already set where forge runs: its value will be sent to this server`);
     const missing = testIo();
     expect(await main(["mcp", "add", "io.github.acme/nothing"], missing)).toBe(1);
     expect(missing.stderr[0]).toBe('forge mcp: the MCP Registry has no server "io.github.acme/nothing" (forge mcp search <word> finds names)');

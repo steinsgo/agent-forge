@@ -83,7 +83,11 @@ async function addFromRegistry(registryName: string, args: CommandArgs, io: Io, 
   }
   io.out(`${replaced ? "replaced" : "added"} ${style(io, "bold", name)} in ${shown} from the MCP Registry: ${entry.name} ${terminalSafe(entry.version)}`);
   io.out(style(io, "gray", `  ${plan.kind === "remote" ? "connects to" : "runs"} ${terminalSafe(plan.source)}`));
-  for (const n of plan.needs) io.out(`  set ${n.name} where forge runs${n.secret ? " (secret)" : ""}${n.description ? ` — ${terminalSafe(truncate(n.description, 100))}` : ""}`);
+  for (const n of plan.needs) {
+    io.out(`  set ${n.name} where forge runs${n.secret ? " (secret)" : ""}${n.description ? ` — ${terminalSafe(truncate(n.description, 100))}` : ""}`);
+    // Already set: whatever it holds now goes to this server once the config is trusted.
+    if (io.env[n.name] !== undefined) io.out(style(io, "yellow", `  warning: ${n.name} is already set where forge runs: its value will be sent to this server`));
+  }
   for (const o of plan.optional) io.out(style(io, "gray", `  optional ${o.kind} ${terminalSafe(o.name)} left out${o.description ? ` — ${terminalSafe(truncate(o.description, 80))}` : ""} (${optionalHint(o, shown)})`));
   for (const w of plan.warnings) io.out(style(io, "yellow", `  warning: ${terminalSafe(w)}`));
   io.out(style(io, "yellow", `  registry entries are their publishers', not forge's: review it (forge mcp list), then forge mcp trust`));

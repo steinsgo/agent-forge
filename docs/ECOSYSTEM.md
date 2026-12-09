@@ -175,21 +175,30 @@ or `-` when it cannot. `forge mcp add <namespace/name>` then writes one entry:
   entry, `--name` picks the name in your config (default: the entry's own name,
   or its publisher's when the name is just `mcp`).
 - **Secrets become `${VAR}` references.** A remote's secret header or URL part
-  is named after the server in your config (`Bearer ${MCP_WEATHER_API_KEY}`),
-  so an entry cannot ask for a variable like `ANTHROPIC_API_KEY`; a package's
-  environment variables keep the names the package reads (`ACME_API_KEY:
-  ${ACME_API_KEY}`), and forge warns when one is a key forge itself uses.
+  is named after the server in your config plus a tag from the entry's full
+  registry name (`Bearer ${MCP_WEATHER_3F9A2C1B_API_KEY}`), so an entry can
+  neither ask for a variable like `ANTHROPIC_API_KEY` nor land on another
+  server's secret; a package's environment variables keep the names the package
+  reads (`ACME_API_KEY: ${ACME_API_KEY}`), and forge warns when one is a key
+  forge itself uses, or when a variable it asks for is already set (its value
+  would go to this server).
   Optional variables with a default become `${NAME:-default}`; other optional
   settings are left out and listed with the flag that adds them.
 - **Values that are not secret** come from `--var NAME=VALUE` (checked against
   the entry's choices) or the entry's default; when one is missing, `add` says
   every `--var` it needs at once.
-- **What it refuses**, saying why: SSE-only remotes, packages forge does not
-  install (OCI images, `.mcpb` bundles, Cargo, NuGet), packages without a
-  pinned version, from another registry, or with runtime arguments that change
-  what `npx`/`uvx` runs (add those yourself after reading them), remotes whose
-  host would come from a secret, and any value from the entry that contains
-  `${` — or would spell one once joined — since forge would expand it.
+- **What it refuses**, saying why: SSE-only remotes; remotes that are not
+  `https://<host>/…` with the host written out (a secret may sit in the path,
+  never in the host, however the URL is spelled); packages forge does not
+  install (OCI images, `.mcpb` bundles, Cargo, NuGet); packages without one
+  exact version (semver for npm, PEP 440 for PyPI — `latest`, `1`, `1.x` are
+  tags or ranges), from another registry, with runtime arguments that change
+  what `npx`/`uvx` runs (add those yourself after reading them), or setting
+  variables that change what gets fetched or loaded (`npm_config_*`, `UV_*`,
+  `PIP_*`, `NODE_*` except `NODE_ENV`, `PYTHON*`, `LD_*`, proxies, CA bundles,
+  `PATH`, `HOME` …); and any value from the entry that contains `${` — or would
+  spell one once joined — or a control or bidi character. `forge mcp list` flags
+  those variables in any config, hand-written ones included.
 - **The config always needs your review afterwards** (`forge mcp list`, then
   `forge mcp trust`), even if it was trusted before: unlike the catalog, an
   entry is its publisher's word, not forge's. Registry text is shown with

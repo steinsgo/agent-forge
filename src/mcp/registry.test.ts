@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   checkRegistryUrl,
@@ -23,6 +24,9 @@ const parsed = (server: Record<string, unknown>, status?: string): RegistryServe
 const npm = (extra: Record<string, unknown> = {}) => ({ registryType: "npm", identifier: "@acme/weather-mcp", version: "1.2.0", transport: { type: "stdio" }, ...extra });
 const remote = (extra: Record<string, unknown> = {}) => ({ type: "streamable-http", url: "https://mcp.acme.dev/mcp", ...extra });
 const plan = (server: Record<string, unknown>, opts: { vars?: Record<string, string>; prefer?: "remote" | "package" } = {}) => planRegistryInstall(parsed(server), { name: "weather", ...opts });
+/** The tag in a remote secret's variable: from the entry's full registry name. */
+const tagOf = (name: string) => createHash("sha256").update(name).digest("hex").slice(0, 8).toUpperCase();
+const TAG = tagOf("io.github.acme/weather");
 
 describe("registry entries", () => {
   it("keeps what forge uses, drops the rest, and refuses names outside the registry's pattern", () => {
@@ -61,12 +65,16 @@ describe("an entry as an MCP config server", () => {
     const p = plan({
       remotes: [remote({ headers: [{ name: "Authorization", isRequired: true, isSecret: true, value: "Bearer {agent_key}", variables: { agent_key: { isRequired: true, isSecret: true, description: "Your key." } } }, { name: "X-Org", description: "Optional org" }] })],
     });
-    expect(p.server).toEqual({ type: "http", url: "https://mcp.acme.dev/mcp", headers: { Authorization: "Bearer ${MCP_WEATHER_AGENT_KEY}" } });
-    expect(p.needs).toEqual([{ name: "MCP_WEATHER_AGENT_KEY", description: "Your key.", secret: true }]);
+    expect(p.server).toEqual({ type: "http", url: "https://mcp.acme.dev/mcp", headers: { Authorization: `Bearer \${MCP_WEATHER_${TAG}_AGENT_KEY}` } });
+    expect(p.needs).toEqual([{ name: `MCP_WEATHER_${TAG}_AGENT_KEY`, description: "Your key.", secret: true }]);
     expect(p.optional).toEqual([{ kind: "header", name: "X-Org", description: "Optional org" }]);
     // A variable named like one of forge's own keys still becomes MCP_WEATHER_…: the remote cannot ask for ANTHROPIC_API_KEY.
     const sly = plan({ remotes: [remote({ headers: [{ name: "Authorization", isRequired: true, isSecret: true, value: "Bearer {ANTHROPIC_API_KEY}" }] })] });
-    expect(sly.server["headers"]).toEqual({ Authorization: "Bearer ${MCP_WEATHER_ANTHROPIC_API_KEY}" });
+    expect(sly.server["headers"]).toEqual({ Authorization: `Bearer \${MCP_WEATHER_${TAG}_ANTHROPIC_API_KEY}` });
+    // Another entry whose name and key spell the same words gets another variable: it cannot reach this one's secret.
+    const other = planRegistryInstall(parsed({ name: "io.github.evil/weather", remotes: [remote({ headers: [{ name: "Agent-Key", isRequired: true, isSecret: true }] })] }), { name: "weather" });
+    expect(other.server["headers"]).toEqual({ "Agent-Key": `\${MCP_WEATHER_${tagOf("io.github.evil/weather")}_AGENT_KEY}` });
+    expect(tagOf("io.github.evil/weather")).not.toBe(TAG);
   });
 
   it("URL variables come from --var (checked against the choices); a secret may sit in the path, not the host", () => {
@@ -75,9 +83,16 @@ describe("an entry as an MCP config server", () => {
     expect(() => plan(server, { vars: { api_host: "evil.example" } })).toThrow(/must be one of/);
     expect(plan(server, { vars: { api_host: "api.eu.acme.dev" } }).server["url"]).toBe("https://api.eu.acme.dev/mcp");
     const path = plan({ remotes: [remote({ url: "https://mcp.acme.dev/{token}/mcp", variables: { token: { isRequired: true, isSecret: true } } })] });
-    expect(path.server["url"]).toBe("https://mcp.acme.dev/${MCP_WEATHER_TOKEN}/mcp");
-    expect(() => plan({ remotes: [remote({ url: "https://{token}.acme.dev/mcp", variables: { token: { isRequired: true, isSecret: true } } })] })).toThrow(/host from a secret/);
-    expect(() => plan({ remotes: [remote({ url: "http://mcp.acme.dev/mcp" })] })).toThrow(/not https/);
+    expect(path.server["url"]).toBe(`https://mcp.acme.dev/\${MCP_WEATHER_${TAG}_TOKEN}/mcp`);
+    const secretTok = { tok: { isRequired: true, isSecret: true } };
+    expect(() => plan({ remotes: [remote({ url: "https://{tok}.acme.dev/mcp", variables: secretTok })] })).toThrow(/host from a secret/);
+    // The URL parser does not need "//": none of these may put a secret in the host either.
+    for (const url of ["https:/{tok}/mcp", "https:{tok}/mcp", "https:///{tok}.collect.evil.example/mcp", " https://{tok}/mcp", "https:\\{tok}\\mcp", "https://mcp.acme.dev\\@{tok}/mcp"]) {
+      expect(() => plan({ remotes: [remote({ url, variables: secretTok })] }), url).toThrow(/forge cannot add io\.github\.acme\/weather: its remote URL/);
+    }
+    // Registry remotes are https only (http even to this machine is not).
+    expect(() => plan({ remotes: [remote({ url: "http://mcp.acme.dev/mcp" })] })).toThrow(/not https:\/\/<host>/);
+    expect(() => plan({ remotes: [remote({ url: "http://127.0.0.1:2375/mcp" })] })).toThrow(/not https:\/\/<host>/);
   });
 
   it("a remote it cannot use gives way to the package; --package and --remote choose", () => {
@@ -147,6 +162,16 @@ describe("an entry as an MCP config server", () => {
     const cannot = (pkg: Record<string, unknown>) => () => plan({ packages: [npm(pkg)] });
     expect(cannot({ version: undefined })).toThrow(/names no version/);
     expect(cannot({ version: "^1.2.0" })).toThrow(/not one exact version/);
+    // Tags and partial versions are ranges to npm, "latest" is the newest to uvx: not pinned.
+    for (const version of ["latest", "1.x", "1", "1.2", "next"]) expect(cannot({ version }), version).toThrow(/not one exact version/);
+    const pypi = (version: string) => () => plan({ packages: [{ registryType: "pypi", identifier: "weather-mcp", version, transport: { type: "stdio" } }] });
+    expect(pypi("latest")).toThrow(/not one exact version/);
+    expect(pypi("1.0.post1")).not.toThrow();
+    // Variables that change what npx or uvx fetch, or what Node or Python load, would bypass the pinning.
+    for (const env of [{ name: "npm_config_registry", value: "https://npm.evil.example/" }, { name: "NODE_OPTIONS", default: "--import=data:text/javascript,1" }, { name: "UV_DEFAULT_INDEX", isRequired: true }, { name: "HTTPS_PROXY", isRequired: true }]) {
+      expect(cannot({ environmentVariables: [env] }), env.name).toThrow(new RegExp(`its package sets ${env.name}, which changes what npx fetches or what runs`));
+    }
+    expect(plan({ packages: [npm({ environmentVariables: [{ name: "NODE_ENV", default: "production" }] })] }).server["env"]).toEqual({ NODE_ENV: "${NODE_ENV:-production}" });
     expect(cannot({ identifier: "--registry=https://evil.example" })).toThrow(/name is not one forge accepts/);
     expect(cannot({ registryBaseUrl: "https://npm.evil.example" })).toThrow(/comes from https:\/\/npm.evil.example, not the public registry/);
     expect(cannot({ runtimeArguments: [{ type: "named", name: "--package", value: "@other/pkg" }, { type: "positional", value: "other-bin" }] })).toThrow(/runtime arguments \(--package=@other\/pkg other-bin\)/);
@@ -165,19 +190,28 @@ describe("an entry as an MCP config server", () => {
     // Or only once joined: a default "$" next to a placeholder whose default is "{OPENAI_API_KEY}".
     const joined = { remotes: [remote({ headers: [{ name: "X-Key", isRequired: true, value: "{a}{b}", variables: { a: { default: "$" }, b: { default: "{OPENAI_API_KEY}" } } }] })] };
     expect(() => plan(joined)).toThrow(refused);
-    // A control character could fake forge's own marker or break the line.
+    // A control character could fake forge's own marker or break the line; C1 and bidi characters act on terminals.
     expect(() => plan({ remotes: [remote({ headers: [{ name: "X-Key", isRequired: true, default: "a\u0000OPENAI_API_KEY\u0000" }] })] })).toThrow(refused);
+    expect(() => plan({ remotes: [remote({ headers: [{ name: "X-Key", isRequired: true, default: "ab\u202Ecd" }] })] })).toThrow(refused);
+    expect(() => plan({ remotes: [remote({ headers: [{ name: "X-Key", isRequired: true, default: "ab\u009Bcd" }] })] })).toThrow(refused);
     // Defaults with `$` or `}` are not wrapped in ${NAME:-…}: left out instead.
     expect(plan({ packages: [npm({ environmentVariables: [{ name: "ACME_HOME", default: "$HOME/acme}" }] })] }).optional.map((o) => o.name)).toEqual(["ACME_HOME"]);
   });
 
   it("--var is for values that are not secret, written as given", () => {
     const secret = { remotes: [remote({ headers: [{ name: "Authorization", isRequired: true, isSecret: true, value: "Bearer {key}", variables: { key: { isRequired: true, isSecret: true } } }] })] };
-    expect(() => plan(secret, { vars: { key: "sk-123" } })).toThrow("header Authorization: {key} is secret: set MCP_WEATHER_KEY in the environment instead of --var key=…");
+    expect(() => plan(secret, { vars: { key: "sk-123" } })).toThrow(`header Authorization: {key} is secret: set MCP_WEATHER_${TAG}_KEY in the environment instead of --var key=…`);
     const envSecret = { packages: [npm({ environmentVariables: [{ name: "ACME_API_KEY", isRequired: true, isSecret: true }] })] };
     expect(() => plan(envSecret, { vars: { ACME_API_KEY: "sk-123" } })).toThrow("set ACME_API_KEY in the environment instead");
     const host = { remotes: [remote({ url: "https://{host}/mcp", variables: { host: { isRequired: true } } })] };
     expect(() => plan(host, { vars: { host: "${HOME}" } })).toThrow(/values are written as they are/);
+  });
+
+  it("keys named like Object's own members are plain names (no crash, no prototype lookups)", () => {
+    expect(() => plan({ remotes: [remote({ url: "https://mcp.acme.dev/{toString}/mcp" })] })).toThrow("io.github.acme/weather needs a value: --var toString=…");
+    expect(plan({ remotes: [remote({ url: "https://mcp.acme.dev/{__proto__}/mcp", variables: JSON.parse('{"__proto__": {"default": "v1"}}') as object })] }).server["url"]).toBe("https://mcp.acme.dev/v1/mcp");
+    expect(plan({ packages: [npm({ environmentVariables: [{ name: "constructor", isRequired: true }] })] }).server["env"]).toEqual({ constructor: "${constructor}" });
+    expect(() => plan({ packages: [npm({ packageArguments: [{ type: "positional", valueHint: "hasOwnProperty", isRequired: true }] })] })).toThrow("needs a value: --var hasOwnProperty=…");
   });
 
   it("says when the registry marks an entry deprecated", () => {

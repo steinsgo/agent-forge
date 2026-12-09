@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline";
 import { describeFileError } from "../storage/workspace.js";
 import type { ApprovalRequest } from "../agents/approval.js";
-import { isSecretEnv } from "../core/env.js";
+import { isSecretEnv, LAUNCHER_ENV } from "../core/env.js";
 import type { EventBus } from "../core/events.js";
 import { isHttpServer, type McpServerConfig } from "../mcp/index.js";
 import { truncate } from "./format.js";
@@ -110,8 +110,8 @@ const askOpts = (o: ApprovalCliOptions) => ({
 });
 const isYes = (answer: string | null) => ["y", "yes"].includes((answer ?? "").trim().toLowerCase());
 
-/** Environment variables that change what a program loads or runs. */
-const RISKY_ENV = /^(NODE_OPTIONS|NODE_PATH|LD_PRELOAD|LD_LIBRARY_PATH|LD_AUDIT|DYLD_.*|PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|BASH_ENV|ENV|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|GIT_SSH_COMMAND|SHELLOPTS)$/i;
+/** Environment variables that change what a program fetches, loads or runs (npm_config_registry, UV_INDEX_URL, NODE_OPTIONS…). */
+const RISKY_ENV = LAUNCHER_ENV;
 
 /**
  * Everything an MCP server entry will run, untruncated: command, each argument,

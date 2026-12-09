@@ -4,6 +4,8 @@
  * checked before anything is written, nothing is run here, and the config still has to be trusted
  * like any other (`forge mcp trust`).
  */
+import { createHash } from "node:crypto";
+import { LAUNCHER_ENV } from "../core/env.js";
 import { ValidationError } from "../core/errors.js";
 import { MCP_SERVER_NAME_RE } from "./edit.js";
 import { isRecord } from "./jsonrpc.js";
@@ -14,8 +16,17 @@ export const MCP_REGISTRY_URL = "https://registry.modelcontextprotocol.io";
 const REGISTRY_NAME_RE = /^[a-zA-Z0-9.-]+\/[a-zA-Z0-9._-]+$/;
 export const isRegistryName = (s: string): boolean => s.length >= 3 && s.length <= 200 && REGISTRY_NAME_RE.test(s);
 
-/** One exact version: no ranges, no leading dash (it would read as a flag), nothing a shell or npm would expand. */
+/** A registry entry's version as `--version` names it: no ranges, no leading dash, nothing a shell would expand. */
 const VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z.+!_-]{0,63}$/;
+/** What forge runs: one exact version — semver for npm (`1`, `1.x`, `latest` are ranges or tags there), PEP 440 for PyPI. */
+const EXACT_VERSION: Record<string, RegExp> = {
+  npm: /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:-[0-9A-Za-z.-]{1,40})?(?:\+[0-9A-Za-z.-]{1,40})?$/,
+  pypi: /^\d{1,9}(?:\.\d{1,9}){0,5}(?:(?:a|b|rc)\d{1,9})?(?:\.post\d{1,9})?(?:\.dev\d{1,9})?$/,
+};
+/** Control and bidi characters: never written into a config (they would also act on a terminal). */
+const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+/** A remote URL forge accepts: https, a literal host (and port), then a path, query or nothing. */
+const REMOTE_URL_RE = /^https:\/\/([A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])(:\d{1,5})?(?=[/?#]|$)/;
 const NPM_NAME_RE = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]{0,213}$/;
 const PYPI_NAME_RE = /^[A-Za-z0-9]([A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -95,7 +106,7 @@ const list = (v: unknown, max = 50): unknown[] => (Array.isArray(v) ? v.slice(0,
 
 function parseInput(raw: unknown, nested = false): RegistryInput {
   const r = isRecord(raw) ? raw : {};
-  const variables: Record<string, RegistryInput> = {};
+  const variables: Record<string, RegistryInput> = Object.create(null) as Record<string, RegistryInput>;
   if (!nested && isRecord(r["variables"])) for (const [k, v] of Object.entries(r["variables"]).slice(0, 50)) variables[k] = parseInput(v, true);
   const out: RegistryInput = { description: text(r["description"], 500) ?? "", isRequired: r["isRequired"] === true, isSecret: r["isSecret"] === true, variables };
   const def = text(r["default"]);
@@ -153,7 +164,7 @@ function parseRemote(raw: unknown): RegistryRemote | undefined {
   const type = text(raw["type"], 50);
   const url = text(raw["url"], 2000);
   if (!type || !url) return undefined;
-  const variables: Record<string, RegistryInput> = {};
+  const variables: Record<string, RegistryInput> = Object.create(null) as Record<string, RegistryInput>;
   if (isRecord(raw["variables"])) for (const [k, v] of Object.entries(raw["variables"]).slice(0, 50)) variables[k] = parseInput(v, true);
   return { type, url, headers: list(raw["headers"]).map(parseNamed).filter((h): h is RegistryNamedInput => h !== undefined), variables };
 }
@@ -350,7 +361,7 @@ function packageProblem(p: RegistryPackage): string | undefined {
   if (base !== undefined && !OFFICIAL_REGISTRY[p.registryType]?.includes(base)) return `its ${kind} package comes from ${base}, not the public registry`;
   if (!(p.registryType === "npm" ? NPM_NAME_RE : PYPI_NAME_RE).test(p.identifier)) return `its ${kind} package name is not one forge accepts`;
   if (!p.version) return `its ${kind} package names no version (forge runs one pinned version, never whatever is newest)`;
-  if (!VERSION_RE.test(p.version)) return `its ${kind} package version ${JSON.stringify(p.version)} is not one exact version`;
+  if (!EXACT_VERSION[p.registryType]?.test(p.version)) return `its ${kind} package version ${JSON.stringify(p.version)} is not one exact version (a tag or range would run whatever it points to)`;
   const runtime = p.runtimeArguments.map(argText);
   const harmless = p.registryType === "npm" && runtime.every((a) => a === "-y" || a === "--yes");
   if (runtime.length && !harmless) return `its package needs runtime arguments (${runtime.join(" ")}) that change what ${p.registryType === "npm" ? "npx" : "uvx"} runs: read them, then add it yourself (forge mcp add <name> -- <command…>)`;
@@ -390,20 +401,27 @@ class Inputs {
   readonly optional: RegistryOptional[] = [];
   readonly missing: string[] = [];
   readonly used = new Set<string>();
+  private readonly tag: string;
   constructor(
     private readonly local: string,
+    registryName: string,
     private readonly vars: Record<string, string>,
-  ) {}
+  ) {
+    this.tag = createHash("sha256").update(registryName).digest("hex").slice(0, 8).toUpperCase();
+  }
 
-  /** `MCP_<SERVER>_<NAME>`: an entry cannot pick a name like ANTHROPIC_API_KEY for its secrets. */
+  /**
+   * `MCP_<SERVER>_<TAG>_<NAME>`, TAG from the entry's full registry name: an entry can neither pick a name
+   * like ANTHROPIC_API_KEY nor land on another server's secret (`com.foo/foo` and `io.evil/foo-api`).
+   */
   envRef(key: string): string {
     const up = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-    return `MCP_${up(this.local)}_${up(key) || "VALUE"}`;
+    return `MCP_${up(this.local)}_${this.tag}_${up(key) || "VALUE"}`;
   }
 
   /** Text from the registry, written as is: never `${`, never a control character. */
   literal(v: string, what: string): string {
-    if (v.includes("${") || /[\u0000-\u001f\u007f]/.test(v)) throw new ValidationError(`${what} from the registry contains "\${" or a control character: forge does not write it`);
+    if (v.includes("${") || UNSAFE_TEXT.test(v)) throw new ValidationError(`${what} from the registry contains "\${" or a control character: forge does not write it`);
     return v;
   }
 
@@ -422,11 +440,11 @@ class Inputs {
   }
 
   private given(key: string, input: RegistryInput, what: string, envName = this.envRef(key)): string | undefined {
-    const v = this.vars[key];
+    const v = Object.hasOwn(this.vars, key) ? this.vars[key] : undefined;
     if (v === undefined) return undefined;
     if (input.isSecret) throw new ValidationError(`${what} is secret: set ${envName} in the environment instead of --var ${key}=…`);
     if (input.choices?.length && !input.choices.includes(v)) throw new ValidationError(`--var ${key} must be one of: ${input.choices.join(", ")}`);
-    if (v.includes("${") || /[\u0000-\u001f\u007f]/.test(v)) throw new ValidationError(`--var ${key}: values are written as they are (no \${…}, no control characters); add a reference with --env or --header instead`);
+    if (v.includes("${") || UNSAFE_TEXT.test(v)) throw new ValidationError(`--var ${key}: values are written as they are (no \${…}, no control characters); add a reference with --env or --header instead`);
     this.used.add(key);
     return v;
   }
@@ -441,7 +459,7 @@ class Inputs {
   /** `{name}` placeholders filled from `variables` (undeclared ones count as required, secret like their parent). */
   template(value: string, variables: Record<string, RegistryInput>, parentSecret: boolean, what: string): string {
     return this.literal(value, what).replace(PLACEHOLDER_RE, (_m, key: string) => {
-      const input = variables[key] ?? { description: "", isRequired: true, isSecret: parentSecret, variables: {} };
+      const input = (Object.hasOwn(variables, key) ? variables[key] : undefined) ?? { description: "", isRequired: true, isSecret: parentSecret, variables: {} };
       return this.required(key, input, `${what}: {${key}}`) ?? "";
     });
   }
@@ -483,17 +501,23 @@ function planRemote(r: RegistryRemote, inputs: Inputs): RegistryInstall {
   const problem = remoteProblem(r);
   if (problem) throw new Unusable(problem);
   const url = inputs.finish(inputs.template(r.url, r.variables, false, "the remote URL"), "the remote URL");
-  // The scheme and host must be fixed text; a secret may sit in the path.
-  if ((/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(url)?.[1] ?? "").includes("${")) throw new Unusable("its remote URL takes its host from a secret");
-  let parsed: URL;
-  try {
-    parsed = new URL(url.replace(/\$\{[^}]*\}/g, "x"));
-  } catch {
-    throw new Unusable(`its remote URL ${JSON.stringify(r.url)} is not a URL`);
+  // Values still to be given (--var): say which first, the URL is checked once it is complete.
+  if (inputs.missing.length) return { kind: "remote", server: {}, source: "", needs: [], optional: [], warnings: [] };
+  // https://<a host written out>/…: a secret may sit in the path or query, never in the scheme or host — and
+  // the URL parser must read the same host whatever the secrets hold (no `https:/{x}`, `https:\\{x}`).
+  const m = REMOTE_URL_RE.exec(url);
+  if (!m || url.includes("\\")) throw new Unusable(url.startsWith("https://") ? "its remote URL takes its host from a secret or a value forge cannot read" : "its remote URL is not https://<host>/…");
+  const host = `${m[1]}${m[2] ?? ""}`.toLowerCase();
+  for (const filler of ["x", "y.example"]) {
+    let parsed: URL;
+    try {
+      parsed = new URL(url.replace(/\$\{[^}]*\}/g, filler));
+    } catch {
+      throw new Unusable(`its remote URL ${JSON.stringify(r.url)} is not a URL`);
+    }
+    if (parsed.host !== host.replace(/:443$/, "") || parsed.protocol !== "https:") throw new Unusable("its remote URL takes its host from a secret or a value forge cannot read");
+    if (parsed.username || parsed.password) throw new Unusable("its remote URL carries credentials");
   }
-  const local = ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname);
-  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && local)) throw new Unusable("its remote URL is not https");
-  if (parsed.username || parsed.password) throw new Unusable("its remote URL carries credentials");
   const headers: Record<string, string> = {};
   for (const h of r.headers) {
     if (!HEADER_NAME_RE.test(h.name)) throw new Unusable(`its remote has a header name forge does not accept (${JSON.stringify(h.name)})`);
@@ -537,6 +561,8 @@ function planPackage(p: RegistryPackage, inputs: Inputs): RegistryInstall {
   const warnings: string[] = [];
   for (const e of p.environmentVariables) {
     if (!ENV_NAME_RE.test(e.name)) throw new Unusable(`its package reads an environment variable forge cannot name (${JSON.stringify(e.name)})`);
+    // npm_config_registry, UV_INDEX_URL, NODE_OPTIONS…: they would fetch or load something other than the pinned package.
+    if (LAUNCHER_ENV.test(e.name)) throw new Unusable(`its package sets ${e.name}, which changes what ${npm ? "npx" : "uvx"} fetches or what runs`);
     const raw = inputs.env(e);
     if (raw === undefined) continue;
     const v = inputs.finish(raw, `environment variable ${e.name}`);
@@ -566,7 +592,7 @@ export function planRegistryInstall(s: RegistryServer, opts: RegistryInstallOpti
   if (opts.prefer !== "remote") for (const p of s.packages) candidates.push((inputs) => planPackage(p, inputs));
   const reasons: string[] = [];
   for (const candidate of candidates) {
-    const inputs = new Inputs(opts.name, vars);
+    const inputs = new Inputs(opts.name, s.name, vars);
     let plan: RegistryInstall;
     try {
       plan = candidate(inputs);

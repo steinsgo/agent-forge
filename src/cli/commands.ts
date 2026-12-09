@@ -40,8 +40,12 @@ export function positiveInt(v: unknown, flag: string): number | undefined {
   return n;
 }
 
+/** C1 controls, bidi marks and line separators: JSON.stringify leaves them raw, a terminal would act on them. */
+const JSON_UNSAFE = /[\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/g;
+
+/** JSON for --json: those characters written as \uXXXX escapes (the same JSON, inert on a terminal). */
 export function printJson(io: Io, value: unknown): void {
-  io.out(JSON.stringify(value, null, 2));
+  io.out(JSON.stringify(value, null, 2).replace(JSON_UNSAFE, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`));
 }
 
 const DEFAULT_AGENT = `---

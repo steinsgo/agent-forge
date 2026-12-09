@@ -17,6 +17,14 @@ function isCredentialUrl(value: string): boolean {
   }
 }
 
+/**
+ * Variables that change what a launcher fetches or a runtime loads — npm/npx and other Node package
+ * managers, uv/pip, Node, Python, the dynamic loader, shells, git, proxies and TLS trust: a server
+ * definition that sets one can run code other than what it names. (`NODE_ENV` only picks a mode.)
+ */
+export const LAUNCHER_ENV =
+  /^(NODE_(?!ENV$)\w*|NPM_CONFIG_\w*|NPX_\w*|COREPACK_\w*|YARN_\w*|PNPM_\w*|BUN_\w*|DENO_\w*|UV_\w*|PIP_\w*|PYTHON\w*|VIRTUAL_ENV|CONDA_\w*|LD_\w*|DYLD_\w*|PATH|HOME|XDG_\w*|BASH_ENV|ENV|SHELLOPTS|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|GIT_\w*|(HTTPS?|ALL|NO|FTP)_PROXY|SSL_CERT_\w*|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE)$/i;
+
 /** True for variables that look like they hold a credential, by name or by value. */
 export function isSecretEnv(name: string, value: string | undefined): boolean {
   return SECRET_ENV_PATTERN.test(name) || SECRET_SEGMENT.test(name) || (value !== undefined && isCredentialUrl(value));
