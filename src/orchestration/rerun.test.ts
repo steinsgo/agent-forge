@@ -104,7 +104,7 @@ describe("forge workflow run --rerun", () => {
     expect(start(await readTrace(workspacePaths(dir), picked.traceId))?.rerunOf).toEqual({ traceId: first.traceId, steps: ["hashtags"] });
 
     expect(await fails("Spring launch", "--rerun", "nope")).toContain('no step "nope" in this workflow (its steps: draft, review, hashtags, cover)');
-    expect(await fails("Other task", "--rerun", "review")).toContain("no recorded run of promote with this task (run it first, or pick one with --trace <id>)");
+    expect(await fails("Other task", "--rerun", "review")).toContain("no finished run of promote with this task (run it first, or pick one with --trace <id>)");
     expect(await fails("Other task", "--rerun", "review", "--trace", first.traceId)).toContain("ran another task: leave the task out to use its own");
     expect(await fails("Spring launch", "--rerun", "review", "--resume")).toContain("--rerun and --resume exclude each other");
     expect(await fails("Spring launch", "--rerun", "review", "--note", "cover=darker")).toContain("cover is not an agent step of this workflow: it has no prompt to add a note to");
@@ -144,7 +144,7 @@ describe("forge mcp serve: run_workflow with rerun_steps", () => {
     try {
       const served = await forgeMcpTools(forge);
       const none = await served.call("run_workflow", { workflow: "promote", task: "Spring launch", rerun_steps: ["review"] });
-      expect(none).toEqual({ content: 'No recorded run of workflow "promote" with this task: run it first.', isError: true });
+      expect(none).toEqual({ content: 'No finished run of workflow "promote" with this task: run it first.', isError: true });
       const first = await served.call("run_workflow", { workflow: "promote", task: "Spring launch" });
       expect(first.content).toContain("· 3 model calls ·");
       const again = await served.call("run_workflow", { workflow: "promote", task: "Spring launch", rerun_steps: ["review"], notes: { review: "shorter" } });
@@ -155,6 +155,91 @@ describe("forge mcp serve: run_workflow with rerun_steps", () => {
     } finally {
       await forge.close();
     }
+  });
+});
+
+describe("re-runs after the review (R17)", () => {
+  it("reuses render steps that are no declared output, and says exactly what runs again", async () => {
+    await writeFile(
+      join(dir, ".forge", "workflows", "plain.yaml"),
+      'name: plain\nnodes:\n  - { id: spec, agent: assistant, prompt: "Spec: {{task}}" }\n  - id: cover\n    deps: [spec]\n    render: { template: cover, fields: { title: "{{task}}" } }\n  - { id: caption, agent: assistant, deps: [cover], prompt: "Caption for {{cover}}" }\n  - { id: tags, agent: assistant, prompt: "Tags: {{task}}" }\n',
+    );
+    const run = async (...args: string[]) => {
+      const io = testIo();
+      expect(await main(["workflow", "run", "plain", ...args, "--provider", "echo", "--json"], io)).toBe(0);
+      return { out: JSON.parse(io.stdout.join("\n")) as RunJson, err: io.stderr };
+    };
+    const first = await run("Spring");
+    expect(first.out.modelCalls).toBe(3);
+    const again = await run("Spring", "--rerun", "tags");
+    expect(again.out.modelCalls).toBe(1);
+    expect(again.err).toContain(`running again: tags (reusing spec, cover, caption from ${first.out.traceId})`);
+  });
+
+  it("keeps outputs of any length across re-runs of re-runs, and takes the newest run that finished", async () => {
+    const long = `Launch ${"x".repeat(210_000)}`;
+    expect((await run(long)).modelCalls).toBe(3);
+    expect((await run(long, "--rerun", "hashtags")).modelCalls).toBe(1);
+    // The draft and review are restored from the re-run's own trace (their runs are in the first one).
+    const third = await run(long, "--rerun", "hashtags");
+    expect(third.modelCalls).toBe(1);
+
+    // A newer run of the task whose trace never ended (still going, or its process died) is passed over.
+    const unfinished = await run(long);
+    const file = join(dir, ".forge", "traces", `${unfinished.traceId}.jsonl`);
+    await writeFile(file, (await readFile(file, "utf8")).split("\n").filter((l) => !l.includes('"workflow.end"')).join("\n"));
+    const picked = await run(long, "--rerun", "review");
+    expect(start(await readTrace(workspacePaths(dir), picked.traceId))?.rerunOf?.traceId).toBe(third.traceId);
+  });
+
+  it("does not replace the saved progress of a run of the task that stopped part-way", async () => {
+    // The promo template's cover step fails offline: that run ends, and its progress is saved for a resume.
+    const io = testIo();
+    expect(await main(["init", "--template", "promo", "--force"], io)).toBe(0);
+    expect(await main(["workflow", "run", "promote", "Spring launch", "--provider", "echo"], testIo())).toBe(1);
+    expect(await fails("Spring launch", "--rerun", "review")).toContain("a run of promote with this task stopped part-way and its progress is saved: finish it first (--resume), then re-run steps");
+  });
+});
+
+describe("a note through a failed re-run and its retry (R17)", () => {
+  it("the retry adds the note again: it is saved with the run's progress", async () => {
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    for (const name of ["writer", "editor"]) {
+      await writeFile(join(dir, ".forge", "agents", `${name}.md`), `---\nname: ${name}\ntools: []\nskills: false\nmemory: false\n---\n[${name}] Do your part.\n`);
+    }
+    await writeFile(join(dir, ".forge", "workflows", "post.yaml"), "name: post\nnodes:\n  - { id: draft, agent: writer }\n  - { id: review, agent: editor, deps: [draft] }\noutputs:\n  - review\n");
+    const editorPrompts: string[] = [];
+    const provider = new ScriptedProvider(async (req) => {
+      const agent = /^\[(\w+)\]/.exec(req.system[0]?.text ?? "")?.[1] ?? "?";
+      if (agent !== "editor") return `${agent}: done`;
+      const last = req.messages.at(-1);
+      editorPrompts.push(typeof last?.content === "string" ? last.content : JSON.stringify(last?.content));
+      if (editorPrompts.length === 2) throw new Error("the model is overloaded");
+      return "editor: done";
+    });
+    dash = await startDashboard({ root: dir, port: 0, userSkills: false, runs: { provider } } as never);
+    const headers = { "content-type": "application/json", "x-forge-token": dash.token };
+    const post = async (body: unknown) => (await (await fetch(`${dash!.url}/api/workflows/post/runs`, { method: "POST", headers, body: JSON.stringify(body) })).json()) as StartRunResponse & { error?: string };
+    const finished = async (traceId: string) => {
+      for (let i = 0; i < 300; i++) {
+        const t = (await (await fetch(`${dash!.url}/api/traces/${traceId}`)).json()) as TraceResponse;
+        if (t.events.some((e) => e.type === "workflow.end") && !t.stoppable) return t;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      throw new Error("the run did not finish");
+    };
+    const first = await post({ task: "Launch day" });
+    await finished(first.traceId);
+    const rerun = await post({ rerun: { trace: first.traceId, steps: ["review"] }, notes: { review: "warmer" } });
+    await finished(rerun.traceId); // the review fails this time: its progress (and the note) are saved
+    const retry = await post({ task: "Launch day", resume: true });
+    expect(retry.resumed).toBe(true);
+    const t = await finished(retry.traceId);
+    expect(editorPrompts).toHaveLength(3);
+    expect(editorPrompts[2]).toContain("Note for this run: warmer");
+    expect(t.events.find((e) => e.type === "workflow.start")).toMatchObject({ notes: { review: "warmer" } });
+    // A new note is for a new run or a re-run, not a retry.
+    expect((await post({ task: "Launch day", resume: true, notes: { review: "x" } })).error).toBeDefined();
   });
 });
 

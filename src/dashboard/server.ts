@@ -543,10 +543,18 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
               if (!recorded || recorded.workflow !== def.name) throw new ValidationError(`trace ${from} is not a run of workflow ${def.name}`);
               if (!recorded.ended) throw new ValidationError("that run has not finished: Retry unfinished steps goes on from its saved progress");
               rerunOf = { traceId: from, steps };
+              // Another run of this task stopped part-way: re-running would replace its saved progress.
+              const saved = await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, recorded.task), { workflow: def.name, task: recorded.task }).load();
+              if (saved && Object.values(saved).some((n) => n.status !== "ok")) {
+                throw new ValidationError("a run of this task stopped part-way and its progress is saved: finish it first (Retry unfinished steps), then run steps again");
+              }
             }
             const task = recorded ? recorded.task : typeof body["task"] === "string" ? body["task"].trim() : "";
             if (!task || task.length > 20_000) throw new ValidationError("task must be a non-empty string (≤ 20000 chars)");
-            const notes = parseStepNotes(body["notes"], recorded ? again : def.nodes.map((n) => n.id), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
+            // A resume adds again the notes its run started with (saved with its progress); new ones are for new runs.
+            const savedNotes = body["resume"] === true ? await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).loadNotes() : undefined;
+            if (body["resume"] === true && body["notes"] !== undefined) throw new ValidationError("notes are for a new run or a re-run (a resumed run keeps the notes its run started with)");
+            const notes = savedNotes ?? parseStepNotes(body["notes"], recorded ? again : def.nodes.map((n) => n.id), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
             // Model and effort per node for this run only ("settings": { "<node>": { "model", "effort" } }).
             const overrides = parseNodeSettings(body["settings"], def.name, def.nodes);
             await dashboardBudget(); // budgets.json as it is now
@@ -567,7 +575,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             const problems = checkNodeSettings(settings, (m) => forge.describeModel(m));
             if (problems.length) throw new ValidationError(`model settings: ${problems.join("; ")}`);
             const workflow = buildWorkflow(def, (name, nodeId) => applyNodeSettings(forge.agent(name), settings[nodeId]));
-            const checkpoint = fileCheckpoint(file, { workflow: def.name, task, settings });
+            const checkpoint = fileCheckpoint(file, { workflow: def.name, task, settings, ...(Object.keys(notes).length ? { notes } : {}) });
             if (closing) return sendJson(res, 503, { error: "the dashboard is shutting down" });
             if (!resume) await checkpoint.clear();
             runningCheckpoints.add(checkpoint.file);

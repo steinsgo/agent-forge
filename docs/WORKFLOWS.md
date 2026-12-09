@@ -111,10 +111,15 @@ forge workflow run promote --trace trace_… --rerun review     # a specific run
 
 `--rerun` takes the newest finished run of that workflow and task (`--trace`
 picks one); it refuses a run that has not finished (that is what `--resume` is
-for). `--note step=text` also works on a plain run. A re-run keeps the model
-settings its run started with (set others with `--node-model` /
+for), and refuses while another run of the task stopped part-way with its
+progress saved (finish that one first: a re-run would replace its progress).
+`--note step=text` also works on a plain run; notes are saved with a run's
+progress, so **Retry unfinished steps** / `--resume` adds them again. A re-run
+keeps the model settings its run started with (set others with `--node-model` /
 `--node-effort`), saves its progress like any run, and copies the reused images
-into its own trace. A step whose output an older trace does not have runs again.
+into its own trace; render and attach steps are reused like the others, and so
+are steps reused before (a re-run of a re-run). A step whose output an older
+trace does not have runs again.
 API: `POST /api/workflows/<name>/runs` with `{"rerun": {"trace": "<id>",
 "steps": ["review"]}, "notes": {"review": "…"}}` (the task comes from the trace).
 A read-only dashboard shows the command instead of the button. Over MCP

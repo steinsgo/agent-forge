@@ -10,8 +10,7 @@ import { artifactsDir, fileArtifactStore } from "../orchestration/artifacts.js";
 import { describeOutputs } from "../orchestration/workflow.js";
 import { resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { parseStepNotes, recordedWorkflowRun, rerunCheckpoint, stepsToRerun, type RecordedWorkflowRun } from "../orchestration/rerun.js";
-import { findWorkflowTrace, readTrace } from "../tracing/recorder.js";
+import { latestFinishedRun, parseStepNotes, rerunCheckpoint, stepsToRerun, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { formatUsd } from "../pricing/models.js";
 import { skillTools } from "../skills/tools.js";
 import { EventBus } from "../core/events.js";
@@ -267,11 +266,10 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       let again: string[] = [];
       if (asked?.length) {
         again = stepsToRerun(def.nodes, asked);
-        const traceId = await findWorkflowTrace(forge.paths, def.name, task);
-        recorded = traceId ? recordedWorkflowRun(await readTrace(forge.paths, traceId)) : undefined;
-        if (!traceId || !recorded) return { content: `No recorded run of workflow "${name}" with this task: run it first.`, isError: true };
-        if (!recorded.ended) return { content: `The last run of "${name}" with this task (trace ${traceId}) has not finished.`, isError: true };
-        rerunOf = { traceId, steps: asked };
+        const latest = await latestFinishedRun(forge.paths, def.name, task);
+        if (!latest) return { content: `No finished run of workflow "${name}" with this task: run it first.`, isError: true };
+        recorded = latest.recorded;
+        rerunOf = { traceId: latest.traceId, steps: asked };
       }
       const notes = parseStepNotes(input["notes"], recorded ? again : def.nodes.map((n) => n.id), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
       const wf = buildWorkflow(def, (agentName) => forge.agent(agentName));

@@ -251,12 +251,14 @@ export class Workflow {
     // Null-prototype maps: node ids such as "constructor" must not read inherited properties.
     const results: Record<string, NodeResult> = Object.create(null) as Record<string, NodeResult>;
     const pending = new Set(this.nodes.keys());
-    // Nodes whose output a declared output shows (the node itself or a stand-in) carry it in their events, and
-    // so do restored nodes: their runs are in an earlier trace, and a later re-run reads their outputs from this one.
+    // Nodes whose output a declared output shows (the node itself or a stand-in) carry it in their events, and so
+    // do function nodes (render, attach: no run of their own) and restored nodes (their runs are in an earlier
+    // trace) — a later re-run reads their outputs from this one; a restored node's in full, whatever its length.
     const shown = new Set(this.outputs.flatMap((o) => [o.node, ...o.fallback]));
     const emit = (node: string, status: "start" | "ok" | "error" | "skipped", extra: { detail?: string; errorCode?: string; nodeRunId?: string; result?: NodeResult } = {}) => {
       const r = extra.result;
-      const output = r && (shown.has(node) || r.restored) ? r.output : undefined;
+      const output = r && (shown.has(node) || r.restored || this.nodes.get(node)?.fn !== undefined) ? r.output : undefined;
+      const cap = r?.restored ? Number.POSITIVE_INFINITY : EVENT_OUTPUT_MAX;
       events.emit({
         type: "workflow.node",
         workflow: this.name,
@@ -265,7 +267,7 @@ export class Workflow {
         ...(extra.detail !== undefined ? { detail: extra.detail } : {}),
         ...(extra.errorCode !== undefined ? { errorCode: extra.errorCode } : {}),
         ...(extra.nodeRunId !== undefined ? { nodeRunId: extra.nodeRunId } : {}),
-        ...(output !== undefined ? { output: output.slice(0, EVENT_OUTPUT_MAX), ...(output.length > EVENT_OUTPUT_MAX ? { outputTruncated: true as const } : {}) } : {}),
+        ...(output !== undefined ? { output: output.slice(0, cap), ...(output.length > cap ? { outputTruncated: true as const } : {}) } : {}),
         ...(r?.artifacts?.length ? { artifacts: r.artifacts } : {}),
         ...(r?.unattached?.length ? { unattached: r.unattached } : {}),
       });

@@ -10,6 +10,8 @@ export interface FileCheckpoint extends WorkflowCheckpoint {
   clear(): Promise<void>;
   /** The model settings the saved run started with (absent in checkpoints written before they were kept). */
   loadSettings(): Promise<Record<string, unknown> | undefined>;
+  /** Notes the saved run added to steps' prompts: a resume goes on with them. */
+  loadNotes(): Promise<Record<string, string> | undefined>;
 }
 
 interface CheckpointDoc {
@@ -19,13 +21,15 @@ interface CheckpointDoc {
   nodes: Record<string, NodeResult>;
   /** Each agent node's model and effort for this run: a resume goes on with them. */
   settings?: Record<string, ResolvedNodeSettings>;
+  /** Notes added to steps' prompts for this run: a resume adds them again. */
+  notes?: Record<string, string>;
 }
 
 /**
  * JSON checkpoint for one (workflow, task) pair. A file written for a different
  * workflow or task is ignored on load, so a resume never mixes up jobs.
  */
-export function fileCheckpoint(file: string, meta: { workflow: string; task: string; settings?: Record<string, ResolvedNodeSettings> }): FileCheckpoint {
+export function fileCheckpoint(file: string, meta: { workflow: string; task: string; settings?: Record<string, ResolvedNodeSettings>; notes?: Record<string, string> }): FileCheckpoint {
   const read = async (): Promise<CheckpointDoc | undefined> => {
     try {
       const doc = JSON.parse(await readFile(file, "utf8")) as CheckpointDoc;
@@ -43,10 +47,16 @@ export function fileCheckpoint(file: string, meta: { workflow: string; task: str
       const settings = (await read())?.settings;
       return settings && typeof settings === "object" && !Array.isArray(settings) ? (settings as Record<string, unknown>) : undefined;
     },
+    async loadNotes() {
+      const notes = (await read())?.notes;
+      if (!notes || typeof notes !== "object" || Array.isArray(notes)) return undefined;
+      const out = Object.fromEntries(Object.entries(notes).filter(([, v]) => typeof v === "string" && v.length <= 2000));
+      return Object.keys(out).length ? out : undefined;
+    },
     async save(nodes) {
       await mkdir(dirname(file), { recursive: true });
-      const { settings, ...rest } = meta;
-      const doc: CheckpointDoc = { ...rest, savedAt: new Date().toISOString(), nodes, ...(settings ? { settings } : {}) };
+      const { settings, notes, ...rest } = meta;
+      const doc: CheckpointDoc = { ...rest, savedAt: new Date().toISOString(), nodes, ...(settings ? { settings } : {}), ...(notes && Object.keys(notes).length ? { notes } : {}) };
       await writeFileAtomic(file, JSON.stringify(doc, null, 2));
     },
     async clear() {

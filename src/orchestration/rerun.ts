@@ -1,5 +1,7 @@
 import { ValidationError } from "../core/errors.js";
 import type { EventOf, ForgeEvent } from "../core/events.js";
+import type { WorkspacePaths } from "../storage/workspace.js";
+import { findWorkflowTraces, readTrace } from "../tracing/recorder.js";
 import { resolveOutputs, type DeclaredOutput, type NodeResult, type ResolvedOutput, type WorkflowCheckpoint } from "./workflow.js";
 
 /**
@@ -82,6 +84,35 @@ export function recordedOutputs(events: readonly ForgeEvent[]): { workflow: stri
   }
   const declared: DeclaredOutput[] = start.outputs.map((o) => ({ node: o.node, type: o.type, fallback: [...o.fallback], ...(o.label ? { label: o.label } : {}) }));
   return { workflow: start.workflow, task: start.task, ended: events.some((e) => e.type === "workflow.end"), outputs: resolveOutputs(declared, results) };
+}
+
+/**
+ * The newest finished run of `workflow` with exactly `task`: runs whose trace never logged its end
+ * (still going, or their process died) are passed over — that is what resuming is for.
+ */
+export async function latestFinishedRun(paths: WorkspacePaths, workflow: string, task: string): Promise<{ traceId: string; recorded: RecordedWorkflowRun } | undefined> {
+  for (const traceId of await findWorkflowTraces(paths, workflow, task)) {
+    const recorded = recordedWorkflowRun(await readTrace(paths, traceId));
+    if (recorded?.ended && recorded.workflow === workflow && recorded.task === task) return { traceId, recorded };
+  }
+  return undefined;
+}
+
+/**
+ * The steps a re-run reuses, as the engine restores them: recorded ok with their output, not asked for,
+ * and every step they depend on reused as well. The rest run again.
+ */
+export function stepsReused(nodes: readonly { id: string; deps?: readonly string[] }[], recorded: RecordedWorkflowRun, again: readonly string[]): string[] {
+  const reused = new Set<string>();
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const n of nodes) {
+      if (reused.has(n.id) || again.includes(n.id) || !recorded.nodes[n.id] || !(n.deps ?? []).every((d) => reused.has(d))) continue;
+      reused.add(n.id);
+      grew = true;
+    }
+  }
+  return nodes.filter((n) => reused.has(n.id)).map((n) => n.id);
 }
 
 /** The steps a re-run of `steps` runs: those, and every step that depends on them (directly or not), in the definition's order. */

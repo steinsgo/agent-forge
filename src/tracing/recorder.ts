@@ -120,22 +120,29 @@ export async function listRuns(paths: WorkspacePaths, opts: { limit?: number; ro
  * `workflow.start`); only the `limit` most recently written traces are looked at.
  */
 export async function findTrace(paths: WorkspacePaths, match: (first: Record<string, unknown>) => boolean, limit = 500): Promise<string | undefined> {
+  return (await findTraces(paths, match, limit, 1))[0];
+}
+
+/** Every trace (newest first, up to `max`) whose first event passes `match`, among the `limit` most recent. */
+export async function findTraces(paths: WorkspacePaths, match: (first: Record<string, unknown>) => boolean, limit = 500, max = limit): Promise<string[]> {
+  const out: string[] = [];
   for (const t of (await listTraces(paths)).slice(0, limit)) {
     const line = await readFirstLine(traceFile(paths, t.traceId)).catch(() => undefined);
     if (!line) continue;
     try {
       const e = JSON.parse(line) as unknown;
-      if (e && typeof e === "object" && !Array.isArray(e) && match(e as Record<string, unknown>)) return t.traceId;
+      if (e && typeof e === "object" && !Array.isArray(e) && match(e as Record<string, unknown>)) out.push(t.traceId);
     } catch {
       // not an event: not this run
     }
+    if (out.length >= max) break;
   }
-  return undefined;
+  return out;
 }
 
-/** The newest trace of a run of `workflow` with exactly `task`. */
-export function findWorkflowTrace(paths: WorkspacePaths, workflow: string, task: string, limit = 500): Promise<string | undefined> {
-  return findTrace(paths, (e) => e["type"] === "workflow.start" && e["workflow"] === workflow && e["task"] === task, limit);
+/** The traces of runs of `workflow` with exactly `task`, newest first. */
+export function findWorkflowTraces(paths: WorkspacePaths, workflow: string, task: string, limit = 500): Promise<string[]> {
+  return findTraces(paths, (e) => e["type"] === "workflow.start" && e["workflow"] === workflow && e["task"] === task, limit);
 }
 
 export interface TraceInfo {
