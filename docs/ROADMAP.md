@@ -708,6 +708,75 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       the Chromium e2e for the promotion run and the launch run (Python's zipfile reads both, every CRC checks,
       the text equals what Copy text copies, the PNG is a PNG). The e2e now picks the demo's own promotion run,
       so it can run again on a workspace where it already re-ran a step.
+- [x] 151. `forge mcp serve`: `run_workflow` takes `rerun_steps` (the last finished run of that workflow and task,
+      minus those steps and the ones after them) and `notes`, so a client like Claude Code can say "redo the cover
+      with a darker background" without paying for the other steps again; the answer says what ran again and
+      what was reused from which trace. Test: through `forgeMcpTools` with the echo provider (3 model calls,
+      then 1; no recorded run; a malformed `rerun_steps`).
+- [x] 152. `forge trace <id|latest> --outputs [--save <dir> [--force]]`: a past workflow run's final outputs from
+      the terminal, resolved from its trace by the same rules as at the end of a run (`recordedOutputs`: fallbacks
+      stand in as partial, a condition-false skip is left out, a step's full text from its run's `run.end`).
+      `--outputs` prints them as `forge workflow run` did (texts on stdout, images and partial/missing notes on
+      stderr; `--json` the resolved list; `latest` = the newest run that declares outputs); `--save` writes
+      `01 <label>.txt`, the images and `outputs.txt` like the dashboard's zip (labels made file-safe; images read
+      through the artifacts module, so a crafted trace's `../` path copies nothing; no overwrite without
+      `--force`). Tests: print, JSON, save, refuse a non-empty folder, a partial run, a non-workflow trace, a
+      crafted artifact path.
+- [x] 153. The Overview's **Recent runs** shows a workflow run that declares outputs as one entry (workflow name and
+      task, steps' totals, the first step that did not end ok, **Final outputs (N) →**) that opens its Final outputs,
+      like the Runs list since 148; the overview API sends up to 40 root runs with `finalOutputs` so ten entries
+      remain once steps are folded. Tests: the overview data; the e2e checks every workflow entry is one item with
+      its outputs link and none of its steps is listed on its own.
+- [x] 154. Eval cases that run a workflow (self-directed: the GitHub Action gates eval suites, and content
+      pipelines are workflows). `workflow:` on a suite (its cases run it unless they name an `agent`) or a case;
+      text checks see the workflow's final text, cost/tokens/tools/time cover every step, the status is the
+      workflow's; new check `finalOutputs: all | [label or step…]` passes when those declared outputs came out
+      final (not partial or missing) and says which did not and why. Workflows and their agents are resolved
+      before anything is spent; a suite `model:` applies to every agent step; `turns` and `finalOutputs` on
+      agent cases are refused when the suite is read. Tests: a passing and a failing pipeline (the promo
+      template's cover step with the offline provider), a named output that is not there, agent cases next to
+      workflow cases, the parse rules.
+- [x] 155. Follow-ups to 154: a workflow case's result records how each declared output came out
+      (`outputs: [{ node, label, type, status }]`), and the eval run page links such a case to **Final outputs →**
+      (the trace opened on that card) instead of the bare trace; `forge new eval` mentions `workflow:` and
+      `finalOutputs` in its comments. Checked in Chromium on an offline run (both cases link to their outputs,
+      focus lands on the card).
+- [x] 156. Final outputs entries offer **Run <step> again…** next to "from <step>" when that step was an agent run
+      of this finished trace: it opens the step's re-run control (149) with the focus in the note field, so a
+      redo starts where the result is read. Checked in the Chromium e2e (the control opens, the note is focused,
+      the re-run then goes through).
+- [x] 157. Fix the seventeenth review (an independent read of 148, 138 and 149: 13 findings, each reproduced with a
+      script; fixed in three commits with regression tests that fail on the old code). High: a registry package
+      could set `npm_config_registry`, `UV_DEFAULT_INDEX`, `NODE_OPTIONS`, proxies or CA bundles in its env and so
+      fetch its "pinned" version from anywhere or load extra code — now refused (`LAUNCHER_ENV`, also flagged by
+      `forge mcp list` in any config). Medium: remote secret variables could collide with another server's
+      (`MCP_<SERVER>_<TAG>_<VAR>` now, TAG from the full registry name; adding warns when a variable is already
+      set); the host check could be bypassed by URLs the parser reads without `//` (`https:/{x}`, `https:\\{x}`)
+      — now the URL must be `https://<host written out>/…` and parse to that host whatever the secrets hold;
+      `latest`/`1`/`1.x` passed as "exact" versions (now semver for npm, PEP 440 for PyPI); a note was lost when a
+      noted re-run failed and was retried (notes are saved with the progress). Low: render/attach steps that are
+      no declared output were never reused and the CLI's "reusing" list was wrong; restored outputs over 200k
+      characters were cut; `--rerun` gave up on a newer unfinished run instead of taking the newest finished one;
+      the Runs list (and the trace header) showed "ok" for a workflow whose render step failed (the run's own end
+      status is now read from its trace); a re-run replaced another stopped run's saved progress (now refused);
+      `__proto__`-style keys crashed `forge mcp add`; C1/bidi characters reached the config and `--json` output
+      (refused in values; every `--json` escapes them); registry remotes could be `http://127.0.0.1` (https only).
+- [x] 158. **Text cards** as a render template (self-directed: the images after the cover of an image-and-text
+      post are its points, a few per image, and laying them out by hand is the slow part of posting).
+      `render: { template: cards, from: <step> }` splits the step's text into points (bullet and numbered lines,
+      including the emoji posts use as bullets, else paragraphs, else sentences; headings, fences, emphasis
+      marks and hashtag lines dropped), packs them in order, at most five a card and spread evenly, splits a
+      point too long for a card at its sentences, and draws each card as an SVG (`<step>-1.svg`, `-2.svg`…: page
+      pill `kicker · 2 / 5`, title, the points at the largest size that fits, footer, the cover's five themes).
+      A step can choose its cards as JSON (`{"cards": [{title, points}]}`): kept as written, an overfull card is
+      cut with "…" and the step's output names it; at most 18 cards, and the output says how many points were
+      left out. `fields.body` takes the text from a template instead. Bidi marks are now dropped from cover and
+      card text. Tests: text → points, JSON cards, packing, layout bounds and escaping, the step in a workflow
+      run (two SVGs as one image output), the file checks. The demo's launch workflow has a cards step, checked
+      in the Chromium e2e (both cards load; Download all has them with their PNGs). Not checked: how the cards
+      look with other fonts than Chromium's on Linux (widths are estimated, as for the cover).
+
+## Later / ideas
 
 - SQLite storage backend for large ledgers — measured on a 100,000-call (29 MB) ledger: the
   dashboard overview takes ~0.4 s per refresh (aggregation; parsing is cached since 99) and

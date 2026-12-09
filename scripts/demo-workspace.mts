@@ -120,8 +120,9 @@ for (const [task, editFails] of [
   await buildWorkflow(promote, (name) => f.agent(name)).run(f.runtime, task, { artifacts: fileArtifactStore({ root: dir, forgeDir: join(dir, ".forge") }) });
   await f.close();
 }
-// 3d) a launch packet: the post and its cover plus images the workspace already has (issue #5), one of
-// which is missing, so the run says which file did not come along and hands over the rest.
+// 3d) a launch packet: the post, its cover and its points as numbered cards (ROADMAP 158), plus images the
+// workspace already has (issue #5), one of which is missing, so the run says which file did not come
+// along and hands over the rest.
 const repoAssets = join(dirname(fileURLToPath(import.meta.url)), "..", "docs", "assets");
 await mkdir(join(dir, "assets"), { recursive: true });
 await cp(join(repoAssets, "logo-light.svg"), join(dir, "assets", "logo.svg"));
@@ -136,21 +137,37 @@ await writeFile(
     "  - { id: review, agent: editor, deps: [draft], prompt: \"Edit this draft into its final version:\\n{{draft}}\" }",
     "  - { id: cover-spec, agent: designer, deps: [draft] }",
     "  - { id: cover, deps: [cover-spec], render: { template: cover, from: cover-spec } }",
+    "  - id: cards",
+    "    deps: [review]",
+    "    render: { template: cards, from: review, fields: { title: agent-forge 能做什么, kicker: 发布 · v0.1, footer: github.com/steinsgo/agent-forge, theme: mint } }",
     "  - id: screenshots",
     "    attach: [assets/terminal.svg, assets/logo.svg, assets/diagram.png]",
     "outputs:",
     "  - { node: review, label: Final post }",
     "  - { node: cover, type: image, label: Cover }",
+    "  - { node: cards, type: image, label: Cards }",
     "  - { node: screenshots, type: image, label: Screenshots }",
     "",
   ].join("\n"),
 );
+const launchPost = [
+  "🔥 agent-forge v0.1 发布：跑 agent，钱花在哪一眼看清。",
+  "",
+  "✅ 每个 agent 花了多少钱，按 agent、模型、日期都能查",
+  "✅ 预算超了自动停，不再半夜烧钱",
+  "✅ 多个 agent 协作，一个面板全看到",
+  "✅ 跑失败的步骤可以单独重跑，已经完成的不重复花钱",
+  "✅ 最终产出（文案、封面图、卡片）一键下载",
+  "✅ 本地运行，不上传任何数据",
+  "",
+  "#AI工具 #开发者 #开源",
+].join("\n");
 const launch = (await loadWorkflowFiles(join(dir, ".forge", "workflows"))).workflows.find((w) => w.name === "launch");
 if (!launch) throw new Error("the launch workflow did not load");
 const launchBrain = new ScriptedProvider((req): string => {
   const system = req.system.map((b) => b.text).join("\n");
   if (system.includes("You design covers")) return JSON.stringify({ title: "一个面板，看清每个 agent", subtitle: "成本、预算、trace，全在本地", kicker: "发布 · v0.1", theme: "mint" });
-  return system.includes("You edit drafts") ? finalPost : draftPost;
+  return system.includes("You edit drafts") ? launchPost : draftPost;
 });
 const fl = await Forge.open({ root: dir, provider: launchBrain, userSkills: false });
 await buildWorkflow(launch, (name) => fl.agent(name)).run(fl.runtime, "agent-forge v0.1 发布素材包（小红书）", { artifacts: fileArtifactStore({ root: dir, forgeDir: join(dir, ".forge") }) });

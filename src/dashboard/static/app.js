@@ -3868,7 +3868,7 @@ function flowItem(w, enabled, ctx = {}) {
   const step = (n) => {
     const deps = (Array.isArray(n.deps) ? n.deps : []).filter(Boolean);
     const files = Array.isArray(n.attach) ? n.attach.filter((f) => typeof f === "string") : [];
-    const what = n.render ? `renders a ${n.render} image (no model call)` : files.length ? `attaches ${files.join(", ")} (no model call)` : `agent ${n.agent}`;
+    const what = n.render ? `${n.render === "cards" ? "renders text cards" : `renders a ${n.render} image`} (no model call)` : files.length ? `attaches ${files.join(", ")} (no model call)` : `agent ${n.agent}`;
     return h(
       "span",
       { class: "flow-step", title: `${n.id}: ${what}${deps.length ? ` · after ${deps.join(", ")}` : " · starts first"}` },

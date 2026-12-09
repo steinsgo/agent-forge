@@ -112,8 +112,9 @@ if (promoted && partial) {
   await fo.waitForTimeout(400);
   const shown = await fo.evaluate(() => ({ partial: document.querySelectorAll(".fo-partial").length, text: document.querySelector(".fo-partial")?.textContent ?? "" }));
   if (shown.partial !== 1 || !shown.text.includes("Partial") || !shown.text.includes("review failed") || !shown.text.includes("draft's result")) problems.push(`final outputs: the failed run's draft is not marked partial (${JSON.stringify(shown)})`);
-  // Existing images attached by the launch workflow (issue #5): after the post and the cover, in the order
-  // listed, and the one that is missing named with its reason.
+  // Existing images attached by the launch workflow (issue #5): after the post, the cover and the cards, in
+  // the order listed, and the one that is missing named with its reason. The cards (ROADMAP 158): the
+  // post's six points as two numbered images.
   const launchRun = runs.find((r) => r.agent === "editor" && r.task.startsWith("Edit this draft into its final version:"));
   if (!launchRun) problems.push("final outputs: the demo workspace has no launch run (attached images)");
   else {
@@ -121,15 +122,18 @@ if (promoted && partial) {
     await fo.waitForTimeout(500);
     const att = await fo.evaluate(() => {
       const items = [...document.querySelectorAll(".fo-item")];
-      const shots = items[2];
+      const shots = items[3];
+      const cards = items[2];
       return {
         titles: items.map((i) => i.querySelector(".fo-title")?.textContent),
+        cards: [...(cards?.querySelectorAll(".fo-figure") ?? [])].map((f) => ({ loaded: ((f.querySelector("img") as HTMLImageElement | null)?.naturalWidth ?? 0) > 0, name: (f.querySelector("figcaption")?.textContent ?? "").split(" · ")[0] })),
         images: [...(shots?.querySelectorAll(".fo-figure img") ?? [])].map((i) => (i as HTMLImageElement).naturalWidth > 0),
         names: [...(shots?.querySelectorAll("figcaption") ?? [])].map((c) => (c.textContent ?? "").split(" · ")[0]),
         notAttached: shots?.querySelector(".fo-unattached")?.textContent ?? "",
       };
     });
-    if (JSON.stringify(att.titles) !== JSON.stringify(["Final post", "Cover", "Screenshots"])) problems.push(`final outputs: launch outputs in the wrong order ${JSON.stringify(att.titles)}`);
+    if (JSON.stringify(att.titles) !== JSON.stringify(["Final post", "Cover", "Cards", "Screenshots"])) problems.push(`final outputs: launch outputs in the wrong order ${JSON.stringify(att.titles)}`);
+    if (JSON.stringify(att.cards) !== JSON.stringify([{ loaded: true, name: "cards-1.svg" }, { loaded: true, name: "cards-2.svg" }])) problems.push(`final outputs: cards ${JSON.stringify(att.cards)}`);
     if (att.images.length !== 2 || !att.images.every(Boolean) || att.names[0] !== "screenshots-1-terminal.svg" || att.names[1] !== "screenshots-2-logo.svg") problems.push(`final outputs: attached images ${JSON.stringify(att)}`);
     if (!att.notAttached.includes("assets/diagram.png") || !att.notAttached.includes("no such file")) problems.push(`final outputs: the missing attachment is not named (${JSON.stringify(att.notAttached)})`);
     await fo.screenshot({ path: join(shots, "trace-attach-desktop.png"), fullPage: true });
@@ -137,7 +141,7 @@ if (promoted && partial) {
     await launchZip.saveAs(join(shots, "launch-outputs.zip"));
     const { execFileSync } = await import("node:child_process");
     const got = JSON.parse(execFileSync("python3", ["-I", "-c", "import json,sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);print(json.dumps({'bad':z.testzip(),'names':[n.split('/',1)[1] for n in z.namelist()],'list':z.read([n for n in z.namelist() if n.endswith('outputs.txt')][0]).decode()}))", join(shots, "launch-outputs.zip")], { encoding: "utf8" })) as { bad: string | null; names: string[]; list: string };
-    const want = ["01 Final post.txt", "02 cover.svg", "02 cover.png", "03 screenshots-1-terminal.svg", "03 screenshots-1-terminal.png", "03 screenshots-2-logo.svg", "03 screenshots-2-logo.png", "outputs.txt"];
+    const want = ["01 Final post.txt", "02 cover.svg", "02 cover.png", "03 cards-1.svg", "03 cards-1.png", "03 cards-2.svg", "03 cards-2.png", "04 screenshots-1-terminal.svg", "04 screenshots-1-terminal.png", "04 screenshots-2-logo.svg", "04 screenshots-2-logo.png", "outputs.txt"];
     if (got.bad !== null || JSON.stringify(got.names) !== JSON.stringify(want) || !got.list.includes("not attached: assets/diagram.png — no such file")) problems.push(`download all (launch): ${JSON.stringify(got)}`);
   }
   await ctx.close();

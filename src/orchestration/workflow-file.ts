@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { AgentSpec } from "../agents/agent.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
+import { CARDS_FIELD_NAMES, CARDS_MAX, planCards, type CardsFieldName } from "./cards.js";
 import { COVER_FIELD_NAMES, coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, renderCoverSvg, type CoverFieldName, type CoverFields, type CoverSize } from "./cover.js";
 import type { ArtifactRef } from "./artifacts.js";
 import { Workflow, type NodeInputs, type UnattachedFile, type WorkflowNode, type WorkflowOutput } from "./workflow.js";
@@ -35,6 +36,9 @@ import { Workflow, type NodeInputs, type UnattachedFile, type WorkflowNode, type
  *   - id: cover
  *     deps: [cover-spec]
  *     render: { template: cover, from: cover-spec, size: 1080x1440 }
+ *   - id: cards
+ *     deps: [draft]
+ *     render: { template: cards, from: draft, fields: { kicker: Guide } }   # the draft's points as numbered cards
  *   - id: screenshots
  *     attach: [docs/screenshot-1.png, docs/flow.svg]   # existing images, copied in as they are
  * outputs:
@@ -56,13 +60,20 @@ export interface WorkflowFileNode {
   attach?: string[];
 }
 
-/** A render node: the built-in cover template, filled from a dependency's JSON and/or field templates. */
+/**
+ * A render node: a built-in template filled from a dependency's output and/or field templates.
+ * `cover` makes one cover image; `cards` makes numbered text cards (the images after the cover).
+ */
 export interface RenderSpec {
-  template: "cover";
-  /** A dependency whose output holds a JSON object of cover fields ({"title", "subtitle", "kicker", "footer", "theme"}). */
+  template: "cover" | "cards";
+  /**
+   * A dependency to fill it from. For a cover, its output holds a JSON object of cover fields
+   * ({"title", "subtitle", "kicker", "footer", "theme"}); for cards, its text (bullet lines or
+   * paragraphs) or a JSON object with "cards" (see cards.ts).
+   */
   from?: string;
-  /** Field templates (`{{task}}`, `{{<dep>}}`), over what `from` gives. */
-  fields?: Partial<Record<CoverFieldName, string>>;
+  /** Field templates (`{{task}}`, `{{<dep>}}`), over what `from` gives. Cards take `body` (the text) and no subtitle. */
+  fields?: Partial<Record<CoverFieldName | CardsFieldName, string>>;
   size?: CoverSize;
 }
 
@@ -157,25 +168,28 @@ function parseRender(v: unknown, deps: string[], at: string): RenderSpec {
   for (const k of Object.keys(v)) {
     if (!["template", "from", "fields", "size"].includes(k)) throw new ValidationError(`${at}: unknown key "${k}" (template, from, fields, size)`);
   }
-  if (v["template"] !== "cover") throw new ValidationError(`${at}.template must be "cover" (the built-in cover template)`);
-  const spec: RenderSpec = { template: "cover" };
+  const template = v["template"];
+  if (template !== "cover" && template !== "cards") throw new ValidationError(`${at}.template must be "cover" (a cover image) or "cards" (numbered text cards)`);
+  const spec: RenderSpec = { template };
   if (v["from"] !== undefined) {
     if (typeof v["from"] !== "string" || !deps.includes(v["from"])) throw new ValidationError(`${at}.from must be one of the node's deps`);
     spec.from = v["from"];
   }
+  const names: readonly string[] = template === "cards" ? CARDS_FIELD_NAMES : COVER_FIELD_NAMES;
   if (v["fields"] !== undefined) {
     const f = v["fields"];
-    if (!isMapping(f)) throw new ValidationError(`${at}.fields must be a mapping of ${COVER_FIELD_NAMES.join(" / ")}`);
-    const fields: Partial<Record<CoverFieldName, string>> = {};
+    if (!isMapping(f)) throw new ValidationError(`${at}.fields must be a mapping of ${names.join(" / ")}`);
+    const fields: Partial<Record<CoverFieldName | CardsFieldName, string>> = {};
     for (const [k, val] of Object.entries(f)) {
-      if (!(COVER_FIELD_NAMES as readonly string[]).includes(k)) throw new ValidationError(`${at}.fields: unknown field "${k}" (${COVER_FIELD_NAMES.join(", ")})`);
+      if (!names.includes(k)) throw new ValidationError(`${at}.fields: unknown field "${k}" for ${template} (${names.join(", ")})`);
       if (typeof val !== "string") throw new ValidationError(`${at}.fields.${k} must be a string`);
       if (k === "theme" && !val.includes("{{") && !isCoverTheme(val)) throw new ValidationError(`${at}.fields.theme must be one of warm, cool, mint, dark, mono`);
-      fields[k as CoverFieldName] = val;
+      fields[k as CoverFieldName | CardsFieldName] = val;
     }
     spec.fields = fields;
   }
-  if (spec.from === undefined && spec.fields?.title === undefined) throw new ValidationError(`${at} needs a title: from (a dep whose output is a JSON object with "title") or fields.title`);
+  if (template === "cover" && spec.from === undefined && spec.fields?.title === undefined) throw new ValidationError(`${at} needs a title: from (a dep whose output is a JSON object with "title") or fields.title`);
+  if (template === "cards" && spec.from === undefined && spec.fields?.body === undefined) throw new ValidationError(`${at} needs text for the cards: from (a dep whose output is the text, or JSON with "cards") or fields.body`);
   if (v["size"] !== undefined) {
     const size = parseCoverSize(String(v["size"]));
     if (!size) throw new ValidationError(`${at}.size must look like 1080x1440 (each side 200–4096 px)`);
@@ -304,12 +318,30 @@ function attachNode(id: string, files: readonly string[]): NonNullable<WorkflowN
   };
 }
 
-/** A render node's function: cover fields from `from`'s JSON and the field templates, saved as `<id>.svg`. */
+/**
+ * A render node's function. A cover: fields from `from`'s JSON and the field templates, saved as
+ * `<id>.svg`. Cards: see {@link planCards}, saved as `<id>-1.svg`, `<id>-2.svg`, … in order.
+ */
 function renderNode(id: string, spec: RenderSpec): NonNullable<WorkflowNode["fn"]> {
   return async (inputs, ctx) => {
-    const json = spec.from !== undefined ? jsonObjectIn(inputs[spec.from] ?? "") : undefined;
     const templated: Record<string, string> = {};
     for (const [k, t] of Object.entries(spec.fields ?? {})) templated[k] = renderTemplate(t, ctx.task, inputs);
+    const size = spec.size ?? DEFAULT_COVER_SIZE;
+    if (spec.template === "cards") {
+      const { body, ...rest } = templated;
+      const plan = planCards({ ...(spec.from !== undefined ? { from: { node: spec.from, text: inputs[spec.from] ?? "" } } : {}), ...(body !== undefined ? { body } : {}), fields: rest }, size);
+      if (!ctx.artifacts) throw new ValidationError(`node ${id} renders images: run the workflow with an artifacts store (forge workflow run, the dashboard and forge mcp serve do)`);
+      const artifacts: ArtifactRef[] = [];
+      for (const [i, card] of plan.cards.entries()) artifacts.push(await ctx.artifacts.save(`${id}-${i + 1}.svg`, card.svg, size));
+      const cut = plan.cards.flatMap((c, i) => (c.cut ? [i + 1] : []));
+      const notes = [
+        ...(cut.length ? [`${cut.length === 1 ? "card" : "cards"} ${cut.join(", ")} cut to fit ("…")`] : []),
+        ...(plan.dropped ? [`${plan.dropped} ${plan.dropped === 1 ? "point" : "points"} left out (at most ${CARDS_MAX} cards)`] : []),
+      ];
+      const count = `${artifacts.length} ${artifacts.length === 1 ? "card" : "cards"}`;
+      return { output: `${count} (${size.width}×${size.height}${plan.fields.title ? `: ${plan.fields.title.replace(/\n/g, " ")}` : ""}): ${artifacts.map((a) => `.forge/artifacts/${a.path}`).join(", ")}${notes.length ? `; ${notes.join("; ")}` : ""}`, artifacts };
+    }
+    const json = spec.from !== undefined ? jsonObjectIn(inputs[spec.from] ?? "") : undefined;
     const fields = { ...coverFields(json ?? {}), ...coverFields(templated) };
     if (!fields.title) {
       throw new ValidationError(
@@ -319,7 +351,6 @@ function renderNode(id: string, spec: RenderSpec): NonNullable<WorkflowNode["fn"
       );
     }
     if (!ctx.artifacts) throw new ValidationError(`node ${id} renders an image: run the workflow with an artifacts store (forge workflow run, the dashboard and forge mcp serve do)`);
-    const size = spec.size ?? DEFAULT_COVER_SIZE;
     const ref = await ctx.artifacts.save(`${id}.svg`, renderCoverSvg(fields as CoverFields, size), size);
     return { output: `.forge/artifacts/${ref.path} (${size.width}×${size.height} cover: ${fields.title.replace(/\n/g, " ")})`, artifacts: [ref] };
   };

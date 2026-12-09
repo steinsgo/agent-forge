@@ -310,7 +310,7 @@ failure. Up to 20 files per step; paths are relative `.png` / `.svg` paths.
   - id: cover
     deps: [cover-spec]
     render:
-      template: cover       # the built-in cover template (the only one so far)
+      template: cover       # the built-in cover template (cards: see below)
       from: cover-spec      # a dep whose output holds a JSON object of fields
       fields:               # optional, over `from`; {{task}} and {{<dep>}} work
         footer: "@my-shop"
@@ -342,10 +342,56 @@ creates images (an MCP image tool, a plotting script) can hand them over with
 `promote` workflow (copywriter → editor, and designer → cover) whose final
 outputs are the edited post and its cover.
 
+### Render steps: text cards after the cover
+
+The images after the cover of an image-and-text post (Xiaohongshu, an Instagram
+carousel) are often the post's points, a few per image. `template: cards` makes
+them from a step's text, again without a model call:
+
+```yaml
+  - id: cards
+    deps: [review]
+    render:
+      template: cards
+      from: review          # its text: bullet / numbered lines, else paragraphs
+      fields:               # optional; {{task}} and {{<dep>}} work
+        title: "{{task}}"   # on every card (a JSON card's own title wins)
+        kicker: 开源         # in the page pill: "开源 · 2 / 5"
+        footer: "@my-shop"
+        theme: warm         # warm, cool, mint, dark, mono
+        # body: "{{review}}"  # the text, instead of from
+      size: 1080x1440
+outputs:
+  - { node: cards, type: image, label: Cards }
+```
+
+Each card is an SVG saved as `cards-1.svg`, `cards-2.svg`, … in order: a page
+pill (`kicker · 2 / 5`), the title, an accent bar and the points as a list, at the
+largest size (5.8% of the short side down to 3.4%) at which they all fit. The text
+is split into points — bullet and numbered lines (`-`, `*`, `•`, `1.`, `2)`, `①`,
+and the emoji posts use as bullets: `✅`, `👉`, `📌`, `1️⃣`…) when there are two
+or more, else paragraphs, and a single paragraph into sentences (a `.` inside
+`1.5` does not end one); headings, rules, code fences, `**emphasis**` marks and
+lines of hashtags only are dropped. Points are packed in order, at most five
+a card and spread evenly (six points make 3 + 3, not 5 + 1); a point too long
+for a card of its own is split at its sentences. At most 18 cards: what does not
+fit is left out, and the step's output says how many points were.
+
+A step can also choose the cards itself with JSON (whole answer, fenced or in
+prose): `{"title", "kicker", "footer", "theme", "cards": [{"title"?, "points":
+[…]} or {"body": "…"}]}`, or one card's `{"points": […]}`. Those cards are kept
+as written; one whose points do not fit even at the smallest size is cut with
+`…` where the room ends, and the step's output names it (`cards 3 cut to fit`).
+Fields from `fields:` win over the JSON's. An answer that is just a JSON object
+with none of `cards`, `points` or `body` (a cover spec, say) fails the step, as
+does text with no points. The same limits as the cover apply: widths are estimated, fonts are the
+viewer's.
+
 ### Where the files are
 
 Images live with their trace in `.forge/artifacts/<traceId>/` (render steps save
-`<node>.svg`; collected files are named `<node>-<file name>`). It is runtime data:
+`<node>.svg`, or `<node>-1.svg`, `<node>-2.svg`, … for cards; collected files are
+named `<node>-<file name>`). It is runtime data:
 `forge init` lists it in `.forge/.gitignore` (add `artifacts/` there in a
 workspace made before). A resumed run
 copies the images of the steps it reuses into its own trace's folder, so each

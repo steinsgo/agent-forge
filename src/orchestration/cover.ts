@@ -36,7 +36,7 @@ export interface CoverSize {
 export const DEFAULT_COVER_SIZE: CoverSize = { width: 1080, height: 1440 };
 export const COVER_SIZE_LIMITS = { min: 200, max: 4096 };
 const FIELD_LIMITS: Record<Exclude<CoverFieldName, "theme">, number> = { title: 200, subtitle: 300, kicker: 40, footer: 80 };
-const FONT_STACK = "'PingFang SC','Hiragino Sans GB','Noto Sans CJK SC','Source Han Sans SC','Microsoft YaHei','Helvetica Neue',Arial,sans-serif";
+export const FONT_STACK = "'PingFang SC','Hiragino Sans GB','Noto Sans CJK SC','Source Han Sans SC','Microsoft YaHei','Helvetica Neue',Arial,sans-serif";
 
 export function isCoverTheme(v: unknown): v is CoverTheme {
   return typeof v === "string" && Object.prototype.hasOwnProperty.call(COVER_THEMES, v);
@@ -92,11 +92,13 @@ export function coverFields(raw: Record<string, unknown>): Partial<CoverFields> 
   return out;
 }
 
-function cleanText(s: string, max: number): string {
+export function cleanText(s: string, max: number): string {
   const text = s
     .replace(/\r\n?/g, "\n")
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u0008\u000B-\u001F\u007F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, " ")
+    // Bidi marks and overrides: they would reorder the drawn text, and are no glyph to measure.
+    .replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "")
     .replace(/[ \t]+/g, " ")
     .replace(/ *\n */g, "\n")
     .replace(/\n{2,}/g, "\n")
@@ -105,7 +107,7 @@ function cleanText(s: string, max: number): string {
   return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : text;
 }
 
-function escapeXml(s: string): string {
+export function escapeXml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c] as string);
 }
 
@@ -214,7 +216,7 @@ function hardSplit(t: Token, maxEm: number): Token[] {
   return pieces;
 }
 
-interface Line {
+export interface Line {
   text: string;
   em: number;
 }
@@ -310,7 +312,7 @@ function mendOrphan(l: Layout, maxEm: number): Line[] | undefined {
  * size), else a size up to 15% smaller that has none is used; failing both, the first fit
  * stands. Nothing fits at `min`: cut with "…".
  */
-function fitText(text: string, widthPx: number, sizes: { max: number; min: number }, maxLines: number, widthFactor: number): { size: number; lines: Line[] } {
+export function fitText(text: string, widthPx: number, sizes: { max: number; min: number }, maxLines: number, widthFactor: number): { size: number; lines: Line[] } {
   const step = Math.max(1, Math.round((sizes.max - sizes.min) / 12));
   let first: { size: number; lines: Line[] } | undefined;
   for (let size = sizes.max; size >= sizes.min; size -= step) {

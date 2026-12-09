@@ -26,6 +26,10 @@ nodes:
       template: cover
       from: cover-spec
       size: 1080x1440
+  # The final post's points as numbered cards after the cover (no model call either):
+  # - id: cards
+  #   deps: [review]
+  #   render: { template: cards, from: review, fields: { title: "{{task}}" } }
   # Images the workspace already has (screenshots, a diagram) can come along too, copied in as they are:
   # - id: screenshots
   #   attach: [docs/screenshot-1.png, docs/flow.svg]
@@ -37,4 +41,5 @@ outputs:
   - node: cover
     type: image
     label: Cover
+  # - { node: cards, type: image, label: Cards }
   # - { node: screenshots, type: image, label: Screenshots }

@@ -146,7 +146,7 @@ export const workflowCommand: Command = {
               `  step ${i + 1}: ${layer
                 .map((id) => {
                   const n = def.nodes.find((x) => x.id === id);
-                  return `${id} (${n?.render ? `renders a ${n.render.template}` : n?.attach ? `attaches ${n.attach.length === 1 ? "1 file" : `${n.attach.length} files`}` : `${n?.agent} · ${describeSettings(settings[id])}`})`;
+                  return `${id} (${n?.render ? (n.render.template === "cards" ? "renders text cards" : `renders a ${n.render.template}`) : n?.attach ? `attaches ${n.attach.length === 1 ? "1 file" : `${n.attach.length} files`}` : `${n?.agent} · ${describeSettings(settings[id])}`})`;
                 })
                 .join(" ∥ ")}`,
             ),
