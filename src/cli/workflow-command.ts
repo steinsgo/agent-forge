@@ -323,6 +323,9 @@ async function runTaskList(args: CommandArgs, io: Io, workflow: string, taskPart
     .filter((l) => l && !l.startsWith("#"));
   if (!tasks.length) throw new ValidationError(`--tasks: ${file} has no tasks (one per line; # starts a comment)`);
   if (tasks.length > TASKS_MAX) throw new ValidationError(`--tasks: at most ${TASKS_MAX} tasks in one command (${file} has ${tasks.length})`);
+  // A run's progress is saved under its workflow and task: the same task twice would share it.
+  const twice = tasks.find((t, i) => tasks.indexOf(t) !== i);
+  if (twice !== undefined) throw new ValidationError(`--tasks: "${truncate(twice, 60)}" is in ${file} twice (each task is one run; its progress is saved under its text)`);
   const results: { task: string; status: string; traceId?: string; costUsd: number; simulated?: boolean; error?: string; saved?: string }[] = [];
   const save = typeof args.values["save"] === "string" ? args.values["save"] : undefined;
   for (const [i, task] of tasks.entries()) {

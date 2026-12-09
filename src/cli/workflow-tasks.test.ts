@@ -72,6 +72,8 @@ describe("forge workflow run --tasks", () => {
     expect((await cli("workflow", "run", "promote", "--tasks", "nope.txt")).err).toContain("--tasks: no such file: nope.txt");
     expect((await cli("workflow", "run", "promote", "--tasks", "empty.txt")).err).toContain("has no tasks");
     expect((await cli("workflow", "run", "promote", "--tasks", "many.txt")).err).toContain("at most 100 tasks");
+    await writeFile(join(dir, "twice.txt"), "Monday\nTuesday\n  Monday\n");
+    expect((await cli("workflow", "run", "promote", "--tasks", "twice.txt")).err).toContain('"Monday" is in twice.txt twice');
     await writeFile(join(dir, ".forge", "workflows", "plain.yaml"), "name: plain\nnodes:\n  - { id: a, agent: assistant }\n");
     expect((await cli("workflow", "run", "plain", "x", "--provider", "echo", "--save", "out")).err).toContain("plain declares none");
   });
