@@ -8,7 +8,7 @@ import { renderSkillBody } from "../skills/disclosure.js";
 import { isMemoryKind, MEMORY_KINDS, type MemoryKind } from "../memory/types.js";
 import { artifactsDir, fileArtifactStore } from "../orchestration/artifacts.js";
 import { describeOutputs } from "../orchestration/workflow.js";
-import { resolveNodeSettings } from "../orchestration/node-settings.js";
+import { applyNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { latestFinishedRun, parseStepNotes, rerunCheckpoint, stepsToRerun, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { formatUsd } from "../pricing/models.js";
@@ -264,7 +264,8 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       let recorded: RecordedWorkflowRun | undefined;
       let rerunOf: { traceId: string; steps: string[] } | undefined;
       let again: string[] = [];
-      if (asked?.length) {
+      // An empty list is refused like the CLI and the dashboard do, never read as "run everything".
+      if (asked !== undefined) {
         again = stepsToRerun(def.nodes, asked);
         const latest = await latestFinishedRun(forge.paths, def.name, task);
         if (!latest) return { content: `No finished run of workflow "${name}" with this task: run it first.`, isError: true };
@@ -272,7 +273,10 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
         rerunOf = { traceId: latest.traceId, steps: asked };
       }
       const notes = parseStepNotes(input["notes"], recorded ? again : def.nodes.map((n) => n.id), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
-      const wf = buildWorkflow(def, (agentName) => forge.agent(agentName));
+      // Each step on its agent's model and effort — a re-run on the settings its run was recorded with —
+      // applied to the steps that run and recorded in the trace, like dashboard and CLI runs.
+      const nodeSettings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), {}, recorded?.settings);
+      const wf = buildWorkflow(def, (agentName, nodeId) => applyNodeSettings(forge.agent(agentName), nodeSettings[nodeId]));
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(new Error("timed out")), timeoutFor(input));
       const onAbort = () => controller.abort(signal?.reason);
@@ -280,8 +284,6 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       log(`run_workflow ${name}: ${task.slice(0, 80).replace(/\s+/g, " ")}`);
       try {
         const artifacts = fileArtifactStore({ root: forge.paths.root, forgeDir: forge.paths.forgeDir });
-        // Each step on its agent's model and effort, recorded in the trace like dashboard and CLI runs.
-        const nodeSettings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), {}, recorded?.settings);
         const r = await wf.run(forge.runtime, task, {
           concurrency: def.concurrency ?? 4,
           signal: controller.signal,

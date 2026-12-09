@@ -205,12 +205,15 @@ export function compareEvalRuns(base: EvalRunRecord, head: EvalRunRecord): EvalC
 }
 
 /** Settings that change what a run measures: a default baseline must match them. */
-const COMPARED_SETTINGS = ["agent", "model", "judgeModel", "context", "provider", "access", "skills"] as const;
+const COMPARED_SETTINGS = ["agent", "model", "workflows", "stepModels", "judgeModel", "context", "provider", "access", "skills"] as const;
 /** Older runs recorded the default provider as "default" (CLI) or "unconfigured" (dashboard, no key). */
 const PROVIDER_ALIASES: Record<string, string> = { default: "anthropic", unconfigured: "anthropic" };
 const SETTING_DEFAULTS: Record<string, string> = { context: "balanced", provider: "anthropic", skills: "on", access: "read-only" };
-/** Recorded only since 2026-12-04 when not overridden: a run without it is not compared on it. */
-const COMPARED_WHEN_RECORDED = new Set(["model"]);
+/**
+ * Recorded only since 2026-12-04 (model) or 2026-12-10 (workflows, stepModels: the steps' models of the
+ * workflows a suite runs): a run without it is not compared on it.
+ */
+const COMPARED_WHEN_RECORDED = new Set(["model", "workflows", "stepModels"]);
 
 function settingValue(s: Readonly<Record<string, string | number>>, key: string): string {
   const v = s[key];

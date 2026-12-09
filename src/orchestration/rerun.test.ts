@@ -326,3 +326,29 @@ describe("re-running a step from the dashboard", () => {
     expect((await fetch(`${dash.url}/api/workflows/post/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ rerun: { trace: first.traceId, steps: ["review"] } }) })).status).toBe(403);
   });
 });
+
+describe("forge mcp serve re-runs after the review (R18)", () => {
+  it("run a step again on the model its run was recorded with, and refuse an empty list", async () => {
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    const writer = (model: string) => `---\nname: writer\nmodel: ${model}\ntools: []\nskills: false\nmemory: false\n---\nWrite.\n`;
+    await writeFile(join(dir, ".forge", "agents", "writer.md"), writer("claude-haiku-5-5"));
+    await writeFile(join(dir, ".forge", "workflows", "post.yaml"), 'name: post\nnodes:\n  - { id: draft, agent: writer, prompt: "Write about: {{task}}" }\n  - { id: review, agent: writer, deps: [draft], prompt: "Edit: {{draft}}" }\noutputs: [review]\n');
+    const traceOf = (content: string) => /trace (trace_\w+)\]$/.exec(content)?.[1] as string;
+    const call = async (input: Record<string, unknown>) => {
+      const forge = await Forge.open({ root: dir, provider: "echo", userSkills: false, bundledSkills: false });
+      try {
+        return await (await forgeMcpTools(forge)).call("run_workflow", input);
+      } finally {
+        await forge.close();
+      }
+    };
+    await call({ workflow: "post", task: "Spring" });
+    await writeFile(join(dir, ".forge", "agents", "writer.md"), writer("claude-sonnet-5-5"));
+    const again = await call({ workflow: "post", task: "Spring", rerun_steps: ["review"] });
+    const events = await readTrace(workspacePaths(dir), traceOf(again.content));
+    expect(events.filter((e) => e.type === "run.start").map((e) => (e as { model?: string }).model)).toEqual(["claude-haiku-5-5"]);
+    expect((events.find((e) => e.type === "workflow.start") as { settings?: Record<string, { model: string }> }).settings?.["review"]?.model).toBe("claude-haiku-5-5");
+    // An empty list is a mistake, not "run everything again" (3 more model calls).
+    expect(await call({ workflow: "post", task: "Spring", rerun_steps: [] })).toEqual({ content: "Invalid input: name at least one step to run again", isError: true });
+  });
+});

@@ -257,7 +257,9 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
         const artifacts = fileArtifactStore({ root: forge.paths.root, forgeDir: forge.paths.forgeDir });
         const r = await wf.run(forge.runtime, c.task, { traceId, artifacts, nodeSettings: settings, concurrency: def.concurrency ?? 4, ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) });
         status = r.stopped ? "aborted" : r.status;
-        output = r.output;
+        // What the run delivers, as `forge workflow run` prints it: its declared text outputs, partial
+        // stand-ins included (r.output holds the final ones only), so checks see a stand-in's TODOs too.
+        output = r.outputs ? r.outputs.filter((o) => o.type === "text" && o.status !== "missing").map((o) => o.text ?? "").join("\n\n") : r.output;
         turns = r.modelCalls;
         if (r.outputs) outputs = r.outputs;
         const failed = Object.entries(r.nodes).filter(([, n]) => n.status === "error");
@@ -385,9 +387,23 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
   results.sort((a, b) => a.job.index - b.job.index || a.job.attempt - b.job.attempt);
   const caseResults = results.map((r) => r.result);
   // The model the default agent actually ran on (its definition's, or the workspace default) when not overridden:
-  // a baseline must not be a run on another model.
-  const usedModel = model ?? specs.get(defaultAgent)?.model ?? forge.runtime.defaultModel;
-  const settings: Record<string, string | number> = { agent: defaultAgent, repeat, concurrency, ...(usedModel ? { model: usedModel } : {}), ...(judgeModel ? { judgeModel } : {}), ...(opts.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : {}), ...opts.settings };
+  // a baseline must not be a run on another model. A suite whose cases all run workflows has no default agent
+  // run: its steps' models are recorded instead (stepModels), and compared like the model.
+  const agentCases = cases.some((c) => !workflowOf(c));
+  const usedModel = model ?? (agentCases ? (specs.get(defaultAgent)?.model ?? forge.runtime.defaultModel) : undefined);
+  const workflowSettings: Record<string, string> = workflowDefs.size
+    ? {
+        workflows: [...workflowDefs.keys()].join(", "),
+        stepModels: [...workflowDefs.entries()]
+          .map(([name, def]) => {
+            const overrides = model ? Object.fromEntries(def.nodes.filter((n) => n.agent).map((n) => [n.id, { model }])) : {};
+            const resolved = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), overrides);
+            return `${name}: ${Object.entries(resolved).map(([id, s]) => `${id}=${s.model}${s.effort ? `/${s.effort}` : ""}`).join(", ")}`;
+          })
+          .join("; "),
+      }
+    : {};
+  const settings: Record<string, string | number> = { ...(agentCases ? { agent: defaultAgent } : {}), repeat, concurrency, ...(usedModel ? { model: usedModel } : {}), ...workflowSettings, ...(judgeModel ? { judgeModel } : {}), ...(opts.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : {}), ...opts.settings };
   const record: EvalRunRecord = {
     version: 1,
     id: opts.id ?? newId("eval"),

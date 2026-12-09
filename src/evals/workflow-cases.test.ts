@@ -116,3 +116,42 @@ describe("eval cases that run a workflow", () => {
     expect(parseEvalSuite("name: s\nworkflow: w\ncases:\n  - {id: a, task: x, agent: helper}\n").cases[0]).toEqual({ id: "a", task: "x", agent: "helper", expect: [] });
   });
 });
+
+describe("workflow eval cases after the review (R18)", () => {
+  it("check the text the run delivered, a partial stand-in's included", async () => {
+    await writeFile(join(dir, ".forge", "workflows", "post.yaml"), "name: post\nnodes:\n  - { id: draft, agent: assistant }\n  - { id: review, agent: assistant, deps: [draft] }\noutputs:\n  - { node: review, label: Final post, fallback: [draft] }\n");
+    const { ScriptedProvider } = await import("../providers/scripted.js");
+    // The review step (its prompt holds the draft) fails; the draft stands in for the final post.
+    const provider = new ScriptedProvider((req) => {
+      if (JSON.stringify(req.messages).includes("DRAFT")) throw new Error("the model API is down");
+      return "DRAFT: TODO add the price";
+    });
+    const forge = await Forge.open({ root: dir, provider, userSkills: false, bundledSkills: false });
+    try {
+      const suite = parseEvalSuite("name: s\nworkflow: post\ncases:\n  - id: c\n    task: Spring\n    expect: [{ notContains: TODO }]\n");
+      const [c] = (await runEvalSuite(forge, suite)).cases;
+      expect(c?.outputs).toEqual([{ node: "review", label: "Final post", type: "text", status: "partial" }]);
+      expect(c?.output).toBe("DRAFT: TODO add the price");
+      expect(c?.checks.find((k) => k.detail.startsWith("notContains"))?.pass).toBe(false);
+    } finally {
+      await forge.close();
+    }
+  });
+
+  it("record the workflows and the models their steps ran on, so runs on other models are not compared as equal", async () => {
+    await writeFile(join(dir, ".forge", "workflows", "promote.yaml"), PROMOTE);
+    const suite = parseEvalSuite("name: s\nworkflow: promote\ncases:\n  - id: c\n    task: Spring\n");
+    const forge = await open();
+    try {
+      const a = await runEvalSuite(forge, suite);
+      const b = await runEvalSuite(forge, suite, { model: "claude-haiku-5-5" });
+      expect(a.settings).not.toHaveProperty("agent");
+      expect(a.settings).toMatchObject({ workflows: "promote", stepModels: expect.stringMatching(/^promote: draft=[\w.-]+, review=[\w.-]+$/) });
+      expect(b.settings).toMatchObject({ model: "claude-haiku-5-5", stepModels: "promote: draft=claude-haiku-5-5, review=claude-haiku-5-5" });
+      const { settingsDiff } = await import("./store.js");
+      expect(settingsDiff(a.settings, b.settings).some((d) => d.startsWith("stepModels "))).toBe(true);
+    } finally {
+      await forge.close();
+    }
+  });
+});
