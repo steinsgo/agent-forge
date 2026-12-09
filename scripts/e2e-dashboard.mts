@@ -144,7 +144,9 @@ if (promoted && partial) {
     const got = JSON.parse(execFileSync("python3", ["-I", "-c", "import json,sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);print(json.dumps({'bad':z.testzip(),'names':[n.split('/',1)[1] for n in z.namelist()],'list':z.read([n for n in z.namelist() if n.endswith('outputs.txt')][0]).decode()}))", join(shots, "launch-outputs.zip")], { encoding: "utf8" })) as { bad: string | null; names: string[]; list: string };
     const want = ["01 Final post.txt", "02 cover.svg", "02 cover.png", "03 cards-1.svg", "03 cards-1.png", "03 cards-2.svg", "03 cards-2.png", "04 screenshots-1-terminal.svg", "04 screenshots-1-terminal.png", "04 screenshots-2-logo.svg", "04 screenshots-2-logo.png", "outputs.txt"];
     if (got.bad !== null || JSON.stringify(got.names) !== JSON.stringify(want) || !got.list.includes("not attached: assets/diagram.png — no such file")) problems.push(`download all (launch): ${JSON.stringify(got)}`);
-    // "Make cards" on the final post (ROADMAP 162): the Covers & cards page opens with that text, as cards.
+    // "Make cards" on the final post (ROADMAP 162): the Covers & cards page opens with that text, as cards,
+    // and the page's own saved draft stays as it was until that text is edited.
+    await fo.evaluate(() => localStorage.setItem("agent-forge.render", JSON.stringify({ template: "cover", text: "- my own draft" })));
     await fo.getByRole("link", { name: "Make cards" }).first().click();
     await fo.waitForFunction(() => document.querySelectorAll(".studio-images img").length === 2, null, { timeout: 5000 }).catch(() => undefined);
     const made = await fo.evaluate(() => ({
@@ -152,8 +154,9 @@ if (promoted && partial) {
       source: document.querySelector(".studio-source")?.textContent ?? "",
       text: (document.querySelector("#studio-text") as HTMLTextAreaElement | null)?.value.split("\n")[0] ?? "",
       cards: document.querySelectorAll(".studio-images img").length,
+      draft: (JSON.parse(localStorage.getItem("agent-forge.render") ?? "{}") as { text?: string }).text,
     }));
-    if (!made.hash.startsWith("#/render?trace=") || !made.source.startsWith("Text from Final post · ") || !made.text.startsWith("🔥 agent-forge v0.1") || made.cards !== 2) problems.push(`make cards: ${JSON.stringify(made)}`);
+    if (!made.hash.startsWith("#/render?trace=") || !made.source.startsWith("Text from Final post · ") || !made.text.startsWith("🔥 agent-forge v0.1") || made.cards !== 2 || made.draft !== "- my own draft") problems.push(`make cards: ${JSON.stringify(made)}`);
   }
   await ctx.close();
 }
@@ -205,6 +208,17 @@ if (promoted && partial) {
   const said = await st.evaluate(() => document.querySelector("#studio-msg")?.textContent ?? "");
   if (!said.includes("The cover needs a title") || failed) problems.push(`covers & cards: empty title (${JSON.stringify(said)}, ${failed} failed requests)`);
   await st.screenshot({ path: join(shots, "render-cover-desktop.png") });
+  // Leaving the page during typing's pause: the drawing it waited for is not made (no request after it).
+  let drawnAfter = 0;
+  await st.fill("#studio-title", "Left before the pause ended");
+  await st.evaluate(() => {
+    location.hash = "#/runs";
+  });
+  st.on("request", (req: { url(): string }) => {
+    if (req.url().endsWith("/api/render")) drawnAfter++;
+  });
+  await st.waitForTimeout(600);
+  if (drawnAfter) problems.push(`covers & cards: ${drawnAfter} drawing(s) made after leaving the page`);
   await ctx.close();
 }
 

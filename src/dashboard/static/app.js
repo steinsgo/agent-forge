@@ -4853,6 +4853,9 @@ function studioPage(route) {
     controls: (pg) => studio(pg),
     render: () => null,
     destroy: (pg) => {
+      // A drawing still waited for (typing's pause, a logo being read, a run's text loading) is not made.
+      if (pg.studio) pg.studio.dead = true;
+      clearTimeout(pg.studio?.timer);
       pg.studio?.abort?.abort();
       for (const u of pg.studio?.urls ?? []) URL.revokeObjectURL(u);
     },
@@ -4874,7 +4877,9 @@ function studioSaved() {
 
 function studio(pg) {
   const st = studioSaved();
-  pg.studio = { urls: [], abort: null, seq: 0 };
+  pg.studio = { urls: [], abort: null, seq: 0, timer: 0, dead: false };
+  // The text "Make cards" loaded from a run: kept out of the page's saved draft until it is edited.
+  let prefilled = null;
   const ids = (k) => `studio-${k}`;
   const field = (k, label, control, hint) => h("div", { class: "field", "data-field": k }, h("label", { class: "field-label", for: ids(k) }, label), control, hint ? h("p", { class: "muted small studio-hint" }, hint) : null);
   const input = (k, placeholder) => h("input", { class: "input", id: ids(k), name: k, value: st[k], placeholder, autocomplete: "off", spellcheck: "false" });
@@ -4938,9 +4943,10 @@ function studio(pg) {
   showTemplate(st.template);
 
   const draw = async () => {
+    if (pg.studio.dead) return;
     const v = values();
     try {
-      localStorage.setItem(STUDIO_KEY, JSON.stringify(v));
+      localStorage.setItem(STUDIO_KEY, JSON.stringify(prefilled !== null && v.text === prefilled ? { ...v, text: st.text } : v));
     } catch {
       /* private window: the page still works */
     }
@@ -5014,10 +5020,9 @@ function studio(pg) {
       if (seq === pg.studio.seq) images.classList.remove("is-stale");
     }
   };
-  let timer = 0;
   const later = () => {
-    clearTimeout(timer);
-    timer = setTimeout(draw, 250);
+    clearTimeout(pg.studio.timer);
+    pg.studio.timer = setTimeout(draw, 250);
   };
   for (const el of [text, title, subtitle, kicker, footer]) el.addEventListener("input", later);
   for (const el of [theme, size, accent]) el.addEventListener("input", later);
@@ -5084,6 +5089,7 @@ function studio(pg) {
         const entry = workflowOutputs(T, wfStart, T.events.some((e) => e.type === "workflow.end")).find((x) => (x.from ?? x.node) === pg.from.node && typeof x.text === "string" && x.text.trim());
         if (!entry) throw new Error(`step ${pg.from.node} of that run has no text output`);
         text.value = entry.text;
+        prefilled = entry.text;
         showTemplate("cards");
         source.replaceChildren("Text from ", h("a", { href: `#/trace/${encodeURIComponent(pg.from.trace)}?section=outputs` }, entry.label || entry.node), typeof wfStart?.task === "string" ? ` · ${wfStart.task}` : "");
         source.hidden = false;
