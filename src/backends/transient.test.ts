@@ -128,7 +128,9 @@ describe("temporary failures on the model API's side (issue #1)", () => {
       }
       return agent === "drafter" ? "Draft: caching saves money." : "Review: fine.";
     });
-    dash = await startDashboard({ root: dir, port: 0, userSkills: false, runs: { provider } } as never);
+    // Three run slots: the resumed run below gives its slot back a moment after its checkpoint is cleared, and the
+    // duplicate check at the end is about one task at a time, not the run limit (that would answer 429 first).
+    dash = await startDashboard({ root: dir, port: 0, userSkills: false, runs: { provider, maxConcurrent: 3 } } as never);
     const token = { "content-type": "application/json", "x-forge-token": dash.token };
     const start = (body: Record<string, unknown>) => fetch(`${dash!.url}/api/workflows/write/runs`, { method: "POST", headers: token, body: JSON.stringify(body) });
     const workflows = async () => ((await (await fetch(`${dash!.url}/api/workflows`)).json()) as WorkflowsResponse).workflows[0];
