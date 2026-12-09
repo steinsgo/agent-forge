@@ -2180,6 +2180,33 @@ function outputKind(x) {
   return x.type === "image" ? "Image" : "Text";
 }
 
+/**
+ * "Run <step> again…" next to an output whose step was an agent run of this finished trace: opens that
+ * step's re-run control (under its run's header) with the focus in its note field.
+ */
+function redoLink(pg, T, node) {
+  if (!T.events.some((e) => e.type === "workflow.end")) return null;
+  const ev = [...T.events].reverse().find((e) => e.type === "workflow.node" && e.node === node && e.status !== "start" && e.nodeRunId && T.runMap.has(e.nodeRunId));
+  if (!ev) return null;
+  return h(
+    "button",
+    {
+      class: "fo-redo",
+      type: "button",
+      onclick: () => {
+        const d = document.getElementById(`run-${ev.nodeRunId}`)?.querySelector("details.rerun");
+        if (!d) return;
+        d.open = true;
+        pg.state.open ??= new Set();
+        pg.state.open.add(`rerun:${ev.nodeRunId}`);
+        d.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "center" });
+        (d.querySelector("textarea") ?? d.querySelector("summary"))?.focus({ preventScroll: true });
+      },
+    },
+    `Run ${node} again…`,
+  );
+}
+
 function outputItem(pg, T, x, i) {
   const title = x.label || x.node;
   const shown = x.state === "final" || x.state === "partial";
@@ -2204,6 +2231,7 @@ function outputItem(pg, T, x, i) {
       h("span", { class: "tag" }, outputKind(x)),
       OUTPUT_STATE[x.state] ? chip(OUTPUT_STATE[x.state]) : null,
       x.from ? h("span", { class: "fo-from" }, x.state === "partial" ? "stand-in from " : "from ", nodeLink(pg, T, x.from, x.ev)) : x.ev ? h("span", { class: "fo-from" }, "step ", nodeLink(pg, T, x.node, x.ev)) : null,
+      redoLink(pg, T, x.node),
       actions.length ? h("span", { class: "fo-actions" }, actions) : null,
     ),
     note,

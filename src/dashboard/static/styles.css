@@ -3083,6 +3083,20 @@ kbd {
   font-size: 12.5px;
 }
 
+.fo-redo {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.fo-redo:hover {
+  text-decoration: underline;
+}
+
 .fo-actions {
   margin-left: auto;
   display: inline-flex;

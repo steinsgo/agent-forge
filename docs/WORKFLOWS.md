@@ -95,7 +95,8 @@ twice is harmless. Runs started from a terminal are stopped there (Ctrl-C).
 
 **Running a step again.** A finished run whose cover or edit you want redone does
 not have to start over. On its trace page, each step's header has **Run <step>
-again…** with an optional note ("a darker background", "shorter"); it starts a
+again…** with an optional note ("a darker background", "shorter") — also offered
+next to each Final output whose step was an agent run; it starts a
 new run in which that step and the steps that depend on it run again, while
 every other step's result — its text and its images — is taken from this run's
 trace, without a model call. The note is added to that step's prompt for this

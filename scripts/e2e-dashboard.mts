@@ -231,7 +231,10 @@ if (promoted && partial) {
     const control = ms.locator("details.rerun").filter({ hasText: "Run review again…" });
     if ((await control.count()) !== 1) problems.push(`run again: the review step has ${await control.count()} "Run review again…" controls`);
     else {
-      await control.locator("summary").click();
+      // Reached from the Final post entry: its "Run review again…" opens this control, focus in the note.
+      await ms.getByRole("button", { name: "Run review again…" }).click();
+      await ms.waitForTimeout(400);
+      if (!(await control.evaluate((d) => (d as HTMLDetailsElement).open && document.activeElement === d.querySelector("textarea")))) problems.push("run again: the output's link does not open the step's control with the note focused");
       await control.locator("textarea").fill("shorter, warmer");
       await control.locator("button[type=submit]").click();
       await ms.waitForURL((u: URL) => /#\/trace\//.test(u.hash) && !u.hash.includes(promoted.traceId));
