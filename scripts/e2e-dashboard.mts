@@ -144,6 +144,16 @@ if (promoted && partial) {
     const got = JSON.parse(execFileSync("python3", ["-I", "-c", "import json,sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);print(json.dumps({'bad':z.testzip(),'names':[n.split('/',1)[1] for n in z.namelist()],'list':z.read([n for n in z.namelist() if n.endswith('outputs.txt')][0]).decode()}))", join(shots, "launch-outputs.zip")], { encoding: "utf8" })) as { bad: string | null; names: string[]; list: string };
     const want = ["01 Final post.txt", "02 cover.svg", "02 cover.png", "03 cards-1.svg", "03 cards-1.png", "03 cards-2.svg", "03 cards-2.png", "04 screenshots-1-terminal.svg", "04 screenshots-1-terminal.png", "04 screenshots-2-logo.svg", "04 screenshots-2-logo.png", "outputs.txt"];
     if (got.bad !== null || JSON.stringify(got.names) !== JSON.stringify(want) || !got.list.includes("not attached: assets/diagram.png — no such file")) problems.push(`download all (launch): ${JSON.stringify(got)}`);
+    // "Make cards" on the final post (ROADMAP 162): the Covers & cards page opens with that text, as cards.
+    await fo.getByRole("link", { name: "Make cards" }).first().click();
+    await fo.waitForFunction(() => document.querySelectorAll(".studio-images img").length === 2, null, { timeout: 5000 }).catch(() => undefined);
+    const made = await fo.evaluate(() => ({
+      hash: location.hash,
+      source: document.querySelector(".studio-source")?.textContent ?? "",
+      text: (document.querySelector("#studio-text") as HTMLTextAreaElement | null)?.value.split("\n")[0] ?? "",
+      cards: document.querySelectorAll(".studio-images img").length,
+    }));
+    if (!made.hash.startsWith("#/render?trace=") || !made.source.startsWith("Text from Final post · ") || !made.text.startsWith("🔥 agent-forge v0.1") || made.cards !== 2) problems.push(`make cards: ${JSON.stringify(made)}`);
   }
   await ctx.close();
 }

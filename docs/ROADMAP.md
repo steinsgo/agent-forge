@@ -800,6 +800,10 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       Tests: the endpoint (drawing, notes, every refusal, token/origin, read-only dashboard, nothing written)
       and a Chromium e2e (two cards from pasted text, the .zip's entries, a brand-colour cover, its PNG, the
       empty-title message with no failed request; no overflow on desktop and mobile).
+- [x] 162. **Make cards** next to each text output on a workflow run's Final outputs card: opens Covers & cards with
+      that text (the same text the card shows, a stand-in's included) as cards, and a link back to the run; a run
+      or step that cannot be read is said on the page, which still draws. Checked in the Chromium e2e (the launch
+      run's final post opens as two cards).
 
 ## Later / ideas
 

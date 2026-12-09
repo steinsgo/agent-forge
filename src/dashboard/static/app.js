@@ -2228,7 +2228,11 @@ function outputItem(pg, T, x, i) {
   const actions = [];
   // Several images: each gets its own download buttons, under it; one image: in the header.
   const several = (x.artifacts?.length ?? 0) > 1;
-  if (shown && x.text !== undefined) actions.push(copyButton(() => x.text, "Copy text"));
+  if (shown && x.text !== undefined) {
+    actions.push(copyButton(() => x.text, "Copy text"));
+    // The post as numbered image cards, on the Covers & cards page (nothing is run or saved).
+    if (x.text.trim()) actions.push(h("a", { class: "btn", href: `#/render?trace=${encodeURIComponent(T.traceId)}&node=${encodeURIComponent(x.from ?? x.node)}`, title: "Open this text on the Covers & cards page" }, "Make cards"));
+  }
   if (shown && !several) for (const a of x.artifacts ?? []) actions.push(...imageActions(a));
   const note =
     x.state === "partial"
@@ -4673,7 +4677,7 @@ const STUDIO_DEFAULTS = {
   size: "1080x1440",
 };
 
-function studioPage() {
+function studioPage(route) {
   return createPage({
     key: "render",
     nav: "agents",
@@ -4681,6 +4685,8 @@ function studioPage() {
     // Nothing to refresh: the page draws what is typed into it.
     liveRefresh: false,
     fetch: async () => null,
+    // "Make cards" on a workflow run's text output: ?trace=<id>&node=<step> fills in that text.
+    from: { trace: route?.query.get("trace") ?? "", node: route?.query.get("node") ?? "" },
     controls: (pg) => studio(pg),
     render: () => null,
     destroy: (pg) => {
@@ -4875,7 +4881,29 @@ function studio(pg) {
       zipBtn.disabled = false;
     }
   });
-  queueMicrotask(draw);
+  const source = h("p", { class: "muted small studio-source", hidden: true });
+  if (pg.from?.trace && pg.from?.node) {
+    // The text a step of that run ended with (the same text its Final outputs card shows).
+    (async () => {
+      try {
+        const resp = await getJson(`/api/traces/${encodeURIComponent(pg.from.trace)}`);
+        const T = prepareTrace(resp, pg.from.trace);
+        const wfStart = T.events.find((e) => e.type === "workflow.start");
+        const entry = workflowOutputs(T, wfStart, T.events.some((e) => e.type === "workflow.end")).find((x) => (x.from ?? x.node) === pg.from.node && typeof x.text === "string" && x.text.trim());
+        if (!entry) throw new Error(`step ${pg.from.node} of that run has no text output`);
+        text.value = entry.text;
+        showTemplate("cards");
+        source.replaceChildren("Text from ", h("a", { href: `#/trace/${encodeURIComponent(pg.from.trace)}?section=outputs` }, entry.label || entry.node), typeof wfStart?.task === "string" ? ` · ${wfStart.task}` : "");
+        source.hidden = false;
+      } catch (err) {
+        // Said where the source would be (a drawing's own messages replace the form's), and the page goes on.
+        source.replaceChildren(`Could not load that run's text: ${err?.message ?? err}`);
+        source.classList.add("tone-critical");
+        source.hidden = false;
+      }
+      draw();
+    })();
+  } else queueMicrotask(draw);
 
   const brandField = h(
     "div",
@@ -4894,6 +4922,7 @@ function studio(pg) {
         "div",
         { class: "studio-form" },
         h("div", { class: "studio-row" }, h("span", { class: "field-label" }, "Template"), seg),
+        source,
         textField,
         titleField,
         subtitleField,

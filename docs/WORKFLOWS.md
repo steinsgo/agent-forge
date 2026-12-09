@@ -415,7 +415,8 @@ the Workflows card on the Agents page): paste the post, pick the template, theme
 brand colour and size, and the preview redraws as you type; each image downloads
 as PNG or SVG, and several cards as one .zip (SVG + PNG of each). Nothing is
 saved and no model is called, so it works on a read-only dashboard too; what was
-typed stays in that browser (local storage) for the next visit.
+typed stays in that browser (local storage) for the next visit. A text output on
+a run's Final outputs card has **Make cards**: it opens this page with that text.
 
 ### Where the files are
 
