@@ -14,7 +14,7 @@ cases:
       - finalOutputs: all            # the post and the cover, not stand-ins
       - maxChars: 1000               # most platforms cap a post near this: set yours
         output: Final post
-      - minChars: 120                # an empty or cut-off post fails
+      - minChars: 120                # an empty or too-short post fails
         output: Final post
       - notContains: ["TODO", "lorem", "{{"]
       - judge: Reads as a finished social post (a hook, concrete points, a call to action), not a draft or notes about one.

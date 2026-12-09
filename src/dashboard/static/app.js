@@ -4880,7 +4880,7 @@ const STUDIO_DEFAULTS = {
 
 function studioPage(route) {
   return createPage({
-    key: "render",
+    key: `render?${route?.query.toString() ?? ""}`,
     nav: "agents",
     title: "Covers & cards",
     // Nothing to refresh: the page draws what is typed into it.
@@ -5275,8 +5275,23 @@ function lcsSteps(x, y) {
 }
 
 /**
+ * {@link lcsSteps} on what lies between the two lists' common head and tail (a small change in a long text
+ * leaves most of it the same); a middle too large for the table is marked removed and added as a whole.
+ */
+function lcsTrimmed(x, y) {
+  let head = 0;
+  while (head < x.length && head < y.length && x[head] === y[head]) head++;
+  let tail = 0;
+  while (tail < x.length - head && tail < y.length - head && x[x.length - 1 - tail] === y[y.length - 1 - tail]) tail++;
+  const xs = x.slice(head, x.length - tail);
+  const ys = y.slice(head, y.length - tail);
+  const mid = xs.length * ys.length <= DIFF_CELLS ? lcsSteps(xs, ys) : [...xs.map((t) => ["del", t]), ...ys.map((t) => ["ins", t])];
+  return [...x.slice(0, head).map((t) => ["same", t]), ...mid, ...x.slice(x.length - tail).map((t) => ["same", t])];
+}
+
+/**
  * Where two texts differ: A's text in pieces (same / del) and B's (same / ins). Lines first, then the words
- * (or CJK characters) of each changed stretch; a stretch too long for that is marked as a whole.
+ * (or CJK characters) of each changed stretch; only a changed middle too long for that is marked as a whole.
  */
 function textDiff(a, b) {
   const A = [];
@@ -5297,8 +5312,8 @@ function textDiff(a, b) {
   const flush = () => {
     const ta = dels.match(DIFF_TOKEN) ?? [];
     const tb = inss.match(DIFF_TOKEN) ?? [];
-    if (ta.length && tb.length && ta.length * tb.length <= DIFF_CELLS) {
-      for (const [op, t] of lcsSteps(ta, tb)) {
+    if (ta.length && tb.length) {
+      for (const [op, t] of lcsTrimmed(ta, tb)) {
         if (op !== "ins") put(A, op, t);
         if (op !== "del") put(B, op, t);
       }
@@ -5311,7 +5326,7 @@ function textDiff(a, b) {
   };
   const la = a.split(/(?<=\n)/);
   const lb = b.split(/(?<=\n)/);
-  const lines = la.length * lb.length <= DIFF_CELLS ? lcsSteps(la, lb) : [...la.map((l) => ["del", l]), ...lb.map((l) => ["ins", l])];
+  const lines = lcsTrimmed(la, lb);
   for (const [op, line] of lines) {
     if (op === "same") {
       flush();
@@ -5330,7 +5345,7 @@ function comparePage(route) {
   const a = route?.query.get("a") ?? "";
   const b = route?.query.get("b") ?? "";
   return createPage({
-    key: "compare",
+    key: `compare?${route?.query.toString() ?? ""}`,
     nav: "runs",
     title: "Compare runs",
     // Two finished runs, usually: nothing to follow live.
@@ -5509,7 +5524,10 @@ function navigate() {
       ? `trace/${route.parts[1] ?? ""}`
       : factory === evalsPage && route.parts.length > 1
         ? route.parts.join("/")
-        : (route.parts[0] ?? "") || "overview";
+        : factory === comparePage || factory === studioPage
+          ? // What they show comes from the query (the two runs; the run's text "Make cards" brings).
+            `${route.parts[0]}?${route.query.toString()}`
+          : (route.parts[0] ?? "") || "overview";
   if (page && page.key === key && factory && page.update) {
     page.update(page, route);
     return;

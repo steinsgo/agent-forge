@@ -388,6 +388,16 @@ if (promoted && partial) {
       if (!post || post.summary === "same text" || !post.ins.includes("shorter, warmer")) problems.push(`compare: the post's changes are not marked (${JSON.stringify(post)})`);
       if (!cover || cover.summary !== "the same images (B reused A's: not run again)" || cover.images !== 2) problems.push(`compare: the reused cover (${JSON.stringify(cover)})`);
       await ms.screenshot({ path: join(shots, "compare-desktop.png"), fullPage: true });
+      // Swap A and B (and Back): the page follows its URL.
+      const heads = () => ms.evaluate(() => [...document.querySelectorAll(".cmp-run .mono")].map((a) => a.textContent ?? ""));
+      const before = await heads();
+      await ms.getByRole("link", { name: "Swap A and B" }).click();
+      await ms.waitForTimeout(500);
+      const swapped = await heads();
+      await ms.goBack();
+      await ms.waitForTimeout(500);
+      const back = await heads();
+      if (JSON.stringify(swapped) !== JSON.stringify([...before].reverse()) || JSON.stringify(back) !== JSON.stringify(before)) problems.push(`compare: swap/back do not follow the URL (${JSON.stringify({ before, swapped, back })})`);
       await ms.setViewportSize({ width: 390, height: 844 });
       await ms.waitForTimeout(300);
       const narrow = await ms.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

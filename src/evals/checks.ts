@@ -139,7 +139,9 @@ export function evaluateCheck(c: Exclude<EvalCheck, { kind: "judge" }>, o: EvalO
       if (c.output) {
         const x = o.outputs?.find((y) => y.label === c.output || y.node === c.output);
         if (!x) return result(false, o.outputs ? `${c.output} is not among this run's outputs` : "the run declared no outputs");
-        if (x.type !== "text" || typeof x.text !== "string") return result(false, `${c.output} is ${x.type === "text" ? x.status : "not a text output"}`);
+        // Its own text only: a stand-in's (partial) is another step's, and an image output has none.
+        if (x.status !== "final") return result(false, `${c.output} is ${x.status}${x.reason ? ` — ${x.reason}` : ""}`);
+        if (x.type !== "text" || typeof x.text !== "string") return result(false, `${c.output} is not a text output`);
         text = x.text;
       }
       const n = charCount(text.trim());

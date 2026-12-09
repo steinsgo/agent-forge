@@ -167,6 +167,9 @@ describe("checks", () => {
     expect(check({ minChars: 3, output: "review" }, { outputs }).pass).toBe(false);
     expect(check({ maxChars: 9, output: "cover" }, { outputs })).toMatchObject({ pass: false, detail: "maxChars 9 (cover): cover is not a text output" });
     expect(check({ maxChars: 9, output: "Title" }, { outputs })).toMatchObject({ pass: false, detail: "maxChars 9 (Title): Title is not among this run's outputs" });
+    // A stand-in's text is another step's: the check does not pass on it.
+    const partial = [{ node: "review", label: "Final post", type: "text" as const, status: "partial" as const, from: "draft", text: "短", reason: "review failed" }];
+    expect(check({ maxChars: 1000, output: "Final post" }, { outputs: partial })).toMatchObject({ pass: false, detail: "maxChars 1000 (Final post): Final post is partial — review failed" });
     expect(() => parseCheck({ maxChars: 1.5 }, "t")).toThrow(/positive integer/);
     expect(() => parseCheck({ minChars: 5, output: "" }, "t")).toThrow(/t\.output must be/);
     expect(() => parseCheck({ contains: "x", output: "Final post" }, "t")).toThrow();

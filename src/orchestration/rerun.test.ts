@@ -608,8 +608,9 @@ describe("hand-written text after the review (R21)", () => {
       nodes: { draft: { status: "ok", output: "MINE", byHand: "given", attempts: 0, durationMs: 0 }, review: { status: "ok", output: "R", attempts: 1, durationMs: 1 } },
     };
     // A step after one that runs again keeps its given text; a step named to run again is the model's to write.
-    expect({ ...givenAgain(recorded, ["research", "draft", "review"], ["research"]) }).toEqual({ draft: "MINE" });
-    expect({ ...givenAgain(recorded, ["draft", "review"], ["draft"]) }).toEqual({});
+    expect({ ...givenAgain(recorded, ["research"]) }).toEqual({ draft: "MINE" });
+    expect({ ...givenAgain(recorded, ["review"]) }).toEqual({ draft: "MINE" }); // runs again if research failed there
+    expect({ ...givenAgain(recorded, ["draft"]) }).toEqual({});
     const fits = givenStillFits({ draft: "MINE", cover: "x", gone: "y" }, nodes);
     expect({ ...fits.given }).toEqual({ draft: "MINE" });
     expect(fits.dropped).toEqual(["cover", "gone"]);
@@ -641,6 +642,17 @@ describe("hand-written text after the review (R21)", () => {
     // Named to run again, the step is the model's to write.
     const named = await go("chain", "--rerun", "draft", "--trace", again.out?.traceId ?? "");
     expect(named.out?.nodes["draft"]?.output).toMatch(/^echo:/);
+    // A later step re-run from the failed run: the given step cannot be reused (research failed there), and keeps its text.
+    expect(await main(["budget", "set", "--scope", "agent", "--agent", "first", "--max-tokens", "1", "--id", "cap"], testIo())).toBe(0);
+    const c = await go("chain", "autumn", "--given", "draft=MY AUTUMN DRAFT");
+    expect(await main(["budget", "rm", "cap"], testIo())).toBe(0);
+    const later = await go("chain", "--rerun", "review", "--trace", c.out?.traceId ?? "");
+    expect(later.out?.nodes["draft"]).toMatchObject({ output: "MY AUTUMN DRAFT", byHand: "given" });
+    // Given, then edited: still the writer's own text, kept when what comes before runs again.
+    const edited = await go("chain", "--edit", "draft=MY EDITED DRAFT", "--trace", later.out?.traceId ?? "");
+    expect(edited.out?.nodes["draft"]).toMatchObject({ output: "MY EDITED DRAFT", byHand: "given" });
+    const upstream = await go("chain", "--rerun", "research", "--trace", edited.out?.traceId ?? "");
+    expect(upstream.out?.nodes["draft"]).toMatchObject({ output: "MY EDITED DRAFT", byHand: "given" });
   });
 
   it("a check that fails before anything runs blocks no re-run, and --resume gives again only text that still fits", async () => {

@@ -173,7 +173,8 @@ function identitySettings(p: {
 /**
  * The settings {@link runEvalSuite} will record about what runs the cases (agent, model, workflows, step
  * models), worked out without running anything: a gated `forge eval run` checks that an earlier run has
- * the same before it spends. Throws as the run would for an unknown case, agent or workflow.
+ * the same before it spends. Throws as the run would for an unknown agent or workflow (unknown case ids
+ * are left to the run, which refuses them).
  */
 export async function plannedEvalSettings(forge: Forge, suite: EvalSuite, opts: Pick<EvalRunOptions, "cases" | "agent" | "model"> = {}): Promise<Record<string, string>> {
   const wanted = opts.cases && opts.cases.length > 0 ? opts.cases : undefined;

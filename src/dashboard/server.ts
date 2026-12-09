@@ -634,7 +634,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             // A resume gives again the text its run was given (saved with its progress).
             // A re-run gives again the text its run was given for steps that run again only because of what came before.
             const given = recorded
-              ? givenAgain(recorded, again, rerunOf?.steps ?? [])
+              ? givenAgain(recorded, rerunOf?.steps ?? [])
               : body["resume"] === true
                 ? givenStillFits(await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).loadGiven(), def.nodes).given
                 : parseGiven(body["given"], def.nodes);

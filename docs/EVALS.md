@@ -119,7 +119,7 @@ Each `expect` item is a mapping with exactly one of these keys. Lists mean
 | `maxTurns: 5` | model calls of the top-level agent |
 | `maxSeconds: 30` | wall-clock time of the case |
 | `maxChars: 1000` | the answer is at most this many characters as a reader counts them (an emoji or a CJK character is one; spaces around it are not counted); `output: Final post` checks one declared text output of a [workflow case](#testing-a-workflow) instead |
-| `minChars: 200` | at least this many (an empty or cut-off answer fails); `output:` as for `maxChars` |
+| `minChars: 200` | at least this many (an empty or too-short answer fails); `output:` as for `maxChars` — a named output must have come out final (a stand-in's text is another step's) |
 | `status: ok` | how the run ended: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted` |
 | `finalOutputs: all` or `[Final post, cover]` | a [workflow case](#testing-a-workflow): those declared outputs (by label or step id), or all of them, came out final — not partial, not missing |
 | `judge: rubric` | a model grades the answer against the rubric (PASS/FAIL plus a reason) |

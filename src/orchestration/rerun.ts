@@ -142,10 +142,11 @@ export function stepsToRerun(nodes: readonly { id: string; deps?: readonly strin
 export function rerunCheckpoint(recorded: RecordedWorkflowRun, again: readonly string[], saveTo: WorkflowCheckpoint, edits: Readonly<Record<string, string>> = {}): WorkflowCheckpoint {
   const kept: Record<string, NodeResult> = Object.create(null) as Record<string, NodeResult>;
   for (const [id, r] of Object.entries(recorded.nodes)) if (!again.includes(id)) kept[id] = r;
-  // An edited step is restored with the text written for it, as if it had answered that.
+  // An edited step is restored with the text written for it, as if it had answered that. One whose text
+  // was given by hand stays given: it is still the writer's own, whatever comes before it.
   for (const [id, text] of Object.entries(edits)) {
     const prev = recorded.nodes[id];
-    kept[id] = { status: "ok", output: text, byHand: "edited", attempts: 0, durationMs: 0, ...(prev?.artifacts?.length ? { artifacts: prev.artifacts } : {}) };
+    kept[id] = { status: "ok", output: text, byHand: prev?.byHand === "given" ? "given" : "edited", attempts: 0, durationMs: 0, ...(prev?.artifacts?.length ? { artifacts: prev.artifacts } : {}) };
   }
   return { load: async () => structuredClone(kept), save: (nodes) => saveTo.save(nodes) };
 }
@@ -175,15 +176,15 @@ export function checkEditsRestorable(edits: Readonly<Record<string, string>>, no
 export const EDIT_MAX = 100_000;
 
 /**
- * Text given by hand in the recorded run for steps a re-run runs again without their being named (a step
- * after one that runs again): given again, since that text never depended on the step's inputs. A step
- * named to run again is the model's to write.
+ * Text given by hand in the recorded run, given again in a re-run to every step not named to run again:
+ * that text never depended on the step's inputs, so a step after one that runs again — or one whose
+ * earlier step failed in that run, which cannot be reused — keeps it. A step named to run again is the
+ * model's to write. (A step that can be reused is restored with the same text.)
  */
-export function givenAgain(recorded: RecordedWorkflowRun, again: readonly string[], named: readonly string[]): Record<string, string> {
+export function givenAgain(recorded: RecordedWorkflowRun, named: readonly string[]): Record<string, string> {
   const out: Record<string, string> = Object.create(null) as Record<string, string>;
-  for (const id of again) {
-    const r = recorded.nodes[id];
-    if (r?.byHand === "given" && !named.includes(id) && typeof r.output === "string" && r.output.trim()) out[id] = r.output;
+  for (const [id, r] of Object.entries(recorded.nodes)) {
+    if (r.byHand === "given" && !named.includes(id) && typeof r.output === "string" && r.output.trim()) out[id] = r.output;
   }
   return out;
 }

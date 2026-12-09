@@ -157,7 +157,7 @@ export const workflowCommand: Command = {
           throw new ValidationError(`a run of ${def.name} with this task stopped part-way and its progress is saved: finish it first (--resume), then re-run steps`);
         }
         // Text the run was given by hand stays given for steps that run again only because of what came before.
-        given = givenAgain(recorded, again, rerunAsked);
+        given = givenAgain(recorded, rerunAsked);
       }
       const notePairs = ((args.values["note"] as string[] | undefined) ?? []).map((pair) => {
         const eq = pair.indexOf("=");

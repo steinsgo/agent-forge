@@ -312,7 +312,7 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       }
       if (input["given"] !== undefined && recorded) throw new ValidationError('"given" is for a new run (a re-run takes "edits")');
       // A re-run gives again the text its run was given for steps that run again only because of what came before.
-      const given = recorded ? givenAgain(recorded, again, (asked as string[] | undefined) ?? []) : parseGiven(input["given"], def.nodes);
+      const given = recorded ? givenAgain(recorded, (asked as string[] | undefined) ?? []) : parseGiven(input["given"], def.nodes);
       const notes = parseStepNotes(input["notes"], (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
       // Each step on its agent's model and effort — a re-run on the settings its run was recorded with —
       // applied to the steps that run and recorded in the trace, like dashboard and CLI runs.
