@@ -9,12 +9,14 @@ import { main } from "../src/cli/main.ts";
 import {
   Forge,
   ScriptedProvider,
+  applyNodeSettings,
   buildWorkflow,
   defineTool,
   fileArtifactStore,
   loadWorkflowFiles,
   parseEvalSuite,
   requireString,
+  resolveNodeSettings,
   runEvalSuite,
   saveEvalRun,
   syntheticSource,
@@ -117,7 +119,12 @@ for (const [task, editFails] of [
     return draftPost;
   });
   const f = await Forge.open({ root: dir, provider: promo, userSkills: false });
-  await buildWorkflow(promote, (name) => f.agent(name)).run(f.runtime, task, { artifacts: fileArtifactStore({ root: dir, forgeDir: join(dir, ".forge") }) });
+  // Each step's model and effort recorded on the run, as the CLI and the dashboard record them.
+  const settings = resolveNodeSettings(promote.nodes, (a) => f.agentSettings(a), {});
+  await buildWorkflow(promote, (name, node) => applyNodeSettings(f.agent(name), settings[node])).run(f.runtime, task, {
+    artifacts: fileArtifactStore({ root: dir, forgeDir: join(dir, ".forge") }),
+    nodeSettings: settings,
+  });
   await f.close();
 }
 // 3d) a launch packet: the post, its cover and its points as numbered cards (ROADMAP 158), plus images the

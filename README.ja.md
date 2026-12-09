@@ -121,6 +121,13 @@ forge runs && forge trace latest              # 何が起きて、いくらか�
 
 <p align="center"><sub>スキルを追加する前後の同じ評価スイート：合格率 50% → 100%、コストは 2.6% 増。ケースごとに比較できます。</sub></p>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dashboard-compare-dark.webp">
+  <img src="docs/assets/dashboard-compare-light.webp" alt="promote ワークフローの 2 回の実行を並べて比較：review ステップが claude-opus-5-5 から claude-sonnet-5-5 に変わり、投稿の削除された文字は取り消し線、追加された文字はハイライト、カバーは同じ画像を再利用">
+</picture>
+
+<p align="center"><sub>投稿の review ステップだけを別のモデルとメモ付きで再実行し、前回と並べて比較：変わった文字がひと目で分かり、カバーは描き直さず再利用。デモデータのため費用はシミュレーション。</sub></p>
+
 ## エージェントはファイル
 
 ```markdown

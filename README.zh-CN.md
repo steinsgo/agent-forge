@@ -121,6 +121,13 @@ forge runs && forge trace latest              # 发生了什么、花了多少�
 
 <p align="center"><sub>加一个技能前后的同一套评测：通过率 50% → 100%，成本只多 2.6%，逐个用例对比。</sub></p>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dashboard-compare-dark.webp">
+  <img src="docs/assets/dashboard-compare-light.webp" alt="同一个 promote 工作流的两次运行并排对比：review 一步从 claude-opus-5-5 换成 claude-sonnet-5-5，帖子删掉的字划线、新增的字高亮，封面沿用同一张">
+</picture>
+
+<p align="center"><sub>帖子的 review 一步换个模型、加一句备注重跑，和上一次并排对比：改了哪些字一目了然，封面沿用、没有重画。演示数据，费用为模拟。</sub></p>
+
 ## Agent 就是文件
 
 ```markdown

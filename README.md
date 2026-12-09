@@ -121,6 +121,13 @@ forge runs && forge trace latest              # what happened, and what it cost
 
 <p align="center"><sub>An eval suite before and after adding a skill: pass rate 50% → 100% for 2.6% more cost, case by case.</sub></p>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dashboard-compare-dark.webp">
+  <img src="docs/assets/dashboard-compare-light.webp" alt="Two runs of a promote workflow side by side: the review step moved from claude-opus-5-5 to claude-sonnet-5-5, the post's removed characters struck through and the added ones highlighted, and the same cover reused">
+</picture>
+
+<p align="center"><sub>A post's review step run again on another model with a note, next to the run before: what changed, character by character, and the cover reused rather than drawn again. Demo data; the costs are simulated.</sub></p>
+
 ## Agents are files
 
 ```markdown
