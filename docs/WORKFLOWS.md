@@ -392,6 +392,24 @@ with none of `cards`, `points` or `body` (a cover spec, say) fails the step, as
 does text with no points. The same limits as the cover apply: widths are estimated, fonts are the
 viewer's.
 
+### Trying a look without a run: `forge render`
+
+The same templates are a command of their own, so a cover or a set of cards can
+be tried — or made from text you already have — without running a workflow or
+calling a model:
+
+```bash
+forge render cover --title "春季新品上线" --subtitle "限时 8 折" --kicker 新品 --accent "#FF2442"
+forge render cards --text post.md --title "5 个小技巧" --theme mint --out cards/
+forge render cards --spec answer.json      # a step's JSON answer: {"cards": [...]} and its fields
+```
+
+Files are written as `cover.svg` or `cards-1.svg`, `cards-2.svg`, … in `--out`
+(default: the current folder); an existing file is not replaced without
+`--force`. Flags win over a `--spec`'s fields; `--json` prints what was written.
+The files are SVG: open one in a browser to save a PNG, or run the workflow and
+use the dashboard's Download PNG / Download all.
+
 ### Where the files are
 
 Images live with their trace in `.forge/artifacts/<traceId>/` (render steps save

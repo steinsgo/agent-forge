@@ -784,6 +784,12 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       gets a hint to quote it. Covers are now clipped to their canvas like cards: an `<img>` box of another
       shape showed the circles outside the cover. Tests: colour parsing (incl. attribute-injection attempts), the
       palette, a cover and cards with an accent, the file checks; looked at in Chromium on four theme/accent pairs.
+- [x] 160. `forge render cover|cards`: the render templates as a command, to try a look before a run spends anything
+      or to make the images from text one already has. Flags (`--title`, `--subtitle`, `--kicker`, `--footer`,
+      `--theme`, `--accent`, `--size`), the text from `--text <file>` (cards) or a step's JSON answer from
+      `--spec <file>` (its fields under the flags); SVGs into `--out` (default: the current folder), nothing
+      replaced without `--force`; notes on stderr when a card was cut or points left out; `--json` lists the files.
+      Tests: a cover from flags, cards from a text file and from JSON, no overwrite, every error message.
 
 ## Later / ideas
 
