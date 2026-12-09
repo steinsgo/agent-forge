@@ -4054,6 +4054,7 @@ function workflowRunForm(w, ctx = {}) {
   const btn = h("button", { class: "btn btn-primary", type: "submit" }, "Run");
   const msg = formMsg(`${id}-msg`);
   const settings = modelSettings(w, draft, ctx.models ?? []);
+  const own = givenText(w, draft);
   const form = h(
     "form",
     { class: "flow-run", novalidate: true, "aria-label": `Run workflow ${w.name}` },
@@ -4062,6 +4063,7 @@ function workflowRunForm(w, ctx = {}) {
     btn,
     msg.el,
     settings?.el ?? null,
+    own?.el ?? null,
   );
   wireStartForm({
     form,
@@ -4070,11 +4072,38 @@ function workflowRunForm(w, ctx = {}) {
     msg,
     start: (text) => {
       const chosen = settings?.value() ?? {};
-      return postJson(`/api/workflows/${encodeURIComponent(w.name)}/runs`, { task: text, ...(Object.keys(chosen).length ? { settings: chosen } : {}) });
+      const given = own?.value() ?? {};
+      return postJson(`/api/workflows/${encodeURIComponent(w.name)}/runs`, { task: text, ...(Object.keys(chosen).length ? { settings: chosen } : {}), ...(Object.keys(given).length ? { given } : {}) });
     },
     describe: () => ({ workflow: w.name }),
   });
   return form;
+}
+
+/**
+ * The run form's collapsed "Start from your own text": one agent step (the first by default) gets the text
+ * written here and does not run; the steps after it work from that text. Null for a workflow without agent steps.
+ */
+function givenText(w, draft) {
+  const steps = (Array.isArray(w.nodes) ? w.nodes : []).filter((n) => n && typeof n.id === "string" && n.agent);
+  if (!steps.length) return null;
+  draft.given ??= { step: steps[0].id, text: "", open: false };
+  const g = draft.given;
+  const sid = `wf-given-step-${w.name}`;
+  const tid = `wf-given-text-${w.name}`;
+  const select = h("select", { class: "select", id: sid }, steps.map((n) => h("option", { value: n.id, selected: n.id === g.step }, n.id)));
+  const area = h("textarea", { class: "input textarea", id: tid, rows: 6, maxlength: 100000, placeholder: "Your own text: this step does not run, the steps after it work from this" });
+  area.value = g.text;
+  select.addEventListener("change", () => (g.step = select.value));
+  area.addEventListener("input", () => (g.text = area.value));
+  const d = h(
+    "details",
+    { class: "ms given", open: g.open },
+    h("summary", null, "Start from your own text"),
+    h("div", { class: "given-body" }, h("label", { class: "small", for: sid }, "Step"), select, h("label", { class: "small", for: tid }, "Its text"), area),
+  );
+  d.addEventListener("toggle", () => (g.open = d.open));
+  return { el: d, value: () => (g.text.trim() ? { [g.step]: g.text } : {}) };
 }
 
 /** What an effort level becomes on a route: "max", "max → sent as high", or null when nothing is sent. */

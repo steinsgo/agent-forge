@@ -18,7 +18,7 @@ import { fileArtifactStore, parseArtifactPath, readArtifact } from "../orchestra
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
 import { applyNodeSettings, checkNodeSettings, modelSuggestions, parseNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles, workflowFileProblems } from "../orchestration/workflow-file.js";
-import { parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { isRecord } from "../mcp/jsonrpc.js";
 import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
@@ -617,7 +617,10 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             // A resume adds again the notes its run started with (saved with its progress); new ones are for new runs.
             const savedNotes = body["resume"] === true ? await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).loadNotes() : undefined;
             if (body["resume"] === true && body["notes"] !== undefined) throw new ValidationError("notes are for a new run or a re-run (a resumed run keeps the notes its run started with)");
-            const notes = savedNotes ?? parseStepNotes(body["notes"], recorded ? again : def.nodes.map((n) => n.id), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
+            // "given": { step: text } — a new run in which those agent steps do not run; their output is that text.
+            if (body["given"] !== undefined && (recorded || body["resume"] === true)) throw new ValidationError("given is for a new run (a re-run takes edits)");
+            const given = parseGiven(body["given"], def.nodes);
+            const notes = savedNotes ?? parseStepNotes(body["notes"], recorded ? again : def.nodes.map((n) => n.id).filter((id) => given[id] === undefined), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
             // Model and effort per node for this run only ("settings": { "<node>": { "model", "effort" } }).
             const overrides = parseNodeSettings(body["settings"], def.name, def.nodes);
             await dashboardBudget(); // budgets.json as it is now
@@ -657,6 +660,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
                   ...(def.concurrency ? { concurrency: def.concurrency } : {}),
                   ...(Object.keys(notes).length ? { notes } : {}),
                   ...(rerunOf ? { rerunOf } : {}),
+                  ...(Object.keys(given).length ? { given } : {}),
                 });
                 if (r.status === "ok") await checkpoint.clear();
               } finally {

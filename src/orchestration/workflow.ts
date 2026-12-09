@@ -175,6 +175,11 @@ export interface WorkflowRunOptions {
   notes?: Record<string, string>;
   /** Recorded on `workflow.start` when this run re-runs steps of an earlier one (see rerun.ts). */
   rerunOf?: { traceId: string; steps: string[]; edited?: string[] };
+  /**
+   * Agent steps whose text is given for this run (a writer's own draft): when its turn comes, such a step
+   * does not run — its output is this text (`edited`, "given by hand"). Recorded on `workflow.start`.
+   */
+  given?: Record<string, string>;
 }
 
 /** Storage for node results so an interrupted or failed workflow can resume. */
@@ -237,6 +242,7 @@ export class Workflow {
       ...(opts.nodeSettings && Object.keys(opts.nodeSettings).length ? { settings: structuredClone(opts.nodeSettings) } : {}),
       ...(opts.rerunOf ? { rerunOf: { traceId: opts.rerunOf.traceId, steps: [...opts.rerunOf.steps], ...(opts.rerunOf.edited?.length ? { edited: [...opts.rerunOf.edited] } : {}) } } : {}),
       ...(opts.notes && Object.keys(opts.notes).length ? { notes: { ...opts.notes } } : {}),
+      ...(opts.given && Object.keys(opts.given).length ? { given: Object.keys(opts.given) } : {}),
     });
     const started = Date.now();
     return this.execute(runtime, task, traceId, events, opts).then(
@@ -269,8 +275,9 @@ export class Workflow {
     const shown = new Set(this.outputs.flatMap((o) => [o.node, ...o.fallback]));
     const emit = (node: string, status: "start" | "ok" | "error" | "skipped", extra: { detail?: string; errorCode?: string; nodeRunId?: string; result?: NodeResult } = {}) => {
       const r = extra.result;
-      const output = r && (shown.has(node) || r.restored || this.nodes.get(node)?.fn !== undefined) ? r.output : undefined;
-      const cap = r?.restored ? Number.POSITIVE_INFINITY : EVENT_OUTPUT_MAX;
+      const output = r && (shown.has(node) || r.restored || r.edited || this.nodes.get(node)?.fn !== undefined) ? r.output : undefined;
+      // Restored and hand-written outputs are kept whole: a later re-run reads them from this trace.
+      const cap = r?.restored || r?.edited ? Number.POSITIVE_INFINITY : EVENT_OUTPUT_MAX;
       events.emit({
         type: "workflow.node",
         workflow: this.name,
@@ -308,6 +315,7 @@ export class Workflow {
     const problems: [string, string][] = [];
     const store = opts.artifacts;
     for (const id of pending) {
+      if (opts.given && Object.hasOwn(opts.given, id)) continue; // it will not run
       const check = this.nodes.get(id)?.preflight;
       if (!check) continue;
       try {
@@ -373,6 +381,12 @@ export class Workflow {
       if (node.when && !node.when(inputs)) {
         results[id] = { status: "skipped", attempts: 0, durationMs: 0 };
         emit(id, "skipped", { detail: "condition false" });
+        return;
+      }
+      // Given text: the step does not run, its output is what was given for it.
+      if (opts.given && Object.hasOwn(opts.given, id)) {
+        results[id] = { status: "ok", output: opts.given[id] as string, edited: true, attempts: 0, durationMs: 0 };
+        emit(id, "ok", { detail: "given by hand", result: results[id] });
         return;
       }
       emit(id, "start");

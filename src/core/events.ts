@@ -110,6 +110,8 @@ export type ForgeEventBody =
       /** A re-run of steps of an earlier run: that run's trace and the steps asked for (the ones after them ran again too). */
       /** A re-run: the run it started from, the steps it ran again and the steps whose output was edited by hand. */
       rerunOf?: { traceId: string; steps: string[]; edited?: string[] };
+      /** Steps whose text was given for this run instead of running them. */
+      given?: string[];
       /** Notes added to steps' prompts for this run only. */
       notes?: Record<string, string>;
     }

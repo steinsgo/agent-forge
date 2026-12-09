@@ -331,6 +331,22 @@ if (promoted && partial) {
     if (!done.head.includes("edited: review") || !done.post.includes("第一点，手改过") || done.cards !== 1) problems.push(`edit: ${JSON.stringify({ head: done.head.slice(0, 120), post: done.post.slice(0, 80), cards: done.cards })}`);
     await ms.screenshot({ path: join(shots, "trace-edited-desktop.png") });
   } else problems.push("edit: the demo workspace has no launch run");
+  // Start from your own text (ROADMAP 168): the promote workflow's draft is given in the run form; it does not
+  // run, and the final post is the editor's take on that text.
+  await ms.goto(`${runDash.url}/#/agents`, { waitUntil: "networkidle" });
+  const own = ms.locator("form[aria-label='Run workflow promote'] details.given");
+  await own.locator("summary").click();
+  await own.locator("select").selectOption("draft");
+  await own.locator("textarea").fill("我自己写的草稿：三个要点。");
+  await ms.fill("#wf-task-promote", "e2e given-text check");
+  await ms.locator("form[aria-label='Run workflow promote'] button[type=submit]").click();
+  await ms.waitForURL(/#\/trace\//);
+  await ms.waitForTimeout(1500);
+  const givenRun = await ms.evaluate(() => ({
+    draft: [...document.querySelectorAll(".ev, .wf-node, li")].some((el) => (el.textContent ?? "").includes("given by hand")),
+    post: [...document.querySelectorAll(".fo-item")].map((i) => i.textContent ?? "").find((t) => t.includes("Final post")) ?? "",
+  }));
+  if (!givenRun.draft || !givenRun.post.includes("我自己写的草稿：三个要点。")) problems.push(`given text: ${JSON.stringify({ draft: givenRun.draft, post: givenRun.post.slice(0, 120) })}`);
   await ms.close();
   await runDash.close();
 }

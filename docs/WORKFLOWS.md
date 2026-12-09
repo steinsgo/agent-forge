@@ -107,6 +107,15 @@ dashboard shows the command); `forge mcp serve` takes `edits: { step: text }` in
 `run_workflow`. The new trace says `re-run of … · edited: review`, the step's
 event says "edited by hand", and so does its output.
 
+**Starting from your own text.** When you wrote the draft yourself, give it to
+the run instead of having a step write it: `forge workflow run promote "Spring
+launch" --given draft=@my-draft.md` (inline text too). That agent step does not
+run — its output is your text ("given by hand" in the trace) — and the steps
+after it work from it: the editor edits your draft, the cover and cards are
+drawn from it. Any agent step can be given (only for a new run; a re-run takes
+`--edit`). The dashboard's run form has **Start from your own text** (pick the
+step, paste the text), and `forge mcp serve` takes `given: { step: text }`.
+
 **Running a step again.** A finished run whose cover or edit you want redone does
 not have to start over. On its trace page, each step's header has **Run <step>
 again…** with an optional note ("a darker background", "shorter") — also offered

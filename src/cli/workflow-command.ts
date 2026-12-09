@@ -8,7 +8,7 @@ import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestratio
 import { applyNodeSettings, checkNodeSettings, parseNodeSettings, resolveNodeSettings, type ResolvedNodeSettings } from "../orchestration/node-settings.js";
 import type { ResolvedOutput } from "../orchestration/workflow.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { EDIT_MAX, latestFinishedRun, parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, stepsReused, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { EDIT_MAX, latestFinishedRun, parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, stepsReused, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { readTrace } from "../tracing/recorder.js";
 import { printOutputs } from "./trace-outputs.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
@@ -19,7 +19,7 @@ import { formatDuration, simulatedNote, style, table, truncate } from "./format.
 
 export const workflowCommand: Command = {
   usage:
-    'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume | --rerun <step> | --edit <step>=@<file> [--trace <id>]] [--note <step>=<text>] [--node-model <node>=<model>] [--node-effort <node>=<level>] [--yes]',
+    'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume | --rerun <step> | --edit <step>=@<file> [--trace <id>]] [--given <step>=@<file>] [--note <step>=<text>] [--node-model <node>=<model>] [--node-effort <node>=<level>] [--yes]',
   summary: "Run declarative multi-agent workflows from .forge/workflows/*.yaml",
   help:
     "Nodes reference agents from .forge/agents (or the built-in assistant). Prompts may use {{task}} and {{<node id>}}.\n" +
@@ -34,7 +34,9 @@ export const workflowCommand: Command = {
     "result (text and images) is reused from that run's trace (--trace <id> picks another run; the task may then be left out).\n" +
     "--note cover='a darker background' adds a note to that step's prompt for this run only (repeatable).\n" +
     "--edit review=@post.md gives an agent step of that finished run your own text instead (`step=text` inline, or\n" +
-    "@file): it keeps that text, the steps after it run again (a cover or cards re-rendered from it), the rest is reused.",
+    "@file): it keeps that text, the steps after it run again (a cover or cards re-rendered from it), the rest is reused.\n" +
+    "--given draft=@my-draft.md starts a new run with your own text for that agent step: it does not run, the rest\n" +
+    "works from your text (the editor edits it, the cover and cards are drawn from it).",
   options: {
     ...providerOptions,
     concurrency: { type: "string" },
@@ -43,6 +45,7 @@ export const workflowCommand: Command = {
     trace: { type: "string" },
     note: { type: "string", multiple: true },
     edit: { type: "string", multiple: true },
+    given: { type: "string", multiple: true },
     yes: { type: "boolean", short: "y" },
     "node-model": { type: "string", multiple: true },
     "node-effort": { type: "string", multiple: true },
@@ -101,25 +104,34 @@ export const workflowCommand: Command = {
       const overrides = parseNodeSettings(raw, def.name, def.nodes);
       // --rerun <step>: that step and the ones after it run again; the rest comes from the recorded run.
       const rerunAsked = ((args.values["rerun"] as string[] | undefined) ?? []).flatMap((s) => s.split(",")).map((s) => s.trim()).filter(Boolean);
-      // --edit <step>=@file: that agent step keeps your text; the steps after it run again.
-      const editPairs: [string, string][] = [];
-      for (const pair of (args.values["edit"] as string[] | undefined) ?? []) {
-        const eq = pair.indexOf("=");
-        if (eq <= 0) throw new ValidationError("--edit takes <step>=<text> or <step>=@<file>, e.g. --edit review=@post.md");
-        const step = pair.slice(0, eq).trim();
-        let text = pair.slice(eq + 1);
-        if (text.startsWith("@")) {
-          const file = resolve(io.cwd, text.slice(1));
-          const st = await stat(file).catch(() => undefined);
-          if (!st?.isFile()) throw new ValidationError(`--edit ${step}: no such file: ${text.slice(1)}`);
-          if (st.size > EDIT_MAX * 4) throw new ValidationError(`--edit ${step}: ${text.slice(1)} is too large for a step's text`);
-          text = await readFile(file, "utf8");
+      // --edit / --given <step>=@file (or =text): a step's text written by hand.
+      const textPairs = async (flag: "edit" | "given") => {
+        const out: [string, string][] = [];
+        for (const pair of (args.values[flag] as string[] | undefined) ?? []) {
+          const eq = pair.indexOf("=");
+          if (eq <= 0) throw new ValidationError(`--${flag} takes <step>=<text> or <step>=@<file>, e.g. --${flag} ${flag === "edit" ? "review=@post.md" : "draft=@my-draft.md"}`);
+          const step = pair.slice(0, eq).trim();
+          let text = pair.slice(eq + 1);
+          if (text.startsWith("@")) {
+            const file = resolve(io.cwd, text.slice(1));
+            const st = await stat(file).catch(() => undefined);
+            if (!st?.isFile()) throw new ValidationError(`--${flag} ${step}: no such file: ${text.slice(1)}`);
+            if (st.size > EDIT_MAX * 4) throw new ValidationError(`--${flag} ${step}: ${text.slice(1)} is too large for a step's text`);
+            text = await readFile(file, "utf8");
+          }
+          out.push([step, text]);
         }
-        editPairs.push([step, text]);
-      }
+        return out;
+      };
+      // --edit: that agent step of a finished run keeps your text; the steps after it run again.
+      const editPairs = await textPairs("edit");
+      // --given: a new run in which that agent step does not run; its output is your text.
+      const givenPairs = await textPairs("given");
       const rerunning = rerunAsked.length > 0 || editPairs.length > 0;
       if (args.values["trace"] !== undefined && !rerunning) throw new ValidationError("--trace picks the run --rerun or --edit starts from");
       if (rerunning && args.values["resume"]) throw new ValidationError("--rerun / --edit and --resume exclude each other: --resume finishes a run that stopped, --rerun and --edit start from a finished one");
+      if (givenPairs.length && (rerunning || args.values["resume"])) throw new ValidationError("--given is for a new run (in a re-run, --edit gives a step your text)");
+      const given = parseGiven(givenPairs.length ? Object.fromEntries(givenPairs) : undefined, def.nodes);
       let task = taskParts.join(" ").trim();
       let recorded: RecordedWorkflowRun | undefined;
       let rerunTrace: string | undefined;
@@ -151,7 +163,7 @@ export const workflowCommand: Command = {
       const agentSteps = new Set(def.nodes.filter((n) => n.agent).map((n) => n.id));
       // A resume adds again the notes its run started with (they are saved with its progress).
       const savedNotes = args.values["resume"] && task ? await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).loadNotes() : undefined;
-      const notes = savedNotes ?? parseStepNotes(Object.fromEntries(notePairs), recorded ? again : def.nodes.map((n) => n.id), agentSteps);
+      const notes = savedNotes ?? parseStepNotes(Object.fromEntries(notePairs), recorded ? again : def.nodes.map((n) => n.id).filter((id) => given[id] === undefined), agentSteps);
       const checkpointFile = action === "run" && task ? checkpointPath(paths.forgeDir, def.name, task) : undefined;
       // A resume goes on with the settings the run started with (an agent file edited since does not change them).
       const saved = recorded ? recorded.settings : checkpointFile && args.values["resume"] ? await fileCheckpoint(checkpointFile, { workflow: def.name, task }).loadSettings() : undefined;
@@ -191,6 +203,7 @@ export const workflowCommand: Command = {
         const running = def.nodes.filter((n) => !reused.includes(n.id) && !edited.includes(n.id)).map((n) => n.id);
         io.err(`${running.length ? `running again: ${running.join(", ")}` : "nothing runs again"}${edited.length ? ` (edited: ${edited.join(", ")})` : ""}${reused.length ? ` (reusing ${reused.join(", ")} from ${rerunTrace})` : ""}`);
       }
+      if (Object.keys(given).length) io.err(`given by hand: ${Object.keys(given).join(", ")} (${Object.keys(given).length === 1 ? "it does" : "they do"} not run)`);
       const changed = Object.entries(settings).filter(([, s]) => s.overridden?.length);
       if (changed.length) io.err(`for this run: ${changed.map(([id, s]) => `${id} → ${describeSettings(s)}`).join(", ")}`);
       const r = await wf.run(forge.runtime, task, {
@@ -199,6 +212,7 @@ export const workflowCommand: Command = {
         nodeSettings: settings,
         artifacts: fileArtifactStore({ root: paths.root, forgeDir: paths.forgeDir }),
         ...(Object.keys(notes).length ? { notes } : {}),
+        ...(Object.keys(given).length ? { given } : {}),
         ...(recorded && rerunTrace ? { rerunOf: { traceId: rerunTrace, steps: rerunAsked, ...(edited.length ? { edited } : {}) } } : {}),
       });
       if (r.status === "ok") await saving.clear();

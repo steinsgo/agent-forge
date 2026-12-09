@@ -152,6 +152,26 @@ export function rerunCheckpoint(recorded: RecordedWorkflowRun, again: readonly s
 export const EDIT_MAX = 100_000;
 
 /**
+ * Text given for agent steps of a new run (`{ step: text }`, a writer's own draft): those steps do not
+ * run, their output is that text. Agent steps only, not empty, at most EDIT_MAX characters each.
+ */
+export function parseGiven(raw: unknown, nodes: readonly { id: string; agent?: string }[]): Record<string, string> {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new ValidationError("given must be an object of { step: text }");
+  const out: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (const [step, value] of Object.entries(raw)) {
+    if (typeof value !== "string") throw new ValidationError(`the text given for ${step} must be text`);
+    const node = nodes.find((n) => n.id === step);
+    if (!node) throw new ValidationError(`no step "${step}" in this workflow`);
+    if (!node.agent) throw new ValidationError(`${step} is not an agent step: only an agent's text can be given`);
+    if (!value.trim()) throw new ValidationError(`the text given for ${step} is empty`);
+    if (value.length > EDIT_MAX) throw new ValidationError(`the text given for ${step} is longer than ${EDIT_MAX} characters`);
+    out[step] = value;
+  }
+  return out;
+}
+
+/**
  * Edits for a re-run (`{ step: text }`): agent steps' outputs written by hand. Each edited step keeps that
  * text and every step after it runs again; a step whose inputs run again cannot be edited (its edit would
  * be thrown away). Returns the edits and the steps to run again (`again`, the edited ones not among them).
@@ -223,7 +243,7 @@ export function parseStepNotes(raw: unknown, running: readonly string[], agentSt
     const note = value.trim();
     if (!note) continue;
     if (!agentSteps.has(step)) throw new ValidationError(`${step} is not an agent step of this workflow: it has no prompt to add a note to`);
-    if (!running.includes(step)) throw new ValidationError(`${step} does not run again in this re-run: a note for it would not be read`);
+    if (!running.includes(step)) throw new ValidationError(`${step} does not run in this run (reused, edited or given): a note for it would not be read`);
     if (note.length > NOTE_MAX) throw new ValidationError(`the note for ${step} is longer than ${NOTE_MAX} characters`);
     out[step] = note;
   }

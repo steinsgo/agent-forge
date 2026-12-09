@@ -10,7 +10,7 @@ import { artifactsDir, fileArtifactStore } from "../orchestration/artifacts.js";
 import { describeOutputs } from "../orchestration/workflow.js";
 import { applyNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { latestFinishedRun, parseStepNotes, planEdits, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { latestFinishedRun, parseGiven, parseStepNotes, planEdits, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { formatUsd } from "../pricing/models.js";
 import { skillTools } from "../skills/tools.js";
 import { EventBus } from "../core/events.js";
@@ -160,6 +160,11 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
           additionalProperties: { type: "string" },
           description: "Text written by hand for agent steps of the last finished run of this workflow and task, by step id: each keeps that text, the steps after it run again (a cover or cards drawn from it), every other result is reused.",
         },
+        given: {
+          type: "object",
+          additionalProperties: { type: "string" },
+          description: "For a new run: your own text for agent steps, by step id (e.g. a draft you wrote). Those steps do not run; the steps after them work from your text.",
+        },
         timeout_seconds: { type: "number", description: `Stop the workflow after this many seconds (default and maximum ${Math.round(runTimeoutMs / 1000)}).` },
       },
       required: ["workflow", "task"],
@@ -279,7 +284,9 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
         recorded = latest.recorded;
         rerunOf = { traceId: latest.traceId, steps: (asked as string[] | undefined) ?? [], ...(Object.keys(edits).length ? { edited: Object.keys(edits) } : {}) };
       }
-      const notes = parseStepNotes(input["notes"], recorded ? again : def.nodes.map((n) => n.id), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
+      if (input["given"] !== undefined && recorded) throw new ValidationError('"given" is for a new run (a re-run takes "edits")');
+      const given = parseGiven(input["given"], def.nodes);
+      const notes = parseStepNotes(input["notes"], recorded ? again : def.nodes.map((n) => n.id).filter((id) => given[id] === undefined), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
       // Each step on its agent's model and effort — a re-run on the settings its run was recorded with —
       // applied to the steps that run and recorded in the trace, like dashboard and CLI runs.
       const nodeSettings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), {}, recorded?.settings);
@@ -297,6 +304,7 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
           artifacts,
           nodeSettings,
           ...(Object.keys(notes).length ? { notes } : {}),
+          ...(Object.keys(given).length ? { given } : {}),
           ...(recorded && rerunOf ? { rerunOf, checkpoint: rerunCheckpoint(recorded, again, { load: async () => undefined, save: async () => undefined }, edits) } : {}),
         });
         log(`run_workflow ${name}: ${r.status} · ${formatUsd(r.totalCostUsd)} · trace ${r.traceId}`);

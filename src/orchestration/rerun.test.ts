@@ -12,7 +12,7 @@ import { ScriptedProvider } from "../providers/scripted.js";
 import { forgeMcpTools } from "../serve/forge-tools.js";
 import { workspacePaths } from "../storage/workspace.js";
 import { readTrace } from "../tracing/recorder.js";
-import { EDIT_MAX, parseStepNotes, planEdits, recordedWorkflowRun, stepsToRerun } from "./rerun.js";
+import { EDIT_MAX, parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, stepsToRerun } from "./rerun.js";
 
 // Running steps of a finished workflow run again (ROADMAP 149): the chosen steps and the ones after
 // them run; every other step's result — its text and its images — comes from the run's trace.
@@ -108,7 +108,7 @@ describe("forge workflow run --rerun", () => {
     expect(await fails("Other task", "--rerun", "review", "--trace", first.traceId)).toContain("ran another task: leave the task out to use its own");
     expect(await fails("Spring launch", "--rerun", "review", "--resume")).toContain("--rerun / --edit and --resume exclude each other");
     expect(await fails("Spring launch", "--rerun", "review", "--note", "cover=darker")).toContain("cover is not an agent step of this workflow: it has no prompt to add a note to");
-    expect(await fails("Spring launch", "--rerun", "review", "--note", "hashtags=more")).toContain("hashtags does not run again in this re-run");
+    expect(await fails("Spring launch", "--rerun", "review", "--note", "hashtags=more")).toContain("hashtags does not run in this run (reused, edited or given)");
     expect(await fails("Spring launch", "--trace", first.traceId)).toContain("--trace picks the run --rerun or --edit starts from");
   });
 
@@ -318,7 +318,7 @@ describe("re-running a step from the dashboard", () => {
       return { status: r.status, error: ((await r.json()) as { error: string }).error };
     };
     expect(await bad({ rerun: { trace: first.traceId, steps: ["nope"] } })).toEqual({ status: 400, error: 'no step "nope" in this workflow (its steps: draft, review, tags)' });
-    expect(await bad({ rerun: { trace: first.traceId, steps: ["review"] }, notes: { tags: "x" } })).toEqual({ status: 400, error: "tags does not run again in this re-run: a note for it would not be read" });
+    expect(await bad({ rerun: { trace: first.traceId, steps: ["review"] }, notes: { tags: "x" } })).toEqual({ status: 400, error: "tags does not run in this run (reused, edited or given): a note for it would not be read" });
     expect(await bad({ rerun: { trace: "../../etc/passwd", steps: ["review"] } })).toEqual({ status: 400, error: 'rerun must be { "trace": "<trace id>", "steps": ["<step>", …], "edits"?: { "<step>": "<text>" } }' });
     expect(await bad({ rerun: { trace: "trace_missing", steps: ["review"] } })).toEqual({ status: 400, error: "trace trace_missing is not a run of workflow post" });
     expect(await bad({ rerun: { trace: first.traceId, steps: ["review"] }, resume: true })).toEqual({ status: 400, error: "rerun and resume exclude each other" });
@@ -433,6 +433,59 @@ describe("re-runs with a step's text edited by hand (ROADMAP 166)", () => {
       expect(out.isError).toBe(false);
       expect(out.content).toContain("## Final post (review)\nAutumn, by hand");
       expect(out.content).toMatch(/ran again: \(nothing\); edited: review; reused from trace trace_\w+: draft, hashtags, cover\n\[forge: ok · 0 model calls/);
+    } finally {
+      await forge.close();
+    }
+  });
+});
+
+describe("a new run from your own text (ROADMAP 168)", () => {
+  it("the given step does not run; the steps after it work from the text, and the trace keeps it", async () => {
+    await writeFile(join(dir, "mine.md"), "My own draft.");
+    const io = testIo();
+    expect(await main(["workflow", "run", "promote", "Spring launch", "--given", "draft=@mine.md", "--provider", "echo", "--json"], io)).toBe(0);
+    const r = JSON.parse(io.stdout.join("\n")) as RunJson;
+    expect(r.output).toBe("echo: Edit: My own draft.");
+    expect(r.modelCalls).toBe(2); // review and hashtags; the draft was given
+    expect(io.stderr).toContain("given by hand: draft (it does not run)");
+    const events = await readTrace(workspacePaths(dir), r.traceId);
+    expect((events.find((e) => e.type === "workflow.start") as EventOf<"workflow.start">).given).toEqual(["draft"]);
+    expect(events.find((e) => e.type === "workflow.node" && e.node === "draft")).toMatchObject({ status: "ok", detail: "given by hand", output: "My own draft." });
+    // A later re-run reuses the given text like any step's result.
+    const again = testIo();
+    expect(await main(["workflow", "run", "promote", "Spring launch", "--rerun", "review", "--provider", "echo", "--json"], again)).toBe(0);
+    expect((JSON.parse(again.stdout.join("\n")) as RunJson).output).toBe("echo: Edit: My own draft.");
+    const fails = async (...args: string[]) => {
+      const x = testIo();
+      expect(await main(["workflow", "run", "promote", ...args, "--provider", "echo"], x)).toBe(1);
+      return x.stderr.join("\n");
+    };
+    expect(await fails("Spring launch", "--given", "draft=x", "--rerun", "review")).toMatch(/--given is for a new run/);
+    expect(await fails("Spring launch", "--given", "cover=x")).toMatch(/cover is not an agent step: only an agent's text can be given/);
+    expect(await fails("Autumn", "--given", "draft=x", "--note", "draft=shorter")).toMatch(/draft does not run in this run \(reused, edited or given\): a note for it would not be read/);
+    expect(() => parseGiven({ draft: " " }, [{ id: "draft", agent: "a" }])).toThrow(/the text given for draft is empty/);
+  });
+
+  it("the dashboard's run form and forge mcp serve take it too", async () => {
+    const provider = new ScriptedProvider(() => "the model's answer");
+    dash = await startDashboard({ root: dir, port: 0, userSkills: false, runs: { provider } } as never);
+    const headers = { "content-type": "application/json", "x-forge-token": dash.token };
+    const post = async (body: unknown) => (await (await fetch(`${dash!.url}/api/workflows/promote/runs`, { method: "POST", headers, body: JSON.stringify(body) })).json()) as StartRunResponse & { error?: string };
+    const started = await post({ task: "Launch day", given: { draft: "A draft I wrote" } });
+    for (let i = 0; i < 300; i++) {
+      const t = (await (await fetch(`${dash.url}/api/traces/${started.traceId}`)).json()) as TraceResponse;
+      if (t.events.some((e) => e.type === "workflow.end")) {
+        expect(t.events.find((e) => e.type === "workflow.node" && e.node === "draft" && e.status === "ok")).toMatchObject({ detail: "given by hand", output: "A draft I wrote" });
+        expect(t.runs.map((r) => r.task)).toEqual(expect.arrayContaining(["Edit: A draft I wrote"]));
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect((await post({ task: "x", given: { cover: "y" } })).error).toMatch(/cover is not an agent step/);
+    const forge = await Forge.open({ root: dir, provider: "echo", userSkills: false, bundledSkills: false });
+    try {
+      const out = await (await forgeMcpTools(forge)).call("run_workflow", { workflow: "promote", task: "Autumn", given: { draft: "Autumn, my words" } });
+      expect(out.content).toContain("## Final post (review)\necho: Edit: Autumn, my words");
     } finally {
       await forge.close();
     }

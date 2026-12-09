@@ -846,6 +846,14 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
 - [x] 167. A render step's logo that cannot be used is a workspace problem before anyone runs the workflow:
       `forge doctor` fails the workflows check with it, and the dashboard lists it with the other config problems
       (`workflowFileProblems`, the same check the run makes before it starts). Tests: the check, the dashboard list.
+- [x] 168. Start a workflow run from your own text: `forge workflow run <wf> "<task>" --given draft=@my-draft.md`,
+      **Start from your own text** in the dashboard's run form, `given` in `forge mcp serve`'s `run_workflow`. The
+      given agent step does not run (its output is the text, `edited`, "given by hand", kept whole in the trace so
+      later re-runs reuse it; its pre-run checks are skipped); the steps after it work from it. Recorded on
+      `workflow.start.given`. Only for new runs (a re-run takes `--edit`); agent steps only; notes for a given step
+      are refused (the note refusal now reads "does not run in this run (reused, edited or given)"). Tests: the
+      CLI (2 model calls instead of 3; a later `--rerun` reuses the given draft; the refusals), the dashboard
+      endpoint, the MCP tool; the Chromium e2e gives the promote workflow's draft in the run form.
 
 ## Later / ideas
 

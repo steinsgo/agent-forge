@@ -3478,3 +3478,20 @@ details.fo-edit {
   min-height: 12rem;
   font-size: 13.5px;
 }
+
+/* ---------------------------------------------------------------- workflows: start from your own text */
+
+.flow-run .given {
+  flex: 1 1 100%;
+}
+
+.given-body {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  max-width: 44rem;
+}
+
+.given-body .select {
+  max-width: 16rem;
+}
