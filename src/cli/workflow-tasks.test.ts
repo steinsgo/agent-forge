@@ -118,6 +118,18 @@ describe("forge workflow run --tasks", () => {
     expect(fixed.err).toContain("warning: 01 Post.txt in the folder is not a file forge saved there as it is: kept, and this save's is 01 Post (2).txt");
     expect(await readFile(join(folder, "01 Post.txt"), "utf8")).toBe("my fixed post");
     expect(await readFile(join(folder, "01 Post (2).txt"), "utf8")).toBe("echo: Monday");
+    // One save into a folder at a time (R28): a second one while the first runs is refused; a lock left by a
+    // forge that is gone is taken over.
+    const savesDir = join(dir, ".forge", "saves");
+    let lock = "";
+    for (const f of await readdir(savesDir)) {
+      if (f.endsWith(".json") && (JSON.parse(await readFile(join(savesDir, f), "utf8")) as { dir: string }).dir === folder) lock = join(savesDir, f.replace(/\.json$/, ".lock"));
+    }
+    await writeFile(lock, String(process.pid));
+    expect((await cli("trace", spec, "--save", "out/01 Monday", "--force")).err).toContain("another save into");
+    await writeFile(lock, "999999999");
+    expect((await cli("trace", spec, "--save", "out/01 Monday", "--force")).code).toBe(0);
+    expect(await readdir(savesDir)).not.toContain(lock.split("/").pop());
     // A record forge cannot read is said, and the save goes on.
     for (const f of await readdir(join(dir, ".forge", "saves"))) {
       const j = JSON.parse(await readFile(join(dir, ".forge", "saves", f), "utf8")) as { dir: string };
@@ -168,7 +180,14 @@ describe("forge workflow run --tasks", () => {
     const marked = JSON.parse((await cli("workflow", "run", "promote", "--tasks", "marks.txt", "--provider", "echo", "--json")).out) as { task: string }[];
     expect(marked.map((t) => t.task)).toEqual(["fine", "bad\u200Fline"]);
     await writeFile(join(dir, ".forge", "workflows", "spec2.yaml"), 'name: spec2\nnodes:\n  - { id: draft, agent: assistant, prompt: "{{task}}" }\n  - { id: cover, deps: [draft], render: { template: cover, from: draft } }\noutputs:\n  - { node: draft, label: Post }\n');
-    expect((await cli("workflow", "run", "spec2", "--tasks", "marks.txt", "--provider", "echo")).out).toContain("--provider echo -- $'bad\\u200fline'");
+    const printed = (await cli("workflow", "run", "spec2", "--tasks", "marks.txt", "--provider", "echo")).out;
+    expect(printed).toContain("--provider echo -- $'bad\\xe2\\x80\\x8fline'");
+    // bash gives back the very task from it in any locale (R28: \u escapes need a UTF-8 one).
+    const { execFileSync } = await import("node:child_process");
+    for (const lang of ["C", "C.UTF-8"]) {
+      const back = execFileSync("bash", ["-c", "printf %s $'bad\\xe2\\x80\\x8fline'"], { env: { PATH: process.env["PATH"] ?? "", LANG: lang, LC_ALL: lang } }).toString("utf8");
+      expect(back).toBe("bad\u200Fline");
+    }
     // --root goes into the command that finishes a run, so it runs in the same workspace.
     await writeFile(join(dir, ".forge", "workflows", "spec.yaml"), 'name: spec\nnodes:\n  - { id: draft, agent: assistant, prompt: "{{task}}" }\n  - { id: cover, deps: [draft], render: { template: cover, from: draft } }\noutputs:\n  - { node: draft, label: Post }\n');
     await writeFile(join(dir, "one.txt"), "Monday\n");

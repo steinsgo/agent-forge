@@ -134,7 +134,9 @@ export const renderCommand: Command = {
       } else if (s) present.push(name);
     }
     if (folders.length) throw new ValidationError(`${folders.join(", ")} in ${dir} ${folders.length === 1 ? "is a folder" : "are folders"}: move ${folders.length === 1 ? "it" : "them"}, or draw into another --out`);
-    if (!force && present.length) throw new ValidationError(`${present.join(", ")} already ${present.length === 1 ? "exists" : "exist"} in ${dir} (--force replaces ${present.length === 1 ? "it" : "them"})`);
+    // A card PNG with no SVG beside it that this drawing does not write is yours, and --force keeps it: no reason to refuse.
+    const blocking = present.filter((name) => files.some((f) => f.name === name) || !name.endsWith(".png") || present.includes(name.replace(/\.png$/, ".svg")));
+    if (!force && blocking.length) throw new ValidationError(`${blocking.join(", ")} already ${blocking.length === 1 ? "exists" : "exist"} in ${dir} (--force replaces ${blocking.length === 1 ? "it" : "them"})`);
     for (const f of files) {
       if (force) await replaceFile(join(dir, f.name), f.svg);
       else await writeFile(join(dir, f.name), f.svg, { flag: "wx" });

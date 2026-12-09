@@ -433,12 +433,14 @@ function cutChars(s: string, max: number): string {
 
 /**
  * A word for a POSIX shell: as it is when plain, else in single quotes — or, with characters a terminal must not
- * be sent raw (controls, text-direction marks), as $'…' with \u escapes (bash, zsh).
+ * be sent raw (controls, text-direction marks), as $'…' with those characters' UTF-8 bytes as \xHH, which bash
+ * reads back the same in any locale (a \u escape needs a UTF-8 one).
  */
 function shellQuote(s: string): string {
   if (/^[A-Za-z0-9_./:-]+$/.test(s)) return s;
   if (terminalSafe(s) === s) return `'${s.replace(/'/g, "'\\''")}'`;
-  const body = [...s].map((c) => (terminalSafe(c) !== c ? `\\u${(c.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}` : c === "\\" || c === "'" ? `\\${c}` : c)).join("");
+  const bytes = (c: string) => [...Buffer.from(c, "utf8")].map((b) => `\\x${b.toString(16).padStart(2, "0")}`).join("");
+  const body = [...s].map((c) => (terminalSafe(c) !== c ? bytes(c) : c === "\\" || c === "'" ? `\\${c}` : c)).join("");
   return `$'${body}'`;
 }
 

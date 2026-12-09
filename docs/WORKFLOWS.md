@@ -84,13 +84,15 @@ writes its outputs into that folder. The folder must be new or empty
 wrote there and nobody changed since are removed — forge keeps each one's name
 and sha256 in `.forge/saves/`. Nothing else is written over: a name taken by
 any other file, one you changed or put there, stays, and this save's file goes
-next to it as `name (2)`, said as a warning). Checked before anything
+next to it as `name (2)`, said as a warning; one save into a folder at a time —
+a lock next to the record, taken over when the forge that left it is gone).
+Checked before anything
 runs, so a run is not paid for and then not saved: a folder that cannot be made
 or written, a link or a file where a task's folder goes, outputs to save, the
 steps `--note` and `--node-model` name. The tasks file must be UTF-8 (a tab
 counts as a space; a task with invisible characters, such as a right-to-left
-mark, is printed in the finish command as `$'…'`, which bash and zsh read back
-as the same task). A run that
+mark, is printed in the finish command as `$'…'` with those characters' bytes
+as `\xHH`, which bash reads back as the same task in any locale). A run that
 stops part-way keeps its progress, and the summary names the command that
 finishes it (`forge workflow run <wf> --resume --save '<its folder, in full>'
 --force --provider … -- '<task>'`: the list's provider and run flags, the task after

@@ -1048,6 +1048,13 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       not dropped silently; a torn record is said instead of failing the save; `forge render --force --png`
       kept a card PNG of your own; a right-to-left mark in a task is allowed again and quoted as `$'…'` in the
       finish command; the finish command's `--save` is a full path; two saves at once pick another free name.
+- [x] 187. Fix the twenty-eighth review (a short read of 186: 3 findings, 1 medium, each reproduced). Medium: the
+      finish command's `$'\u…'` only came back as the task in a UTF-8 locale — under C or POSIX bash kept the
+      escape, so the command started a new paid run on other text; invisible characters are now written as their
+      UTF-8 bytes (`\xHH`), read back the same in any locale (tested with bash under C and C.UTF-8), and folder
+      names drop U+061C too. Low: two saves into one folder at once could remove each other's new files (one
+      at a time now: a lock next to the record, holding the pid; one left by a forge that is gone is taken
+      over); `forge render --png` without `--force` refused over a card PNG of your own that `--force` keeps.
 
 ## Later / ideas
 

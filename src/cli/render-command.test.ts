@@ -51,6 +51,11 @@ describe("forge render --png", () => {
     expect(await readFile(join(dir, "cards-7.png"), "utf8")).toBe("mine");
     await withEnv(["render", "cards", "--text", "one.md", "--force", "--png"], fakeChromeEnv());
     expect(await readFile(join(dir, "cards-7.png"), "utf8")).toBe("mine");
+    // …and it does not stop a drawing without --force either (R28): only what would be written over does.
+    await rm(join(dir, "cards-1.svg"));
+    await rm(join(dir, "cards-1.png"));
+    await withEnv(["render", "cards", "--text", "one.md", "--png"], fakeChromeEnv());
+    expect(await readFile(join(dir, "cards-7.png"), "utf8")).toBe("mine");
     // Drawn again without --png: the PNG left from before is not this drawing.
     const again = await withEnv(["render", "cover", "--title", "Autumn", "--force"], fakeChromeEnv());
     expect(again.stderr).toEqual(["note: cover.png is from an earlier drawing, not this one (--png draws it again)"]);
