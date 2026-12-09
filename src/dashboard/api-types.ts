@@ -92,6 +92,7 @@ export interface OverviewResponse {
   /** Spend by where it ran: "Anthropic API", "Claude Code", "Codex CLI", "Gemini CLI", "other", or "offline (simulated)" (echo, scripted: not spent). */
   byBackend: UsageRow[];
   /** The latest root runs of agents (eval-judge runs are left out; the Runs page lists them). */
+  /** The newest root runs (up to 40, so the page can show ten entries with a workflow run's steps as one). */
   recentRuns: RunRow[];
   budgets: BudgetRow[];
 }

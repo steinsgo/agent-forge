@@ -64,6 +64,17 @@ describe("GET /api/runs: final outputs of workflow runs", () => {
     for (const r of others) expect(r).not.toHaveProperty("finalOutputs");
   });
 
+  it("the Overview's recent runs carry it too, so a workflow run shows as one entry", async () => {
+    await forge("workflow", "run", "promote", "Spring launch");
+    await forge("run", "Just an agent run", "--json");
+    const overview = await createDashboardApi(workspacePaths(dir)).overview();
+    expect(overview.recentRuns.map((r) => [r.agent, r.finalOutputs?.workflow ?? null])).toEqual([
+      ["assistant", null],
+      ["assistant", "promote"],
+      ["assistant", "promote"],
+    ]);
+  });
+
   it("comes over HTTP the same way, read-only included", async () => {
     await forge("workflow", "run", "promote", "Spring launch");
     dash = await startDashboard({ root: dir, port: 0 });

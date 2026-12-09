@@ -1099,6 +1099,11 @@ table.data {
   display: none;
 }
 
+.run-item .ri-fo {
+  color: var(--link);
+  font-weight: 600;
+}
+
 .fo-all {
   display: flex;
   align-items: center;

@@ -224,7 +224,13 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
         // Calls an offline provider made up ran nowhere: they are not shown as API spend.
         byBackend: summarizeLedger(entries.map((e) => ({ ...e, model: e.simulated ? SIMULATED_BACKEND : backendLabel(e.model) })), "model").rows.map(toUsageRow),
         // The agents' own runs: eval judges are helper calls (their cost is in the totals, their runs on the Runs page).
-        recentRuns: runs.filter((r) => !r.parentRunId && r.agent !== JUDGE_AGENT).slice(0, 10) as RunRow[],
+        // Enough of them for ten entries once a workflow run's steps are shown as one (they carry finalOutputs).
+        recentRuns: await Promise.all(
+          (runs.filter((r) => !r.parentRunId && r.agent !== JUDGE_AGENT).slice(0, 40) as RunRow[]).map(async (r) => {
+            const fo = await finalOutputsOf(r.traceId);
+            return fo ? { ...r, finalOutputs: fo } : r;
+          }),
+        ),
         budgets: status,
       };
     },

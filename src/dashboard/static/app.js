@@ -1135,15 +1135,65 @@ function breakdownCard(title, rows, kind) {
   return card(title, `${list.length} ${kind === "model" ? "models" : kind === "backend" ? "backends" : "agents"} · ${fmtUsd(total)}`, h("div", { class: "table-wrap" }, dataTable(cols, body, { caption: title })));
 }
 
-function recentRunsCard(runs) {
+/** The newest entries: an agent run, or a workflow run that declares outputs with its steps as one (it opens its Final outputs). */
+function recentEntries(runs, max = 10) {
+  const out = [];
+  const groups = new Map();
+  for (const r of runs) {
+    const fo = finalOutputsOf(r);
+    if (!fo) {
+      if (out.length < max) out.push({ run: r });
+      continue;
+    }
+    const g = groups.get(r.traceId);
+    if (g) g.runs.push(r);
+    else if (out.length < max) {
+      const entry = { traceId: r.traceId, outputs: fo, runs: [r] };
+      groups.set(r.traceId, entry);
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+function recentWorkflowItem(g) {
+  const u = g.runs.reduce((a, r) => addUsage(a, usageOf(r.usage)), usageOf());
+  const sum = (k) => g.runs.reduce((a, r) => a + num(r[k]), 0);
+  const starts = g.runs.map((r) => parseTs(r.startedAt)).filter(Boolean);
+  const ends = g.runs.map((r) => parseTs(r.endedAt)).filter(Boolean);
+  const startedAt = starts.length ? new Date(Math.min(...starts)).toISOString() : undefined;
+  const worst = [...g.runs].reverse().find((r) => r.status !== "ok");
+  return h(
+    "li",
+    null,
+    h(
+      "a",
+      { class: "run-item", href: outputsHref(g.traceId), title: `Open the final outputs of this ${g.outputs.workflow} run` },
+      h("span", { class: "ri-main" }, h("span", { class: "ri-agent" }, h("span", { class: "tag" }, "workflow"), " ", g.outputs.workflow), h("span", { class: "ri-task" }, g.outputs.task)),
+      h("span", { class: "ri-cost" }, runCost({ costUsd: sum("costUsd"), simulatedCostUsd: sum("simulatedCostUsd"), simulatedCalls: sum("simulatedCalls"), turns: sum("turns") })),
+      h(
+        "span",
+        { class: "ri-meta" },
+        chip(statusInfo(worst?.status ?? "ok")),
+        h("span", null, h("span", { class: "ri-fo" }, `Final outputs (${g.outputs.count}) →`), ` · ${plural(g.runs.length, "step")} · ${fmtTok(promptTokens(u) + u.outputTokens)} tokens${starts.length && ends.length ? ` · ${fmtDur(Math.max(0, Math.max(...ends) - Math.min(...starts)))}` : ""}`),
+      ),
+      startedAt ? h("span", { class: "ri-ago", title: fmtFull(startedAt) }, fmtAgo(startedAt)) : null,
+    ),
+  );
+}
+
+function recentRunsCard(allRuns) {
+  const entries = recentEntries(allRuns);
   return card(
     "Recent runs",
     null,
-    runs.length
+    entries.length
       ? h(
           "ul",
           { class: "run-list" },
-          runs.map((r) => {
+          entries.map((e) => {
+            if (!e.run) return recentWorkflowItem(e);
+            const r = e.run;
             const u = usageOf(r.usage);
             return h(
               "li",
@@ -1160,7 +1210,7 @@ function recentRunsCard(runs) {
           }),
         )
       : emptyState("No runs yet", "Try", 'forge run "…"'),
-    runs.length ? h("div", { class: "card-foot" }, h("a", { href: "#/runs" }, "All runs →")) : null,
+    entries.length ? h("div", { class: "card-foot" }, h("a", { href: "#/runs" }, "All runs →")) : null,
   );
 }
 

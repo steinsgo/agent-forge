@@ -167,6 +167,18 @@ if (promoted && partial) {
   if (rows.name !== "workflow promote" || rows.steps[0] !== "copywriter" || [...rows.steps].sort().join(",") !== "copywriter,designer,editor") problems.push(`runs → outputs: the run's steps are not grouped under it in the order they ran (${JSON.stringify(rows)})`);
   if (delegated && (await rl.locator(`tr:not(.wf-row) a[href="#/trace/${delegated.traceId}?run=${delegated.runId}"]`).count()) !== 1) problems.push("runs → outputs: an agent run lost its own link");
   await rl.screenshot({ path: join(shots, "runs-outputs-desktop.png") });
+  // The Overview's recent runs show a workflow run as one entry that opens its Final outputs.
+  await rl.goto(`${dash.url}/#/`, { waitUntil: "networkidle" });
+  await rl.waitForTimeout(300);
+  const grouped = await rl.evaluate(() => {
+    const items = [...document.querySelectorAll<HTMLAnchorElement>("a.run-item")].map((a) => ({ href: a.getAttribute("href") ?? "", text: a.textContent ?? "" }));
+    const workflows = items.filter((i) => i.href.endsWith("?section=outputs"));
+    const traces = workflows.map((w) => w.href.slice("#/trace/".length, -"?section=outputs".length));
+    return { workflows: workflows.length, labelled: workflows.every((w) => /Final outputs \(\d+\) →/.test(w.text)), stepsToo: items.filter((i) => traces.some((t) => i.href.startsWith(`#/trace/${t}?run=`))).length };
+  });
+  if (!grouped.workflows || !grouped.labelled || grouped.stepsToo) problems.push(`overview: workflow runs are not one entry each with their Final outputs (${JSON.stringify(grouped)})`);
+  await rl.goto(`${dash.url}/#/runs`, { waitUntil: "networkidle" });
+  await rl.waitForTimeout(300);
   await link(promoted.traceId).click();
   await rl.waitForTimeout(600);
   const byMouse = await landed();
