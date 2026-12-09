@@ -11,6 +11,7 @@ import { loadPricingFile } from "../pricing/file.js";
 import { clearWorkspacePricing, formatUsd, listPricing, setWorkspacePricing } from "../pricing/models.js";
 import { ensureWorkspace, findWorkspaceRoot, homeDir, workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
 import { findTrace, listRuns, readTrace, type RunSummary } from "../tracing/recorder.js";
+import { compareTraces } from "./trace-compare.js";
 import { traceOutputs } from "./trace-outputs.js";
 import { formatDuration, formatTokens, style, table, truncate, type Io } from "./format.js";
 
@@ -289,22 +290,29 @@ export function describeEvent(e: ForgeEvent): string {
 }
 
 export const traceCommand: Command = {
-  usage: "trace <traceId|latest> [--outputs [--save <dir> [--force]]]",
+  usage: "trace <traceId|latest> [--outputs [--save <dir> [--force]] | --compare <traceId|rerun>]",
   summary: "Show the event timeline of a trace, or (--outputs) a workflow run's final outputs",
   help:
     "--outputs prints a workflow run's declared outputs as the run printed them: texts on stdout, images and\n" +
     "what is partial or missing on stderr (`latest`: the newest run that declares outputs). --save <dir> writes\n" +
-    "them into a folder instead (01 <label>.txt, the images, outputs.txt), as the dashboard's Download all does.",
+    "them into a folder instead (01 <label>.txt, the images, outputs.txt), as the dashboard's Download all does.\n" +
+    "--compare <traceId> compares two runs of a workflow, as the dashboard's compare page does: how each ended,\n" +
+    "its cost, steps whose model or effort differ, and each output (text as a line difference); `rerun`: the run\n" +
+    "this one re-ran (forge trace latest --compare rerun, after forge workflow run --rerun).",
   options: {
     outputs: { type: "boolean" },
     save: { type: "string" },
     force: { type: "boolean" },
+    compare: { type: "string" },
   },
   async run(args, io) {
     const paths = resolvePaths(args, io);
     let id = args.positionals[0] ?? "latest";
-    const wantOutputs = Boolean(args.values["outputs"]) || args.values["save"] !== undefined;
+    const compare = args.values["compare"];
+    const wantOutputs = Boolean(args.values["outputs"]) || args.values["save"] !== undefined || compare !== undefined;
     if (args.values["force"] && args.values["save"] === undefined) throw new ValidationError("--force is for --save");
+    if (compare !== undefined && (typeof compare !== "string" || !compare.trim())) throw new ValidationError("--compare needs a trace id, or rerun (the run this one re-ran)");
+    if (compare !== undefined && (args.values["outputs"] || args.values["save"] !== undefined)) throw new ValidationError("--compare is a view of its own: leave out --outputs / --save");
     if (id === "latest" && wantOutputs) {
       const found = await findTrace(paths, (e) => e["type"] === "workflow.start" && Array.isArray(e["outputs"]) && e["outputs"].length > 0);
       if (!found) {
@@ -321,6 +329,15 @@ export const traceCommand: Command = {
       id = last.traceId;
     }
     const events = await readTrace(paths, id);
+    if (typeof compare === "string") {
+      const start = events.find((e) => e.type === "workflow.start");
+      const other = compare.trim() === "rerun" ? (start?.type === "workflow.start" ? start.rerunOf?.traceId : undefined) : compare.trim();
+      if (!other) throw new ValidationError(`trace ${id} is not a re-run: --compare rerun needs a run made with forge workflow run --rerun / --edit`);
+      if (other === id) throw new ValidationError("--compare needs another run than this one");
+      const otherEvents = await readTrace(paths, other);
+      if (!events.length || !otherEvents.length) throw new ValidationError(`No events for trace ${!events.length ? id : other}`);
+      return compareTraces(io, { traceId: id, events }, { traceId: other, events: otherEvents }, Boolean(args.values["json"]));
+    }
     if (wantOutputs) return traceOutputs(io, paths, id, events, args);
     if (args.values["json"]) {
       printJson(io, events);

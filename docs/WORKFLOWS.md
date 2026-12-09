@@ -163,7 +163,10 @@ ended, its cost and time, the steps whose model or effort differ (when both
 runs recorded them), and each declared output side by side: text with what B
 added marked and what it removed struck through on A's side (by line, then by
 word or CJK character), images next to each other, and an output a re-run took
-over from the other run labelled as reused. Nothing is run or written.
+over from the other run labelled as reused. Nothing is run or written. In a
+terminal: `forge trace latest --compare rerun` (the newest run against the run
+it re-ran) or `forge trace <id> --compare <id>` — text as a line difference
+with two lines around each change, `--json` for scripts.
 
 A step that failed with a **temporary error on the model API's side** is marked
 so (`errorCode: "backend_transient"` in the node result, "temporary API error"

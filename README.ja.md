@@ -82,7 +82,7 @@ forge runs && forge trace latest              # 何が起きて、いくらか�
 | `forge agents [import <ディレクトリ>\|export]` | `.forge/agents/*.md` のエージェント定義。`import .claude/agents` で Claude Code のサブエージェントを変換し、`export` でサブエージェントとして書き戻す |
 | `forge plugin search\|add\|list\|update\|remove\|marketplace` | Claude Code のプラグインとマーケットプレイスを forge のスキル・エージェント・ワークフロー・MCP サーバーに変換：`forge plugin search postgres`、`forge plugin add neon@claude-plugins-official` |
 | `forge plugin pack <ディレクトリ> --name n` | ワークスペースのスキル・エージェント・ワークフロー・評価を Claude Code 形式のプラグインフォルダーにまとめる |
-| `forge runs` / `forge trace <id\|latest>` | 実行の一覧と、そのイベントのタイムライン。`--outputs` でワークフロー実行の最終成果物を表示、`--save <dir>` でフォルダに保存 |
+| `forge runs` / `forge trace <id\|latest>` | 実行の一覧と、そのイベントのタイムライン。`--outputs` でワークフロー実行の最終成果物を表示、`--save <dir>` でフォルダに保存、`--compare <id\|rerun>` で二つの実行を並べて比較 |
 | `forge render cover\|cards` | ワークフローもモデルも使わず、引数・テキストファイル・JSON からカバーや番号付きテキストカードを SVG で描く（費用をかける前に見た目を試せる） |
 | `forge skills list\|usage\|show\|validate\|new\|enable\|disable` | スキルの管理。トークンコストと、エージェントが実際に読み込んだスキルを確認 |
 | `forge memory list\|search\|add\|forget\|compact` | エージェントのメモリを確認・編集 |

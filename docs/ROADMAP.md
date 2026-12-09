@@ -924,6 +924,13 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       given text blocks now, and the CLI says when such progress is worth `--resume`). Cosmetic: the "12 points
       on a card" note only for JSON cards; a bold title's colon follows its script and is left out after "！";
       `/api/render` takes 1 MB (the longest text beside the largest logo); Make cards keeps the saved template.
+- [x] 176. `forge trace <id> --compare <id|rerun>`: the compare page in a terminal. A the earlier run, B the
+      later, whichever is named first; each run's status, cost (simulated marked), re-run of; the steps whose
+      model or effort differ when both runs recorded them; each declared output — text as a line difference
+      (common head and tail first, LCS bounded at 4M cells) printed as hunks with two lines of context, images
+      by file, "the same images (B reused A's)" for a step the re-run took over; `--json` with the whole diff.
+      `rerun` compares a re-run with the run it re-ran (`forge trace latest --compare rerun`). Tests: both
+      texts rebuilt from the diff over 200 random line lists, hunks, the re-run case end to end, the errors.
 
 ## Later / ideas
 
