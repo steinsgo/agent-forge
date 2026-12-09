@@ -127,6 +127,8 @@ export interface NodeResult {
   status: NodeStatus;
   /** True when the result came from a checkpoint instead of a fresh run. */
   restored?: boolean;
+  /** The output was written by hand for this run (a re-run with an edit), not by the step. */
+  edited?: boolean;
   output?: string;
   error?: string;
   /** With "error": the error's code; `backend_transient` means running the node again usually works. */
@@ -172,7 +174,7 @@ export interface WorkflowRunOptions {
   /** A note added to an agent step's prompt for this run only ("Note for this run: …"), by node id. */
   notes?: Record<string, string>;
   /** Recorded on `workflow.start` when this run re-runs steps of an earlier one (see rerun.ts). */
-  rerunOf?: { traceId: string; steps: string[] };
+  rerunOf?: { traceId: string; steps: string[]; edited?: string[] };
 }
 
 /** Storage for node results so an interrupted or failed workflow can resume. */
@@ -233,7 +235,7 @@ export class Workflow {
       nodes: [...this.nodes.keys()],
       ...(this.outputs.length ? { outputs: structuredClone(this.outputs) } : {}),
       ...(opts.nodeSettings && Object.keys(opts.nodeSettings).length ? { settings: structuredClone(opts.nodeSettings) } : {}),
-      ...(opts.rerunOf ? { rerunOf: { traceId: opts.rerunOf.traceId, steps: [...opts.rerunOf.steps] } } : {}),
+      ...(opts.rerunOf ? { rerunOf: { traceId: opts.rerunOf.traceId, steps: [...opts.rerunOf.steps], ...(opts.rerunOf.edited?.length ? { edited: [...opts.rerunOf.edited] } : {}) } } : {}),
       ...(opts.notes && Object.keys(opts.notes).length ? { notes: { ...opts.notes } } : {}),
     });
     const started = Date.now();
@@ -298,7 +300,7 @@ export class Workflow {
         }
         results[id] = { ...prev, ...(artifacts ? { artifacts } : {}), restored: true };
         pending.delete(id);
-        emit(id, "ok", { detail: "restored from checkpoint", ...(prev.runId ? { nodeRunId: prev.runId } : {}), result: results[id] });
+        emit(id, "ok", { detail: prev.edited ? "edited by hand" : "restored from checkpoint", ...(prev.runId ? { nodeRunId: prev.runId } : {}), result: results[id] });
       }
     }
     // What would fail later is said now, before any step spends anything: the run ends here, every step to

@@ -137,10 +137,78 @@ export function stepsToRerun(nodes: readonly { id: string; deps?: readonly strin
  * The checkpoint a re-run starts from: the recorded steps that do not run again. It saves to `saveTo`
  * as the run goes, so a re-run that fails or is stopped part-way resumes like any other run.
  */
-export function rerunCheckpoint(recorded: RecordedWorkflowRun, again: readonly string[], saveTo: WorkflowCheckpoint): WorkflowCheckpoint {
-  const kept: Record<string, NodeResult> = {};
+export function rerunCheckpoint(recorded: RecordedWorkflowRun, again: readonly string[], saveTo: WorkflowCheckpoint, edits: Readonly<Record<string, string>> = {}): WorkflowCheckpoint {
+  const kept: Record<string, NodeResult> = Object.create(null) as Record<string, NodeResult>;
   for (const [id, r] of Object.entries(recorded.nodes)) if (!again.includes(id)) kept[id] = r;
+  // An edited step is restored with the text written for it, as if it had answered that.
+  for (const [id, text] of Object.entries(edits)) {
+    const prev = recorded.nodes[id];
+    kept[id] = { status: "ok", output: text, edited: true, attempts: 0, durationMs: 0, ...(prev?.artifacts?.length ? { artifacts: prev.artifacts } : {}) };
+  }
   return { load: async () => structuredClone(kept), save: (nodes) => saveTo.save(nodes) };
+}
+
+/** Longest text an edit may give a step (a long post is a few thousand characters). */
+export const EDIT_MAX = 100_000;
+
+/**
+ * Edits for a re-run (`{ step: text }`): agent steps' outputs written by hand. Each edited step keeps that
+ * text and every step after it runs again; a step whose inputs run again cannot be edited (its edit would
+ * be thrown away). Returns the edits and the steps to run again (`again`, the edited ones not among them).
+ */
+export function planEdits(
+  raw: unknown,
+  nodes: readonly { id: string; deps?: readonly string[]; agent?: string }[],
+  rerunSteps: readonly string[],
+): { edits: Record<string, string>; again: string[] } {
+  // Nothing edited: the steps named run again (and at least one must be named).
+  if (raw === undefined || raw === null) return { edits: {}, again: stepsToRerun(nodes, rerunSteps) };
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new ValidationError("edits must be an object of { step: text }");
+  const agentSteps = new Set(nodes.filter((n) => n.agent).map((n) => n.id));
+  const edits: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (const [step, value] of Object.entries(raw)) {
+    if (typeof value !== "string") throw new ValidationError(`the edit for ${step} must be text`);
+    if (!nodes.some((n) => n.id === step)) throw new ValidationError(`no step "${step}" in this workflow`);
+    if (!agentSteps.has(step)) throw new ValidationError(`${step} is not an agent step: only an agent's text can be edited`);
+    if (!value.trim()) throw new ValidationError(`the edit for ${step} is empty`);
+    if (value.length > EDIT_MAX) throw new ValidationError(`the edit for ${step} is longer than ${EDIT_MAX} characters`);
+    edits[step] = value;
+  }
+  const edited = Object.keys(edits);
+  if (!edited.length) return { edits, again: stepsToRerun(nodes, rerunSteps) };
+  const explicit = rerunSteps.length ? stepsToRerun(nodes, rerunSteps) : [];
+  for (const id of edited) {
+    if (rerunSteps.includes(id)) throw new ValidationError(`${id} is edited: it cannot also run again (its edit would be replaced)`);
+  }
+  // The steps after an edited one: their inputs changed.
+  const after = new Set<string>();
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const n of nodes) {
+      if (after.has(n.id) || edits[n.id] !== undefined) continue;
+      if ((n.deps ?? []).some((d) => edits[d] !== undefined || after.has(d))) {
+        after.add(n.id);
+        grew = true;
+      }
+    }
+  }
+  const again = nodes.filter((n) => explicit.includes(n.id) || after.has(n.id)).map((n) => n.id);
+  // An edited step after one that runs again would be restored only if its inputs were: refuse instead of dropping the edit.
+  for (const id of edited) {
+    const deps = nodes.find((n) => n.id === id)?.deps ?? [];
+    const upstream = new Set<string>();
+    const walk = (ds: readonly string[]) => {
+      for (const d of ds) {
+        if (upstream.has(d)) continue;
+        upstream.add(d);
+        walk(nodes.find((n) => n.id === d)?.deps ?? []);
+      }
+    };
+    walk(deps);
+    const rerunning = [...upstream].filter((u) => again.includes(u));
+    if (rerunning.length) throw new ValidationError(`${id} is edited, but ${rerunning.join(", ")} before it runs again: edit it after that run instead`);
+  }
+  return { edits, again };
 }
 
 export const NOTE_MAX = 2000;

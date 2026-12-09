@@ -302,8 +302,10 @@ export interface StartRunResponse {
   status: "started";
   /** A workflow run that picked up saved progress. */
   resumed?: boolean;
-  /** A re-run (`"rerun": { "trace", "steps" }`): the steps that run again (those asked for and the ones after them). */
+  /** A re-run (`"rerun": { "trace", "steps", "edits"? }`): the steps that run again (those asked for and the ones after them, and after an edited one). */
   rerun?: string[];
+  /** A re-run with edits: the agent steps whose text was written by hand. */
+  edited?: string[];
   /** A workflow run: the model and effort each agent node runs with. */
   settings?: Record<string, ResolvedNodeSettings>;
 }

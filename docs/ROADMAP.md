@@ -833,6 +833,16 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       the run started: no step ran)"), the others "not started" — so a mistyped logo path no longer costs the
       agent steps that ran before the render step found it. Render steps with a logo use it. `forge workflow run`
       no longer offers `--resume` when no step finished. Tests: the logo case (0 model calls, the messages).
+- [x] 166. Edit a step's text and redo only what depends on it (self-directed: fixing a typo in the final post
+      should not cost the model calls, or the risk, of asking again). `forge workflow run <wf> [task] --edit
+      review=@post.md` (inline text too; with or without `--rerun`), the dashboard's **Edit <step>'s text…** under
+      a text output on a finished run, `edits` in `forge mcp serve`'s `run_workflow`: the edited agent step is
+      restored with that text (`edited: true`, its event says "edited by hand"), the steps after it run again (a
+      cover or cards drawn from the new text), everything else is reused; `workflow.start.rerunOf.edited` records
+      it and the trace header shows "edited: review". Refused: non-agent steps, empty or over-long text, an edit
+      together with a re-run of the same step or of a step before it. Tests: planEdits rules, the CLI (0 model
+      calls; a later edit of an edited run), the dashboard endpoint, the MCP tool; the Chromium e2e edits the
+      launch run's final post and finds the new run's post and cards.
 
 ## Later / ideas
 

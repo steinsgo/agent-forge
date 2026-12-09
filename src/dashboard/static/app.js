@@ -2254,11 +2254,13 @@ function outputItem(pg, T, x, i) {
       h("span", { class: "tag" }, outputKind(x)),
       OUTPUT_STATE[x.state] ? chip(OUTPUT_STATE[x.state]) : null,
       x.from ? h("span", { class: "fo-from" }, x.state === "partial" ? "stand-in from " : "from ", nodeLink(pg, T, x.from, x.ev)) : x.ev ? h("span", { class: "fo-from" }, "step ", nodeLink(pg, T, x.node, x.ev)) : null,
+      x.ev?.detail === "edited by hand" ? h("span", { class: "tag", title: "This text was written by hand in a re-run, not by the step" }, "edited by hand") : null,
       redoLink(pg, T, x.node),
       actions.length ? h("span", { class: "fo-actions" }, actions) : null,
     ),
     note,
     shown ? (x.artifacts?.length ? h("div", { class: "fo-images" }, x.artifacts.map((a) => imagePreview(a, title, several))) : outputText(pg, `${x.node}:${x.from}`, x.text ?? "")) : null,
+    shown && x.text !== undefined && !x.artifacts?.length ? editControl(pg, T, x) : null,
     x.unattached?.length
       ? h(
           "ul",
@@ -3037,15 +3039,77 @@ function rerunTag(wfStart) {
   const r = wfStart?.rerunOf;
   if (!r || typeof r.traceId !== "string") return null;
   const steps = Array.isArray(r.steps) ? r.steps.filter((s) => typeof s === "string") : [];
+  const edited = Array.isArray(r.edited) ? r.edited.filter((s) => typeof s === "string") : [];
   const notes = wfStart.notes && typeof wfStart.notes === "object" ? Object.entries(wfStart.notes).filter(([, v]) => typeof v === "string") : [];
+  const ran = steps.length ? `Steps ${steps.join(", ")} (and the steps after them) ran again` : "";
+  const hand = edited.length ? `${edited.join(", ")}: text edited by hand (the steps after ${edited.length === 1 ? "it" : "them"} ran again)` : "";
   return h(
     "span",
-    { class: "tag", title: `Steps ${steps.join(", ")} (and the steps after them) ran again; the others were reused from that run${notes.length ? `\n${notes.map(([k, v]) => `Note for ${k}: ${v}`).join("\n")}` : ""}` },
+    { class: "tag", title: `${[ran, hand].filter(Boolean).join("; ")}; the others were reused from that run${notes.length ? `\n${notes.map(([k, v]) => `Note for ${k}: ${v}`).join("\n")}` : ""}` },
     "re-run of ",
     h("a", { href: traceHref(r.traceId) }, shortId(r.traceId)),
     steps.length ? ` · ${steps.join(", ")}` : "",
+    edited.length ? ` · edited: ${edited.join(", ")}` : "",
     notes.length ? ` · ${plural(notes.length, "note")}` : "",
   );
+}
+
+/**
+ * Under a text output an agent step made in a finished run: "Edit…" — your text replaces that step's in a
+ * new run, the steps after it run again (a cover or cards drawn from it), the rest is reused.
+ */
+function editControl(pg, T, x) {
+  const wfStart = T.events.find((e) => e.type === "workflow.start");
+  const step = x.from;
+  if (!wfStart || typeof wfStart.workflow !== "string" || typeof step !== "string" || !T.events.some((e) => e.type === "workflow.end")) return null;
+  // An agent step: its event names its run (a restored one too), or its text was edited by hand before.
+  const ev = [...T.events].reverse().find((e) => e.type === "workflow.node" && e.node === step && e.status === "ok");
+  if (!ev || !(ev.nodeRunId || ev.detail === "edited by hand")) return null;
+  const key = `edit:${step}`;
+  const label = `Edit ${step}'s text…`;
+  if (pg.data?.runsEnabled !== true || !forgeToken()) {
+    const cmd = `forge workflow run ${wfStart.workflow} --trace ${T.traceId} --edit ${step}=@post.md`;
+    return keptDetails(pg, key, label, h("p", { class: "muted small" }, "From a terminal, with the text in post.md: ", h("code", null, cmd), " (or start the dashboard with ", h("code", null, "--allow-runs"), ")."), "rerun fo-edit");
+  }
+  pg.state.editDrafts ??= new Map();
+  const id = `edit-${step}`;
+  const area = h("textarea", { class: "input textarea fo-edit-text", id, rows: 10, maxlength: 100000, spellcheck: "false" });
+  area.value = pg.state.editDrafts.get(step) ?? x.text ?? "";
+  area.addEventListener("input", () => pg.state.editDrafts.set(step, area.value));
+  const btn = h("button", { class: "btn btn-primary", type: "submit" }, "Save as a new run");
+  const msg = formMsg(`${id}-msg`);
+  const form = h(
+    "form",
+    { class: "rerun-form", novalidate: true, "aria-label": `Edit ${step}'s text` },
+    h("p", { class: "muted small" }, `Your text replaces ${step}'s in a new run of this workflow: the steps after ${step} run again (a cover or cards are drawn from your text), every other result is reused — agent steps after it are the only ones paid for.`),
+    h("label", { class: "small", for: id }, `${step}'s text`),
+    area,
+    h("div", { class: "flow-run" }, btn, msg.el),
+  );
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (btn.disabled) return;
+    if (!area.value.trim()) {
+      msg.error("The text is empty.");
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "Starting…";
+    msg.clear();
+    try {
+      const res = await postJson(`/api/workflows/${encodeURIComponent(wfStart.workflow)}/runs`, { rerun: { trace: T.traceId, steps: [], edits: { [step]: area.value } } });
+      if (!res || typeof res.traceId !== "string" || !res.traceId) throw new Error("The server did not return a trace id");
+      pg.state.editDrafts.delete(step);
+      launched.set(res.traceId, { task: typeof wfStart.task === "string" ? wfStart.task : "", workflow: wfStart.workflow });
+      location.hash = outputsHref(res.traceId);
+    } catch (err) {
+      msg.error(startErrorText(err));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Save as a new run";
+    }
+  });
+  return keptDetails(pg, key, label, form, "rerun fo-edit");
 }
 
 /**

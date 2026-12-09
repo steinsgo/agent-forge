@@ -108,7 +108,8 @@ export type ForgeEventBody =
        */
       settings?: Record<string, { model: string; effort?: Effort; overridden?: ("model" | "effort")[]; saved?: true }>;
       /** A re-run of steps of an earlier run: that run's trace and the steps asked for (the ones after them ran again too). */
-      rerunOf?: { traceId: string; steps: string[] };
+      /** A re-run: the run it started from, the steps it ran again and the steps whose output was edited by hand. */
+      rerunOf?: { traceId: string; steps: string[]; edited?: string[] };
       /** Notes added to steps' prompts for this run only. */
       notes?: Record<string, string>;
     }

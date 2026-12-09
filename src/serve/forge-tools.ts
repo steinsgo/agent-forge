@@ -10,7 +10,7 @@ import { artifactsDir, fileArtifactStore } from "../orchestration/artifacts.js";
 import { describeOutputs } from "../orchestration/workflow.js";
 import { applyNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { latestFinishedRun, parseStepNotes, rerunCheckpoint, stepsToRerun, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { latestFinishedRun, parseStepNotes, planEdits, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { formatUsd } from "../pricing/models.js";
 import { skillTools } from "../skills/tools.js";
 import { EventBus } from "../core/events.js";
@@ -155,6 +155,11 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
           description: "Redo only these steps (and the steps after them) of the last finished run of this workflow and task; every other step's result, images included, is reused without a model call.",
         },
         notes: { type: "object", additionalProperties: { type: "string" }, description: 'A note added to a step\'s prompt for this run only, by step id, e.g. {"cover-spec": "a darker background"}.' },
+        edits: {
+          type: "object",
+          additionalProperties: { type: "string" },
+          description: "Text written by hand for agent steps of the last finished run of this workflow and task, by step id: each keeps that text, the steps after it run again (a cover or cards drawn from it), every other result is reused.",
+        },
         timeout_seconds: { type: "number", description: `Stop the workflow after this many seconds (default and maximum ${Math.round(runTimeoutMs / 1000)}).` },
       },
       required: ["workflow", "task"],
@@ -258,19 +263,21 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       if (!def) return { content: `Unknown workflow "${name}". Workflows: ${current.map((w) => w.name).join(", ") || "(none)"}`, isError: true };
       const outside = def.nodes.flatMap((n) => (n.agent ? [...closure(n.agent)] : [])).filter((a) => !allowedAgents.includes(a));
       if (outside.length > 0) return { content: `Workflow "${name}" uses agents this server does not offer: ${[...new Set(outside)].join(", ")}`, isError: true };
-      // rerun_steps: the last finished run of this workflow and task, minus those steps and the ones after them.
+      // rerun_steps: the last finished run of this workflow and task, minus those steps and the ones after them;
+      // edits: agent steps' text written by hand, the steps after them run again.
       const asked = input["rerun_steps"];
       if (asked !== undefined && !(Array.isArray(asked) && asked.every((s) => typeof s === "string"))) throw new ValidationError('"rerun_steps" must be a list of step ids');
       let recorded: RecordedWorkflowRun | undefined;
-      let rerunOf: { traceId: string; steps: string[] } | undefined;
+      let rerunOf: { traceId: string; steps: string[]; edited?: string[] } | undefined;
       let again: string[] = [];
+      let edits: Record<string, string> = {};
       // An empty list is refused like the CLI and the dashboard do, never read as "run everything".
-      if (asked !== undefined) {
-        again = stepsToRerun(def.nodes, asked);
+      if (asked !== undefined || input["edits"] !== undefined) {
+        ({ edits, again } = planEdits(input["edits"], def.nodes, (asked as string[] | undefined) ?? []));
         const latest = await latestFinishedRun(forge.paths, def.name, task);
         if (!latest) return { content: `No finished run of workflow "${name}" with this task: run it first.`, isError: true };
         recorded = latest.recorded;
-        rerunOf = { traceId: latest.traceId, steps: asked };
+        rerunOf = { traceId: latest.traceId, steps: (asked as string[] | undefined) ?? [], ...(Object.keys(edits).length ? { edited: Object.keys(edits) } : {}) };
       }
       const notes = parseStepNotes(input["notes"], recorded ? again : def.nodes.map((n) => n.id), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
       // Each step on its agent's model and effort — a re-run on the settings its run was recorded with —
@@ -290,7 +297,7 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
           artifacts,
           nodeSettings,
           ...(Object.keys(notes).length ? { notes } : {}),
-          ...(recorded && rerunOf ? { rerunOf, checkpoint: rerunCheckpoint(recorded, again, { load: async () => undefined, save: async () => undefined }) } : {}),
+          ...(recorded && rerunOf ? { rerunOf, checkpoint: rerunCheckpoint(recorded, again, { load: async () => undefined, save: async () => undefined }, edits) } : {}),
         });
         log(`run_workflow ${name}: ${r.status} · ${formatUsd(r.totalCostUsd)} · trace ${r.traceId}`);
         const nodes = Object.entries(r.nodes)
@@ -299,7 +306,9 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
         const tail = footer({ status: r.status, modelCalls: r.modelCalls, costUsd: r.totalCostUsd, traceId: r.traceId, ...(r.simulatedCalls ? { simulatedCalls: r.simulatedCalls } : {}) });
         const body = r.outputs ? describeOutputs(r.outputs, artifactsDir(forge.paths.forgeDir)) : r.output;
         const reused = Object.entries(r.nodes).filter(([, n]) => n.restored).map(([id]) => id);
-        const rerunLine = rerunOf ? `\nran again: ${again.join(", ")}${reused.length ? `; reused from trace ${rerunOf.traceId}: ${reused.join(", ")}` : ""}` : "";
+        const editedNow = Object.keys(edits);
+        const reusedOnly = reused.filter((id) => !editedNow.includes(id));
+        const rerunLine = rerunOf ? `\nran again: ${again.join(", ") || "(nothing)"}${editedNow.length ? `; edited: ${editedNow.join(", ")}` : ""}${reusedOnly.length ? `; reused from trace ${rerunOf.traceId}: ${reusedOnly.join(", ")}` : ""}` : "";
         return { content: `${body}\n\nnodes: ${nodes}${rerunLine}\n${tail}`, isError: r.status !== "ok" };
       } finally {
         clearTimeout(timer);

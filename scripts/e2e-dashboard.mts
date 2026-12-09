@@ -311,6 +311,26 @@ if (promoted && partial) {
       await ms.screenshot({ path: join(shots, "trace-rerun-desktop.png") });
     }
   }
+  // Edit a step's text (ROADMAP 166): on the launch run, the final post edited by hand starts a new run whose
+  // final post is that text and whose cards are drawn from it; no agent step runs again.
+  const launchRun = runs.find((r) => r.agent === "editor" && r.task.startsWith("Edit this draft into its final version:"));
+  if (launchRun) {
+    await ms.goto(`${runDash.url}/#/trace/${launchRun.traceId}`, { waitUntil: "networkidle" });
+    await ms.waitForTimeout(400);
+    const editor = ms.locator("details.fo-edit").first();
+    await editor.locator("summary").click();
+    await editor.locator("textarea").fill("✅ 第一点，手改过\n✅ 第二点\n✅ 第三点\n✅ 第四点");
+    await editor.getByRole("button", { name: "Save as a new run" }).click();
+    await ms.waitForURL((u: URL) => /#\/trace\//.test(u.hash) && !u.hash.includes(launchRun.traceId));
+    await ms.waitForTimeout(1500);
+    const done = await ms.evaluate(() => ({
+      head: document.querySelector(".trace-chips")?.textContent ?? "",
+      post: [...document.querySelectorAll(".fo-item")].map((i) => i.textContent ?? "").find((t) => t.includes("Final post")) ?? "",
+      cards: [...document.querySelectorAll(".fo-item")].find((i) => i.querySelector(".fo-title")?.textContent === "Cards")?.querySelectorAll("img").length ?? 0,
+    }));
+    if (!done.head.includes("edited: review") || !done.post.includes("第一点，手改过") || done.cards !== 1) problems.push(`edit: ${JSON.stringify({ head: done.head.slice(0, 120), post: done.post.slice(0, 80), cards: done.cards })}`);
+    await ms.screenshot({ path: join(shots, "trace-edited-desktop.png") });
+  } else problems.push("edit: the demo workspace has no launch run");
   await ms.close();
   await runDash.close();
 }

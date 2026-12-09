@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { describeFileError } from "../storage/workspace.js";
 import { ValidationError } from "../core/errors.js";
 import { Forge, type ForgeOptions } from "../forge.js";
@@ -7,7 +8,7 @@ import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestratio
 import { applyNodeSettings, checkNodeSettings, parseNodeSettings, resolveNodeSettings, type ResolvedNodeSettings } from "../orchestration/node-settings.js";
 import type { ResolvedOutput } from "../orchestration/workflow.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { latestFinishedRun, parseStepNotes, recordedWorkflowRun, rerunCheckpoint, stepsReused, stepsToRerun, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { EDIT_MAX, latestFinishedRun, parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, stepsReused, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { readTrace } from "../tracing/recorder.js";
 import { printOutputs } from "./trace-outputs.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
@@ -18,7 +19,7 @@ import { formatDuration, simulatedNote, style, table, truncate } from "./format.
 
 export const workflowCommand: Command = {
   usage:
-    'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume | --rerun <step> [--trace <id>]] [--note <step>=<text>] [--node-model <node>=<model>] [--node-effort <node>=<level>] [--yes]',
+    'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume | --rerun <step> | --edit <step>=@<file> [--trace <id>]] [--note <step>=<text>] [--node-model <node>=<model>] [--node-effort <node>=<level>] [--yes]',
   summary: "Run declarative multi-agent workflows from .forge/workflows/*.yaml",
   help:
     "Nodes reference agents from .forge/agents (or the built-in assistant). Prompts may use {{task}} and {{<node id>}}.\n" +
@@ -31,7 +32,9 @@ export const workflowCommand: Command = {
     "(repeatable; the YAML and agent files stay as they are). --resume goes on with the settings the run started with.\n" +
     "--rerun cover runs that step of the last finished run of this task again, and the steps after it; every other step's\n" +
     "result (text and images) is reused from that run's trace (--trace <id> picks another run; the task may then be left out).\n" +
-    "--note cover='a darker background' adds a note to that step's prompt for this run only (repeatable).",
+    "--note cover='a darker background' adds a note to that step's prompt for this run only (repeatable).\n" +
+    "--edit review=@post.md gives an agent step of that finished run your own text instead (`step=text` inline, or\n" +
+    "@file): it keeps that text, the steps after it run again (a cover or cards re-rendered from it), the rest is reused.",
   options: {
     ...providerOptions,
     concurrency: { type: "string" },
@@ -39,6 +42,7 @@ export const workflowCommand: Command = {
     rerun: { type: "string", multiple: true },
     trace: { type: "string" },
     note: { type: "string", multiple: true },
+    edit: { type: "string", multiple: true },
     yes: { type: "boolean", short: "y" },
     "node-model": { type: "string", multiple: true },
     "node-effort": { type: "string", multiple: true },
@@ -97,18 +101,36 @@ export const workflowCommand: Command = {
       const overrides = parseNodeSettings(raw, def.name, def.nodes);
       // --rerun <step>: that step and the ones after it run again; the rest comes from the recorded run.
       const rerunAsked = ((args.values["rerun"] as string[] | undefined) ?? []).flatMap((s) => s.split(",")).map((s) => s.trim()).filter(Boolean);
-      if (args.values["trace"] !== undefined && !rerunAsked.length) throw new ValidationError("--trace picks the run --rerun starts from");
-      if (rerunAsked.length && args.values["resume"]) throw new ValidationError("--rerun and --resume exclude each other: --resume finishes a run that stopped, --rerun runs steps of a finished one again");
+      // --edit <step>=@file: that agent step keeps your text; the steps after it run again.
+      const editPairs: [string, string][] = [];
+      for (const pair of (args.values["edit"] as string[] | undefined) ?? []) {
+        const eq = pair.indexOf("=");
+        if (eq <= 0) throw new ValidationError("--edit takes <step>=<text> or <step>=@<file>, e.g. --edit review=@post.md");
+        const step = pair.slice(0, eq).trim();
+        let text = pair.slice(eq + 1);
+        if (text.startsWith("@")) {
+          const file = resolve(io.cwd, text.slice(1));
+          const st = await stat(file).catch(() => undefined);
+          if (!st?.isFile()) throw new ValidationError(`--edit ${step}: no such file: ${text.slice(1)}`);
+          if (st.size > EDIT_MAX * 4) throw new ValidationError(`--edit ${step}: ${text.slice(1)} is too large for a step's text`);
+          text = await readFile(file, "utf8");
+        }
+        editPairs.push([step, text]);
+      }
+      const rerunning = rerunAsked.length > 0 || editPairs.length > 0;
+      if (args.values["trace"] !== undefined && !rerunning) throw new ValidationError("--trace picks the run --rerun or --edit starts from");
+      if (rerunning && args.values["resume"]) throw new ValidationError("--rerun / --edit and --resume exclude each other: --resume finishes a run that stopped, --rerun and --edit start from a finished one");
       let task = taskParts.join(" ").trim();
       let recorded: RecordedWorkflowRun | undefined;
       let rerunTrace: string | undefined;
       let again: string[] = [];
-      if (action === "run" && rerunAsked.length) {
-        again = stepsToRerun(def.nodes, rerunAsked);
+      let edits: Record<string, string> = {};
+      if (action === "run" && rerunning) {
+        ({ edits, again } = planEdits(editPairs.length ? Object.fromEntries(editPairs) : undefined, def.nodes, rerunAsked));
         // The newest run of this task that finished (or the one --trace names).
         const latest = args.values["trace"] === undefined && task ? await latestFinishedRun(paths, def.name, task) : undefined;
         rerunTrace = (args.values["trace"] as string | undefined) ?? latest?.traceId;
-        if (!rerunTrace) throw new ValidationError(task ? `no finished run of ${def.name} with this task (run it first, or pick one with --trace <id>)` : "--rerun needs the task of the run, or --trace <id>");
+        if (!rerunTrace) throw new ValidationError(task ? `no finished run of ${def.name} with this task (run it first, or pick one with --trace <id>)` : `${rerunAsked.length ? "--rerun" : "--edit"} needs the task of the run, or --trace <id>`);
         recorded = latest?.recorded ?? recordedWorkflowRun(await readTrace(paths, rerunTrace));
         if (!recorded || recorded.workflow !== def.name) throw new ValidationError(`trace ${rerunTrace} is not a run of workflow ${def.name}`);
         if (task && recorded.task !== task) throw new ValidationError(`trace ${rerunTrace} ran another task: leave the task out to use its own`);
@@ -162,11 +184,12 @@ export const workflowCommand: Command = {
       const saving = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task, settings, ...(Object.keys(notes).length ? { notes } : {}) });
       if (!args.values["resume"]) await saving.clear();
       // A re-run starts from the recorded steps that stay; it saves its own progress like any run.
-      const checkpoint = recorded ? rerunCheckpoint(recorded, again, saving) : saving;
+      const checkpoint = recorded ? rerunCheckpoint(recorded, again, saving, edits) : saving;
+      const edited = Object.keys(edits);
       if (recorded && rerunTrace) {
-        const reused = stepsReused(def.nodes, recorded, again);
-        const running = def.nodes.filter((n) => !reused.includes(n.id)).map((n) => n.id);
-        io.err(`running again: ${running.join(", ")}${reused.length ? ` (reusing ${reused.join(", ")} from ${rerunTrace})` : ""}`);
+        const reused = stepsReused(def.nodes, recorded, again).filter((id) => !edited.includes(id));
+        const running = def.nodes.filter((n) => !reused.includes(n.id) && !edited.includes(n.id)).map((n) => n.id);
+        io.err(`${running.length ? `running again: ${running.join(", ")}` : "nothing runs again"}${edited.length ? ` (edited: ${edited.join(", ")})` : ""}${reused.length ? ` (reusing ${reused.join(", ")} from ${rerunTrace})` : ""}`);
       }
       const changed = Object.entries(settings).filter(([, s]) => s.overridden?.length);
       if (changed.length) io.err(`for this run: ${changed.map(([id, s]) => `${id} → ${describeSettings(s)}`).join(", ")}`);
@@ -176,7 +199,7 @@ export const workflowCommand: Command = {
         nodeSettings: settings,
         artifacts: fileArtifactStore({ root: paths.root, forgeDir: paths.forgeDir }),
         ...(Object.keys(notes).length ? { notes } : {}),
-        ...(recorded && rerunTrace ? { rerunOf: { traceId: rerunTrace, steps: rerunAsked } } : {}),
+        ...(recorded && rerunTrace ? { rerunOf: { traceId: rerunTrace, steps: rerunAsked, ...(edited.length ? { edited } : {}) } } : {}),
       });
       if (r.status === "ok") await saving.clear();
       else {

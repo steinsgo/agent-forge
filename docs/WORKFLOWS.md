@@ -93,6 +93,20 @@ usual checkpoint rules. API: `POST /api/traces/<trace id>/stop` (control token
 required) answers 202 `stopping`, then 200 `stopping` or `not running` — asking
 twice is harmless. Runs started from a terminal are stopped there (Ctrl-C).
 
+**Editing a step's text.** When the final post only needs a typo fixed or a line
+rewritten, edit it instead of asking a model again: `forge workflow run promote
+"Spring launch" --edit review=@post.md` (or `review=inline text`; `--trace <id>`
+picks the run) starts a new run in which `review` keeps your text, the steps
+after it run again — a cover or cards drawn from your text — and every other
+result is reused. Only agent steps' text can be edited; a step that comes after
+one you edit cannot be edited in the same run, and editing a step while a step
+before it runs again (`--rerun`) is refused (the edit would be thrown away). On
+the dashboard, each text output an agent step made has **Edit <step>'s text…**
+on a finished run's Final outputs card (with `--allow-runs`; a read-only
+dashboard shows the command); `forge mcp serve` takes `edits: { step: text }` in
+`run_workflow`. The new trace says `re-run of … · edited: review`, the step's
+event says "edited by hand", and so does its output.
+
 **Running a step again.** A finished run whose cover or edit you want redone does
 not have to start over. On its trace page, each step's header has **Run <step>
 again…** with an optional note ("a darker background", "shorter") — also offered

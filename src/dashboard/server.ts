@@ -18,7 +18,7 @@ import { fileArtifactStore, parseArtifactPath, readArtifact } from "../orchestra
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
 import { applyNodeSettings, checkNodeSettings, modelSuggestions, parseNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { parseStepNotes, recordedWorkflowRun, rerunCheckpoint, stepsToRerun, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { isRecord } from "../mcp/jsonrpc.js";
 import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
@@ -578,27 +578,31 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
           if (!guardMutation(req, res, hostHeader)) return;
           let started = false;
           try {
-            const body = await readJsonBody(req);
+            // Room for an edited text (up to 100,000 characters, escaped).
+            const body = await readJsonBody(req, 1024 * 1024);
             const { workflows } = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
             const def = workflows.find((w) => w.name === wf[1]);
             if (!def) return sendJson(res, 404, { error: `unknown workflow ${wf[1]}` });
-            // "rerun": { "trace", "steps" } runs those steps of a finished run again (and the steps after them);
-            // every other step's result comes from that run's trace, and so does the task.
+            // "rerun": { "trace", "steps", "edits"? } runs those steps of a finished run again (and the steps after
+            // them); "edits" ({ step: text }) gives agent steps text written by hand, and the steps after them run
+            // again. Every other step's result comes from that run's trace, and so does the task.
             let recorded: RecordedWorkflowRun | undefined;
             let again: string[] = [];
-            let rerunOf: { traceId: string; steps: string[] } | undefined;
+            let edits: Record<string, string> = {};
+            let rerunOf: { traceId: string; steps: string[]; edited?: string[] } | undefined;
             if (body["rerun"] !== undefined) {
               const r = body["rerun"];
-              const steps = isRecord(r) && Array.isArray(r["steps"]) && r["steps"].every((s) => typeof s === "string") ? (r["steps"] as string[]) : undefined;
+              const rawSteps = isRecord(r) ? (r["steps"] ?? []) : undefined;
+              const steps = Array.isArray(rawSteps) && rawSteps.every((s) => typeof s === "string") ? (rawSteps as string[]) : undefined;
               const from = isRecord(r) && typeof r["trace"] === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(r["trace"]) ? r["trace"] : undefined;
-              if (!steps || !from) throw new ValidationError('rerun must be { "trace": "<trace id>", "steps": ["<step>", …] }');
+              if (!steps || !from) throw new ValidationError('rerun must be { "trace": "<trace id>", "steps": ["<step>", …], "edits"?: { "<step>": "<text>" } }');
               if (body["resume"] === true) throw new ValidationError("rerun and resume exclude each other");
               if (stoppable.has(from)) return sendJson(res, 409, { error: "that run is still going: stop it or wait for it to finish" });
-              again = stepsToRerun(def.nodes, steps);
+              ({ edits, again } = planEdits(isRecord(r) ? r["edits"] : undefined, def.nodes, steps));
               recorded = recordedWorkflowRun(await readTrace(paths, from));
               if (!recorded || recorded.workflow !== def.name) throw new ValidationError(`trace ${from} is not a run of workflow ${def.name}`);
               if (!recorded.ended) throw new ValidationError("that run has not finished: Retry unfinished steps goes on from its saved progress");
-              rerunOf = { traceId: from, steps };
+              rerunOf = { traceId: from, steps, ...(Object.keys(edits).length ? { edited: Object.keys(edits) } : {}) };
               // Another run of this task stopped part-way: re-running would replace its saved progress.
               const saved = await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, recorded.task), { workflow: def.name, task: recorded.task }).load();
               if (saved && Object.values(saved).some((n) => n.status !== "ok")) {
@@ -644,7 +648,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
                   traceId,
                   signal,
                   // A re-run starts from the recorded steps that stay, and saves its progress like any run.
-                  checkpoint: recorded ? rerunCheckpoint(recorded, again, checkpoint) : checkpoint,
+                  checkpoint: recorded ? rerunCheckpoint(recorded, again, checkpoint, edits) : checkpoint,
                   artifacts,
                   nodeSettings: settings,
                   ...(def.concurrency ? { concurrency: def.concurrency } : {}),
@@ -658,7 +662,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
               }
             });
             started = true;
-            return sendJson(res, 202, { traceId, status: "started", ...(resume ? { resumed: true } : {}), ...(rerunOf ? { rerun: again } : {}), settings });
+            return sendJson(res, 202, { traceId, status: "started", ...(resume ? { resumed: true } : {}), ...(rerunOf ? { rerun: again, ...(rerunOf.edited ? { edited: rerunOf.edited } : {}) } : {}), settings });
           } finally {
             if (!started) active--;
           }
