@@ -153,6 +153,15 @@ API: `POST /api/workflows/<name>/runs` with `{"rerun": {"trace": "<id>",
 A read-only dashboard shows the command instead of the button. Over MCP
 (`forge mcp serve`), `run_workflow` takes `rerun_steps` and `notes` the same way.
 
+**Comparing two runs.** A finished run's Final outputs card has **Compare
+with…**: other runs of the same workflow, the run it re-ran first. The compare
+page (`#/compare?a=<trace>&b=<trace>`, A the earlier run) shows how each run
+ended, its cost and time, the steps whose model or effort differ (when both
+runs recorded them), and each declared output side by side: text with what B
+added marked and what it removed struck through on A's side (by line, then by
+word or CJK character), images next to each other, and an output a re-run took
+over from the other run labelled as reused. Nothing is run or written.
+
 A step that failed with a **temporary error on the model API's side** is marked
 so (`errorCode: "backend_transient"` in the node result, "temporary API error"
 in the dashboard). Agent CLIs report these: Claude Code's `API Error: The

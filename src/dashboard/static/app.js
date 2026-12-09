@@ -2225,7 +2225,7 @@ function finalOutputsCard(pg, T, entries) {
         h("h2", { class: "card-title", id: "fo-title" }, "Final outputs"),
         h("div", { class: "card-sub" }, incomplete ? "Not every step finished: what is shown instead is marked partial" : "What this workflow is for, in the order it declares them"),
       ),
-      downloadAllButton(T, entries, T.events.find((e) => e.type === "workflow.start")),
+      h("div", { class: "fo-head-actions" }, compareControl(T, T.events.find((e) => e.type === "workflow.start")), downloadAllButton(T, entries, T.events.find((e) => e.type === "workflow.start"))),
     ),
     h("div", { class: "fo-list" }, entries.map((x, i) => outputItem(pg, T, x, i))),
   );
@@ -5189,10 +5189,251 @@ function studio(pg) {
 }
 
 // ===========================================================================
+// Compare two runs of a workflow
+// ===========================================================================
+
+/** What a text difference is made of: a CJK character, a word, a run of spaces, or any other character. */
+const DIFF_TOKEN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{N}_]+|\s+|[^]/gu;
+/** The largest table a difference is worked out with (a post's lines, then the words of a changed stretch). */
+const DIFF_CELLS = 1_500_000;
+
+/** The longest common subsequence of two lists, as steps: ["same" | "del" | "ins", item]. */
+function lcsSteps(x, y) {
+  const n = x.length;
+  const m = y.length;
+  const w = m + 1;
+  const L = new Uint32Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) L[i * w + j] = x[i] === y[j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
+  }
+  const steps = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (x[i] === y[j]) {
+      steps.push(["same", x[i]]);
+      i++;
+      j++;
+    } else if (L[(i + 1) * w + j] >= L[i * w + j + 1]) steps.push(["del", x[i++]]);
+    else steps.push(["ins", y[j++]]);
+  }
+  while (i < n) steps.push(["del", x[i++]]);
+  while (j < m) steps.push(["ins", y[j++]]);
+  return steps;
+}
+
+/**
+ * Where two texts differ: A's text in pieces (same / del) and B's (same / ins). Lines first, then the words
+ * (or CJK characters) of each changed stretch; a stretch too long for that is marked as a whole.
+ */
+function textDiff(a, b) {
+  const A = [];
+  const B = [];
+  const put = (side, op, t) => {
+    if (!t) return;
+    const last = side[side.length - 1];
+    if (last && last.op === op) last.t += t;
+    else side.push({ op, t });
+  };
+  if (a === b) {
+    put(A, "same", a);
+    put(B, "same", b);
+    return { a: A, b: B, same: true };
+  }
+  let dels = "";
+  let inss = "";
+  const flush = () => {
+    const ta = dels.match(DIFF_TOKEN) ?? [];
+    const tb = inss.match(DIFF_TOKEN) ?? [];
+    if (ta.length && tb.length && ta.length * tb.length <= DIFF_CELLS) {
+      for (const [op, t] of lcsSteps(ta, tb)) {
+        if (op !== "ins") put(A, op, t);
+        if (op !== "del") put(B, op, t);
+      }
+    } else {
+      put(A, "del", dels);
+      put(B, "ins", inss);
+    }
+    dels = "";
+    inss = "";
+  };
+  const la = a.split(/(?<=\n)/);
+  const lb = b.split(/(?<=\n)/);
+  const lines = la.length * lb.length <= DIFF_CELLS ? lcsSteps(la, lb) : [...la.map((l) => ["del", l]), ...lb.map((l) => ["ins", l])];
+  for (const [op, line] of lines) {
+    if (op === "same") {
+      flush();
+      put(A, "same", line);
+      put(B, "same", line);
+    } else if (op === "del") dels += line;
+    else inss += line;
+  }
+  flush();
+  return { a: A, b: B, same: false };
+}
+
+const compareHref = (a, b) => `#/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`;
+
+function comparePage(route) {
+  const a = route?.query.get("a") ?? "";
+  const b = route?.query.get("b") ?? "";
+  return createPage({
+    key: "compare",
+    nav: "runs",
+    title: "Compare runs",
+    // Two finished runs, usually: nothing to follow live.
+    liveRefresh: false,
+    fetch: async (signal) => {
+      if (!a || !b) throw new Error("Pick two runs: open a workflow run and use Compare with… on its Final outputs card.");
+      const [ra, rb] = await Promise.all([getJson(`/api/traces/${encodeURIComponent(a)}`, signal), getJson(`/api/traces/${encodeURIComponent(b)}`, signal)]);
+      return { a: compareSide(prepareTrace(ra, a)), b: compareSide(prepareTrace(rb, b)) };
+    },
+    render: (_pg, data) => renderCompare(data),
+  });
+}
+
+/** One run as the compare page shows it: how it ended, what it cost, its steps' settings and its outputs. */
+function compareSide(T) {
+  const start = T.events.find((e) => e.type === "workflow.start");
+  const end = T.events.findLast((e) => e.type === "workflow.end");
+  const cost = T.runs.reduce((t, r) => ({ costUsd: t.costUsd + num(r.costUsd), simulatedCostUsd: t.simulatedCostUsd + num(r.simulatedCostUsd), simulatedCalls: t.simulatedCalls + num(r.simulatedCalls), turns: t.turns + num(r.turns) }), { costUsd: 0, simulatedCostUsd: 0, simulatedCalls: 0, turns: 0 });
+  const settings = start?.settings && typeof start.settings === "object" ? start.settings : {};
+  return {
+    T,
+    start,
+    // Runs started before forge recorded them (or from code that passed none) have no step settings.
+    hasSettings: Object.keys(settings).length > 0,
+    outputs: start ? workflowOutputs(T, start, Boolean(end)) : [],
+    status: end ? (["ok", "stopped"].includes(end.status) ? end.status : "error") : "running",
+    cost,
+    durationMs: start && end ? Math.max(0, parseTs(end.ts) - parseTs(start.ts)) : undefined,
+    setting: (node) => {
+      const s = settings[node];
+      return s && typeof s.model === "string" ? `${s.model}${typeof s.effort === "string" ? ` · effort ${s.effort}` : ""}` : "";
+    },
+  };
+}
+
+function renderCompare({ a, b }) {
+  if (!a.start || !b.start) {
+    return h("section", { class: "card" }, pageHead("Compare runs", ""), h("p", { class: "muted" }, `${!a.start ? a.T.traceId : b.T.traceId} is not a workflow run (or its trace is gone): only runs of a workflow can be compared here.`));
+  }
+  const sides = [a, b];
+  const head = (s, name) =>
+    h(
+      "div",
+      { class: "cmp-run" },
+      h("div", { class: "cmp-run-name" }, h("span", { class: "cmp-badge" }, name), " ", h("a", { href: outputsHref(s.T.traceId), class: "mono" }, shortId(s.T.traceId)), " ", chip(statusInfo(s.status))),
+      h("div", { class: "cmp-task", title: s.start.task ?? "" }, s.start.task ?? ""),
+      h("div", { class: "muted small" }, [fmtDateTime(s.start.ts), runCost(s.cost), s.durationMs !== undefined ? fmtDur(s.durationMs) : null].filter(Boolean).flatMap((x, i) => (i ? [" · ", x] : [x]))),
+      rerunTag(s.start),
+      givenTag(s.start),
+    );
+  // The steps whose model or effort differ between the runs.
+  const nodes = [...new Set([...(a.start.nodes ?? []), ...(b.start.nodes ?? [])])].filter((n) => typeof n === "string");
+  const differ = nodes.filter((n) => a.setting(n) !== b.setting(n));
+  const unrecorded = [a, b].filter((s) => !s.hasSettings).map((s) => (s === a ? "A" : "B"));
+  const settings = unrecorded.length
+    ? h("p", { class: "muted small" }, `${unrecorded.join(" and ")} did not record ${unrecorded.length === 1 ? "its" : "their"} steps' model settings (a run started before forge recorded them): not compared.`)
+    : differ.length
+      ? h("div", { class: "cmp-settings" }, h("span", { class: "field-label" }, "Settings that differ"), h("ul", { class: "plain" }, differ.map((n) => h("li", null, h("span", { class: "mono" }, n), `: ${a.setting(n) || "—"} → ${b.setting(n) || "—"}`))))
+      : h("p", { class: "muted small" }, "Every step ran with the same model and effort settings.");
+  // Outputs by label (or step), in A's order, then B's extra ones.
+  const key = (x) => `${x.type}:${x.label || x.node}`;
+  const keys = [...new Set([...a.outputs.map(key), ...b.outputs.map(key)])];
+  const stateNote = (x) => (!x ? "Not declared in this run" : x.state === "final" ? "" : x.state === "partial" ? `Partial: ${x.reason}` : x.reason || x.state);
+  // Each cell says which run it is: on a narrow screen B's comes under A's.
+  const cellHead = (name, x) => h("div", { class: "cmp-cell-head" }, h("span", { class: "cmp-badge" }, name), stateNote(x) ? h("span", { class: "muted small" }, stateNote(x)) : null);
+  // A step a re-run took over from the other run as it was (its files are copied, so their paths differ).
+  const reusedFrom = (s, x, o) => x?.ev?.detail === "restored from checkpoint" && s.start.rerunOf?.traceId === o.T.traceId;
+  const rows = keys.map((k) => {
+    const xa = a.outputs.find((x) => key(x) === k);
+    const xb = b.outputs.find((x) => key(x) === k);
+    const x = xa ?? xb;
+    const title = x.label || x.node;
+    const reused = reusedFrom(b, xb, a) ? " (B reused A's: not run again)" : reusedFrom(a, xa, b) ? " (A reused B's: not run again)" : "";
+    let cells;
+    let summary = "";
+    if (x.type === "text") {
+      const ta = typeof xa?.text === "string" ? xa.text : "";
+      const tb = typeof xb?.text === "string" ? xb.text : "";
+      const d = textDiff(ta, tb);
+      summary = d.same ? `same text${reused}` : `${d.b.filter((p) => p.op === "ins").reduce((n, p) => n + [...p.t].length, 0)} characters added, ${d.a.filter((p) => p.op === "del").reduce((n, p) => n + [...p.t].length, 0)} removed`;
+      const cell = (name, xx, pieces, mark) => h("div", { class: "cmp-cell" }, cellHead(name, xx), h("div", { class: "cmp-text", "aria-label": `${title} in ${name}` }, pieces.map((p) => (p.op === "same" ? p.t : h(mark, null, p.t)))));
+      cells = [cell("A", xa, d.a, "del"), cell("B", xb, d.b, "ins")];
+    } else {
+      const same = reused || JSON.stringify((xa?.artifacts ?? []).map((i) => i.path)) === JSON.stringify((xb?.artifacts ?? []).map((i) => i.path));
+      summary = same && xa?.artifacts?.length ? `the same images${reused}` : `${plural(xa?.artifacts?.length ?? 0, "image")} → ${plural(xb?.artifacts?.length ?? 0, "image")}`;
+      const cell = (name, xx) => h("div", { class: "cmp-cell" }, cellHead(name, xx), h("div", { class: "cmp-images" }, (xx?.artifacts ?? []).map((img) => imagePreview(img, `${title} in ${name}`))));
+      cells = [cell("A", xa), cell("B", xb)];
+    }
+    return h("section", { class: "cmp-output", "aria-label": title }, h("div", { class: "cmp-output-head" }, h("h3", { class: "cmp-output-title" }, title), h("span", { class: "muted small cmp-summary" }, summary)), h("div", { class: "cmp-cols" }, cells));
+  });
+  return [
+    pageHead("Compare runs", a.start.workflow === b.start.workflow ? `Two runs of workflow ${a.start.workflow}: A before, B after` : `Runs of two workflows (${a.start.workflow}, ${b.start.workflow}): outputs are matched by label`),
+    h(
+      "section",
+      { class: "card cmp" },
+      h("div", { class: "cmp-cols" }, sides.map((s, i) => head(s, i ? "B" : "A"))),
+      h("div", { class: "fo-actions" }, h("a", { class: "btn", href: compareHref(b.T.traceId, a.T.traceId) }, "Swap A and B")),
+      settings,
+      rows.length ? rows : h("p", { class: "muted" }, "Neither run declares outputs."),
+    ),
+  ];
+}
+
+/**
+ * On a finished workflow run's Final outputs card: other runs of the same workflow to compare it with —
+ * the run it re-ran first, then the newest. Listed when opened (one request for the runs list).
+ */
+function compareControl(T, wfStart) {
+  if (!wfStart || typeof wfStart.workflow !== "string") return null;
+  const list = h("ul", { class: "plain cmp-pick" }, h("li", { class: "muted small" }, "Loading…"));
+  const box = h("details", { class: "fo-compare" }, h("summary", null, "Compare with…"), list);
+  let loaded = false;
+  box.addEventListener("toggle", async () => {
+    if (!box.open || loaded) return;
+    loaded = true;
+    try {
+      const data = await getJson("/api/runs?limit=2000");
+      const runs = Array.isArray(data?.runs) ? data.runs : Array.isArray(data) ? data : [];
+      const byTrace = new Map();
+      for (const r of runs) {
+        const fo = finalOutputsOf(r);
+        if (!fo || fo.workflow !== wfStart.workflow || typeof r.traceId !== "string" || r.traceId === T.traceId) continue;
+        const prev = byTrace.get(r.traceId);
+        if (!prev || parseTs(r.startedAt) < parseTs(prev.startedAt)) byTrace.set(r.traceId, { traceId: r.traceId, startedAt: r.startedAt, task: fo.task, status: fo.status });
+      }
+      const rerunOf = typeof wfStart.rerunOf?.traceId === "string" ? wfStart.rerunOf.traceId : "";
+      const others = [...byTrace.values()].sort((x, y) => (x.traceId === rerunOf ? -1 : y.traceId === rerunOf ? 1 : parseTs(y.startedAt) - parseTs(x.startedAt))).slice(0, 20);
+      // A is the earlier run, B the later one.
+      const mine = parseTs(wfStart.ts);
+      list.replaceChildren(
+        ...(others.length
+          ? others.map((o) =>
+              h(
+                "li",
+                null,
+                h("a", { href: parseTs(o.startedAt) <= mine ? compareHref(o.traceId, T.traceId) : compareHref(T.traceId, o.traceId) }, fmtDateTime(o.startedAt)),
+                o.traceId === rerunOf ? h("span", { class: "tag" }, "the run this re-ran") : null,
+                h("span", { class: "muted small" }, ` ${o.task.length > 70 ? `${o.task.slice(0, 70)}…` : o.task}`),
+              ),
+            )
+          : [h("li", { class: "muted small" }, `No other run of ${wfStart.workflow} is in the runs list.`)]),
+      );
+    } catch (err) {
+      loaded = false;
+      list.replaceChildren(h("li", { class: "muted small" }, `Could not list the runs: ${err?.message ?? err}`));
+    }
+  });
+  return box;
+}
+
+// ===========================================================================
 // Router
 // ===========================================================================
 
-const ROUTES = { "": overviewPage, runs: runsPage, trace: tracePage, agents: agentsPage, skills: skillsPage, memory: memoryPage, budgets: budgetsPage, evals: evalsPage, integrations: integrationsPage, render: studioPage };
+const ROUTES = { "": overviewPage, runs: runsPage, trace: tracePage, agents: agentsPage, skills: skillsPage, memory: memoryPage, budgets: budgetsPage, evals: evalsPage, integrations: integrationsPage, render: studioPage, compare: comparePage };
 const main = document.getElementById("main");
 let page = null;
 

@@ -892,6 +892,15 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       look as a `forge render` command (POSIX shell quoting), each with a Copy button. E2E: the step parses with
       the workflow parser and keeps every field (a kicker with quotes and an apostrophe included), and the
       command, run by bash in a temp folder, draws the same two cards.
+- [x] 173. Compare two runs of a workflow (dashboard `#/compare?a=…&b=…`): after re-running a step on another
+      model or with a note, see what changed without opening two traces. Each run's status, cost (simulated
+      marked), time and re-run/given tags; the steps whose model or effort differ (only when both runs recorded
+      their settings — older runs did not); every declared output side by side — text with B's additions marked
+      and A's removals struck through (line diff, then words / CJK characters inside each changed stretch,
+      bounded at 1.5M table cells, past which a stretch is marked whole), images next to each other, an output
+      a re-run took over from the other run labelled reused. Entry: **Compare with…** on the Final outputs card
+      (the run it re-ran first, then the newest 20 of that workflow), Swap A and B. E2E on the re-run the
+      script makes: the note's text marked as added, the reused cover labelled, no horizontal scroll at 390 px.
 
 ## Later / ideas
 

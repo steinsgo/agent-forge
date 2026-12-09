@@ -355,6 +355,39 @@ if (promoted && partial) {
       if (!head.includes("re-run of") || !head.includes("· review") || !head.includes("1 note")) problems.push(`run again: the new trace does not say it re-ran review (${JSON.stringify(head)})`);
       if (!review.includes("Note for this run: shorter, warmer")) problems.push("run again: the review did not get its note");
       await ms.screenshot({ path: join(shots, "trace-rerun-desktop.png") });
+      // Compare (ROADMAP 173): the re-run with the run it re-ran — first in the list — the post's changes
+      // marked, the reused cover the same images, the run that re-ran named on B's side.
+      const rerunId = decodeURIComponent(new URL(ms.url()).hash.replace(/^#\/trace\//, "").split("?")[0] ?? "");
+      await ms.locator("details.fo-compare > summary").click();
+      const first = ms.locator(".cmp-pick li").first();
+      await first.locator("a").waitFor({ timeout: 5000 }).catch(() => undefined);
+      if (!((await first.textContent()) ?? "").includes("the run this re-ran")) problems.push(`compare: the run it re-ran is not first (${JSON.stringify(await first.textContent())})`);
+      await first.locator("a").click();
+      await ms.waitForURL(/#\/compare\?/);
+      await ms.locator(".cmp-output").first().waitFor({ timeout: 5000 }).catch(() => undefined);
+      const cmp = await ms.evaluate(() => ({
+        hash: decodeURIComponent(location.hash),
+        runs: [...document.querySelectorAll(".cmp-run .mono")].map((a) => a.getAttribute("href") ?? ""),
+        outputs: [...document.querySelectorAll(".cmp-output")].map((o) => ({
+          title: o.querySelector(".cmp-output-title")?.textContent ?? "",
+          summary: o.querySelector(".cmp-summary")?.textContent ?? "",
+          ins: [...o.querySelectorAll("ins")].map((i) => i.textContent ?? "").join(""),
+          del: o.querySelectorAll("del").length,
+          images: o.querySelectorAll(".cmp-images img").length,
+        })),
+      }));
+      const post = cmp.outputs.find((o) => o.title === "Final post");
+      const cover = cmp.outputs.find((o) => o.title === "Cover");
+      if (!cmp.hash.includes(`a=${promoted.traceId}`) || !cmp.hash.includes(`b=${rerunId}`) || cmp.runs.length !== 2) problems.push(`compare: A and B are not the original and the re-run (${JSON.stringify(cmp.hash)})`);
+      if (!post || post.summary === "same text" || !post.ins.includes("shorter, warmer")) problems.push(`compare: the post's changes are not marked (${JSON.stringify(post)})`);
+      if (!cover || cover.summary !== "the same images (B reused A's: not run again)" || cover.images !== 2) problems.push(`compare: the reused cover (${JSON.stringify(cover)})`);
+      await ms.screenshot({ path: join(shots, "compare-desktop.png"), fullPage: true });
+      await ms.setViewportSize({ width: 390, height: 844 });
+      await ms.waitForTimeout(300);
+      const narrow = await ms.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      if (narrow > 0) problems.push(`compare: ${narrow}px of horizontal scroll at 390px`);
+      await ms.screenshot({ path: join(shots, "compare-mobile.png"), fullPage: true });
+      await ms.setViewportSize({ width: 1280, height: 900 });
     }
   }
   // Edit a step's text (ROADMAP 166): on the launch run, the final post edited by hand starts a new run whose

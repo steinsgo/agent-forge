@@ -3557,3 +3557,159 @@ details.fo-edit {
   cursor: pointer;
   padding: 2px 4px;
 }
+
+/* ---------------------------------------------------------------- compare two runs of a workflow */
+
+.fo-head-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+details.fo-compare > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--link);
+  padding-top: 7px;
+}
+
+.cmp-pick {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  max-width: 34rem;
+}
+
+.cmp-pick .tag {
+  margin-left: 6px;
+}
+
+.cmp {
+  display: grid;
+  gap: 16px;
+}
+
+.cmp-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.cmp-run {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cmp-run-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cmp-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.cmp-task {
+  font-weight: 600;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.cmp-settings ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.cmp-output {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.cmp-output-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.cmp-output-title {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.cmp-cell {
+  min-width: 0;
+}
+
+.cmp-cell-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.cmp-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13.5px;
+  line-height: 1.6;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  max-height: 32rem;
+  overflow: auto;
+}
+
+/* Removed in B: struck through on A's side; added in B: marked on B's side (not by colour alone). */
+.cmp-text del {
+  background: color-mix(in srgb, var(--critical) 22%, transparent);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--critical) 70%, var(--ink));
+  border-radius: 2px;
+}
+
+.cmp-text ins {
+  background: color-mix(in srgb, var(--good) 24%, transparent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--good) 70%, var(--ink));
+  text-underline-offset: 3px;
+  border-radius: 2px;
+}
+
+.cmp-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.cmp-images .fo-figure img {
+  max-height: 18rem;
+}
+
+@media (max-width: 760px) {
+  .cmp-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
