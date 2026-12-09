@@ -37,6 +37,9 @@ const BULLET = /^\s*(?:[-*+•·](?=\s)|\d{1,2}[.)](?=\s)|\d{1,2}、|[①-⑳]|[
 const BULLET_RAW = BULLET;
 /** A line of hashtags only (`#AI工具 #开源`): no point of its own. */
 const HASHTAGS = /^\s*(?:#[^\s#]+\s*)+$/u;
+/** Text that ends in Chinese or Japanese (full-width punctuation included) / starts with it: joined without a space. */
+const CJK_END = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef]$/u;
+const CJK_START = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
 /**
  * Points from text: bullet or numbered lines when there are two or more, else paragraphs (a single
@@ -72,8 +75,11 @@ export function pointsFromText(text: string): string[] {
         points.push(cur.text);
       } else if (cur && /^(\s{2,}|\t)/.test(l)) {
         const more = p.trim();
-        const sep = cur.title ? (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(cur.text) ? "：" : ": ") : /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(cur.text) && /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(more) ? "" : " ";
-        cur.text = `${cur.text.replace(/[:：]\s*$/, "")}${sep}${more}`;
+        if (cur.title) {
+          // "**标题：**" then its explanation: one colon, in the title's script.
+          const head = cur.text.replace(/[:：]\s*$/, "");
+          cur.text = `${head}${CJK_END.test(head) ? "：" : ": "}${more}`;
+        } else cur.text = `${cur.text}${CJK_END.test(cur.text) && CJK_START.test(more) ? "" : " "}${more}`;
         cur.title = false;
         points[points.length - 1] = cur.text;
       } else cur = undefined;

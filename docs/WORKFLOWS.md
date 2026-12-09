@@ -449,7 +449,8 @@ forge render cover --title "新品" --logo assets/logo.png
 
 Files are written as `cover.svg` or `cards-1.svg`, `cards-2.svg`, … in `--out`
 (default: the current folder); an existing file is not replaced without
-`--force`. Flags win over a `--spec`'s fields; `--json` prints what was written.
+`--force`, which also removes the `cards-N.svg` an earlier drawing with more
+cards left there. Flags win over a `--spec`'s fields; `--json` prints what was written.
 The files are SVG: open one in a browser to save a PNG, or run the workflow and
 use the dashboard's Download PNG / Download all.
 

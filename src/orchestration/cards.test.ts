@@ -38,6 +38,13 @@ describe("pointsFromText", () => {
     expect(pointsFromText(reasons)).toEqual(["Faster builds: Builds are now three times faster.", "Smaller bundles: Tree shaking removes dead code."]);
     expect(pointsFromText("- The first point is long enough that the writer\n  wrapped it onto a second line\n- The second point")).toEqual(["The first point is long enough that the writer wrapped it onto a second line", "The second point"]);
     expect(pointsFromText("- **更快的构建**\n  构建速度提升三倍\n- 第二点很长，写到\n  第二行")).toEqual(["更快的构建：构建速度提升三倍", "第二点很长，写到第二行"]);
+    // A title written with its colon keeps one, in its script; a wrapped line keeps the colon it ends with.
+    expect(pointsFromText("- **更快的构建：**\n  构建速度提升三倍\n- **Faster:**\n  three times\n- 步骤：\n  先安装\n- Steps:\n  install first")).toEqual([
+      "更快的构建：构建速度提升三倍",
+      "Faster: three times",
+      "步骤：先安装",
+      "Steps: install first",
+    ]);
     // A post's lines are statements of their own: a line that is not indented never joins the bullet above.
     expect(pointsFromText("✅ 每个 agent 花了多少钱\n✅ 预算超了自动停\n本地运行，不上传任何数据。")).toEqual(["每个 agent 花了多少钱", "预算超了自动停"]);
   });

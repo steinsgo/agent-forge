@@ -871,6 +871,20 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       kept in recorded runs); `forge mcp serve`'s "ran again" left out steps that had not finished before; the
       docs said edited steps could not follow one another (they can); a stopped agent run's notice said "error".
       Nothing found for `__proto__`-style ids, size limits, `workflowFileProblems` paths or the notice's targeting.
+- [x] 171. Fix the nineteenth review (an independent read of 159–164 and the eighteenth review's fixes: 9
+      findings, each reproduced with a script). High: laying out text redid its segmentation on every fitting
+      pass, so unseen long text blocked the process — a 2.7k-character CJK post 2.9 s, a model's JSON of 18 cards
+      × 12 points × 600 characters 34 s — and `POST /api/render` drew every card in one go on the server's
+      thread. Each paragraph's tokens are now kept (bounded by characters): 54 ms and 1.8 s; the preview draws
+      one card at a time with a turn for other requests in between, stops when the page no longer waits, and
+      takes at most 60k characters. Medium: the cost/token gates refused a run of workflow cases ("no earlier run
+      has the same settings": the check planned an agent the runner never records); on a wide canvas (1200×630)
+      a long title and subtitle ran over the footer and off the cover — the block now gets smaller, then fewer
+      lines, until it fits; Make cards saved the run's text over the page's own draft. Low: the preview read
+      pasted JSON as text (it now reads a step's JSON answer as a workflow does); `forge render --force` left an
+      earlier drawing's extra cards beside the new ones and the check without it missed a broken link (both
+      now handled); a bold "**标题：**" joined its explanation with a Latin colon; JSON cards past the 18th were
+      counted as one point each; leaving the page still made the drawing it was waiting for.
 
 ## Later / ideas
 

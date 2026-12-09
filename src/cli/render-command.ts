@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import { CARDS_MAX, JSON_POINTS_MAX, planCards } from "../orchestration/cards.js";
@@ -34,7 +34,8 @@ export const renderCommand: Command = {
     "       --logo <file> (a PNG or SVG of at most 256 KB: top right on a cover, bottom right on cards),",
     "       --spec <file> (a step's JSON answer: its fields apply under the flags).",
     "Files go to --out <dir> (default: the current folder) as cover.svg or cards-1.svg, cards-2.svg, …;",
-    "an existing file is not replaced without --force. Open them in a browser to save a PNG (or use the",
+    "an existing file is not replaced without --force (which also removes the cards-N.svg an earlier,",
+    "longer drawing left). Open them in a browser to save a PNG (or use the",
     "dashboard's Download PNG on a workflow run's outputs). See docs/WORKFLOWS.md, render steps.",
   ].join("\n"),
   options: {
@@ -108,15 +109,22 @@ export const renderCommand: Command = {
     const dir = resolve(io.cwd, typeof v["out"] === "string" ? v["out"] : ".");
     await mkdir(dir, { recursive: true });
     const force = Boolean(v["force"]);
-    if (!force) {
-      const taken: string[] = [];
-      for (const f of files) if (await stat(join(dir, f.name)).catch(() => undefined)) taken.push(f.name);
-      if (taken.length) throw new ValidationError(`${taken.join(", ")} already ${taken.length === 1 ? "exists" : "exist"} in ${dir} (--force replaces ${taken.length === 1 ? "it" : "them"})`);
+    // The names a drawing of this template writes: an earlier drawing's cards past this one's count would
+    // read as part of it. Checked with lstat: a link there, even a broken one, is taken too.
+    const names = template === "cover" ? ["cover.svg"] : Array.from({ length: CARDS_MAX }, (_, i) => `cards-${i + 1}.svg`);
+    const present: string[] = [];
+    for (const name of names) {
+      const s = await lstat(join(dir, name)).catch(() => undefined);
+      if (s && !s.isDirectory()) present.push(name);
     }
+    if (!force && present.length) throw new ValidationError(`${present.join(", ")} already ${present.length === 1 ? "exists" : "exist"} in ${dir} (--force replaces ${present.length === 1 ? "it" : "them"})`);
     for (const f of files) {
       if (force) await replaceFile(join(dir, f.name), f.svg);
       else await writeFile(join(dir, f.name), f.svg, { flag: "wx" });
     }
+    const stale = present.filter((name) => !files.some((f) => f.name === name));
+    for (const name of stale) await unlink(join(dir, name));
+    if (stale.length) notes.push(`removed ${stale.join(", ")}: left from an earlier drawing with more cards`);
     const paths = files.map((f) => join(dir, f.name));
     if (v["json"]) {
       printJson(io, { template, size, files: paths, notes });

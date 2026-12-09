@@ -89,6 +89,20 @@ describe("forge render", () => {
     expect((await lstat(join(dir, "cover.svg"))).isFile()).toBe(true);
     await rm(join(dir, "victim.txt"));
 
+    // Cards: a broken link where a card goes is taken too; --force leaves exactly this drawing's cards.
+    await symlink(join(dir, "nowhere.svg"), join(dir, "cards-1.svg"));
+    await writeFile(join(dir, "few.md"), "- one\n- two");
+    const linked = await forge(["render", "cards", "--text", "few.md"], 1);
+    expect(linked.stderr.join("\n")).toMatch(/cards-1\.svg already exists in .* \(--force replaces it\)/);
+    await writeFile(join(dir, "many.md"), Array.from({ length: 12 }, (_, i) => `- point ${i}`).join("\n"));
+    await forge(["render", "cards", "--text", "many.md", "--force"]);
+    expect((await readdir(dir)).filter((n) => n.startsWith("cards-")).sort()).toEqual(["cards-1.svg", "cards-2.svg", "cards-3.svg"]);
+    await writeFile(join(dir, "cards-9.svg"), "an old card");
+    const fewer = await forge(["render", "cards", "--text", "few.md", "--force"]);
+    expect(fewer.stderr).toEqual(["note: removed cards-2.svg, cards-3.svg, cards-9.svg: left from an earlier drawing with more cards"]);
+    expect((await readdir(dir)).filter((n) => n.startsWith("cards-"))).toEqual(["cards-1.svg"]);
+    for (const f of ["cards-1.svg", "few.md", "many.md"]) await rm(join(dir, f));
+
     const long = Array.from({ length: 6 }, (_, i) => `Point ${i}: ${"a long explanation that keeps going ".repeat(12)}`);
     await writeFile(join(dir, "cards.json"), JSON.stringify({ cards: [{ points: long }] }));
     const cut = await forge(["render", "cards", "--spec", "cards.json", "--out", "cut"]);
