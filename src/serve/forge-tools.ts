@@ -10,7 +10,7 @@ import { artifactsDir, fileArtifactStore } from "../orchestration/artifacts.js";
 import { describeOutputs } from "../orchestration/workflow.js";
 import { applyNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { latestFinishedRun, parseGiven, parseStepNotes, planEdits, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { checkEditsRestorable, latestFinishedRun, parseGiven, parseStepNotes, planEdits, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { formatUsd } from "../pricing/models.js";
 import { skillTools } from "../skills/tools.js";
 import { EventBus } from "../core/events.js";
@@ -282,6 +282,7 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
         const latest = await latestFinishedRun(forge.paths, def.name, task);
         if (!latest) return { content: `No finished run of workflow "${name}" with this task: run it first.`, isError: true };
         recorded = latest.recorded;
+        checkEditsRestorable(edits, def.nodes, recorded);
         rerunOf = { traceId: latest.traceId, steps: (asked as string[] | undefined) ?? [], ...(Object.keys(edits).length ? { edited: Object.keys(edits) } : {}) };
       }
       if (input["given"] !== undefined && recorded) throw new ValidationError('"given" is for a new run (a re-run takes "edits")');

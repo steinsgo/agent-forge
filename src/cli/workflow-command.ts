@@ -8,7 +8,7 @@ import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestratio
 import { applyNodeSettings, checkNodeSettings, parseNodeSettings, resolveNodeSettings, type ResolvedNodeSettings } from "../orchestration/node-settings.js";
 import type { ResolvedOutput } from "../orchestration/workflow.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { EDIT_MAX, latestFinishedRun, parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, stepsReused, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { checkEditsRestorable, EDIT_MAX, latestFinishedRun, parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, stepsReused, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { readTrace } from "../tracing/recorder.js";
 import { printOutputs } from "./trace-outputs.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
@@ -147,6 +147,7 @@ export const workflowCommand: Command = {
         if (!recorded || recorded.workflow !== def.name) throw new ValidationError(`trace ${rerunTrace} is not a run of workflow ${def.name}`);
         if (task && recorded.task !== task) throw new ValidationError(`trace ${rerunTrace} ran another task: leave the task out to use its own`);
         if (!recorded.ended) throw new ValidationError(`the run in trace ${rerunTrace} has not finished (or its process stopped without a word): --resume goes on from its saved progress`);
+        checkEditsRestorable(edits, def.nodes, recorded);
         task = recorded.task;
         // Another run of this task stopped part-way: re-running would replace its saved progress.
         const saved = await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).load();

@@ -18,7 +18,7 @@ import { fileArtifactStore, parseArtifactPath, readArtifact } from "../orchestra
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
 import { applyNodeSettings, checkNodeSettings, modelSuggestions, parseNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles, workflowFileProblems } from "../orchestration/workflow-file.js";
-import { parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { checkEditsRestorable, parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { isRecord } from "../mcp/jsonrpc.js";
 import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
@@ -605,6 +605,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
               recorded = recordedWorkflowRun(await readTrace(paths, from));
               if (!recorded || recorded.workflow !== def.name) throw new ValidationError(`trace ${from} is not a run of workflow ${def.name}`);
               if (!recorded.ended) throw new ValidationError("that run has not finished: Retry unfinished steps goes on from its saved progress");
+              checkEditsRestorable(edits, def.nodes, recorded);
               rerunOf = { traceId: from, steps, ...(Object.keys(edits).length ? { edited: Object.keys(edits) } : {}) };
               // Another run of this task stopped part-way: re-running would replace its saved progress.
               const saved = await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, recorded.task), { workflow: def.name, task: recorded.task }).load();

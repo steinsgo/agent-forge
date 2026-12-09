@@ -3071,7 +3071,7 @@ function editControl(pg, T, x) {
   if (!wfStart || typeof wfStart.workflow !== "string" || typeof step !== "string" || !T.events.some((e) => e.type === "workflow.end")) return null;
   // An agent step: its event names its run (a restored one too), or its text was edited by hand before.
   const ev = [...T.events].reverse().find((e) => e.type === "workflow.node" && e.node === step && e.status === "ok");
-  if (!ev || !(ev.nodeRunId || ev.detail === "edited by hand")) return null;
+  if (!ev || !(ev.nodeRunId || ev.detail === "edited by hand" || ev.detail === "given by hand")) return null;
   const key = `edit:${step}`;
   const label = `Edit ${step}'s text…`;
   if (pg.data?.runsEnabled !== true || !forgeToken()) {

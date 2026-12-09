@@ -148,6 +148,27 @@ export function rerunCheckpoint(recorded: RecordedWorkflowRun, again: readonly s
   return { load: async () => structuredClone(kept), save: (nodes) => saveTo.save(nodes) };
 }
 
+/**
+ * An edited step is restored only when every step before it is: one that did not finish in the recorded
+ * run would run again, and so would the edited step, its edit lost. Throws naming the step instead.
+ */
+export function checkEditsRestorable(edits: Readonly<Record<string, string>>, nodes: readonly { id: string; deps?: readonly string[] }[], recorded: RecordedWorkflowRun): void {
+  for (const id of Object.keys(edits)) {
+    const missing: string[] = [];
+    const seen = new Set<string>();
+    const walk = (ds: readonly string[]) => {
+      for (const d of ds) {
+        if (seen.has(d)) continue;
+        seen.add(d);
+        if (recorded.nodes[d]?.status !== "ok") missing.push(d);
+        walk(nodes.find((n) => n.id === d)?.deps ?? []);
+      }
+    };
+    walk(nodes.find((n) => n.id === id)?.deps ?? []);
+    if (missing.length) throw new ValidationError(`${id} is edited, but ${missing.join(", ")} before it did not finish in that run: run those again first (--rerun), then edit`);
+  }
+}
+
 /** Longest text an edit may give a step (a long post is a few thousand characters). */
 export const EDIT_MAX = 100_000;
 

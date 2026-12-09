@@ -12,7 +12,7 @@ import { ScriptedProvider } from "../providers/scripted.js";
 import { forgeMcpTools } from "../serve/forge-tools.js";
 import { workspacePaths } from "../storage/workspace.js";
 import { readTrace } from "../tracing/recorder.js";
-import { EDIT_MAX, parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, stepsToRerun } from "./rerun.js";
+import { checkEditsRestorable, EDIT_MAX, parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, stepsToRerun } from "./rerun.js";
 
 // Running steps of a finished workflow run again (ROADMAP 149): the chosen steps and the ones after
 // them run; every other step's result — its text and its images — comes from the run's trace.
@@ -379,6 +379,10 @@ describe("re-runs with a step's text edited by hand (ROADMAP 166)", () => {
       [undefined, [], /name at least one step to run again/],
     ];
     for (const [raw, steps, message] of bad) expect(() => planEdits(raw, nodes, steps), JSON.stringify(raw)).toThrow(message);
+    // A step before the edited one that did not finish would run again, and so would the edited step (its edit lost).
+    const ok = { status: "ok" as const, output: "x", attempts: 1, durationMs: 1 };
+    expect(() => checkEditsRestorable({ review: "x" }, nodes, { workflow: "w", task: "t", nodes: { hashtags: ok }, ended: true })).toThrow(/review is edited, but draft before it did not finish in that run/);
+    expect(() => checkEditsRestorable({ review: "x" }, nodes, { workflow: "w", task: "t", nodes: { draft: ok }, ended: true })).not.toThrow();
   });
 
   it("forge workflow run --edit: the final text is the edited one, and nothing is paid for again", async () => {
