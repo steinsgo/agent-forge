@@ -54,6 +54,25 @@ describe("forge render", () => {
     expect(texts(await readFile(join(dir, "c", "cover.svg"), "utf8"))).toEqual(["Spec title", "Spec sub"]);
   });
 
+  it("draws a --logo file on the cover and the cards, and refuses one that is not a small PNG or SVG", async () => {
+    await writeFile(join(dir, "logo.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"/>');
+    await writeFile(join(dir, "post.md"), "- a\n- b");
+    await forge(["render", "cover", "--title", "T", "--logo", "logo.svg"]);
+    await forge(["render", "cards", "--text", "post.md", "--logo", "logo.svg"]);
+    for (const f of ["cover.svg", "cards-1.svg"]) expect(await readFile(join(dir, f), "utf8")).toContain('<image href="data:image/svg+xml;base64,');
+    await writeFile(join(dir, "logo.gif"), "GIF89a");
+    expect((await forge(["render", "cover", "--title", "T", "--logo", "logo.gif", "--out", "x"], 1)).stderr.join("\n")).toMatch(/--logo logo\.gif is not a PNG or SVG image/);
+    expect((await forge(["render", "cover", "--title", "T", "--logo", "nope.png", "--out", "x"], 1)).stderr.join("\n")).toMatch(/--logo: no such file: nope\.png/);
+    await writeFile(join(dir, "big.svg"), `<svg xmlns="http://www.w3.org/2000/svg">${" ".repeat(300 * 1024)}</svg>`);
+    expect((await forge(["render", "cover", "--title", "T", "--logo", "big.svg", "--out", "x"], 1)).stderr.join("\n")).toMatch(/larger than 256 KB/);
+    await rm(join(dir, "logo.svg"));
+    await rm(join(dir, "logo.gif"));
+    await rm(join(dir, "big.svg"));
+    await rm(join(dir, "post.md"));
+    await rm(join(dir, "cover.svg"));
+    await rm(join(dir, "cards-1.svg"));
+  });
+
   it("replaces nothing without --force, and says what is cut or left out", async () => {
     await writeFile(join(dir, "cover.svg"), "mine");
     const refused = await forge(["render", "cover", "--title", "T"], 1);

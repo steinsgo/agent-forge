@@ -180,6 +180,11 @@ if (promoted && partial) {
   const { execFileSync } = await import("node:child_process");
   const names = JSON.parse(execFileSync("python3", ["-I", "-c", "import json,sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print(json.dumps(z.namelist()))", join(shots, "studio.zip")], { encoding: "utf8" })) as string[];
   if (JSON.stringify(names) !== JSON.stringify(["cards-1.svg", "cards-1.png", "cards-2.svg", "cards-2.png"])) problems.push(`covers & cards: zip ${JSON.stringify(names)}`);
+  // A logo picked from a file (ROADMAP 164): drawn on every card.
+  await st.setInputFiles("#studio-logo", { name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#f24"/></svg>') });
+  await st.waitForTimeout(800);
+  const logos = await st.evaluate(async () => Promise.all([...document.querySelectorAll(".studio-images img")].map(async (i) => (await (await fetch((i as HTMLImageElement).src)).text()).includes('<image href="data:image/svg+xml;base64,'))));
+  if (JSON.stringify(logos) !== JSON.stringify([true, true])) problems.push(`covers & cards: logo ${JSON.stringify(logos)}`);
   // A cover in a brand colour, then an empty title: said on the page, no failing request.
   await st.getByRole("button", { name: "Cover", exact: true }).click();
   await st.fill("#studio-title", "春季新品上线");

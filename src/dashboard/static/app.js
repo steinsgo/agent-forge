@@ -4699,6 +4699,7 @@ const STUDIO_DEFAULTS = {
   brand: false,
   accent: "#ff2442",
   size: "1080x1440",
+  logo: "",
 };
 
 function studioPage(route) {
@@ -4753,6 +4754,10 @@ function studio(pg) {
   const brand = h("input", { type: "checkbox", id: ids("brand"), checked: st.brand });
   const accent = h("input", { type: "color", class: "studio-color", id: ids("accent"), value: /^#[0-9a-f]{6}$/i.test(st.accent) ? st.accent : STUDIO_DEFAULTS.accent, "aria-label": "Brand colour", disabled: !st.brand });
   const size = h("select", { class: "select", id: ids("size"), name: "size" }, STUDIO_SIZES.map(([v, l]) => h("option", { value: v, selected: v === st.size }, l)));
+  // A logo: a PNG or SVG file read in the browser, sent with each drawing (the server checks it).
+  let logoUri = /^data:image\/(png|svg\+xml);base64,/.test(st.logo) ? st.logo : "";
+  const logoInput = h("input", { type: "file", id: ids("logo"), class: "studio-file", accept: "image/png,image/svg+xml" });
+  const logoClear = h("button", { type: "button", class: "btn", hidden: !logoUri }, "Remove");
   const msg = formMsg("studio-msg");
   const notes = h("div", { class: "studio-notes", "aria-live": "polite" });
   const images = h("div", { class: "fo-images studio-images" });
@@ -4774,6 +4779,7 @@ function studio(pg) {
     brand: brand.checked,
     accent: accent.value,
     size: size.value,
+    logo: logoUri,
   });
   const showTemplate = (t) => {
     segCover.setAttribute("aria-pressed", String(t === "cover"));
@@ -4815,6 +4821,7 @@ function studio(pg) {
       size: v.size,
       fields: { title: v.title, kicker: v.kicker, footer: v.footer, theme: v.theme, ...(v.template === "cover" ? { subtitle: v.subtitle } : {}), ...(v.brand ? { accent: v.accent } : {}) },
       ...(v.template === "cards" ? { text: v.text } : {}),
+      ...(v.logo ? { logo: v.logo } : {}),
     };
     images.classList.add("is-stale");
     try {
@@ -4880,6 +4887,29 @@ function studio(pg) {
   brand.addEventListener("change", () => {
     accent.disabled = !brand.checked;
     later();
+  });
+  logoInput.addEventListener("change", () => {
+    const file = logoInput.files?.[0];
+    if (!file) return;
+    if (file.size > 256 * 1024) {
+      msg.error("The logo is larger than 256 KB: it is embedded in every image.");
+      logoInput.value = "";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      logoUri = typeof reader.result === "string" ? reader.result : "";
+      logoClear.hidden = !logoUri;
+      draw();
+    };
+    reader.onerror = () => msg.error("Could not read that file.");
+    reader.readAsDataURL(file);
+  });
+  logoClear.addEventListener("click", () => {
+    logoUri = "";
+    logoInput.value = "";
+    logoClear.hidden = true;
+    draw();
   });
   for (const [btn, t] of [[segCover, "cover"], [segCards, "cards"]]) {
     btn.addEventListener("click", () => {
@@ -4951,6 +4981,7 @@ function studio(pg) {
         titleField,
         subtitleField,
         h("div", { class: "studio-grid" }, field("kicker", "Kicker", kicker), field("footer", "Footer", footer), field("theme", "Theme", theme), brandField, field("size", "Size", size)),
+        h("div", { class: "field", "data-field": "logo" }, h("label", { class: "field-label", for: ids("logo") }, "Logo — PNG or SVG, at most 256 KB"), h("div", { class: "studio-brand" }, logoInput, logoClear)),
         usage,
       ),
       h("div", { class: "studio-preview" }, h("div", { class: "studio-bar" }, msg.el, zipBtn), notes, images),

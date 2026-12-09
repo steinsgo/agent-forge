@@ -4,10 +4,10 @@
  * numbered cards in the cover's themes, each sized so its points fit; SVG, no model call, no network.
  */
 import { ValidationError } from "../core/errors.js";
-import { cleanText, coverFields, coverPalette, DEFAULT_COVER_SIZE, escapeXml, fitText, FONT_STACK, jsonObjectIn, wrapText, type CoverSize, type CoverTheme, type Line } from "./cover.js";
+import { cleanText, coverFields, coverPalette, DEFAULT_COVER_SIZE, escapeXml, fitText, FONT_STACK, jsonObjectIn, logoSvg, wrapText, type CoverLogo, type CoverSize, type CoverTheme, type Line } from "./cover.js";
 
 /** The fields a workflow's `render: { template: cards }` takes (each a template over `{{task}}` / `{{<dep>}}`). */
-export const CARDS_FIELD_NAMES = ["title", "kicker", "footer", "theme", "accent", "body"] as const;
+export const CARDS_FIELD_NAMES = ["title", "kicker", "footer", "theme", "accent", "logo", "body"] as const;
 export type CardsFieldName = (typeof CARDS_FIELD_NAMES)[number];
 
 export interface CardContent {
@@ -158,7 +158,7 @@ export interface PlannedCards {
  * JSON (title, kicker, footer, theme, accent) apply under `fields`. Throws a ValidationError naming what
  * is missing.
  */
-export function planCardContents(src: { from?: { node: string; text: string }; body?: string; fields?: Record<string, string> }, size: CoverSize = DEFAULT_COVER_SIZE): CardsPlan {
+export function planCardContents(src: { from?: { node: string; text: string }; body?: string; fields?: Record<string, string> }, size: CoverSize = DEFAULT_COVER_SIZE, opts: { logo?: boolean } = {}): CardsPlan {
   const body = src.body?.trim() ? src.body : undefined;
   const json = body === undefined && src.from ? jsonObjectIn(src.from.text) : undefined;
   const fields: CardsFields = { ...(json ? cardsFields(json) : {}), ...cardsFields(src.fields ?? {}) };
@@ -173,13 +173,13 @@ export function planCardContents(src: { from?: { node: string; text: string }; b
   } else throw new ValidationError(`the cards have no text (fields.body is empty)`);
   const points = pointsFromText(text);
   if (!points.length) throw new ValidationError(src.from && body === undefined ? `node ${src.from.node}'s output has no text to put on cards` : `the cards have no text (fields.body is empty)`);
-  return { ...packCards(points, fields, size), fields };
+  return { ...packCards(points, fields, size, opts), fields };
 }
 
-/** {@link planCardContents}, each card drawn ({@link renderCardSvg}). */
-export function planCards(src: { from?: { node: string; text: string }; body?: string; fields?: Record<string, string> }, size: CoverSize = DEFAULT_COVER_SIZE): PlannedCards {
-  const plan = planCardContents(src, size);
-  return { cards: plan.cards.map((card, i) => renderCardSvg(card, { index: i + 1, count: plan.cards.length }, plan.fields, size)), dropped: plan.dropped, fields: plan.fields };
+/** {@link planCardContents}, each card drawn ({@link renderCardSvg}), with the logo on each when there is one. */
+export function planCards(src: { from?: { node: string; text: string }; body?: string; fields?: Record<string, string> }, size: CoverSize = DEFAULT_COVER_SIZE, opts: { logo?: CoverLogo } = {}): PlannedCards {
+  const plan = planCardContents(src, size, { logo: Boolean(opts.logo) });
+  return { cards: plan.cards.map((card, i) => renderCardSvg(card, { index: i + 1, count: plan.cards.length }, plan.fields, size, opts)), dropped: plan.dropped, fields: plan.fields };
 }
 
 // ---------------------------------------------------------------- layout
@@ -225,9 +225,9 @@ const sizesOf = (m: Metrics) => ({ max: Math.round(m.S * 0.058), comfortable: Ma
  * point too long for a card of its own is split at its sentence ends. At most CARDS_MAX cards: points
  * past them are left out (`dropped`).
  */
-export function packCards(points: readonly string[], fields: CardsFields = {}, size: CoverSize = DEFAULT_COVER_SIZE): { cards: CardContent[]; dropped: number } {
+export function packCards(points: readonly string[], fields: CardsFields = {}, size: CoverSize = DEFAULT_COVER_SIZE, opts: { logo?: boolean } = {}): { cards: CardContent[]; dropped: number } {
   const m = metrics(size);
-  const area = pointsArea(m, fields.title, Boolean(fields.footer));
+  const area = pointsArea(m, fields.title, Boolean(fields.footer) || Boolean(opts.logo));
   const room = area.bottom - area.top;
   const { comfortable, min } = sizesOf(m);
   const fits = (ps: readonly string[], at: number) => setPoints(ps, m, at).height <= room;
@@ -274,11 +274,12 @@ export function packCards(points: readonly string[], fields: CardsFields = {}, s
  * accent bar and the points as a list, at the largest size from 5.8% down to 3.4% of the short side at
  * which they all fit. When they do not fit even then, the last point that fits is cut with "…" (`cut`).
  */
-export function renderCardSvg(card: CardContent, page: { index: number; count: number }, fields: CardsFields = {}, size: CoverSize = DEFAULT_COVER_SIZE): { svg: string; cut: boolean } {
+export function renderCardSvg(card: CardContent, page: { index: number; count: number }, fields: CardsFields = {}, size: CoverSize = DEFAULT_COVER_SIZE, opts: { logo?: CoverLogo } = {}): { svg: string; cut: boolean } {
   const m = metrics(size);
   const t = coverPalette(fields.theme, fields.accent);
   const title = card.title ?? fields.title;
-  const area = pointsArea(m, title, Boolean(fields.footer));
+  // A logo sits bottom right, on the footer's line: the points stop above it as they do above a footer.
+  const area = pointsArea(m, title, Boolean(fields.footer) || Boolean(opts.logo));
   const parts: string[] = [];
 
   // Page pill, top left.
@@ -352,10 +353,17 @@ export function renderCardSvg(card: CardContent, page: { index: number; count: n
     }
   }
 
+  let logoW = 0;
+  if (opts.logo) {
+    const lh = Math.round(m.S * 0.05);
+    const drawn = logoSvg(opts.logo, m.width - m.pad, m.height - m.pad - lh + Math.round(m.S * 0.008), lh, m.contentW * 0.35);
+    parts.push(drawn.svg);
+    logoW = drawn.width + Math.round(m.S * 0.03);
+  }
   if (fields.footer) {
     const ffs = Math.round(m.S * 0.03);
     const dot = ffs * 0.32;
-    const line = fitText(fields.footer.replace(/\n/g, " "), m.contentW - dot * 4, { max: ffs, min: ffs }, 1, 1).lines[0] as Line;
+    const line = fitText(fields.footer.replace(/\n/g, " "), m.contentW - logoW - dot * 4, { max: ffs, min: ffs }, 1, 1).lines[0] as Line;
     const bottom = m.height - m.pad;
     parts.push(
       `<circle cx="${r1(m.pad + dot)}" cy="${r1(bottom - ffs * 0.36)}" r="${r1(dot)}" fill="${t.accent}"/>`,

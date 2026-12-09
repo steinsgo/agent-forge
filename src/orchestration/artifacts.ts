@@ -30,6 +30,8 @@ export interface ArtifactStore {
   collect(traceId: string, workspacePath: string, opts: { name: string; notBefore?: number }): Promise<ArtifactRef>;
   /** A copy of another trace's artifact in `traceId` (a resumed run keeps its own copy of what it reuses). */
   adopt(traceId: string, ref: ArtifactRef): Promise<ArtifactRef>;
+  /** An image the workspace has, read by the same rules as `collect` (a render step's logo), without keeping a copy. */
+  read?(workspacePath: string, opts?: { maxBytes?: number }): Promise<{ data: Buffer; mime: ArtifactMime }>;
 }
 
 export const ARTIFACT_MAX_BYTES = 16 * 1024 * 1024;
@@ -118,6 +120,32 @@ function checkImage(data: Uint8Array, name: string, what: string): ArtifactMime 
   return got;
 }
 
+/**
+ * An image file of the workspace (`workspacePath`, relative to its root): inside the workspace (symlinks
+ * resolved), not a secrets file, a regular file, at most `maxBytes`, and the kind of image its extension
+ * says. With `notBefore` (epoch ms), a file last changed before then is refused (a step was to write it).
+ */
+export async function readWorkspaceImage(root: string, workspacePath: string, opts: { notBefore?: number; maxBytes?: number } = {}): Promise<{ data: Buffer; mime: ArtifactMime }> {
+  const { notBefore, maxBytes = ARTIFACT_MAX_BYTES } = opts;
+  if (isSecretPath(workspacePath.split(sep).join("/"))) throw new ValidationError(`${workspacePath} looks like a secrets file: forge does not keep it as an output`);
+  const file = await resolveInside(root, workspacePath).catch((err: unknown) => {
+    throw new ValidationError(err instanceof Error ? err.message : String(err));
+  });
+  if (isSecretPath(relative(root, file).split(sep).join("/"))) throw new ValidationError(`${workspacePath} looks like a secrets file: forge does not keep it as an output`);
+  const st = await lstat(file).catch(() => undefined);
+  // With notBefore the step was to write it (an agent's file: output); without, it was to be there already (attach).
+  if (!st) throw new ValidationError(notBefore !== undefined ? `the step did not write ${workspacePath}` : `no such file: ${workspacePath}`);
+  if (!st.isFile()) throw new ValidationError(`${workspacePath} is not a regular file`);
+  // File times can be coarser than the clock: allow a second of slack.
+  if (notBefore !== undefined && st.mtimeMs < notBefore - 1000) throw new ValidationError(`${workspacePath} was not written by this step (it is older than the step)`);
+  if (st.size > maxBytes) throw new ValidationError(`${workspacePath} is larger than ${maxBytes >= 1024 * 1024 ? `${maxBytes / 1024 / 1024} MB` : `${Math.round(maxBytes / 1024)} KB`}`);
+  const data = await readFile(file);
+  const mime = sniffImage(data);
+  if (!mime) throw new ValidationError(`${workspacePath} is not a PNG or SVG image`);
+  if (artifactMime(basename(workspacePath)) !== mime) throw new ValidationError(`${workspacePath} is not ${artifactMime(basename(workspacePath)) === "image/png" ? "a PNG" : "an SVG"} image`);
+  return { data, mime };
+}
+
 /** Read one artifact file, confined to the artifacts folder: a regular file (no symlinks), of the type its name says. */
 export async function readArtifact(root: string, forgeDir: string, path: string): Promise<{ data: Buffer; mime: ArtifactMime } | undefined> {
   const p = parseArtifactPath(path);
@@ -152,24 +180,10 @@ export function fileArtifactStore(opts: { root: string; forgeDir: string }): Art
   return {
     save,
     async collect(traceId, workspacePath, { name, notBefore }) {
-      if (isSecretPath(workspacePath.split(sep).join("/"))) throw new ValidationError(`${workspacePath} looks like a secrets file: forge does not keep it as an output`);
-      const file = await resolveInside(root, workspacePath).catch((err: unknown) => {
-        throw new ValidationError(err instanceof Error ? err.message : String(err));
-      });
-      if (isSecretPath(relative(root, file).split(sep).join("/"))) throw new ValidationError(`${workspacePath} looks like a secrets file: forge does not keep it as an output`);
-      const st = await lstat(file).catch(() => undefined);
-      // With notBefore the step was to write it (an agent's file: output); without, it was to be there already (attach).
-      if (!st) throw new ValidationError(notBefore !== undefined ? `the step did not write ${workspacePath}` : `no such file: ${workspacePath}`);
-      if (!st.isFile()) throw new ValidationError(`${workspacePath} is not a regular file`);
-      // File times can be coarser than the clock: allow a second of slack.
-      if (notBefore !== undefined && st.mtimeMs < notBefore - 1000) throw new ValidationError(`${workspacePath} was not written by this step (it is older than the step)`);
-      if (st.size > ARTIFACT_MAX_BYTES) throw new ValidationError(`${workspacePath} is larger than ${ARTIFACT_MAX_BYTES / 1024 / 1024} MB`);
-      const data = await readFile(file);
-      const mime = sniffImage(data);
-      if (!mime) throw new ValidationError(`${workspacePath} is not a PNG or SVG image`);
-      if (artifactMime(basename(workspacePath)) !== mime) throw new ValidationError(`${workspacePath} is not ${artifactMime(basename(workspacePath)) === "image/png" ? "a PNG" : "an SVG"} image`);
+      const { data, mime } = await readWorkspaceImage(root, workspacePath, notBefore !== undefined ? { notBefore } : {});
       return save(traceId, artifactName(name, mime), data);
     },
+    read: (workspacePath, opts) => readWorkspaceImage(root, workspacePath, opts),
     async adopt(traceId, ref) {
       const p = parseArtifactPath(ref.path);
       if (!p) throw new ValidationError(`not an artifact path: ${ref.path}`);

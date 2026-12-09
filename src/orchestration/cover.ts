@@ -15,7 +15,7 @@ export const COVER_THEMES = {
 
 export type CoverTheme = keyof typeof COVER_THEMES;
 export type CoverPalette = { -readonly [K in keyof (typeof COVER_THEMES)["warm"]]: string };
-export const COVER_FIELD_NAMES = ["title", "subtitle", "kicker", "footer", "theme", "accent"] as const;
+export const COVER_FIELD_NAMES = ["title", "subtitle", "kicker", "footer", "theme", "accent", "logo"] as const;
 export type CoverFieldName = (typeof COVER_FIELD_NAMES)[number];
 
 export interface CoverFields {
@@ -38,7 +38,7 @@ export interface CoverSize {
 /** 3:4 portrait, the usual cover for image-and-text social posts. */
 export const DEFAULT_COVER_SIZE: CoverSize = { width: 1080, height: 1440 };
 export const COVER_SIZE_LIMITS = { min: 200, max: 4096 };
-const FIELD_LIMITS: Record<Exclude<CoverFieldName, "theme" | "accent">, number> = { title: 200, subtitle: 300, kicker: 40, footer: 80 };
+const FIELD_LIMITS: Record<Exclude<CoverFieldName, "theme" | "accent" | "logo">, number> = { title: 200, subtitle: 300, kicker: 40, footer: 80 };
 export const FONT_STACK = "'PingFang SC','Hiragino Sans GB','Noto Sans CJK SC','Source Han Sans SC','Microsoft YaHei','Helvetica Neue',Arial,sans-serif";
 
 export function isCoverTheme(v: unknown): v is CoverTheme {
@@ -397,8 +397,31 @@ function balance(text: string, count: number, maxEm: number): Layout {
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
-/** The cover as an SVG document of exactly `size` pixels. */
-export function renderCoverSvg(fields: CoverFields, size: CoverSize = DEFAULT_COVER_SIZE): string {
+/** A brand logo to draw on a cover or a card: an image as a `data:` URI and its pixel size (see logo.ts). */
+export interface CoverLogo {
+  href: string;
+  width: number;
+  height: number;
+}
+
+/**
+ * The logo as an <image>, `height` px tall (narrower when it would pass `maxWidth`), its right edge at
+ * `right` and its top at `top`; and the width it takes.
+ */
+export function logoSvg(logo: CoverLogo, right: number, top: number, height: number, maxWidth: number): { svg: string; width: number } {
+  const ratio = logo.width > 0 && logo.height > 0 ? logo.width / logo.height : 1;
+  let h = height;
+  let w = h * ratio;
+  if (w > maxWidth) {
+    w = maxWidth;
+    h = w / ratio;
+  }
+  // The href is a data: URI built from the file's bytes (base64): nothing in it needs escaping, but it is escaped anyway.
+  return { svg: `<image href="${escapeXml(logo.href)}" x="${r1(right - w)}" y="${r1(top + (height - h) / 2)}" width="${r1(w)}" height="${r1(h)}" preserveAspectRatio="xMidYMid meet"/>`, width: w };
+}
+
+/** The cover as an SVG document of exactly `size` pixels; a `logo` goes top right. */
+export function renderCoverSvg(fields: CoverFields, size: CoverSize = DEFAULT_COVER_SIZE, opts: { logo?: CoverLogo } = {}): string {
   const { width, height } = size;
   const t = coverPalette(fields.theme, fields.accent);
   const S = Math.min(width, height);
@@ -406,21 +429,28 @@ export function renderCoverSvg(fields: CoverFields, size: CoverSize = DEFAULT_CO
   const contentW = width - pad * 2;
   const parts: string[] = [];
 
+  // Logo: top right, as tall as the kicker's pill would be; the kicker keeps clear of it.
+  let logoW = 0;
+  if (opts.logo) {
+    const drawn = logoSvg(opts.logo, width - pad, pad, Math.round(S * 0.065), contentW * 0.4);
+    parts.push(drawn.svg);
+    logoW = drawn.width + Math.round(S * 0.03);
+  }
   // Kicker: one line in a pill, top left.
   let top = pad;
   if (fields.kicker) {
     const fs = Math.round(S * 0.034);
     const padX = fs * 0.8;
-    const fitted = fitText(fields.kicker.replace(/\n/g, " "), contentW - padX * 2, { max: fs, min: fs }, 1, 1.04);
+    const fitted = fitText(fields.kicker.replace(/\n/g, " "), contentW - logoW - padX * 2, { max: fs, min: fs }, 1, 1.04);
     const line = fitted.lines[0] as Line;
     const pillH = Math.round(fs * 1.9);
-    const pillW = Math.min(contentW, Math.round(line.em * fs * 1.04 + padX * 2));
+    const pillW = Math.min(contentW - logoW, Math.round(line.em * fs * 1.04 + padX * 2));
     parts.push(
       `<rect x="${pad}" y="${top}" width="${pillW}" height="${pillH}" rx="${pillH / 2}" fill="${t.accent}"/>`,
       `<text x="${r1(pad + padX)}" y="${r1(top + pillH / 2 + fs * 0.36)}" font-size="${fs}" font-weight="700" fill="${t.accentInk}">${escapeXml(line.text)}</text>`,
     );
     top += pillH + Math.round(S * 0.06);
-  }
+  } else if (opts.logo) top += Math.round(S * 0.065) + Math.round(S * 0.06); // the logo's row
 
   // Footer: one line at the bottom, after an accent dot.
   let bottom = height - pad;

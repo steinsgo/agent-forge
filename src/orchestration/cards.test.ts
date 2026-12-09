@@ -262,7 +262,7 @@ outputs:
     const base = (render: string) => `name: x\nnodes:\n  - { id: draft, agent: a }\n  - { id: c, deps: [draft], render: ${render} }\n`;
     expect(parseWorkflowFile(base("{ template: cards, fields: { body: '{{draft}}' } }")).nodes[1]?.render).toEqual({ template: "cards", fields: { body: "{{draft}}" } });
     expect(() => parseWorkflowFile(base("{ template: cards }"))).toThrow(/needs text for the cards: from .* or fields\.body/);
-    expect(() => parseWorkflowFile(base("{ template: cards, from: draft, fields: { subtitle: s } }"))).toThrow(/unknown field "subtitle" for cards \(title, kicker, footer, theme, accent, body\)/);
+    expect(() => parseWorkflowFile(base("{ template: cards, from: draft, fields: { subtitle: s } }"))).toThrow(/unknown field "subtitle" for cards \(title, kicker, footer, theme, accent, logo, body\)/);
     expect(() => parseWorkflowFile(base("{ template: cover, from: draft, fields: { body: b } }"))).toThrow(/unknown field "body" for cover/);
     expect(() => parseWorkflowFile(base("{ template: slides, from: draft }"))).toThrow(/template must be "cover" .* or "cards"/);
     expect(() => parseWorkflowFile(base("{ template: cards, from: draft, fields: { theme: neon } }"))).toThrow(/theme must be one of/);

@@ -819,6 +819,15 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       by whole characters to 80 characters / 200 bytes; `--save --force` (and `forge render --force`) wrote through
       a symlink left in the folder (now the entry is replaced). Nothing found in the zip writer, SVG escaping,
       `notes` validation or `--save` paths.
+- [x] 164. A brand logo on covers and cards: `fields.logo: assets/logo.svg` in a render step (a workspace PNG or SVG,
+      ≤ 256 KB, read by the rules of `attach:` through a new `readWorkspaceImage` that `collect` now shares;
+      named in the workflow file only — no templates, nothing from a step's output or JSON), `forge render --logo
+      <file>`, and a file picker on the Covers & cards page (sent as a `data:` URI and checked the same way).
+      Drawn as an embedded image (an SVG inside <image> runs no script and loads nothing): top right on a cover,
+      level with the kicker, which keeps clear of it; bottom right on each card, level with the footer, the
+      points stopping above it. Tests: logo parsing and limits, placement on cover and card, the workflow step
+      (every image carries it; a missing, outside or too large file fails the step with the reason; the path
+      checks), the CLI flag, the preview API; the Chromium e2e picks a logo file and finds it on both cards.
 
 ## Later / ideas
 

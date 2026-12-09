@@ -323,7 +323,12 @@ of five themes (`warm` — the default —, `cool`, `mint`, `dark`, `mono`). A b
 colour goes in `accent` (`"#FF2442"`, quoted — YAML reads `#` as a comment): the
 pill, the bar, the dots and the background circles take it, and the pill's text
 turns near-black when white would not read on it (yellows, pastels). Only
-`#RRGGBB` / `#RGB` is taken; anything else from a step's JSON is ignored. Text is
+`#RRGGBB` / `#RGB` is taken; anything else from a step's JSON is ignored. A
+brand logo goes in `logo: assets/logo.svg` — a PNG or SVG of the workspace, at
+most 256 KB, read by the rules of `attach:` (inside the workspace, no secrets
+files, the kind of image its extension says) and embedded in the image: top
+right on a cover, bottom right on each card. It is named in the workflow file
+only: never a template, never taken from a step's output or JSON. Text is
 wrapped and sized to fit: CJK text breaks between words (Node's ICU
 dictionaries), closing punctuation never starts a line, lines are balanced, and
 a title never ends in a lone character when that can be helped: the break before
@@ -364,6 +369,7 @@ them from a step's text, again without a model call:
         footer: "@my-shop"
         theme: warm         # warm, cool, mint, dark, mono
         accent: "#FF2442"   # optional brand colour, as for the cover
+        logo: assets/logo.svg  # optional, as for the cover
         # body: "{{review}}"  # the text, instead of from
       size: 1080x1440
 outputs:
@@ -408,6 +414,7 @@ calling a model:
 forge render cover --title "春季新品上线" --subtitle "限时 8 折" --kicker 新品 --accent "#FF2442"
 forge render cards --text post.md --title "5 个小技巧" --theme mint --out cards/
 forge render cards --spec answer.json      # a step's JSON answer: {"cards": [...]} and its fields
+forge render cover --title "新品" --logo assets/logo.png
 ```
 
 Files are written as `cover.svg` or `cards-1.svg`, `cards-2.svg`, … in `--out`
@@ -418,7 +425,7 @@ use the dashboard's Download PNG / Download all.
 
 The dashboard has the same as a page, **Covers & cards** (`#/render`, linked from
 the Workflows card on the Agents page): paste the post, pick the template, theme,
-brand colour and size, and the preview redraws as you type; each image downloads
+brand colour, a logo file and the size, and the preview redraws as you type; each image downloads
 as PNG or SVG, and several cards as one .zip (SVG + PNG of each). Nothing is
 saved and no model is called, so it works on a read-only dashboard too; what was
 typed stays in that browser (local storage) for the next visit. A text output on

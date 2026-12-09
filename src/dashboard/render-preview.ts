@@ -1,7 +1,8 @@
 import { ValidationError } from "../core/errors.js";
 import { isRecord } from "../mcp/jsonrpc.js";
 import { CARDS_MAX, planCards } from "../orchestration/cards.js";
-import { coverFields, DEFAULT_COVER_SIZE, isCoverTheme, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFields } from "../orchestration/cover.js";
+import { coverFields, DEFAULT_COVER_SIZE, isCoverTheme, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFields, type CoverLogo } from "../orchestration/cover.js";
+import { coverLogoFromDataUri } from "../orchestration/logo.js";
 
 /** Longest text the preview takes (a long post is a few thousand characters). */
 export const PREVIEW_TEXT_MAX = 100_000;
@@ -37,11 +38,16 @@ export function renderPreview(body: Record<string, unknown>): RenderPreview {
   }
   if (fields["theme"] !== undefined && !isCoverTheme(fields["theme"])) throw new ValidationError("theme must be one of warm, cool, mint, dark, mono");
   if (fields["accent"] !== undefined && !parseHexColor(fields["accent"])) throw new ValidationError('the brand colour must be a hex colour such as "#FF2442"');
+  // A logo the viewer picked: a data: URI of a PNG or SVG (at most 256 KB), checked like a workflow's.
+  const rawLogo = body["logo"];
+  if (rawLogo !== undefined && rawLogo !== null && rawLogo !== "" && typeof rawLogo !== "string") throw new ValidationError("logo must be a data: URI");
+  const logo: CoverLogo | undefined = typeof rawLogo === "string" && rawLogo ? coverLogoFromDataUri(rawLogo) : undefined;
+  const opts = logo ? { logo } : {};
   const base = { template, width: size.width, height: size.height } as const;
   if (template === "cover") {
     const f = coverFields(fields);
     if (!f.title) throw new ValidationError("the cover needs a title");
-    return { ...base, images: [{ name: "cover.svg", svg: renderCoverSvg(f as CoverFields, size) }], notes: [] };
+    return { ...base, images: [{ name: "cover.svg", svg: renderCoverSvg(f as CoverFields, size, opts) }], notes: [] };
   }
   const text = body["text"];
   if (typeof text !== "string" || !text.trim()) throw new ValidationError("the cards need text: bullet lines or paragraphs");
@@ -49,7 +55,7 @@ export function renderPreview(body: Record<string, unknown>): RenderPreview {
   const { subtitle: _subtitle, ...cardFields } = fields;
   let plan: ReturnType<typeof planCards>;
   try {
-    plan = planCards({ body: text, fields: cardFields }, size);
+    plan = planCards({ body: text, fields: cardFields }, size, opts);
   } catch (err) {
     if (err instanceof ValidationError) throw new ValidationError("the text has no points to put on cards (headings, rules and hashtag lines are left out)");
     throw err;

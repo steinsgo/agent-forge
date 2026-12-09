@@ -22,6 +22,17 @@ describe("renderPreview", () => {
     expect(texts(cards.images[1]?.svg ?? "")).toEqual(["2 / 2", "Tips", "Tip 5", "Tip 6", "Tip 7"]);
   });
 
+  it("draws a logo the viewer picked (a data: URI), checked like a workflow's", () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>';
+    const uri = `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+    for (const template of ["cover", "cards"] as const) {
+      const out = renderPreview({ template, fields: { title: "T" }, text: "- a\n- b", logo: uri });
+      expect(out.images[0]?.svg).toContain(`<image href="${uri}"`);
+    }
+    expect(() => renderPreview({ template: "cover", fields: { title: "T" }, logo: "data:text/html;base64,PGI+" })).toThrow(/the logo must be a PNG or SVG image/);
+    expect(() => renderPreview({ template: "cover", fields: { title: "T" }, logo: 42 })).toThrow(/logo must be a data: URI/);
+  });
+
   it("says when a card is cut or points are left out", () => {
     const long = Array.from({ length: 200 }, (_, i) => `- point ${i}`).join("\n");
     expect(renderPreview({ template: "cards", text: long }).notes).toEqual(["110 points left out: at most 18 cards."]);

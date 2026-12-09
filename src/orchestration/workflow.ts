@@ -57,6 +57,8 @@ export interface WorkflowFnContext {
     save(name: string, data: Uint8Array | string, meta?: { width?: number; height?: number }): Promise<ArtifactRef>;
     /** Copy an image the workspace has (a path relative to its root) into the trace; see ArtifactStore.collect. */
     collect(workspacePath: string, opts: { name: string; notBefore?: number }): Promise<ArtifactRef>;
+    /** Read an image the workspace has, by the same rules, without keeping it (a render step's logo). */
+    read?(workspacePath: string, opts?: { maxBytes?: number }): Promise<{ data: Buffer; mime: "image/svg+xml" | "image/png" }>;
   };
 }
 
@@ -362,7 +364,7 @@ export class Workflow {
               events,
               traceId,
               ...(opts.signal ? { signal: opts.signal } : {}),
-              ...(store ? { artifacts: { save: (name, data, meta) => store.save(traceId, name, data, meta), collect: (path, o) => store.collect(traceId, path, o) } } : {}),
+              ...(store ? { artifacts: { save: (name, data, meta) => store.save(traceId, name, data, meta), collect: (path, o) => store.collect(traceId, path, o), ...(store.read ? { read: store.read.bind(store) } : {}) } } : {}),
             };
             const out = fnResult(id, await node.fn(inputs, ctx));
             results[id] = {

@@ -4,7 +4,8 @@ import { parse as parseYaml } from "yaml";
 import type { AgentSpec } from "../agents/agent.js";
 import { errorMessage, ForgeError, ValidationError } from "../core/errors.js";
 import { CARDS_FIELD_NAMES, CARDS_MAX, JSON_POINTS_MAX, planCardContents, renderCardSvg, type CardsFieldName } from "./cards.js";
-import { COVER_FIELD_NAMES, coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFieldName, type CoverFields, type CoverSize } from "./cover.js";
+import { COVER_FIELD_NAMES, coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFieldName, type CoverFields, type CoverLogo, type CoverSize } from "./cover.js";
+import { coverLogo, LOGO_MAX_BYTES } from "./logo.js";
 import type { ArtifactRef } from "./artifacts.js";
 import { Workflow, type NodeInputs, type UnattachedFile, type WorkflowNode, type WorkflowOutput } from "./workflow.js";
 
@@ -185,6 +186,8 @@ function parseRender(v: unknown, deps: string[], at: string): RenderSpec {
       if (typeof val !== "string") throw new ValidationError(`${at}.fields.${k} must be a string${k === "accent" && val === null ? ' (quote the colour, "#FF2442": YAML reads # as the start of a comment)' : ""}`);
       if (k === "theme" && !val.includes("{{") && !isCoverTheme(val)) throw new ValidationError(`${at}.fields.theme must be one of warm, cool, mint, dark, mono`);
       if (k === "accent" && !val.includes("{{") && !parseHexColor(val)) throw new ValidationError(`${at}.fields.accent must be a hex colour such as "#FF2442" (quoted: YAML reads # as a comment)`);
+      // A file of the workspace, named here only (never by a step's output or JSON): read when the step runs.
+      if (k === "logo" && (val.includes("{{") || !isImagePath(val.trim()))) throw new ValidationError(`${at}.fields.logo must be a relative .png or .svg path inside the workspace (no {{templates}})`);
       fields[k as CoverFieldName | CardsFieldName] = val;
     }
     spec.fields = fields;
@@ -326,11 +329,17 @@ function attachNode(id: string, files: readonly string[]): NonNullable<WorkflowN
 function renderNode(id: string, spec: RenderSpec): NonNullable<WorkflowNode["fn"]> {
   return async (inputs, ctx) => {
     const templated: Record<string, string> = {};
-    for (const [k, t] of Object.entries(spec.fields ?? {})) templated[k] = renderTemplate(t, ctx.task, inputs);
+    for (const [k, t] of Object.entries(spec.fields ?? {})) if (k !== "logo") templated[k] = renderTemplate(t, ctx.task, inputs);
     const size = spec.size ?? DEFAULT_COVER_SIZE;
+    let logo: CoverLogo | undefined;
+    if (spec.fields?.logo) {
+      const file = spec.fields.logo.trim();
+      if (!ctx.artifacts?.read) throw new ValidationError(`node ${id} draws a logo: run the workflow with an artifacts store (forge workflow run, the dashboard and forge mcp serve do)`);
+      logo = coverLogo((await ctx.artifacts.read(file, { maxBytes: LOGO_MAX_BYTES })).data, `the logo ${file}`);
+    }
     if (spec.template === "cards") {
       const { body, ...rest } = templated;
-      const plan = planCardContents({ ...(spec.from !== undefined ? { from: { node: spec.from, text: inputs[spec.from] ?? "" } } : {}), ...(body !== undefined ? { body } : {}), fields: rest }, size);
+      const plan = planCardContents({ ...(spec.from !== undefined ? { from: { node: spec.from, text: inputs[spec.from] ?? "" } } : {}), ...(body !== undefined ? { body } : {}), fields: rest }, size, { logo: Boolean(logo) });
       if (!ctx.artifacts) throw new ValidationError(`node ${id} renders images: run the workflow with an artifacts store (forge workflow run, the dashboard and forge mcp serve do)`);
       const artifacts: ArtifactRef[] = [];
       const cut: number[] = [];
@@ -338,7 +347,7 @@ function renderNode(id: string, spec: RenderSpec): NonNullable<WorkflowNode["fn"
         // One card at a time, giving the event loop a turn in between: a stop or a timeout lands here.
         await new Promise((resolve) => setImmediate(resolve));
         if (ctx.signal?.aborted) throw new ForgeError("aborted", `stopped after ${i} of ${plan.cards.length} cards`);
-        const drawn = renderCardSvg(card, { index: i + 1, count: plan.cards.length }, plan.fields, size);
+        const drawn = renderCardSvg(card, { index: i + 1, count: plan.cards.length }, plan.fields, size, logo ? { logo } : {});
         if (drawn.cut) cut.push(i + 1);
         artifacts.push(await ctx.artifacts.save(`${id}-${i + 1}.svg`, drawn.svg, size));
       }
@@ -359,7 +368,7 @@ function renderNode(id: string, spec: RenderSpec): NonNullable<WorkflowNode["fn"
       );
     }
     if (!ctx.artifacts) throw new ValidationError(`node ${id} renders an image: run the workflow with an artifacts store (forge workflow run, the dashboard and forge mcp serve do)`);
-    const ref = await ctx.artifacts.save(`${id}.svg`, renderCoverSvg(fields as CoverFields, size), size);
+    const ref = await ctx.artifacts.save(`${id}.svg`, renderCoverSvg(fields as CoverFields, size, logo ? { logo } : {}), size);
     return { output: `.forge/artifacts/${ref.path} (${size.width}×${size.height} cover: ${fields.title.replace(/\n/g, " ")})`, artifacts: [ref] };
   };
 }

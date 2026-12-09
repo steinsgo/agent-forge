@@ -2,7 +2,8 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import { CARDS_MAX, JSON_POINTS_MAX, planCards } from "../orchestration/cards.js";
-import { coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFields } from "../orchestration/cover.js";
+import { coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFields, type CoverLogo } from "../orchestration/cover.js";
+import { coverLogo, LOGO_MAX_BYTES } from "../orchestration/logo.js";
 import { printJson, type Command } from "./commands.js";
 import { replaceFile } from "./trace-outputs.js";
 
@@ -23,13 +24,14 @@ async function readInput(cwd: string, file: string, flag: string): Promise<strin
  * spends anything, or to make the images from text you already have. Writes SVG files; nothing else.
  */
 export const renderCommand: Command = {
-  usage: "render <cover|cards> [--text <file>] [--spec <file>] [--title <t>] [--out <dir>]",
+  usage: "render <cover|cards> [--text <file>] [--spec <file>] [--title <t>] [--logo <file>] [--out <dir>]",
   summary: "Draw a cover or numbered text cards as SVG from text or JSON (no workflow run, no model call)",
   help: [
     "cover: --title (or a JSON spec with \"title\"), and optionally --subtitle, --kicker, --footer.",
     "cards: the text from --text <file> (bullet lines or paragraphs, as a step's output), or the cards",
     "       from --spec <file> (JSON: {\"cards\": [{\"title\", \"points\": […]}]}); --title goes on every card.",
     "Both:  --theme warm|cool|mint|dark|mono, --accent \"#FF2442\" (a brand colour), --size 1080x1440,",
+    "       --logo <file> (a PNG or SVG of at most 256 KB: top right on a cover, bottom right on cards),",
     "       --spec <file> (a step's JSON answer: its fields apply under the flags).",
     "Files go to --out <dir> (default: the current folder) as cover.svg or cards-1.svg, cards-2.svg, …;",
     "an existing file is not replaced without --force. Open them in a browser to save a PNG (or use the",
@@ -45,6 +47,7 @@ export const renderCommand: Command = {
     theme: { type: "string" },
     accent: { type: "string" },
     size: { type: "string" },
+    logo: { type: "string" },
     out: { type: "string" },
     force: { type: "boolean" },
   },
@@ -63,6 +66,14 @@ export const renderCommand: Command = {
       if (!parsed) throw new ValidationError("--size must look like 1080x1440 (each side 200–4096 px)");
       size = parsed;
     }
+    let logo: CoverLogo | undefined;
+    if (typeof v["logo"] === "string") {
+      const path = resolve(io.cwd, v["logo"]);
+      const s = await stat(path).catch(() => undefined);
+      if (!s?.isFile()) throw new ValidationError(`--logo: no such file: ${v["logo"]}`);
+      if (s.size > LOGO_MAX_BYTES) throw new ValidationError(`--logo: ${v["logo"]} is larger than ${LOGO_MAX_BYTES / 1024} KB (it is embedded in every image)`);
+      logo = coverLogo(await readFile(path), `--logo ${v["logo"]}`);
+    }
     const text = typeof v["text"] === "string" ? await readInput(io.cwd, v["text"], "text") : undefined;
     const specText = typeof v["spec"] === "string" ? await readInput(io.cwd, v["spec"], "spec") : undefined;
     const spec = specText !== undefined ? jsonObjectIn(specText) : undefined;
@@ -75,14 +86,14 @@ export const renderCommand: Command = {
       if (flags["accent"] !== undefined) flags["accent"] = parseHexColor(flags["accent"]) as string;
       const fields = { ...coverFields(spec ?? {}), ...coverFields(flags) };
       if (!fields.title) throw new ValidationError(spec ? 'the cover has no title: give --title, or "title" in the --spec JSON' : "the cover needs --title (or a --spec JSON with \"title\")");
-      files = [{ name: "cover.svg", svg: renderCoverSvg(fields as CoverFields, size) }];
+      files = [{ name: "cover.svg", svg: renderCoverSvg(fields as CoverFields, size, logo ? { logo } : {}) }];
     } else {
       if (flags["subtitle"] !== undefined) throw new ValidationError("--subtitle is for covers: cards take --title, --kicker and --footer");
       if (text !== undefined && specText !== undefined) throw new ValidationError("give the text (--text) or a JSON spec (--spec), not both");
       if (text === undefined && specText === undefined) throw new ValidationError("cards need --text <file> (bullet lines or paragraphs) or --spec <file> (JSON cards)");
       let plan: ReturnType<typeof planCards>;
       try {
-        plan = planCards({ ...(text !== undefined ? { body: text } : { from: { node: "--spec", text: specText ?? "" } }), fields: flags }, size);
+        plan = planCards({ ...(text !== undefined ? { body: text } : { from: { node: "--spec", text: specText ?? "" } }), fields: flags }, size, logo ? { logo } : {});
       } catch (err) {
         // planCards speaks of workflow steps ("node X's output"); here the input is a file.
         if (err instanceof ValidationError) throw new ValidationError(err.message.replace("node --spec's output", "the --spec file").replace("fields.body is empty", "the --text file has no text"));
