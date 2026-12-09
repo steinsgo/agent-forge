@@ -567,6 +567,32 @@ In TypeScript, a function node can return `{ output, artifacts }` and save files
 with `ctx.artifacts.save(name, data)`; pass `artifacts: fileArtifactStore({ root,
 forgeDir })` to `Workflow.run`, and `outputs` to the `Workflow` constructor.
 
+### Recipe: a week of posts
+
+The pieces above, end to end, with the promo template (`forge init --template
+promo`):
+
+```bash
+cat > week.txt <<'TASKS'
+# one post per line
+春季新品上线：限时 8 折
+预算超了自动停：再也不怕半夜烧钱
+TASKS
+forge render cover --title "春季新品上线" --accent "#FF2442" --png  # try the look first: no run, no model call
+forge workflow run promote --tasks week.txt --save posts --png      # a run per line; posts/01 …/ holds each post, cover and PNG
+forge workflow run promote --resume --save '/full/path/posts/02 …' --force -- '<that task>'
+                                                                     # only if a run stopped part-way: the summary prints this line
+forge trace latest --compare rerun                                   # after re-running one step (--rerun review --note …)
+```
+
+The texts are ready to copy from `posts/NN …/01 Final post.txt`, the images to
+upload as PNG (drawn by your Chrome; the dashboard's Download all does the same
+without one). To try one step on another model, re-run it from the dashboard
+("Run review again…" takes a model and an effort) or with `--rerun review
+--node-model review=<model>`, then compare the two runs side by side
+(`#/compare` or `forge trace <id> --compare rerun`). `forge eval run
+promote-check` holds the posts to the template's checks (final outputs, length).
+
 ## 3. Library patterns (TypeScript)
 
 ```ts
