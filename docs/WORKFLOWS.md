@@ -257,6 +257,12 @@ where each image is on stderr (`Cover (cover): .forge/artifacts/<trace>/cover.sv
 `from`, `text`, `artifacts`). The run's `output` field keeps only the final text
 outputs, joined. `forge workflow show` lists the outputs; `forge mcp serve`'s
 `run_workflow` answers with a heading per output and the images' full paths.
+For a run that is over, `forge trace <id|latest> --outputs` prints them the
+same way (`latest`: the newest run that declares outputs; `--json` for the
+resolved list), and `--save <dir>` writes them into a folder laid out like the
+dashboard's Download all — `01 <label>.txt`, the images, `outputs.txt` — without
+overwriting anything unless `--force` (SVGs stay SVG there: the PNG drawing
+happens in the browser).
 
 An agent step's `file:` image is checked when the step ends: it must exist inside
 the workspace (no symlinks out, no secrets files), be the PNG or SVG its name

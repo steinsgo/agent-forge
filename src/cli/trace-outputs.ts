@@ -1,0 +1,97 @@
+import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { ValidationError } from "../core/errors.js";
+import type { ForgeEvent } from "../core/events.js";
+import { readArtifact } from "../orchestration/artifacts.js";
+import { recordedOutputs } from "../orchestration/rerun.js";
+import type { ResolvedOutput } from "../orchestration/workflow.js";
+import type { WorkspacePaths } from "../storage/workspace.js";
+import type { CommandArgs } from "./commands.js";
+import { printJson } from "./commands.js";
+import { style, truncate, type Io } from "./format.js";
+import { terminalSafe } from "./session.js";
+
+/** Declared outputs on the terminal: their text on stdout (as the run printed it), where the images are and what is partial or missing on stderr. */
+export function printOutputs(io: Io, outputs: readonly ResolvedOutput[]): void {
+  const texts = outputs.filter((o) => o.type === "text" && o.status !== "missing").map((o) => o.text ?? "");
+  if (texts.length) io.out(texts.join("\n\n"));
+  for (const o of outputs) {
+    const name = o.label ? `${o.label} (${o.node})` : o.node;
+    if (o.status === "missing") io.err(style(io, "red", `${name}: missing — ${o.reason}`));
+    else if (o.status === "partial") io.err(style(io, "yellow", `${name}: partial — ${o.reason}; ${o.type === "image" ? "images" : "printed"}: ${o.from}'s result instead`));
+    for (const a of o.artifacts ?? []) io.err(`${name}: .forge/artifacts/${a.path}${a.width && a.height ? ` (${a.width}×${a.height})` : ""}`);
+    for (const u of o.unattached ?? []) io.err(style(io, "yellow", `${name}: not attached: ${u.file} — ${u.reason}`));
+  }
+}
+
+/** A file name from a label: path and control characters out, the rest (CJK included) kept — as the dashboard's Download all names them. */
+export function outputFileName(s: string): string {
+  const name = s.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  return name && name !== "." && name !== ".." ? name : "output";
+}
+
+/**
+ * The outputs written into `dir` as the dashboard's Download all lays them out: `01 <label>.txt` for each
+ * text, each image as it is, and outputs.txt saying what is what. Nothing is overwritten unless `force`.
+ */
+export async function saveOutputs(paths: WorkspacePaths, traceId: string, r: NonNullable<ReturnType<typeof recordedOutputs>>, dir: string, force: boolean): Promise<string[]> {
+  await mkdir(dir, { recursive: true });
+  if (!force && (await readdir(dir)).length) throw new ValidationError(`${dir} is not empty (--force writes into it)`);
+  const written: string[] = [];
+  const used = new Set<string>();
+  const put = async (name: string, data: Uint8Array | string): Promise<string> => {
+    let n = name;
+    for (let i = 2; used.has(n.toLowerCase()); i++) n = name.replace(/(\.[^.]+)?$/, ` (${i})$1`);
+    used.add(n.toLowerCase());
+    await writeFile(join(dir, n), data, { flag: force ? "w" : "wx" });
+    written.push(n);
+    return n;
+  };
+  const lines = [r.task, `${r.workflow} · ${traceId}${r.ended ? "" : " · the run had not finished"}`, ""];
+  for (const [i, o] of r.outputs.entries()) {
+    const no = String(i + 1).padStart(2, "0");
+    const title = o.label ?? o.node;
+    const state = o.status === "final" ? `final (from ${o.from})` : o.status === "partial" ? `partial — stand-in from ${o.from}: ${o.reason}` : `not produced: ${o.reason}`;
+    const names: string[] = [];
+    const notes: string[] = [];
+    if (o.status !== "missing" && o.type === "text") names.push(await put(`${no} ${outputFileName(title)}${o.status === "partial" ? " (partial)" : ""}.txt`, o.text ?? ""));
+    for (const a of o.status !== "missing" ? (o.artifacts ?? []) : []) {
+      const file = await readArtifact(paths.root, paths.forgeDir, a.path).catch(() => undefined);
+      if (!file) notes.push(`   ${a.path.split("/").pop()}: not on disk any more (forge prune removes the files of old traces)`);
+      else names.push(await put(`${no} ${outputFileName(a.path.split("/").pop() ?? "image")}`, file.data));
+    }
+    lines.push(`${no} ${title} — ${state}${names.length ? `\n   ${names.join(", ")}` : ""}`, ...notes);
+    for (const u of o.unattached ?? []) lines.push(`   not attached: ${u.file} — ${u.reason}`);
+  }
+  lines.push("", "SVG images are saved as SVG: the dashboard's Download all (.zip) adds a PNG of each.");
+  await put("outputs.txt", `${lines.join("\n")}\n`);
+  return written;
+}
+
+/** `forge trace <id> --outputs [--save dir]`: a past workflow run's final outputs, resolved as at the end of the run. */
+export async function traceOutputs(io: Io, paths: WorkspacePaths, traceId: string, events: readonly ForgeEvent[], args: CommandArgs): Promise<number> {
+  if (!events.length) {
+    io.err(`No events for trace ${traceId}`);
+    return 1;
+  }
+  const r = recordedOutputs(events);
+  if (!r) {
+    io.err(`trace ${traceId} is not a workflow run that declares outputs`);
+    return 1;
+  }
+  const save = args.values["save"] as string | undefined;
+  if (save !== undefined) {
+    const dir = resolve(io.cwd, save);
+    const written = await saveOutputs(paths, traceId, r, dir, Boolean(args.values["force"]));
+    if (args.values["json"]) printJson(io, { traceId, dir, files: written });
+    else io.out(`saved ${written.length} files to ${save}: ${written.map(terminalSafe).join(", ")}`);
+    return 0;
+  }
+  if (args.values["json"]) {
+    printJson(io, { traceId, ...r });
+    return 0;
+  }
+  io.err(style(io, "gray", `${r.workflow} · ${terminalSafe(truncate(r.task, 80))} · trace ${traceId}${r.ended ? "" : " · not finished"}`));
+  printOutputs(io, r.outputs);
+  return 0;
+}

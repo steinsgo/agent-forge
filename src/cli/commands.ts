@@ -10,7 +10,8 @@ import { totalInputTokens } from "../core/types.js";
 import { loadPricingFile } from "../pricing/file.js";
 import { clearWorkspacePricing, formatUsd, listPricing, setWorkspacePricing } from "../pricing/models.js";
 import { ensureWorkspace, findWorkspaceRoot, homeDir, workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
-import { listRuns, readTrace, type RunSummary } from "../tracing/recorder.js";
+import { findTrace, listRuns, readTrace, type RunSummary } from "../tracing/recorder.js";
+import { traceOutputs } from "./trace-outputs.js";
 import { formatDuration, formatTokens, style, table, truncate, type Io } from "./format.js";
 
 export interface CommandArgs {
@@ -283,12 +284,30 @@ export function describeEvent(e: ForgeEvent): string {
 }
 
 export const traceCommand: Command = {
-  usage: "trace <traceId|latest>",
-  summary: "Show the event timeline of a trace",
+  usage: "trace <traceId|latest> [--outputs [--save <dir> [--force]]]",
+  summary: "Show the event timeline of a trace, or (--outputs) a workflow run's final outputs",
+  help:
+    "--outputs prints a workflow run's declared outputs as the run printed them: texts on stdout, images and\n" +
+    "what is partial or missing on stderr (`latest`: the newest run that declares outputs). --save <dir> writes\n" +
+    "them into a folder instead (01 <label>.txt, the images, outputs.txt), as the dashboard's Download all does.",
+  options: {
+    outputs: { type: "boolean" },
+    save: { type: "string" },
+    force: { type: "boolean" },
+  },
   async run(args, io) {
     const paths = resolvePaths(args, io);
     let id = args.positionals[0] ?? "latest";
-    if (id === "latest") {
+    const wantOutputs = Boolean(args.values["outputs"]) || args.values["save"] !== undefined;
+    if (args.values["force"] && args.values["save"] === undefined) throw new ValidationError("--force is for --save");
+    if (id === "latest" && wantOutputs) {
+      const found = await findTrace(paths, (e) => e["type"] === "workflow.start" && Array.isArray(e["outputs"]) && e["outputs"].length > 0);
+      if (!found) {
+        io.err("No workflow run with declared outputs recorded yet.");
+        return 1;
+      }
+      id = found;
+    } else if (id === "latest") {
       const [last] = await listRuns(paths, { limit: 1, rootOnly: true });
       if (!last) {
         io.err("No runs recorded yet.");
@@ -297,6 +316,7 @@ export const traceCommand: Command = {
       id = last.traceId;
     }
     const events = await readTrace(paths, id);
+    if (wantOutputs) return traceOutputs(io, paths, id, events, args);
     if (args.values["json"]) {
       printJson(io, events);
       return 0;

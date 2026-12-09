@@ -9,6 +9,7 @@ import type { ResolvedOutput } from "../orchestration/workflow.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { parseStepNotes, recordedWorkflowRun, rerunCheckpoint, stepsToRerun, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { findWorkflowTrace, readTrace } from "../tracing/recorder.js";
+import { printOutputs } from "./trace-outputs.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings } from "./session.js";
 import { formatUsd } from "../pricing/models.js";
@@ -205,14 +206,3 @@ function describeSettings(s: ResolvedNodeSettings | undefined): string {
  * Declared outputs: text on stdout (a partial stand-in too, so nothing that was made is lost),
  * and on stderr where each image is and which outputs are partial or missing.
  */
-function printOutputs(io: Parameters<Command["run"]>[1], outputs: ResolvedOutput[]): void {
-  const texts = outputs.filter((o) => o.type === "text" && o.status !== "missing").map((o) => o.text ?? "");
-  if (texts.length) io.out(texts.join("\n\n"));
-  for (const o of outputs) {
-    const name = o.label ? `${o.label} (${o.node})` : o.node;
-    if (o.status === "missing") io.err(style(io, "red", `${name}: missing — ${o.reason}`));
-    else if (o.status === "partial") io.err(style(io, "yellow", `${name}: partial — ${o.reason}; ${o.type === "image" ? "images" : "printed"}: ${o.from}'s result instead`));
-    for (const a of o.artifacts ?? []) io.err(`${name}: .forge/artifacts/${a.path}${a.width && a.height ? ` (${a.width}×${a.height})` : ""}`);
-    for (const u of o.unattached ?? []) io.err(style(io, "yellow", `${name}: not attached: ${u.file} — ${u.reason}`));
-  }
-}

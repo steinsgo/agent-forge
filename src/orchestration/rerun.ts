@@ -1,6 +1,6 @@
 import { ValidationError } from "../core/errors.js";
 import type { EventOf, ForgeEvent } from "../core/events.js";
-import type { NodeResult, WorkflowCheckpoint } from "./workflow.js";
+import { resolveOutputs, type DeclaredOutput, type NodeResult, type ResolvedOutput, type WorkflowCheckpoint } from "./workflow.js";
 
 /**
  * Running steps of a finished workflow run again: the run's trace holds every step's outcome, so the
@@ -55,6 +55,33 @@ export function recordedWorkflowRun(events: readonly ForgeEvent[]): RecordedWork
     ...(start.settings ? { settings: start.settings as Record<string, unknown> } : {}),
     ended: events.some((e) => e.type === "workflow.end"),
   };
+}
+
+/**
+ * A workflow trace's declared outputs, resolved as they were when the run ended (or as far as it got):
+ * the same rules as at the end of a run — fallbacks stand in, marked partial; a step skipped by its
+ * condition is left out. Undefined when the trace is not a workflow run that declares outputs.
+ */
+export function recordedOutputs(events: readonly ForgeEvent[]): { workflow: string; task: string; ended: boolean; outputs: ResolvedOutput[] } | undefined {
+  const start = events.find((e): e is EventOf<"workflow.start"> => e.type === "workflow.start");
+  if (!start?.outputs?.length) return undefined;
+  const runOutputs = new Map<string, string>();
+  for (const e of events) if (e.type === "run.end" && e.runId && typeof e.output === "string") runOutputs.set(e.runId, e.output);
+  const results: Record<string, NodeResult> = Object.create(null) as Record<string, NodeResult>;
+  for (const e of events) {
+    if (e.type !== "workflow.node" || e.workflow !== start.workflow || e.status === "start") continue;
+    const full = e.nodeRunId ? runOutputs.get(e.nodeRunId) : undefined;
+    const output = typeof e.output === "string" && !e.outputTruncated ? e.output : full;
+    results[e.node] =
+      e.status === "ok"
+        ? { status: "ok", attempts: 1, durationMs: 0, ...(output !== undefined ? { output } : {}), ...(e.artifacts?.length ? { artifacts: e.artifacts } : {}), ...(e.unattached?.length ? { unattached: e.unattached } : {}) }
+        : e.status === "error"
+          ? { status: "error", attempts: 1, durationMs: 0, ...(e.detail ? { error: e.detail } : {}), ...(e.errorCode ? { errorCode: e.errorCode } : {}) }
+          : // skipped: by its condition (no error, left out of the outputs) or because a step before it failed
+            { status: "skipped", attempts: 0, durationMs: 0, ...(e.detail === "condition false" ? {} : { error: e.detail ?? "dependency did not succeed" }) };
+  }
+  const declared: DeclaredOutput[] = start.outputs.map((o) => ({ node: o.node, type: o.type, fallback: [...o.fallback], ...(o.label ? { label: o.label } : {}) }));
+  return { workflow: start.workflow, task: start.task, ended: events.some((e) => e.type === "workflow.end"), outputs: resolveOutputs(declared, results) };
 }
 
 /** The steps a re-run of `steps` runs: those, and every step that depends on them (directly or not), in the definition's order. */

@@ -82,7 +82,7 @@ forge runs && forge trace latest              # 发生了什么、花了多少�
 | `forge agents [import <目录>\|export]` | `.forge/agents/*.md` 里的 agent 定义；`import .claude/agents` 转换 Claude Code 的 subagent，`export` 再写回 subagent |
 | `forge plugin search\|add\|list\|update\|remove\|marketplace` | 把 Claude Code 插件和插件市场转成 forge 的技能、agent、工作流和 MCP 服务器：`forge plugin search postgres`、`forge plugin add neon@claude-plugins-official` |
 | `forge plugin pack <目录> --name n` | 把工作区的技能、agent、工作流和评测打包成 Claude Code 格式的插件文件夹 |
-| `forge runs` / `forge trace <id\|latest>` | 运行记录及其事件时间线 |
+| `forge runs` / `forge trace <id\|latest>` | 运行记录及其事件时间线；`--outputs` 打印工作流运行的最终产出，`--save <目录>` 存成文件 |
 | `forge skills list\|usage\|show\|validate\|new\|enable\|disable` | 管理技能，查看每个技能的 token 成本，以及 agent 实际加载了哪些 |
 | `forge memory list\|search\|add\|forget\|compact` | 查看和编辑 agent 的记忆 |
 | `forge ledger [--by agent\|model\|day\|trace\|run\|hour] [--since 7d]` | 成本、token、缓存命中率和缓存节省（`--since`/`--until` 接日期或多久以前：`30m`、`24h`、`7d`、`2w`） |

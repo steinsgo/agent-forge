@@ -82,7 +82,7 @@ forge runs && forge trace latest              # what happened, and what it cost
 | `forge agents [import <dir>\|export]` | agent definitions in `.forge/agents/*.md`; `import .claude/agents` converts Claude Code subagents, `export` writes them back as subagents |
 | `forge plugin search\|add\|list\|update\|remove\|marketplace` | Claude Code plugins and marketplaces as forge skills, agents, workflows and MCP servers: `forge plugin search postgres`, `forge plugin add neon@claude-plugins-official` |
 | `forge plugin pack <dir> --name n` | the workspace's skills, agents, workflows and evals as a plugin folder in Claude Code's format |
-| `forge runs` / `forge trace <id\|latest>` | runs and their event timelines |
+| `forge runs` / `forge trace <id\|latest>` | runs and their event timelines; `--outputs` prints a workflow run's final outputs, `--save <dir>` writes them to a folder |
 | `forge skills list\|usage\|show\|validate\|new\|enable\|disable` | manage skills, see their token cost and which ones agents actually load |
 | `forge memory list\|search\|add\|forget\|compact` | inspect and edit agent memory |
 | `forge ledger [--by agent\|model\|day\|trace\|run\|hour] [--since 7d]` | cost, tokens, cache hit rate and cache savings (`--since`/`--until` take a date or a time ago: `30m`, `24h`, `7d`, `2w`) |
