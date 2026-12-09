@@ -92,7 +92,10 @@ outputs:
 
   it("fail the step, saying why, when the logo cannot be read; and check the path when the file is read", async () => {
     const missing = await run(yaml("assets/nope.png"));
-    expect(missing.nodes["cover"]).toMatchObject({ status: "error", error: "no such file: assets/nope.png" });
+    expect(missing.nodes["cover"]).toMatchObject({ status: "error", error: "no such file: assets/nope.png (checked before the run started: no step ran)" });
+    // Found before the run started: the agent step did not run (and cost nothing).
+    expect(missing.nodes["draft"]).toMatchObject({ status: "skipped", error: "not started: cover, cards cannot run" });
+    expect(missing.modelCalls).toBe(0);
     await writeFile(join(dir, "outside.svg"), LOGO_SVG);
     await symlink(join(dir, "..", "x.svg"), join(dir, "assets", "away.svg")).catch(() => undefined);
     const away = await run(yaml("assets/away.svg"));

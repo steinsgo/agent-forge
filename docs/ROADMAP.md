@@ -828,6 +828,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       points stopping above it. Tests: logo parsing and limits, placement on cover and card, the workflow step
       (every image carries it; a missing, outside or too large file fails the step with the reason; the path
       checks), the CLI flag, the preview API; the Chromium e2e picks a logo file and finds it on both cards.
+- [x] 165. Checks before a workflow run starts (`WorkflowNode.preflight`): every step that is to run (not restored) is
+      checked first, and a failure ends the run there — that step an error with the reason ("… (checked before
+      the run started: no step ran)"), the others "not started" — so a mistyped logo path no longer costs the
+      agent steps that ran before the render step found it. Render steps with a logo use it. `forge workflow run`
+      no longer offers `--resume` when no step finished. Tests: the logo case (0 model calls, the messages).
 
 ## Later / ideas
 

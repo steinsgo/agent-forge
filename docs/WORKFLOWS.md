@@ -328,7 +328,9 @@ brand logo goes in `logo: assets/logo.svg` — a PNG or SVG of the workspace, at
 most 256 KB, read by the rules of `attach:` (inside the workspace, no secrets
 files, the kind of image its extension says) and embedded in the image: top
 right on a cover, bottom right on each card. It is named in the workflow file
-only: never a template, never taken from a step's output or JSON. Text is
+only: never a template, never taken from a step's output or JSON. The file is
+checked before the run starts any step: a wrong path (or a file too large) ends
+the run there, with the reason, before the agent steps spend anything. Text is
 wrapped and sized to fit: CJK text breaks between words (Node's ICU
 dictionaries), closing punctuation never starts a line, lines are balanced, and
 a title never ends in a lone character when that can be helped: the break before

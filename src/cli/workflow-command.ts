@@ -183,8 +183,10 @@ export const workflowCommand: Command = {
         // A step that failed on the model API's side (an agent CLI's broken-off stream, overload, a 5xx) is worth running again.
         const transient = Object.entries(r.nodes).filter(([, n]) => n.status === "error" && n.errorCode === "backend_transient").map(([id]) => id);
         if (transient.length) io.err(`${transient.join(", ")}: a temporary error on the model API's side — running it again usually works`);
+        const finished = Object.values(r.nodes).filter((n) => n.status === "ok").length;
         if (r.checkpointError) io.err(`could not save progress (${r.checkpointError}); --resume will start over`);
-        else io.err(`progress saved — rerun with --resume to skip the ${Object.values(r.nodes).filter((n) => n.status === "ok").length} finished node(s) and run only the rest`);
+        // Nothing finished (a check before the run started failed, or the first steps failed): nothing to resume from.
+        else if (finished) io.err(`progress saved — rerun with --resume to skip the ${finished} finished node(s) and run only the rest`);
       }
       if (args.values["json"]) {
         printJson(io, { status: r.status, output: r.output, ...(r.outputs ? { outputs: r.outputs } : {}), nodes: r.nodes, traceId: r.traceId, costUsd: r.totalCostUsd, modelCalls: r.modelCalls, ...(r.simulatedCalls ? { simulatedCalls: r.simulatedCalls, simulatedCostUsd: r.simulatedCostUsd } : {}) });

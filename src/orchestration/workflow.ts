@@ -39,6 +39,12 @@ export interface WorkflowNode {
    * the trace when the node succeeds. A file missing, not an image, or older than the step fails it.
    */
   collect?: string[];
+  /**
+   * Checked before the run starts any step, when this node is to run (not restored): a throw fails the run
+   * there and then, naming the reason — before the steps ahead of it spend anything (a render step's logo
+   * file that is missing).
+   */
+  preflight?: (ctx: Pick<WorkflowFnContext, "task" | "traceId"> & { artifacts?: Pick<NonNullable<WorkflowFnContext["artifacts"]>, "read"> }) => Promise<void>;
   /** Skip the node (and propagate "skipped") when this returns false. */
   when?: (inputs: NodeInputs) => boolean;
   /** Extra attempts after a failure (default 0). */
@@ -294,6 +300,30 @@ export class Workflow {
         pending.delete(id);
         emit(id, "ok", { detail: "restored from checkpoint", ...(prev.runId ? { nodeRunId: prev.runId } : {}), result: results[id] });
       }
+    }
+    // What would fail later is said now, before any step spends anything: the run ends here, every step to
+    // run marked (the failing ones with the reason, the others not started). No progress is saved.
+    const problems: [string, string][] = [];
+    const store = opts.artifacts;
+    for (const id of pending) {
+      const check = this.nodes.get(id)?.preflight;
+      if (!check) continue;
+      try {
+        await check({ task, traceId, ...(store?.read ? { artifacts: { read: store.read.bind(store) } } : {}) });
+      } catch (err) {
+        problems.push([id, errorMessage(err)]);
+      }
+    }
+    if (problems.length) {
+      const failing = problems.map(([id]) => id).join(", ");
+      for (const id of [...pending]) {
+        const problem = problems.find(([p]) => p === id);
+        results[id] = problem
+          ? { status: "error", error: `${problem[1]} (checked before the run started: no step ran)`, attempts: 0, durationMs: 0 }
+          : { status: "skipped", attempts: 0, durationMs: 0, error: `not started: ${failing} cannot run` };
+        emit(id, problem ? "error" : "skipped", { detail: results[id]?.error as string });
+      }
+      pending.clear();
     }
     let saving: Promise<void> = Promise.resolve();
     let checkpointError: string | undefined;

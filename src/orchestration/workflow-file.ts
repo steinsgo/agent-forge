@@ -273,8 +273,15 @@ export function renderTemplate(template: string, task: string, inputs: NodeInput
  */
 export function buildWorkflow(def: WorkflowFile, resolveAgent: (name: string, nodeId: string) => AgentSpec): Workflow {
   const nodes: WorkflowNode[] = def.nodes.map((n) => {
+    const logo = n.render?.fields?.logo?.trim();
     const node: WorkflowNode = n.render
-      ? { id: n.id, deps: n.deps, fn: renderNode(n.id, n.render) }
+      ? {
+          id: n.id,
+          deps: n.deps,
+          fn: renderNode(n.id, n.render),
+          // The logo file is read before the run starts: a wrong path fails the run before the agent steps spend.
+          ...(logo ? { preflight: async (ctx) => void (ctx.artifacts?.read && coverLogo((await ctx.artifacts.read(logo, { maxBytes: LOGO_MAX_BYTES })).data, `the logo ${logo}`)) } : {}),
+        }
       : n.attach
         ? { id: n.id, deps: n.deps, fn: attachNode(n.id, n.attach) }
         : { id: n.id, deps: n.deps, agent: resolveAgent(n.agent ?? "", n.id) };
