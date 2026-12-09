@@ -85,11 +85,26 @@ export interface OverviewResponse {
 /** GET /api/runs?limit=200 — newest first, sub-agent runs included (parentRunId set). */
 export type RunsResponse = RunRow[];
 
+/**
+ * POST /api/traces/:traceId/stop — stop a run this dashboard started (a workflow: no further steps start,
+ * the one in flight ends, finished steps stay saved for "Retry unfinished steps"). 202 `stopping`; 200
+ * `stopping` again while it winds down, or `not running` (finished, or not started here): asking twice
+ * is harmless. Needs the control token, like the other POST endpoints.
+ */
+export interface StopRunResponse {
+  traceId: string;
+  status: "stopping" | "not running";
+}
+
 /** GET /api/traces/:traceId — every event of a trace in emission order. */
 export interface TraceResponse {
   traceId: string;
   events: ForgeEvent[];
   runs: RunRow[];
+  /** A run this dashboard started is going: POST /api/traces/:traceId/stop stops it (runs on). */
+  stoppable?: true;
+  /** It was asked to stop and is winding down. */
+  stopping?: true;
 }
 
 /**

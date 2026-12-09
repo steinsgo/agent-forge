@@ -655,6 +655,17 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       several images in one output each gets its own download buttons. The demo workspace has a launch run
       (post, cover, two existing images, one missing file), checked in the Chromium e2e. Tests fail on the
       old code.
+- [x] 147. Issue #6 (stop one dashboard workflow and resume from its checkpoint): each run the dashboard starts
+      (workflows and single agent runs) gets its own abort signal next to the shutdown one;
+      `POST /api/traces/<id>/stop` (control token, origin check, no run slot taken) aborts that run only —
+      202 `stopping`, then 200 `stopping` / `not running`, so a repeat is harmless — and the trace response says
+      `stoppable` / `stopping` for the page's **Stop run** button. The workflow engine starts no step once its
+      signal is aborted (also between steps), the step in flight ends `aborted` (usage the provider reported
+      stays booked), and the run ends `workflow.end` `stopped` (`WorkflowResult.stopped`); a stop after every
+      step finished changes nothing. The checkpoint keeps what finished, so Retry unfinished steps reuses it;
+      the trace shows "stopped" (header chip, step rows, "Run stopped" callout with the retry button) and
+      stopped steps' stand-ins say "was stopped". Tests (two runs at once, stop one, repeat, retry; a single
+      agent run; the engine between steps) fail on the old code; checked in Chromium.
 
 ## Later / ideas
 

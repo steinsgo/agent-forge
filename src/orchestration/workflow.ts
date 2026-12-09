@@ -143,6 +143,8 @@ export interface WorkflowResult {
   order: string[][];
   /** Set when the last checkpoint save failed: progress on disk is stale or missing. */
   checkpointError?: string;
+  /** The run was stopped (its signal aborted): steps not yet started did not run, the one in flight ended early. */
+  stopped?: true;
 }
 
 export interface WorkflowRunOptions {
@@ -221,7 +223,7 @@ export class Workflow {
     const started = Date.now();
     return this.execute(runtime, task, traceId, events, opts).then(
       (r) => {
-        events.emit({ type: "workflow.end", workflow: this.name, status: r.status, durationMs: Date.now() - started });
+        events.emit({ type: "workflow.end", workflow: this.name, status: r.stopped ? "stopped" : r.status, durationMs: Date.now() - started });
         const t = meter.stop();
         return { ...r, traceId, totalCostUsd: t.costUsd, totalUsage: t.usage, modelCalls: t.calls, ...(t.simulated ? { simulatedCalls: t.simulated, simulatedCostUsd: t.simulatedCostUsd } : {}) };
       },
@@ -336,7 +338,9 @@ export class Workflow {
       const store = opts.artifacts;
       for (let attempt = 1; attempt <= attemptsAllowed; attempt++) {
         if (opts.signal?.aborted) {
-          lastError = "aborted";
+          // Stopped: no (further) attempt. An attempt that ran keeps its own message.
+          if (!lastError) lastError = opts.signal.reason instanceof Error ? opts.signal.reason.message : "stopped";
+          lastCode ??= "aborted";
           break;
         }
         const attemptStarted = Date.now();
@@ -384,6 +388,8 @@ export class Workflow {
 
     while (pending.size > 0 || running.size > 0) {
       for (const id of [...pending]) {
+        // Stopped: nothing new starts; the steps in flight end (their runs see the same signal).
+        if (opts.signal?.aborted) break;
         if (running.size >= limit) break;
         if (!ready(id)) continue;
         pending.delete(id);
@@ -395,14 +401,17 @@ export class Workflow {
     }
 
     await saving;
-    const status = Object.values(results).some((r) => r.status === "error") ? "error" : "ok";
+    // A stop that came after every step had finished changes nothing.
+    const stopped = opts.signal?.aborted === true && (pending.size > 0 || Object.values(results).some((r) => r.status === "error" && r.errorCode === "aborted"));
+    const status = stopped || Object.values(results).some((r) => r.status === "error") ? "error" : "ok";
+    const end = { ...(checkpointError !== undefined ? { checkpointError } : {}), ...(stopped ? { stopped: true as const } : {}) };
     if (this.outputs.length) {
       const outputs = resolveOutputs(this.outputs, results);
       const output = outputs
         .filter((o) => o.status === "final" && o.type === "text")
         .map((o) => o.text ?? "")
         .join("\n\n");
-      return { status, output, outputs, nodes: results, order: this.layers, ...(checkpointError !== undefined ? { checkpointError } : {}) };
+      return { status, output, outputs, nodes: results, order: this.layers, ...end };
     }
     const dependedOn = new Set([...this.nodes.values()].flatMap((n) => n.deps ?? []));
     const sinks = [...this.nodes.keys()].filter((id) => !dependedOn.has(id));
@@ -411,7 +420,7 @@ export class Workflow {
       .filter((r): r is NodeResult => r?.status === "ok")
       .map((r) => r.output ?? "")
       .join("\n\n");
-    return { status, output, nodes: results, order: this.layers, ...(checkpointError !== undefined ? { checkpointError } : {}) };
+    return { status, output, nodes: results, order: this.layers, ...end };
   }
 }
 
@@ -435,7 +444,13 @@ export function resolveOutputs(outputs: readonly DeclaredOutput[], results: Reco
       else resolved.push({ ...base, type: "image", status: "missing", reason: `${o.node} finished without saving an image`, ...unattached });
       continue;
     }
-    const reason = !r ? `${o.node} did not run` : r.status === "error" ? `${o.node} failed${r.error ? `: ${r.error}` : ""}` : `${o.node} was skipped: ${r.error ?? "dependency did not succeed"}`;
+    const reason = !r
+      ? `${o.node} did not run`
+      : r.status === "error" && r.errorCode === "aborted"
+        ? `${o.node} was stopped before it finished`
+        : r.status === "error"
+          ? `${o.node} failed${r.error ? `: ${r.error}` : ""}`
+          : `${o.node} was skipped: ${r.error ?? "dependency did not succeed"}`;
     let stoodIn = false;
     for (const f of o.fallback) {
       const rf = results[f];

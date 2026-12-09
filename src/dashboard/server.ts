@@ -371,6 +371,16 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
   /** Start a job in the slot guardMutation reserved. */
   /** Checkpoint files of the workflow runs in flight: one run per (workflow, task) at a time. */
   const runningCheckpoints = new Set<string>();
+  /**
+   * Runs this dashboard started that are still going, by trace id. Each has its own signal (as well as
+   * the dashboard's shutdown): POST /api/traces/<id>/stop stops that run alone.
+   */
+  const stoppable = new Map<string, { controller: AbortController; stopping: boolean }>();
+  const runSignal = (traceId: string): AbortSignal => {
+    const controller = new AbortController();
+    stoppable.set(traceId, { controller, stopping: false });
+    return AbortSignal.any([shutdown.signal, controller.signal]);
+  };
   const startJob = (fn: () => Promise<unknown>) => {
     const job = fn()
       .catch((err: unknown) => broadcast({ type: "log", level: "error", message: `dashboard run failed: ${errorMessage(err)}`, ts: new Date().toISOString() }))
@@ -381,7 +391,8 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
     jobs.add(job);
   };
 
-  const guardMutation = (req: IncomingMessage, res: ServerResponse, host: string): boolean => {
+  /** Runs on, a valid control token, a same-origin request (or none): what every control action needs. */
+  const authorized = (req: IncomingMessage, res: ServerResponse, host: string): boolean => {
     if (!runsEnabled) {
       sendJson(res, 403, { error: "runs are disabled; start the dashboard with --allow-runs" });
       return false;
@@ -399,6 +410,11 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
       sendJson(res, 403, { error: "cross-origin request rejected" });
       return false;
     }
+    return true;
+  };
+  /** A control action that starts a run: authorized, and a free slot (reserved here). */
+  const guardMutation = (req: IncomingMessage, res: ServerResponse, host: string): boolean => {
+    if (!authorized(req, res, host)) return false;
     if (active >= maxConcurrent) {
       sendJson(res, 429, { error: `too many runs in flight (max ${maxConcurrent})` });
       return false;
@@ -416,6 +432,18 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
     if (!allowedHosts.has(hostHeader.toLowerCase())) return sendJson(res, 421, { error: "unexpected Host header" });
     if (req.method === "POST") {
       try {
+        const stop = /^\/api\/traces\/([A-Za-z0-9_-][A-Za-z0-9_.-]{0,127})\/stop$/.exec(p);
+        if (stop) {
+          // Stop one run this dashboard started; the others and the dashboard go on. Asking twice is harmless.
+          if (!authorized(req, res, hostHeader)) return;
+          const id = stop[1] as string;
+          const run = stoppable.get(id);
+          if (!run) return sendJson(res, 200, { traceId: id, status: "not running" });
+          if (run.stopping) return sendJson(res, 200, { traceId: id, status: "stopping" });
+          run.stopping = true;
+          run.controller.abort(new Error("stopped from the dashboard"));
+          return sendJson(res, 202, { traceId: id, status: "stopping" });
+        }
         if (p === "/api/runs") {
           if (!guardMutation(req, res, hostHeader)) return;
           let started = false;
@@ -436,7 +464,8 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
               spec.context = presetContextPolicy(context as Exclude<ContextPreset, "server">);
             }
             if (closing) return sendJson(res, 503, { error: "the dashboard is shutting down" });
-            startJob(() => forge.run(spec, task, { traceId, signal: shutdown.signal }));
+            const signal = runSignal(traceId);
+            startJob(() => forge.run(spec, task, { traceId, signal }).finally(() => stoppable.delete(traceId)));
             started = true;
             return sendJson(res, 202, { traceId, status: "started" });
           } finally {
@@ -478,13 +507,16 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             if (closing) return sendJson(res, 503, { error: "the dashboard is shutting down" });
             if (!resume) await checkpoint.clear();
             runningCheckpoints.add(checkpoint.file);
+            const signal = runSignal(traceId);
             startJob(async () => {
               try {
                 const artifacts = fileArtifactStore({ root: paths.root, forgeDir: paths.forgeDir });
-                const r = await workflow.run(forge.runtime, task, { traceId, signal: shutdown.signal, checkpoint, artifacts, nodeSettings: settings, ...(def.concurrency ? { concurrency: def.concurrency } : {}) });
+                // A stopped run keeps its checkpoint: "Retry unfinished steps" goes on from it.
+                const r = await workflow.run(forge.runtime, task, { traceId, signal, checkpoint, artifacts, nodeSettings: settings, ...(def.concurrency ? { concurrency: def.concurrency } : {}) });
                 if (r.status === "ok") await checkpoint.clear();
               } finally {
                 runningCheckpoints.delete(checkpoint.file);
+                stoppable.delete(traceId);
               }
             });
             started = true;
@@ -679,7 +711,9 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
       if (p.startsWith("/api/traces/")) {
         const id = decodeURIComponent(p.slice("/api/traces/".length));
         if (!/^[A-Za-z0-9_.-]+$/.test(id)) return sendJson(res, 400, { error: "invalid trace id" });
-        return sendJson(res, 200, await api.trace(id));
+        // A run this dashboard started and is still going can be stopped from its trace page.
+        const run = runsEnabled ? stoppable.get(id) : undefined;
+        return sendJson(res, 200, { ...(await api.trace(id)), ...(run ? (run.stopping ? { stopping: true } : { stoppable: true }) : {}) });
       }
       if (p === "/api/evals") {
         const suite = url.searchParams.get("suite") || undefined;

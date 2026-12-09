@@ -83,6 +83,16 @@ side can resume the other's run: `forge workflow list` lists the runs that
 stopped part-way, wherever they started (API: `POST /api/workflows/<name>/runs`
 with `{"task": …, "resume": true}`; one run per workflow and task at a time).
 
+**Stopping one run.** The trace page of a run the dashboard started (a workflow,
+or a single agent run) has **Stop run** while it is going. It stops that run only
+— other runs and the dashboard go on: no further step starts, the step in flight
+ends (its model call or agent CLI process is cancelled; whatever usage it reported
+stays in the ledger and the trace), and the trace ends as **stopped**. Steps that
+finished stay saved, so **Retry unfinished steps** goes on from there under the
+usual checkpoint rules. API: `POST /api/traces/<trace id>/stop` (control token
+required) answers 202 `stopping`, then 200 `stopping` or `not running` — asking
+twice is harmless. Runs started from a terminal are stopped there (Ctrl-C).
+
 A step that failed with a **temporary error on the model API's side** is marked
 so (`errorCode: "backend_transient"` in the node result, "temporary API error"
 in the dashboard). Agent CLIs report these: Claude Code's `API Error: The

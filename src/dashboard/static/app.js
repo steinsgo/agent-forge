@@ -271,6 +271,7 @@ const RUN_STATUS = {
   budget_exceeded: { tone: "serious", icon: "bang", label: "budget exceeded" },
   max_turns: { tone: "warning", icon: "bang", label: "max turns" },
   aborted: { tone: "neutral", icon: "pause", label: "aborted" },
+  stopped: { tone: "neutral", icon: "pause", label: "stopped" },
   running: { tone: "info", icon: "dot", label: "running" },
 };
 const BUDGET_STATE = {
@@ -1774,6 +1775,8 @@ function renderTrace(pg, resp) {
   const worst = (running ? roots.find((r) => r.status === "running") : null) ?? roots.find((r) => r.status !== "ok") ?? lead;
   const wfStart = T.events.find((e) => e.type === "workflow.start");
   const workflow = wfStart?.workflow ?? T.events.find((e) => e.type === "workflow.node" && e.workflow)?.workflow;
+  const wfEnd = T.events.find((e) => e.type === "workflow.end");
+  const stoppedRun = wfEnd?.status === "stopped";
   // A workflow trace is titled by the task the user gave, not the first node's rendered prompt.
   const title = (typeof wfStart?.task === "string" && wfStart.task) || lead?.task || `Trace ${T.traceId}`;
   // While in progress the last event can be seconds old (a model call in flight): tick the clock.
@@ -1798,12 +1801,13 @@ function renderTrace(pg, resp) {
     h(
       "div",
       { class: "trace-chips" },
-      worst ? chip(statusInfo(worst.status), worst.error) : null,
+      stoppedRun ? chip(statusInfo("stopped"), "Stopped from the dashboard: steps not started did not run") : worst ? chip(statusInfo(worst.status), worst.error) : null,
       workflow ? h("span", { class: "tag mono", title: "Started by a workflow" }, `workflow: ${workflow}`) : null,
       h("span", { class: "muted" }, `${rootAgents.join(", ")}${childAgents.length ? ` → ${childAgents.join(", ")}` : ""}`),
       running
         ? h("span", { class: "muted small" }, stale ? `No events for ${fmtDur(quietMs)}: the run may have stopped without finishing` : "In progress — updates live as events arrive")
         : null,
+      resp?.stoppable || resp?.stopping ? stopRunButton(pg, T.traceId, Boolean(resp?.stopping)) : null,
     ),
     h(
       "div",
@@ -1827,15 +1831,52 @@ function renderTrace(pg, resp) {
   if (orphan?.length) sections.append(h("section", { class: "card" }, h("h3", { class: "run-sec-title" }, "Trace-level events"), eventList(pg, T, orphan)));
 
   const failedSteps = workflow && !running ? T.events.filter((e) => e.type === "workflow.node" && e.status === "error" && typeof e.node === "string") : [];
-  const resume = failedSteps.length && typeof wfStart?.task === "string" && wfStart.task ? workflowResumeCallout(workflow, wfStart.task, failedSteps) : null;
+  const resume = (failedSteps.length || stoppedRun) && !running && typeof wfStart?.task === "string" && wfStart.task ? workflowResumeCallout(workflow, wfStart.task, failedSteps, stoppedRun) : null;
   // The results the workflow is for, first: a run that never logged its end is over once it has been quiet a long time.
   const ended = T.events.some((e) => e.type === "workflow.end") || stale || (!running && quietMs > 15 * 60_000);
   const outputs = wfStart ? finalOutputsCard(pg, T, workflowOutputs(T, wfStart, ended)) : null;
   return [head, resume, outputs, waterfallCard(pg, T), compositionCard(pg, T), eventFilters(pg, T, sections), sections].filter(Boolean);
 }
 
-/** A workflow run that failed part-way: finished steps are saved, so offer to run only the rest. */
-function workflowResumeCallout(workflow, task, failedSteps) {
+/** Stop a run this dashboard started: that run only; it winds down and its trace says "stopped". */
+function stopRunButton(pg, traceId, stopping) {
+  if (!forgeToken()) return null;
+  const busy = stopping || pg.stopRequested === traceId;
+  const btn = h("button", { class: "btn btn-stop", type: "button", disabled: busy, title: "Stop this run only: steps that finished stay saved, and Retry unfinished steps goes on from there" }, busy ? "Stopping…" : "Stop run");
+  const msg = formMsg(`stop-${traceId}`);
+  btn.addEventListener("click", async () => {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = "Stopping…";
+    pg.stopRequested = traceId;
+    try {
+      await postJson(`/api/traces/${encodeURIComponent(traceId)}/stop`, {});
+    } catch (err) {
+      pg.stopRequested = undefined;
+      btn.disabled = false;
+      btn.textContent = "Stop run";
+      msg.error(startErrorText(err));
+    }
+  });
+  return h("span", { class: "stop-run" }, btn, msg.el);
+}
+
+/** A workflow run that failed or was stopped part-way: finished steps are saved, so offer to run only the rest. */
+function workflowResumeCallout(workflow, task, failedSteps, stopped = false) {
+  if (stopped) {
+    return h(
+      "div",
+      { class: ["callout", "tone-neutral"] },
+      h("span", { class: "chip-dot" }, icon("pause")),
+      h(
+        "div",
+        null,
+        h("strong", null, "Run stopped"),
+        h("p", null, "Steps that finished are saved and reused: a resumed run does only what did not finish, and does not pay for the rest again."),
+        resumeAction(workflow, task),
+      ),
+    );
+  }
   const names = [...new Set(failedSteps.map((e) => e.node))];
   const transient = failedSteps.some((e) => e.errorCode === "backend_transient");
   return h(
@@ -1933,8 +1974,10 @@ function workflowOutputs(T, wfStart, ended) {
     }
     const reason = !e
       ? `${o.node} did not run`
-      : e.status === "error"
-        ? `${o.node} failed${e.detail ? `: ${e.detail}` : ""}`
+      : e.status === "error" && e.errorCode === "aborted"
+        ? `${o.node} was stopped before it finished`
+        : e.status === "error"
+          ? `${o.node} failed${e.detail ? `: ${e.detail}` : ""}`
         : e.status === "skipped"
           ? `${o.node} was skipped: ${e.detail || "dependency did not succeed"}`
           : `${o.node} did not finish`;
@@ -2812,13 +2855,14 @@ function eventRow(pg, T, it) {
         h(
           "div",
           { class: "ev-line" },
-          h("span", { class: "ev-title" }, `${e.workflow} ${e.status === "ok" ? "finished" : "ended with a failed step"}`),
-          chip(statusInfo(e.status === "ok" ? "ok" : "error")),
+          h("span", { class: "ev-title" }, `${e.workflow} ${e.status === "ok" ? "finished" : e.status === "stopped" ? "was stopped" : "ended with a failed step"}`),
+          chip(statusInfo(e.status === "ok" ? "ok" : e.status === "stopped" ? "stopped" : "error")),
           h("span", { class: "muted" }, fmtDur(num(e.durationMs))),
         ),
       );
     case "workflow.node": {
-      const tone = { start: "info", ok: "good", error: "critical", skipped: "neutral" }[e.status] ?? "neutral";
+      const stoppedNode = e.status === "error" && e.errorCode === "aborted";
+      const tone = stoppedNode ? "neutral" : ({ start: "info", ok: "good", error: "critical", skipped: "neutral" }[e.status] ?? "neutral");
       const row = evRow(
         T,
         "other",
@@ -2831,7 +2875,7 @@ function eventRow(pg, T, it) {
             "div",
             { class: "ev-line" },
             h("span", { class: "ev-title" }, `${e.workflow} › ${e.node}`),
-            chip({ tone, icon: tone === "good" ? "check" : tone === "critical" ? "cross" : "dot", label: e.status }),
+            chip({ tone, icon: stoppedNode ? "pause" : tone === "good" ? "check" : tone === "critical" ? "cross" : "dot", label: stoppedNode ? "stopped" : e.status }),
             e.errorCode === "backend_transient" ? chip(STEP_STATE.transient, "A temporary failure on the model API's side: running the step again usually works") : null,
           ),
           e.detail ? h("p", { class: "ev-text" }, e.detail) : null,
@@ -3484,6 +3528,7 @@ const STEP_STATE = {
   ok: { tone: "good", icon: "check", label: "done" },
   error: { tone: "critical", icon: "cross", label: "failed" },
   transient: { tone: "warning", icon: "bang", label: "temporary API error" },
+  stopped: { tone: "neutral", icon: "pause", label: "stopped" },
   skipped: { tone: "neutral", icon: "dot", label: "skipped" },
   pending: { tone: "neutral", icon: "dot", label: "not run" },
 };
@@ -3496,7 +3541,7 @@ function unfinishedRuns(w) {
     const nodes = u.nodes.filter((n) => n && typeof n.id === "string");
     const todo = nodes.filter((n) => n.status !== "ok").length;
     const steps = nodes.map((n) => {
-      const state = n.status === "error" && n.errorCode === "backend_transient" ? "transient" : STEP_STATE[n.status] ? n.status : "pending";
+      const state = n.status === "error" && n.errorCode === "backend_transient" ? "transient" : n.status === "error" && n.errorCode === "aborted" ? "stopped" : STEP_STATE[n.status] ? n.status : "pending";
       const info = STEP_STATE[state];
       return chip({ ...info, label: `${n.id}: ${info.label}` }, typeof n.error === "string" ? truncate(n.error, 400) : undefined);
     });

@@ -127,7 +127,13 @@ export type ForgeEventBody =
       /** With "ok", an attach step: files it could not take in, and why. */
       unattached?: { file: string; reason: string }[];
     }
-  | { type: "workflow.end"; workflow: string; status: "ok" | "error"; durationMs: number }
+  | {
+      type: "workflow.end";
+      workflow: string;
+      /** "stopped": its signal aborted (a stop from the dashboard): steps not started did not run. */
+      status: "ok" | "error" | "stopped";
+      durationMs: number;
+    }
   | {
       type: "log";
       level: "debug" | "info" | "warn" | "error";

@@ -3226,3 +3226,21 @@ kbd {
 .fo-figure {
   align-content: start;
 }
+
+/* ---------------------------------------------------------------- trace: stop a run */
+
+.stop-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.btn-stop {
+  border-color: color-mix(in srgb, var(--critical) 45%, var(--border-2));
+  color: var(--critical);
+}
+
+.btn-stop:hover {
+  background: color-mix(in srgb, var(--critical) 8%, var(--surface));
+}
