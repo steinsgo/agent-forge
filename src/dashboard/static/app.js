@@ -1975,6 +1975,7 @@ function renderTrace(pg, resp) {
             : null,
       workflow ? h("span", { class: "tag mono", title: "Started by a workflow" }, `workflow: ${workflow}`) : null,
       rerunTag(wfStart),
+      givenTag(wfStart),
       h("span", { class: "muted" }, `${rootAgents.join(", ")}${childAgents.length ? ` → ${childAgents.join(", ")}` : ""}`),
       running
         ? h("span", { class: "muted small" }, stale ? `No events for ${fmtDur(quietMs)}: the run may have stopped without finishing` : "In progress — updates live as events arrive")
@@ -3035,6 +3036,12 @@ function runSection(pg, T, run, depth) {
 }
 
 /** "re-run of <trace> · steps" on a run that re-ran steps of an earlier one, with the notes it added. */
+/** "given: draft" on a run that started from text written by hand for those steps (they did not run). */
+function givenTag(wfStart) {
+  const given = Array.isArray(wfStart?.given) ? wfStart.given.filter((s) => typeof s === "string") : [];
+  return given.length ? h("span", { class: "tag", title: `${given.join(", ")}: text given by hand for this run (${given.length === 1 ? "that step" : "those steps"} did not run)` }, `given: ${given.join(", ")}`) : null;
+}
+
 function rerunTag(wfStart) {
   const r = wfStart?.rerunOf;
   if (!r || typeof r.traceId !== "string") return null;

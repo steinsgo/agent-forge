@@ -76,7 +76,7 @@ forge runs && forge trace latest              # what happened, and what it cost
 | `forge init [--template team\|cross-vendor]` | create `.forge/` (agents, budgets, gitignore for runtime data) |
 | `forge run "<task>"` | run an agent (`--agent`, `--model`, `--context off\|light\|balanced\|aggressive\|server`, `--budget-usd`, `--timeout`, `--cache-ttl 1h`, `--allow-write`, `--allow-exec`, `--yes`, `--json`; `--provider anthropic\|openai\|echo\|claude-code\|codex\|gemini`, `--access read-only\|workspace-write\|full` for agent CLIs) |
 | `forge chat` | interactive session in one trace (`/new`, `/cost`, `/exit`) |
-| `forge workflow list\|show\|run` | declarative YAML workflows (`--resume` after a failure, `--rerun <step>` to redo one step of a finished run and reuse the rest; declared final outputs printed, images saved with the trace) |
+| `forge workflow list\|show\|run` | declarative YAML workflows (`--resume` after a failure, `--rerun <step>` to redo one step of a finished run and reuse the rest, `--edit review=@post.md` to fix its text by hand and redo only what follows, `--given draft=@mine.md` to start from your own text; declared final outputs printed, images saved with the trace) |
 | `forge eval list\|run\|history\|show\|compare\|add` | eval suites in `.forge/evals/*.yaml`: pass rate, cost and tokens per case, run-to-run comparison; `--model a,b --context x,y --skills on,off` compares side by side (`--repeat`, `--max-cost`, `--label`; for CI `--junit`, `--baseline` with `--max-cost-increase` / `--max-token-increase` gates); `add --from-trace latest` turns a real run into a case |
 | `forge new agent\|workflow\|eval\|skill\|plugin <name>` | a commented starting point that loads as written; `plugin` makes a shareable Claude Code-format plugin folder |
 | `forge agents [import <dir>\|export]` | agent definitions in `.forge/agents/*.md`; `import .claude/agents` converts Claude Code subagents, `export` writes them back as subagents |
@@ -277,7 +277,7 @@ The full model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model).
 |-----|---------------|
 | [Architecture](docs/ARCHITECTURE.md) | modules, data flow, the safety model |
 | [Skills](docs/SKILLS.md) | progressive loading, writing and installing skills |
-| [Workflows](docs/WORKFLOWS.md) | YAML workflows, checkpoints, resume, re-runs, final outputs, cover and card images |
+| [Workflows](docs/WORKFLOWS.md) | YAML workflows, checkpoints, resume, re-runs, hand edits and your own text, final outputs, cover and card images |
 | [Evals](docs/EVALS.md) | suites, checks, the LLM judge, comparisons, CI |
 | [Providers](docs/PROVIDERS.md) | Anthropic, OpenAI-compatible and offline providers, prices |
 | [Backends](docs/BACKENDS.md) | Claude Code, Codex CLI and Gemini CLI as backends, access modes |

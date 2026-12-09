@@ -76,7 +76,7 @@ forge runs && forge trace latest              # 发生了什么、花了多少�
 | `forge init [--template team\|cross-vendor]` | 创建 `.forge/`（agent、预算、运行时数据的 gitignore） |
 | `forge run "<任务>"` | 运行一个 agent（`--agent`、`--model`、`--context off\|light\|balanced\|aggressive\|server`、`--budget-usd`、`--timeout`、`--cache-ttl 1h`、`--allow-write`、`--allow-exec`、`--yes`、`--json`；`--provider anthropic\|openai\|echo\|claude-code\|codex\|gemini`，agent CLI 还可用 `--access read-only\|workspace-write\|full`） |
 | `forge chat` | 在同一条 trace 里多轮对话（`/new`、`/cost`、`/exit`） |
-| `forge workflow list\|show\|run` | 声明式 YAML 工作流（失败后 `--resume` 续跑；`--rerun <步骤>` 只重做已完成运行中的某一步，其余结果复用） |
+| `forge workflow list\|show\|run` | 声明式 YAML 工作流（失败后 `--resume` 续跑；`--rerun <步骤>` 只重做已完成运行中的某一步，其余结果复用；`--edit review=@post.md` 手动改稿后只重做其后的步骤；`--given draft=@mine.md` 从你自己的文稿开始） |
 | `forge eval list\|run\|history\|show\|compare\|add` | `.forge/evals/*.yaml` 里的评测套件：每个用例的通过率、成本和 token，以及前后两次运行的对比；`--model a,b --context x,y --skills on,off` 并排比较（`--repeat`、`--max-cost`、`--label`；CI 用 `--junit`，以及 `--baseline` 配合 `--max-cost-increase` / `--max-token-increase` 门禁）；`add --from-trace latest` 把一次真实运行变成用例 |
 | `forge new agent\|workflow\|eval\|skill\|plugin <名字>` | 带注释、按原样就能加载的模板；`plugin` 生成可分享的 Claude Code 格式插件文件夹 |
 | `forge agents [import <目录>\|export]` | `.forge/agents/*.md` 里的 agent 定义；`import .claude/agents` 转换 Claude Code 的 subagent，`export` 再写回 subagent |
@@ -275,7 +275,7 @@ await forge.close();
 |------|------|
 | [Architecture](docs/ARCHITECTURE.md) | 模块、数据流、安全模型 |
 | [Skills](docs/SKILLS.md) | 渐进式加载，编写和安装技能 |
-| [Workflows](docs/WORKFLOWS.md) | YAML 工作流、断点、续跑、单步重跑、最终产出、封面图与图文卡片 |
+| [Workflows](docs/WORKFLOWS.md) | YAML 工作流、断点、续跑、单步重跑、手动改稿与自带文稿、最终产出、封面图与图文卡片 |
 | [Evals](docs/EVALS.md) | 评测套件、检查项、LLM 评审、对比、CI |
 | [Providers](docs/PROVIDERS.md) | Anthropic、OpenAI 兼容和离线 provider，价格 |
 | [Backends](docs/BACKENDS.md) | 把 Claude Code、Codex CLI、Gemini CLI 当作后端，访问模式 |
