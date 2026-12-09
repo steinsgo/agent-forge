@@ -638,6 +638,13 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       on the old code (dashboard runs, resume after an agent edit, fake Codex/Gemini/Claude Code through the
       CLI); Chromium check of the form (light/dark, phone width) and the trace. Not verified against live
       backends: whether a given Codex model takes `xhigh`/`max`, and account availability of any model.
+- [x] 145. Issue #4 (a CJK cover title ending in one character, `跨模型任务，/每一步都查得/清`): line breaking
+      now works on break positions, so an orphaned last line is mended by moving the break before it back a
+      word (same size; never an author's own line break; the moved words must fit), else by a size up to 15%
+      smaller without one; the first fit stands only when neither helps. The issue's input now gives
+      `跨模型任务，/每一步都/查得清` at 140 px. Over 222 test layouts (three sources, 4–40 characters, with and
+      without a subtitle) the old code left 6 orphans and the new none, text unchanged. Regression tests on
+      `renderCoverSvg`'s lines fail on the old code; explicit breaks and truncation are covered too.
 
 ## Later / ideas
 

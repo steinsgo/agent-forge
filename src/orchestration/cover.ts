@@ -219,51 +219,113 @@ interface Line {
   em: number;
 }
 
-/** Greedy line breaking of `text` (newlines kept) into lines at most `maxEm` wide. */
-export function wrapText(text: string, maxEm: number): Line[] {
-  const lines: Line[] = [];
-  for (const paragraph of text.split("\n")) {
-    let cur: Token[] = [];
-    let curEm = 0;
-    const flush = () => {
-      while (cur.length && cur[cur.length - 1]?.space) curEm -= (cur.pop() as Token).em;
-      if (cur.length) lines.push({ text: cur.map((t) => t.text).join(""), em: curEm });
-      cur = [];
-      curEm = 0;
-    };
-    for (const t of tokenize(paragraph)) {
-      if (t.space) {
-        if (cur.length) {
-          cur.push(t);
-          curEm += t.em;
-        }
-        continue;
-      }
-      if (cur.length && curEm + t.em > maxEm) flush();
-      if (t.em > maxEm) {
-        const pieces = hardSplit(t, maxEm);
-        pieces.slice(0, -1).forEach((p) => lines.push({ text: p.text, em: p.em }));
-        const last = pieces[pieces.length - 1] as Token;
-        cur = [last];
-        curEm = last.em;
-        continue;
-      }
-      cur.push(t);
-      curEm += t.em;
-    }
-    flush();
-  }
-  return lines;
+/** A wrapped block as breaks over each paragraph's tokens: a line is tokens [start, end) of one paragraph. */
+interface Layout {
+  paras: Token[][];
+  spans: { para: number; start: number; end: number }[];
 }
 
-/** The largest font size from `max` down to `min` at which `text` fits in `maxLines`; at `min`, cut with "…". */
+/** Greedy line breaking into lines at most `maxEm` wide; the author's newlines are kept. */
+function layout(text: string, maxEm: number): Layout {
+  const paras: Token[][] = [];
+  const spans: Layout["spans"] = [];
+  text.split("\n").forEach((paragraph, para) => {
+    // A word wider than a whole line is split into line-sized pieces first.
+    const toks = tokenize(paragraph).flatMap((t) => (!t.space && t.em > maxEm ? hardSplit(t, maxEm) : [t]));
+    paras.push(toks);
+    let start = -1;
+    let end = -1;
+    let em = 0;
+    toks.forEach((t, i) => {
+      if (t.space) {
+        if (start >= 0) em += t.em; // between two words of the line, if a word follows
+        return;
+      }
+      if (start >= 0 && em + t.em > maxEm) {
+        spans.push({ para, start, end });
+        start = -1;
+      }
+      if (start < 0) {
+        start = i;
+        em = 0;
+      }
+      em += t.em;
+      end = i + 1;
+    });
+    if (start >= 0) spans.push({ para, start, end });
+  });
+  return { paras, spans };
+}
+
+function lineOf(l: Layout, span: Layout["spans"][number]): Line {
+  const toks = (l.paras[span.para] ?? []).slice(span.start, span.end);
+  return { text: toks.map((t) => t.text).join(""), em: toks.reduce((a, t) => a + t.em, 0) };
+}
+
+/** Greedy line breaking of `text` (newlines kept) into lines at most `maxEm` wide. */
+export function wrapText(text: string, maxEm: number): Line[] {
+  const l = layout(text, maxEm);
+  return l.spans.map((s) => lineOf(l, s));
+}
+
+/** A last line of a single character (closing punctuation aside) reads as an orphan. */
+function isOrphan(lines: readonly Line[]): boolean {
+  const last = lines[lines.length - 1];
+  if (lines.length < 2 || !last) return false;
+  const core = [...segmenter.segment(last.text)].map((s) => s.segment).filter((g) => g.trim() !== "" && !NO_LINE_START.has(g));
+  return core.length <= 1;
+}
+
+/**
+ * Mend an orphaned last line by moving the break before it back, a word at a time: the words
+ * taken from the line above must fit on the last line, that line must keep a word, and an
+ * author's own line break is never moved. Undefined when no such break mends it.
+ */
+function mendOrphan(l: Layout, maxEm: number): Line[] | undefined {
+  const n = l.spans.length;
+  const prev = l.spans[n - 2];
+  const last = l.spans[n - 1];
+  if (!prev || !last || prev.para !== last.para) return undefined;
+  const toks = l.paras[prev.para] ?? [];
+  const wordBefore = (i: number) => {
+    let j = i - 1;
+    while (j >= prev.start && toks[j]?.space) j--;
+    return j;
+  };
+  let cut = last.start;
+  for (;;) {
+    const j = wordBefore(cut);
+    if (j <= prev.start) return undefined; // the line above would be left empty
+    cut = j;
+    const moved = lineOf(l, { para: last.para, start: cut, end: last.end });
+    if (moved.em > maxEm) return undefined;
+    const lines = [...l.spans.slice(0, n - 2).map((s) => lineOf(l, s)), lineOf(l, { para: prev.para, start: prev.start, end: wordBefore(cut) + 1 }), moved];
+    if (!isOrphan(lines)) return lines;
+  }
+}
+
+/**
+ * The largest font size from `max` down to `min` at which `text` fits in `maxLines`, with
+ * balanced lines and no orphaned last character: one is mended by moving a break (same
+ * size), else a size up to 15% smaller that has none is used; failing both, the first fit
+ * stands. Nothing fits at `min`: cut with "…".
+ */
 function fitText(text: string, widthPx: number, sizes: { max: number; min: number }, maxLines: number, widthFactor: number): { size: number; lines: Line[] } {
   const step = Math.max(1, Math.round((sizes.max - sizes.min) / 12));
+  let first: { size: number; lines: Line[] } | undefined;
   for (let size = sizes.max; size >= sizes.min; size -= step) {
+    if (first && size < first.size * 0.85) break;
     const maxEm = widthPx / (size * widthFactor);
     const lines = wrapText(text, maxEm);
-    if (lines.length <= maxLines) return { size, lines: balance(text, lines, maxEm) };
+    if (lines.length > maxLines) continue;
+    const balanced = balance(text, lines.length, maxEm);
+    const balancedLines = balanced.spans.map((s) => lineOf(balanced, s));
+    if (!isOrphan(balancedLines)) return { size, lines: balancedLines };
+    const mended = mendOrphan(balanced, maxEm);
+    if (mended) return { size, lines: mended };
+    first ??= { size, lines: balancedLines };
   }
+  if (first) return first;
   const size = sizes.min;
   const maxEm = widthPx / (size * widthFactor);
   const lines = wrapText(text, maxEm).slice(0, maxLines);
@@ -279,18 +341,18 @@ function fitText(text: string, widthPx: number, sizes: { max: number; min: numbe
 
 /**
  * Even out the lines of a wrapped block (as CSS `text-wrap: balance` does): the narrowest
- * width that still gives the same number of lines, so a title does not end in an orphan.
+ * width that still gives the same number of lines.
  */
-function balance(text: string, lines: Line[], maxEm: number): Line[] {
-  if (lines.length < 2) return lines;
+function balance(text: string, count: number, maxEm: number): Layout {
+  if (count < 2) return layout(text, maxEm);
   let lo = 0;
   let hi = maxEm;
   while (hi - lo > 0.05) {
     const mid = (lo + hi) / 2;
-    if (wrapText(text, mid).length <= lines.length) hi = mid;
+    if (layout(text, mid).spans.length <= count) hi = mid;
     else lo = mid;
   }
-  return wrapText(text, hi);
+  return layout(text, hi);
 }
 
 // ---------------------------------------------------------------- the cover

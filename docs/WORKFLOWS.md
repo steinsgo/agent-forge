@@ -234,9 +234,11 @@ The cover is an SVG: the title (large, bold), a short accent bar, the subtitle,
 an optional `kicker` label in a pill above the title and a `footer` line, on one
 of five themes (`warm` — the default —, `cool`, `mint`, `dark`, `mono`). Text is
 wrapped and sized to fit: CJK text breaks between words (Node's ICU
-dictionaries), closing punctuation never starts a line, lines are balanced so a
-title does not end in a lone character, and a title too long even at the
-smallest size is cut with `…`. The JSON may be the whole answer, a fenced
+dictionaries), closing punctuation never starts a line, lines are balanced, and
+a title never ends in a lone character when that can be helped: the break before
+it moves back a word (`跨模型任务，/每一步都/查得清`, not `…/每一步都查得/清`), else
+a size up to 15% smaller is used; a line break you wrote yourself is kept. A
+title too long even at the smallest size is cut with `…`. The JSON may be the whole answer, a fenced
 ```` ```json ```` block, or embedded in prose; unknown keys are ignored, an
 unknown theme falls back to `warm`, and no JSON or no `title` fails the step
 (its stand-in — the designer's answer — then shows as partial).

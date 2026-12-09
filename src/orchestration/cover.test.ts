@@ -69,6 +69,36 @@ describe("cover fields from a model's answer", () => {
   });
 });
 
+/** The title's lines as the SVG draws them. */
+const titleLines = (svg: string) => [...svg.matchAll(/<text[^>]+font-weight="800"[^>]*>(.*?)<\/text>/g)].map((m) => m[1] ?? "");
+
+describe("cover titles without an orphaned last character (issue #4)", () => {
+  it("moves a break instead of leaving one character on the last line", () => {
+    const svg = renderCoverSvg({ title: "跨模型任务，每一步都查得清", subtitle: "本地仪表盘看 trace，失败后从断点续跑", theme: "cool" }, { width: 1080, height: 1440 });
+    expect(titleLines(svg)).toEqual(["跨模型任务，", "每一步都", "查得清"]);
+    expect(svg).toContain('font-size="140" font-weight="800"'); // at the size it fits, not smaller
+  });
+
+  it("keeps every title whole and orphan-free across lengths, with and without a subtitle", () => {
+    const source = "跨模型任务，每一步都查得清楚明白，本地仪表盘看每一次调用的花费和结果，失败后从断点续跑不浪费";
+    for (let len = 4; len <= source.length; len++) {
+      for (const subtitle of [undefined, "副标题在这里"]) {
+        const title = source.slice(0, len);
+        const lines = titleLines(renderCoverSvg({ title, ...(subtitle ? { subtitle } : {}) }));
+        expect(lines.join(""), title).toBe(title);
+        const last = [...(lines.at(-1) ?? "")].filter((c) => !"，。！？、".includes(c));
+        if (lines.length > 1) expect(last.length, `${title} → ${JSON.stringify(lines)}`).toBeGreaterThan(1);
+      }
+    }
+  });
+
+  it("never moves the author's own line break, and still cuts a title too long for the cover", () => {
+    expect(titleLines(renderCoverSvg({ title: "春季新品\n到" }))).toEqual(["春季新品", "到"]);
+    const long = titleLines(renderCoverSvg({ title: "很长的标题".repeat(40) }));
+    expect(long.at(-1)?.endsWith("…")).toBe(true);
+  });
+});
+
 describe("renderCoverSvg", () => {
   it("draws a standalone SVG of the requested size with every field, escaped", () => {
     const svg = renderCoverSvg({ title: 'Tom & Jerry <script>alert("x")</script>', subtitle: "It's back", kicker: "New", footer: "@shop", theme: "dark" }, { width: 1080, height: 1440 });
