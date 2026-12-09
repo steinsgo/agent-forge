@@ -322,11 +322,15 @@ async function runTaskList(args: CommandArgs, io: Io, def: WorkflowFile, taskPar
   const bytes = await readFile(path);
   // UTF-16 (Windows PowerShell's > writes it) would run garbled tasks, each a paid run.
   if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff) || bytes.includes(0)) throw new ValidationError(`--tasks: ${file} is not UTF-8 text (save it as UTF-8)`);
-  const tasks = bytes
-    .toString("utf8")
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#"));
+  // A tab (a list pasted from a spreadsheet) is a space; other control or text-direction characters are refused:
+  // the command printed to finish a run must give back the very same task.
+  const tasks: string[] = [];
+  for (const [i, raw] of bytes.toString("utf8").split(/\r?\n/).entries()) {
+    const line = raw.replace(/\t/g, " ").trim();
+    if (!line || line.startsWith("#")) continue;
+    if (terminalSafe(line) !== line) throw new ValidationError(`--tasks: line ${i + 1} of ${file} has a control or text-direction character: ${terminalSafe(cutChars(line, 60))}`);
+    tasks.push(line);
+  }
   if (!tasks.length) throw new ValidationError(`--tasks: ${file} has no tasks (one per line; # starts a comment)`);
   if (tasks.length > TASKS_MAX) throw new ValidationError(`--tasks: at most ${TASKS_MAX} tasks in one command (${file} has ${tasks.length})`);
   // A run's progress is saved under its workflow and task: the same task twice would share it.
@@ -396,6 +400,7 @@ async function runTaskList(args: CommandArgs, io: Io, def: WorkflowFile, taskPar
   // the flags that are not saved with its progress (notes and model settings are).
   const unfinished: { task: string; command: string }[] = [];
   const carried = [
+    ...(typeof args.values["root"] === "string" ? [`--root ${shellQuote(resolve(io.cwd, args.values["root"] as string))}`] : []),
     ...(["provider", "access", "concurrency"] as const).flatMap((f) => (typeof args.values[f] === "string" ? [`--${f} ${shellQuote(args.values[f] as string)}`] : [])),
     ...(args.values["yes"] ? ["--yes"] : []),
     ...(save !== undefined && args.values["png"] ? ["--png"] : []),

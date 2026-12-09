@@ -81,18 +81,37 @@ export async function saveOutputs(
   if (!force && (await readdir(dir)).length) throw new ValidationError(`${dir} is not empty (--force writes into it)`);
   const real = await realpath(dir);
   const list = savedListPath(paths, real);
+  const here = await lstat(real, { bigint: true });
+  const folder = { dev: here.dev.toString(), ino: here.ino.toString() };
   if (force) {
-    // Exactly the files an earlier save from this workspace wrote here go first (forge keeps their names under
-    // .forge/saves): a partial stand-in left next to this run's final text would read as part of it. Any other
-    // file in the folder stays, whatever its name.
+    // Exactly the files an earlier save from this workspace wrote here go first (forge keeps them under
+    // .forge/saves, each with its identity): a partial stand-in left next to this run's final text would read
+    // as part of it. A file changed or replaced since, a folder made anew, and any other file stay.
     const before = await readFile(list, "utf8").then((t) => JSON.parse(t) as unknown, () => undefined);
-    const names = before && typeof before === "object" && (before as { dir?: unknown }).dir === real && Array.isArray((before as { files?: unknown }).files) ? ((before as { files: unknown[] }).files) : [];
-    for (const name of names) {
-      if (typeof name !== "string" || name !== outputFileName(name) || name === "." || name === "..") continue;
-      const s = await lstat(join(dir, name)).catch(() => undefined);
-      if (s && !s.isDirectory()) await unlink(join(dir, name));
+    const rec = before && typeof before === "object" ? (before as { dir?: unknown; folder?: { dev?: unknown; ino?: unknown }; files?: unknown }) : undefined;
+    const same = rec?.dir === real && rec.folder?.dev === folder.dev && rec.folder?.ino === folder.ino && Array.isArray(rec.files);
+    for (const f of same ? (rec?.files as unknown[]) : []) {
+      const e = f && typeof f === "object" ? (f as Partial<SavedFile>) : undefined;
+      if (!e || !plainName(e.name)) continue;
+      const s = await lstat(join(dir, e.name), { bigint: true }).catch(() => undefined);
+      if (!s || s.isDirectory()) continue;
+      if (s.isFile() && s.ino.toString() === e.ino && s.size.toString() === e.size && s.mtimeNs.toString() === e.mtime) {
+        await unlink(join(dir, e.name)).catch((err: NodeJS.ErrnoException) => {
+          if (err.code !== "ENOENT") throw err; // another save removed it first
+        });
+      } else opts.onProblem?.(`${e.name}: kept — it changed after forge saved it there`);
     }
   }
+  // What this save wrote, kept up to date file by file (a save stopped half-way is recorded too), for a later
+  // save into the same folder with --force; never a link followed in .forge.
+  const saved: SavedFile[] = [];
+  const remember = async (name: string) => {
+    const s = await lstat(join(dir, name), { bigint: true });
+    saved.push({ name, ino: s.ino.toString(), size: s.size.toString(), mtime: s.mtimeNs.toString() });
+    await assertRealDirs(paths.root, dirname(list));
+    await mkdir(dirname(list), { recursive: true });
+    await writeFileAtomic(list, `${JSON.stringify({ dir: real, folder, traceId, files: saved })}\n`);
+  };
   const written: string[] = [];
   const used = new Set<string>();
   const put = async (name: string, data: Uint8Array | string): Promise<string> => {
@@ -102,6 +121,7 @@ export async function saveOutputs(
     if (force) await replaceFile(join(dir, n), data);
     else await writeFile(join(dir, n), data, { flag: "wx" });
     written.push(n);
+    await remember(n);
     return n;
   };
   const lines = [r.task, `${r.workflow} · ${traceId}${r.ended ? "" : " · the run had not finished"}`, ""];
@@ -140,11 +160,20 @@ export async function saveOutputs(
       : "SVG images are saved as SVG: --png adds a PNG of each (drawn by Chrome, Chromium or Edge), as the dashboard's Download all (.zip) does.",
   );
   await put("outputs.txt", `${lines.join("\n")}\n`);
-  // What this save wrote, for a later save into the same folder with --force (never a link followed in .forge).
-  await assertRealDirs(paths.root, dirname(list));
-  await mkdir(dirname(list), { recursive: true });
-  await writeFileAtomic(list, `${JSON.stringify({ dir: real, traceId, files: written })}\n`);
   return written;
+}
+
+/** A file a save wrote, with what tells it from a file put there later under the same name. */
+interface SavedFile {
+  name: string;
+  ino: string;
+  size: string;
+  mtime: string;
+}
+
+/** A plain file name: no separator, control character, "." or "..". */
+function plainName(n: unknown): n is string {
+  return typeof n === "string" && n !== "" && n !== "." && n !== ".." && !/[\u0000-\u001f\u007f/\\]/.test(n);
 }
 
 /** Where the names of the files a save wrote into `dir` (its real path) are kept. */

@@ -81,11 +81,14 @@ folder of its own (`01 <task>/`, laid out as **Download all** lays them out:
 `01 Final post.txt`, the images, `outputs.txt`); on a single run, `--save <dir>`
 writes its outputs into that folder. The folder must be new or empty
 (`--force` writes into it, first removing exactly the files an earlier save
-from this workspace wrote there — forge keeps their names in `.forge/saves/`;
-any other file stays, whatever its name). Checked before anything
+from this workspace wrote there — forge keeps each one's name and identity in
+`.forge/saves/`; a file changed since (said as a warning), a folder made anew
+and any other file stay, whatever their names). Checked before anything
 runs, so a run is not paid for and then not saved: a folder that cannot be made
 or written, a link or a file where a task's folder goes, outputs to save, the
-steps `--note` and `--node-model` name. The tasks file must be UTF-8. A run that
+steps `--note` and `--node-model` name. The tasks file must be UTF-8 (a tab
+counts as a space; a line with another control or text-direction character is
+refused, so the command printed to finish its run gives back the same task). A run that
 stops part-way keeps its progress, and the summary names the command that
 finishes it (`forge workflow run <wf> --resume --save '<its folder>' --force
 --provider … -- '<task>'`: the list's provider and run flags, the task after

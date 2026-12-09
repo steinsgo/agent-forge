@@ -1027,6 +1027,17 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       `forge render --force` left `cards-N.png` past a shorter drawing. Known, not fixed: a browser killed at
       the timeout can leave `org.chromium.*` in the temp folder, and a very long TMPDIR makes Chrome fail with
       a cryptic "zygote" message.
+- [x] 185. Fix the twenty-sixth review (a focused read of 184: 8 findings, 2 medium, each reproduced with a
+      script). Medium: `--force` removed by name only, so a file put back under that name, or a folder made
+      anew, lost its files (each saved file is now recorded with its inode, size and mtime, and the folder with
+      its device and inode; only files that still match go, a changed one stays with a warning); a task with a
+      tab printed a finish command that ran another task (a tab is a space now; other control and
+      text-direction characters are refused, with the line). Low: long names forge wrote itself were not
+      removed (names are checked as plain names, not re-cut); a save stopped half-way was never recorded (the
+      record is kept up to date file by file — not tested by interrupting one); a step's text and images under
+      one label shared a row (told apart by kind); `forge render --force` removed a card PNG with no SVG beside
+      it (only next to one that was there); the finish command dropped `--root`; two saves at once could fail
+      on a file the other removed (ENOENT ignored).
 
 ## Later / ideas
 

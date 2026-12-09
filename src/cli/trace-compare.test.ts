@@ -164,6 +164,14 @@ describe("compareRuns rows after the twenty-fourth review", () => {
     expect(c.outputs.map((o) => [o.label, o.same])).toEqual([["Post (research)", true], ["Post (write)", false]]);
   });
 
+  it("keeps a step's text and images apart when they share a label (R26)", () => {
+    const outputs = [{ node: "spec", type: "text", fallback: [], label: "Visual" }, { node: "spec", type: "image", fallback: [], label: "Visual" }];
+    const a = run(0, outputs, [node(1, "spec", { output: "a red square", artifacts: [{ path: "trace_a/v.svg", mime: "image/svg+xml", bytes: 1 }] })]);
+    const b = run(20, outputs, [node(21, "spec", { output: "a blue square", artifacts: [{ path: "trace_b/v.svg", mime: "image/svg+xml", bytes: 1 }] })]);
+    const c = compareRuns({ traceId: "trace_a", events: a }, { traceId: "trace_b", events: b });
+    expect(c.outputs.map((o) => [o.label, o.type])).toEqual([["Visual (spec)", "text"], ["Visual (spec)", "image"]]);
+  });
+
   it("keeps an unlabelled image output on one row when a run could only stand in for it with text", () => {
     const outputs = [{ node: "cover", type: "image", fallback: ["spec"] }];
     const a = run(0, outputs, [node(1, "spec", { output: '{"title":"T"}' }), node(2, "cover", { artifacts: [{ path: "trace_a/cover.svg", mime: "image/svg+xml", bytes: 10 }] })]);

@@ -45,6 +45,10 @@ describe("forge render --png", () => {
     const fewer = await withEnv(["render", "cards", "--text", "one.md", "--force"], fakeChromeEnv());
     expect((await readdir(dir)).filter((f) => f.startsWith("cards-")).sort()).toEqual(["cards-1.png", "cards-1.svg"]);
     expect(fewer.stderr.join("\n")).toContain("removed cards-2.svg, cards-2.png");
+    // A card PNG of your own with no SVG beside it stays (R26).
+    await writeFile(join(dir, "cards-7.png"), "mine");
+    await withEnv(["render", "cards", "--text", "one.md", "--force"], fakeChromeEnv());
+    expect(await readFile(join(dir, "cards-7.png"), "utf8")).toBe("mine");
     // Drawn again without --png: the PNG left from before is not this drawing.
     const again = await withEnv(["render", "cover", "--title", "Autumn", "--force"], fakeChromeEnv());
     expect(again.stderr).toEqual(["note: cover.png is from an earlier drawing, not this one (--png draws it again)"]);

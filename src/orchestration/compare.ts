@@ -250,7 +250,10 @@ export function compareRuns(first: { traceId: string; events: readonly ForgeEven
   // A label two outputs of one run share (allowed): told apart by their step.
   const shared = (s: Side, label: string) => (s.start.outputs ?? []).filter((d) => d.label === label).length > 1;
   const sharedLabel = (o: ResolvedOutput) => Boolean(o.label && (shared(A, o.label) || shared(B, o.label)));
-  const key = (o: ResolvedOutput) => JSON.stringify([o.label ?? o.node, !o.label && (twice(A, o.node) || twice(B, o.node)) ? o.type : "", sharedLabel(o) ? o.node : ""]);
+  // …and when both are on one step (its text and its images under one label), by kind too.
+  const sameStep = (s: Side, o: ResolvedOutput) => (s.start.outputs ?? []).filter((d) => d.node === o.node && d.label === o.label).length > 1;
+  const byKind = (o: ResolvedOutput) => (o.label ? sameStep(A, o) || sameStep(B, o) : twice(A, o.node) || twice(B, o.node));
+  const key = (o: ResolvedOutput) => JSON.stringify([o.label ?? o.node, byKind(o) ? o.type : "", sharedLabel(o) ? o.node : ""]);
   // A row per output: each run's entry, or its first stand-in. When both runs stood in for it with the same
   // several steps, a row per stand-in, paired by the step it came from.
   const pairs: { oa: ResolvedOutput | undefined; ob: ResolvedOutput | undefined; standIn: string }[] = [];

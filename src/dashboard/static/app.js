@@ -5527,7 +5527,10 @@ function renderCompare({ a, b }) {
   // A label two outputs of one run share: told apart by their step.
   const shared = (s, label) => (Array.isArray(s.start.outputs) ? s.start.outputs : []).filter((d) => d && d.label === label).length > 1;
   const sharedLabel = (x) => Boolean(x.label && (shared(a, x.label) || shared(b, x.label)));
-  const key = (x) => JSON.stringify([x.label || x.node, !x.label && (twice(a, x.node) || twice(b, x.node)) ? x.type : "", sharedLabel(x) ? x.node : ""]);
+  // …and when both are on one step (its text and its images under one label), by kind too.
+  const sameStep = (s, x) => (Array.isArray(s.start.outputs) ? s.start.outputs : []).filter((d) => d && d.node === x.node && d.label === x.label).length > 1;
+  const byKind = (x) => (x.label ? sameStep(a, x) || sameStep(b, x) : twice(a, x.node) || twice(b, x.node));
+  const key = (x) => JSON.stringify([x.label || x.node, byKind(x) ? x.type : "", sharedLabel(x) ? x.node : ""]);
   // A row per output: each run's entry, or its first stand-in; a row per stand-in when both runs stood in
   // for it with the same several steps, paired by the step it came from.
   const pairs = [];

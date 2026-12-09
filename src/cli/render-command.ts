@@ -144,8 +144,9 @@ export const renderCommand: Command = {
     // with their SVGs: they would read as part of it.
     if (force && !v["png"] && template === "cards") {
       for (const b of bases.slice(images)) {
+        // Only next to a card SVG that was there: a PNG of your own with no SVG beside it stays.
         const s = await lstat(join(dir, `${b}.png`)).catch(() => undefined);
-        if (s && !s.isDirectory()) stale.push(`${b}.png`);
+        if (s && !s.isDirectory() && present.includes(`${b}.svg`)) stale.push(`${b}.png`);
       }
     }
     for (const name of stale) await unlink(join(dir, name));

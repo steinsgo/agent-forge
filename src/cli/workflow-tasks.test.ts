@@ -106,16 +106,55 @@ describe("forge workflow run --tasks", () => {
     expect((await cli("trace", spec, "--save", "out/01 Monday", "--force")).code).toBe(0);
     // The promote save's cover is gone (this run has none); everything of yours is there.
     expect((await readdir(folder)).sort()).toEqual(["01 Post", "01 Post.txt", "02 cover", "03 baseline.csv", "my notes.md", "outputs.txt"]);
-    // A list of saves written by hand that names a path is not followed.
+    // A file forge wrote that you changed since stays (R26), and so does everything in a folder made anew.
+    expect((await cli("trace", promoted, "--save", "out/01 Monday", "--force")).code).toBe(0);
+    await writeFile(join(folder, "02 cover.svg"), "<svg>mine now</svg>");
+    const kept = await cli("trace", spec, "--save", "out/01 Monday", "--force");
+    expect(kept.err).toContain("warning: 02 cover.svg: kept — it changed after forge saved it there");
+    expect(await readFile(join(folder, "02 cover.svg"), "utf8")).toBe("<svg>mine now</svg>");
+    expect((await cli("trace", promoted, "--save", "out/01 Monday", "--force")).code).toBe(0);
+    await rm(folder, { recursive: true });
+    await mkdir(folder);
+    await writeFile(join(folder, "02 cover.svg"), "<svg>a new folder's</svg>");
+    expect((await cli("trace", spec, "--save", "out/01 Monday", "--force")).code).toBe(0);
+    expect(await readFile(join(folder, "02 cover.svg"), "utf8")).toBe("<svg>a new folder's</svg>");
+    // A record of saves edited by hand that names a path is not followed, whatever it says about the file.
     await mkdir(join(dir, "keep"));
     await writeFile(join(dir, "keep", "precious.txt"), "keep me");
     const saves = join(dir, ".forge", "saves");
+    const { lstat: lstatBig } = await import("node:fs/promises");
+    const p = await lstatBig(join(dir, "keep", "precious.txt"), { bigint: true });
     for (const f of await readdir(saves)) {
-      const j = JSON.parse(await readFile(join(saves, f), "utf8")) as { dir: string; files: string[] };
-      if (j.dir === folder) await writeFile(join(saves, f), JSON.stringify({ ...j, files: [...j.files, "../../keep/precious.txt", "..", "my notes.md"] }));
+      const j = JSON.parse(await readFile(join(saves, f), "utf8")) as { dir: string; files: unknown[] };
+      if (j.dir === folder) {
+        const forged = ["../../keep/precious.txt", "..", "a\\b"].map((name) => ({ name, ino: p.ino.toString(), size: p.size.toString(), mtime: p.mtimeNs.toString() }));
+        await writeFile(join(saves, f), JSON.stringify({ ...j, files: [...j.files, ...forged] }));
+      }
     }
     expect((await cli("trace", spec, "--save", "out/01 Monday", "--force")).code).toBe(0);
     expect(await readFile(join(dir, "keep", "precious.txt"), "utf8")).toBe("keep me");
+  });
+
+  it("removes a long-named file it wrote, reads a tab as a space, refuses direction marks, keeps --root (R26)", async () => {
+    const label = "x".repeat(80);
+    await writeFile(join(dir, ".forge", "workflows", "long.yaml"), `name: long\nnodes:\n  - { id: draft, agent: assistant, prompt: "{{task}}" }\noutputs:\n  - { node: draft, label: ${label} }\n`);
+    const long = (JSON.parse((await cli("workflow", "run", "long", "Monday", "--provider", "echo", "--json")).out) as { traceId: string }).traceId;
+    expect((await cli("trace", long, "--save", "l")).code).toBe(0);
+    expect((await readdir(join(dir, "l"))).some((f) => f.length > 80)).toBe(true);
+    const short = (JSON.parse((await cli("workflow", "run", "promote", "Monday", "--provider", "echo", "--json")).out) as { traceId: string }).traceId;
+    expect((await cli("trace", short, "--save", "l", "--force")).code).toBe(0);
+    expect((await readdir(join(dir, "l"))).sort()).toEqual(["01 Post.txt", "02 cover.svg", "outputs.txt"]);
+    // A tab from a spreadsheet is a space; a text-direction mark would not come back from the printed command.
+    await writeFile(join(dir, "tabs.txt"), "Mon\tday\n");
+    const tabbed = JSON.parse((await cli("workflow", "run", "promote", "--tasks", "tabs.txt", "--provider", "echo", "--json")).out) as { task: string }[];
+    expect(tabbed.map((t) => t.task)).toEqual(["Mon day"]);
+    await writeFile(join(dir, "marks.txt"), "fine\nbad\u202Eline\n");
+    expect((await cli("workflow", "run", "promote", "--tasks", "marks.txt", "--provider", "echo")).err).toContain("--tasks: line 2 of marks.txt has a control or text-direction character: bad\\u202eline");
+    // --root goes into the command that finishes a run, so it runs in the same workspace.
+    await writeFile(join(dir, ".forge", "workflows", "spec.yaml"), 'name: spec\nnodes:\n  - { id: draft, agent: assistant, prompt: "{{task}}" }\n  - { id: cover, deps: [draft], render: { template: cover, from: draft } }\noutputs:\n  - { node: draft, label: Post }\n');
+    await writeFile(join(dir, "one.txt"), "Monday\n");
+    const rooted = await cli("workflow", "run", "spec", "--tasks", "one.txt", "--provider", "echo", "--root", dir);
+    expect(rooted.out).toContain(`--root ${dir} --provider echo -- Monday`);
   });
 
   it("refuses what is for one run, and says what is wrong with the file", async () => {
