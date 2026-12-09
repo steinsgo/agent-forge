@@ -6,12 +6,12 @@ import type { Forge } from "../forge.js";
 import type { McpServedPrompts, McpServedResult, McpServedTools } from "../mcp/server.js";
 import { renderSkillBody } from "../skills/disclosure.js";
 import { isMemoryKind, MEMORY_KINDS, type MemoryKind } from "../memory/types.js";
-import { artifactsDir, fileArtifactStore } from "../orchestration/artifacts.js";
+import { artifactsDir, fileArtifactStore, readArtifact } from "../orchestration/artifacts.js";
 import { describeOutputs } from "../orchestration/workflow.js";
 import { applyNodeSettings, checkNodeSettings, parseNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { checkEditsRestorable, givenAgain, latestFinishedRun, parseGiven, parseStepNotes, planEdits, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
-import { compareRuns, diffHunks } from "../orchestration/compare.js";
+import { checkEditsRestorable, checkSettingsRun, givenAgain, latestFinishedRun, parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { compareRuns, diffHunks, markSameImages } from "../orchestration/compare.js";
 import { formatUsd } from "../pricing/models.js";
 import { readTrace } from "../tracing/recorder.js";
 import { skillTools } from "../skills/tools.js";
@@ -88,6 +88,14 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
     if (!(FORGE_MCP_TOOLS as readonly string[]).includes(t)) throw new ValidationError(`unknown forge MCP tool "${t}" (choose from ${FORGE_MCP_TOOLS.join(", ")})`);
   }
 
+  // A trace named by a client: an id, never a path; refused when this workspace has no such trace.
+  const traceEvents = async (id: string) => {
+    if (!/^[A-Za-z0-9_.-]{1,128}$/.test(id)) throw new ValidationError(`"${id.slice(0, 40)}" is not a trace id`);
+    const events = await readTrace(forge.paths, id);
+    if (!events.length) throw new ValidationError(`no trace ${id} in this workspace`);
+    return events;
+  };
+
   const known = [...new Set([...forge.agents.keys(), "assistant"])].sort();
   const allowedAgents = opts.agents ? [...opts.agents] : known;
   for (const a of allowedAgents) {
@@ -162,6 +170,11 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
           type: "object",
           additionalProperties: { type: "string" },
           description: "Text written by hand for agent steps of the last finished run of this workflow and task, by step id: each keeps that text, the steps after it run again (a cover or cards drawn from it), every other result is reused.",
+        },
+        trace: {
+          type: "string",
+          description:
+            "With rerun_steps or edits: the finished run of this workflow and task they start from, a trace id run_workflow returned (default: the last finished one). A re-run keeps the model settings of the run it starts from, those set for that run included: start from an earlier run to leave them behind.",
         },
         given: {
           type: "object",
@@ -297,6 +310,8 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       // edits: agent steps' text written by hand, the steps after them run again.
       const asked = input["rerun_steps"];
       if (asked !== undefined && !(Array.isArray(asked) && asked.every((s) => typeof s === "string"))) throw new ValidationError('"rerun_steps" must be a list of step ids');
+      const from = str(input, "trace", false)?.trim();
+      if (from !== undefined && asked === undefined && input["edits"] === undefined) throw new ValidationError('"trace" picks the run rerun_steps or edits start from');
       let recorded: RecordedWorkflowRun | undefined;
       let rerunOf: { traceId: string; steps: string[]; edited?: string[] } | undefined;
       let again: string[] = [];
@@ -304,8 +319,11 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       // An empty list is refused like the CLI and the dashboard do, never read as "run everything".
       if (asked !== undefined || input["edits"] !== undefined) {
         ({ edits, again } = planEdits(input["edits"], def.nodes, (asked as string[] | undefined) ?? []));
-        const latest = await latestFinishedRun(forge.paths, def.name, task);
+        const latest = from ? { traceId: from, recorded: recordedWorkflowRun(await traceEvents(from)) } : await latestFinishedRun(forge.paths, def.name, task);
         if (!latest) return { content: `No finished run of workflow "${name}" with this task: run it first.`, isError: true };
+        if (!latest.recorded || latest.recorded.workflow !== def.name) throw new ValidationError(`trace ${from} is not a run of workflow ${name}`);
+        if (latest.recorded.task !== task) throw new ValidationError(`trace ${from} ran another task: give its own task`);
+        if (!latest.recorded.ended) throw new ValidationError(`the run in trace ${from} has not finished`);
         recorded = latest.recorded;
         checkEditsRestorable(edits, def.nodes, recorded);
         rerunOf = { traceId: latest.traceId, steps: (asked as string[] | undefined) ?? [], ...(Object.keys(edits).length ? { edited: Object.keys(edits) } : {}) };
@@ -317,7 +335,9 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       // Each step on its agent's model and effort — a re-run on the settings its run was recorded with —
       // applied to the steps that run and recorded in the trace, like dashboard and CLI runs.
       // `settings` override a step's model or effort for this run only, checked as for any run.
-      const nodeSettings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), parseNodeSettings(input["settings"], def.name, def.nodes), recorded?.settings);
+      const overrides = parseNodeSettings(input["settings"], def.name, def.nodes);
+      checkSettingsRun(overrides, (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined));
+      const nodeSettings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), overrides, recorded?.settings);
       const problems = checkNodeSettings(nodeSettings, (m) => forge.describeModel(m));
       if (problems.length) throw new ValidationError(`settings: ${problems.join("; ")}`);
       const wf = buildWorkflow(def, (agentName, nodeId) => applyNodeSettings(forge.agent(agentName), nodeSettings[nodeId]));
@@ -356,12 +376,7 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       }
     },
     compare_runs: async (input) => {
-      const traceOf = async (id: string) => {
-        if (!/^[A-Za-z0-9_.-]{1,128}$/.test(id)) throw new ValidationError(`"${id.slice(0, 40)}" is not a trace id`);
-        const events = await readTrace(forge.paths, id);
-        if (!events.length) throw new ValidationError(`no trace ${id} in this workspace`);
-        return events;
-      };
+      const traceOf = traceEvents;
       const a = (str(input, "a") as string).trim();
       const eventsA = await traceOf(a);
       const start = eventsA.find((e) => e.type === "workflow.start");
@@ -369,7 +384,9 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       if (!b) throw new ValidationError(`trace ${a} is not a re-run: give "b", the other run's trace id`);
       if (b === a) throw new ValidationError('"b" must be another run than "a"');
       const c = compareRuns({ traceId: a, events: eventsA }, { traceId: b, events: await traceOf(b) });
-      // For a model: the changed lines and their context, not both texts whole.
+      await markSameImages(c, async (path) => (await readArtifact(forge.paths.root, forge.paths.forgeDir, path).catch(() => undefined))?.data);
+      // For a model: the changed lines and their context, not both texts whole — and not a whole rewrite either.
+      const capped = (lines: string[]) => (lines.length > 400 ? [...lines.slice(0, 400), `… ${lines.length - 400} more lines (forge trace ${a} --compare ${b} --json has them all)`] : lines);
       const side = (s: (typeof c.outputs)[number]["a"]) => (s ? { status: s.status, ...(s.reason ? { reason: s.reason } : {}), ...(s.images ? { images: s.images } : {}) } : null);
       return json({
         a: c.a,
@@ -383,7 +400,7 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
           ...(o.reused ? { reused: o.reused } : {}),
           a: side(o.a),
           b: side(o.b),
-          ...(o.diff ? { changes: diffHunks(o.diff).map((d) => (d ? `${d.op}${d.line}` : "…")) } : {}),
+          ...(o.diff ? { changes: capped(diffHunks(o.diff).map((d) => (d ? `${d.op}${d.line}` : "…"))) } : {}),
         })),
       });
     },

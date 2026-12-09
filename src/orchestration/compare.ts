@@ -12,18 +12,73 @@ export interface DiffLine {
   line: string;
 }
 
+/** Most edits the O(ND) pass looks for (its memory grows with their square); past it, the table or a whole rewrite. */
+const MYERS_MAX_EDITS = 2000;
+
+/**
+ * Myers' O(ND) difference: the shortest list of line removals and additions, in time proportional to the
+ * lines times the edits — a few changes in a long text cost little. Undefined past `maxEdits`.
+ */
+function myersLines(xs: readonly string[], ys: readonly string[], maxEdits: number): DiffLine[] | undefined {
+  const n = xs.length;
+  const m = ys.length;
+  const max = n + m;
+  const off = max + 1;
+  const v = new Int32Array(2 * max + 3);
+  // v as it was before each round d, for k in [-(d+1), d+1] (index k + d + 1): enough to walk back.
+  const trace: Int32Array[] = [];
+  let found = -1;
+  for (let d = 0; d <= Math.min(max, maxEdits) && found < 0; d++) {
+    trace.push(v.slice(off - d - 1, off + d + 2));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && (v[off + k - 1] as number) < (v[off + k + 1] as number)) ? (v[off + k + 1] as number) : (v[off + k - 1] as number) + 1;
+      let y = x - k;
+      while (x < n && y < m && xs[x] === ys[y]) {
+        x++;
+        y++;
+      }
+      v[off + k] = x;
+      if (x >= n && y >= m) {
+        found = d;
+        break;
+      }
+    }
+  }
+  if (found < 0) return undefined;
+  const out: DiffLine[] = [];
+  let x = n;
+  let y = m;
+  for (let d = found; d > 0; d--) {
+    const t = trace[d] as Int32Array;
+    const at = (k: number) => t[k + d + 1] as number;
+    const k = x - y;
+    const prevK = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1;
+    const prevX = at(prevK);
+    const prevY = prevX - prevK;
+    while (x > prevX && y > prevY) out.push({ op: " ", line: xs[--x] as string }), y--;
+    if (x === prevX) out.push({ op: "+", line: ys[--y] as string });
+    else out.push({ op: "-", line: xs[--x] as string });
+  }
+  while (x > 0 && y > 0) out.push({ op: " ", line: xs[--x] as string }), y--;
+  return out.reverse();
+}
+
 /** The lines of two texts, kept, removed or added: their longest common subsequence (common head and tail first). */
 export function lineDiff(a: string, b: string): DiffLine[] {
-  const x = a.split("\n");
-  const y = b.split("\n");
+  // An empty text has no lines (not one empty line).
+  const x = a === "" ? [] : a.split("\n");
+  const y = b === "" ? [] : b.split("\n");
   let head = 0;
   while (head < x.length && head < y.length && x[head] === y[head]) head++;
   let tail = 0;
   while (tail < x.length - head && tail < y.length - head && x[x.length - 1 - tail] === y[y.length - 1 - tail]) tail++;
   const xs = x.slice(head, x.length - tail);
   const ys = y.slice(head, y.length - tail);
-  const mid: DiffLine[] = [];
-  if (xs.length * ys.length > LINE_DIFF_CELLS) {
+  let mid: DiffLine[] = [];
+  const fast = xs.length * ys.length > LINE_DIFF_CELLS ? myersLines(xs, ys, MYERS_MAX_EDITS) : undefined;
+  if (fast) mid = fast;
+  else if (xs.length * ys.length > LINE_DIFF_CELLS) {
+    // Too long and too different for either: a rewrite, as it nearly is.
     for (const line of xs) mid.push({ op: "-", line });
     for (const line of ys) mid.push({ op: "+", line });
   } else {
@@ -89,6 +144,8 @@ export interface ComparedOutputSide {
   text?: string;
   /** Image file names. */
   images?: string[];
+  /** Their paths under .forge/artifacts (to read them). */
+  paths?: string[];
 }
 
 export interface ComparedOutput {
@@ -154,6 +211,25 @@ function side(traceId: string, events: readonly ForgeEvent[]): Side {
 }
 
 /**
+ * Marks image outputs the same when both runs hold the same files byte for byte — a re-run of a re-run copies
+ * them along under new paths, so their paths never match. `read` gives a file's bytes (undefined: gone).
+ */
+export async function markSameImages(c: RunComparison, read: (path: string) => Promise<Uint8Array | undefined>): Promise<void> {
+  for (const o of c.outputs) {
+    if (o.same || o.a?.type !== "image" || o.b?.type !== "image") continue;
+    const pa = o.a.paths ?? [];
+    const pb = o.b.paths ?? [];
+    if (!pa.length || pa.length !== pb.length) continue;
+    let same = true;
+    for (let i = 0; i < pa.length && same; i++) {
+      const [x, y] = await Promise.all([read(pa[i] as string).catch(() => undefined), read(pb[i] as string).catch(() => undefined)]);
+      same = Boolean(x && y && Buffer.compare(Buffer.from(x), Buffer.from(y)) === 0);
+    }
+    if (same) o.same = true;
+  }
+}
+
+/**
  * Two runs of a workflow side by side (the dashboard's compare page, `forge trace --compare`, forge mcp
  * serve's compare_runs): A the earlier run, B the later; how each ended and what it cost, the steps whose
  * model or effort differ (when both recorded their settings) and each declared output, matched by label.
@@ -169,17 +245,26 @@ export function compareRuns(first: { traceId: string; events: readonly ForgeEven
   const nodes = [...new Set([...A.start.nodes, ...B.start.nodes])];
   const recorded = Boolean(A.start.settings && B.start.settings);
   // By label (or step), not kind: an image output a run could only stand in for with text is the same output.
-  const key = (o: ResolvedOutput) => o.label ?? o.node;
+  // Unlabelled outputs declared twice on one step (its text and its images) are told apart by kind; an output
+  // declared with several stand-ins gets a row per stand-in, paired by the step it came from.
+  const declared = [...(A.start.outputs ?? []), ...(B.start.outputs ?? [])];
+  const onStep = (node: string) => declared.filter((d) => d.node === node && !d.label);
+  const standIn = (o: ResolvedOutput) => (o.status === "partial" && declared.some((d) => d.node === o.node && (d.fallback?.length ?? 0) > 1) ? (o.from ?? "") : "");
+  const key = (o: ResolvedOutput) => JSON.stringify([o.label ?? o.node, !o.label && onStep(o.node).length > 1 ? o.type : "", standIn(o)]);
   const keys = [...new Set([...A.outputs.map(key), ...B.outputs.map(key)])];
-  const reusedBy = (s: Side, o: ResolvedOutput | undefined, other: Side) => Boolean(o?.from && s.restored.has(o.from) && s.start.rerunOf?.traceId === other.run.traceId);
+  // Reused: the re-run took that step over from the other run, and both runs' output came from that step.
+  const reusedBy = (s: Side, o: ResolvedOutput | undefined, other: Side, oo: ResolvedOutput | undefined) =>
+    Boolean(o?.from && o.from === oo?.from && s.restored.has(o.from) && s.start.rerunOf?.traceId === other.run.traceId);
   const files = (x: ResolvedOutput | undefined) => (x?.artifacts ?? []).map((f) => f.path.split("/").pop() ?? f.path);
   const state = (x: ResolvedOutput | undefined): ComparedOutputSide | null =>
-    x ? { type: x.type, status: x.status, ...(x.reason ? { reason: x.reason } : {}), ...(x.text !== undefined ? { text: x.text } : {}), ...(x.artifacts ? { images: files(x) } : {}) } : null;
+    x
+      ? { type: x.type, status: x.status, ...(x.reason ? { reason: x.reason } : {}), ...(x.text !== undefined ? { text: x.text } : {}), ...(x.artifacts ? { images: files(x), paths: x.artifacts.map((f) => f.path) } : {}) }
+      : null;
   const outputs = keys.map((k): ComparedOutput => {
     const oa = A.outputs.find((o) => key(o) === k);
     const ob = B.outputs.find((o) => key(o) === k);
     const o = (oa ?? ob) as ResolvedOutput;
-    const reused = reusedBy(B, ob, A) ? "B reused A's" : reusedBy(A, oa, B) ? "A reused B's" : undefined;
+    const reused = reusedBy(B, ob, A, oa) ? "B reused A's" : reusedBy(A, oa, B, ob) ? "A reused B's" : undefined;
     const mixed = Boolean(oa && ob && oa.type !== ob.type);
     const diff = !mixed && o.type === "text" && oa?.text !== undefined && ob?.text !== undefined && oa.text !== ob.text ? lineDiff(oa.text, ob.text) : undefined;
     const same = mixed
@@ -187,7 +272,9 @@ export function compareRuns(first: { traceId: string; events: readonly ForgeEven
       : o.type === "text"
         ? oa?.text !== undefined && oa.text === ob?.text
         : Boolean(reused) || (files(oa).length > 0 && JSON.stringify(oa?.artifacts?.map((f) => f.path)) === JSON.stringify(ob?.artifacts?.map((f) => f.path)));
-    return { label: o.label ?? o.node, node: o.node, type: o.type, a: state(oa), b: state(ob), same, ...(reused ? { reused } : {}), ...(diff ? { diff } : {}) };
+    // A row per stand-in says which one it is.
+    const label = `${o.label ?? o.node}${standIn(o) ? ` (stand-in from ${standIn(o)})` : ""}`;
+    return { label, node: o.node, type: o.type, a: state(oa), b: state(ob), same, ...(reused ? { reused } : {}), ...(diff ? { diff } : {}) };
   });
   return {
     a: A.run,

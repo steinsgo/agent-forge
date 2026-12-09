@@ -18,7 +18,7 @@ import { fileArtifactStore, parseArtifactPath, readArtifact } from "../orchestra
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
 import { applyNodeSettings, checkNodeSettings, modelSuggestions, parseNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles, workflowFileProblems } from "../orchestration/workflow-file.js";
-import { checkEditsRestorable, givenAgain, givenStillFits, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedWorkflowRun, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { checkEditsRestorable, checkSettingsRun, givenAgain, givenStillFits, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedWorkflowRun, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { isRecord } from "../mcp/jsonrpc.js";
 import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
@@ -641,6 +641,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             const notes = savedNotes ?? parseStepNotes(body["notes"], (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
             // Model and effort per node for this run only ("settings": { "<node>": { "model", "effort" } }).
             const overrides = parseNodeSettings(body["settings"], def.name, def.nodes);
+            if (body["resume"] !== true) checkSettingsRun(overrides, (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined));
             await dashboardBudget(); // budgets.json as it is now
             const forge = await getForge();
             await forge.reloadPricing(); // and pricing.json

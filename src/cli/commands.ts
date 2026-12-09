@@ -10,7 +10,8 @@ import { totalInputTokens } from "../core/types.js";
 import { loadPricingFile } from "../pricing/file.js";
 import { clearWorkspacePricing, formatUsd, listPricing, setWorkspacePricing } from "../pricing/models.js";
 import { ensureWorkspace, findWorkspaceRoot, homeDir, workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
-import { findTrace, listRuns, readTrace, type RunSummary } from "../tracing/recorder.js";
+import { findTrace, findTraces, listRuns, readTrace, type RunSummary } from "../tracing/recorder.js";
+import { readArtifact } from "../orchestration/artifacts.js";
 import { compareTraces } from "./trace-compare.js";
 import { traceOutputs } from "./trace-outputs.js";
 import { formatDuration, formatTokens, style, table, truncate, type Io } from "./format.js";
@@ -290,7 +291,7 @@ export function describeEvent(e: ForgeEvent): string {
 }
 
 export const traceCommand: Command = {
-  usage: "trace <traceId|latest> [--outputs [--save <dir> [--force]] | --compare <traceId|rerun>]",
+  usage: "trace <traceId|latest> [--outputs [--save <dir> [--force]] | --compare <traceId|rerun|latest>]",
   summary: "Show the event timeline of a trace, or (--outputs) a workflow run's final outputs",
   help:
     "--outputs prints a workflow run's declared outputs as the run printed them: texts on stdout, images and\n" +
@@ -298,7 +299,8 @@ export const traceCommand: Command = {
     "them into a folder instead (01 <label>.txt, the images, outputs.txt), as the dashboard's Download all does.\n" +
     "--compare <traceId> compares two runs of a workflow, as the dashboard's compare page does: how each ended,\n" +
     "its cost, steps whose model or effort differ, and each output (text as a line difference); `rerun`: the run\n" +
-    "this one re-ran (forge trace latest --compare rerun, after forge workflow run --rerun).",
+    "this one re-ran (forge trace latest --compare rerun, after forge workflow run --rerun); `latest`: the newest\n" +
+    "other run of the same workflow.",
   options: {
     outputs: { type: "boolean" },
     save: { type: "string" },
@@ -330,13 +332,26 @@ export const traceCommand: Command = {
     }
     const events = await readTrace(paths, id);
     if (typeof compare === "string") {
+      if (!events.length) throw new ValidationError(`No events for trace ${id}`);
       const start = events.find((e) => e.type === "workflow.start");
-      const other = compare.trim() === "rerun" ? (start?.type === "workflow.start" ? start.rerunOf?.traceId : undefined) : compare.trim();
-      if (!other) throw new ValidationError(`trace ${id} is not a re-run: --compare rerun needs a run made with forge workflow run --rerun / --edit`);
+      const want = compare.trim();
+      const workflow = start?.type === "workflow.start" ? start.workflow : undefined;
+      if (want === "latest" && !workflow) throw new ValidationError(`trace ${id} is not a workflow run: --compare latest compares two runs of one workflow`);
+      // latest: the newest other run of the same workflow that declares outputs; rerun: the run this one re-ran.
+      const other =
+        want === "rerun"
+          ? start?.type === "workflow.start"
+            ? start.rerunOf?.traceId
+            : undefined
+          : want === "latest"
+            ? (await findTraces(paths, (e) => e["type"] === "workflow.start" && e["workflow"] === workflow && Array.isArray(e["outputs"]) && e["outputs"].length > 0, 500, 2)).find((t) => t !== id)
+            : want;
+      if (!other) throw new ValidationError(want === "latest" ? `No other run of ${workflow} with declared outputs recorded yet.` : `trace ${id} is not a re-run: --compare rerun needs a run made with forge workflow run --rerun / --edit`);
       if (other === id) throw new ValidationError("--compare needs another run than this one");
       const otherEvents = await readTrace(paths, other);
       if (!events.length || !otherEvents.length) throw new ValidationError(`No events for trace ${!events.length ? id : other}`);
-      return compareTraces(io, { traceId: id, events }, { traceId: other, events: otherEvents }, Boolean(args.values["json"]));
+      const read = async (path: string) => (await readArtifact(paths.root, paths.forgeDir, path).catch(() => undefined))?.data;
+      return compareTraces(io, { traceId: id, events }, { traceId: other, events: otherEvents }, Boolean(args.values["json"]), read);
     }
     if (wantOutputs) return traceOutputs(io, paths, id, events, args);
     if (args.values["json"]) {

@@ -9,7 +9,7 @@ import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestratio
 import { applyNodeSettings, checkNodeSettings, parseNodeSettings, resolveNodeSettings, type ResolvedNodeSettings } from "../orchestration/node-settings.js";
 import type { ResolvedOutput } from "../orchestration/workflow.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { checkEditsRestorable, EDIT_MAX, givenAgain, givenStillFits, latestFinishedRun, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedOutputs, recordedWorkflowRun, rerunCheckpoint, stepsReused, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { checkEditsRestorable, checkSettingsRun, EDIT_MAX, givenAgain, givenStillFits, latestFinishedRun, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedOutputs, recordedWorkflowRun, rerunCheckpoint, stepsReused, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { readTrace } from "../tracing/recorder.js";
 import { outputFileName, printOutputs, saveOutputs } from "./trace-outputs.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
@@ -186,7 +186,10 @@ export const workflowCommand: Command = {
         if (fits.dropped.length) io.err(`warning: the text saved for ${fits.dropped.join(", ")} is not given again: ${fits.dropped.length === 1 ? "that step is" : "those steps are"} no longer an agent step of ${def.name}`);
         given = fits.given;
       }
-      const notes = savedNotes ?? parseStepNotes(Object.fromEntries(notePairs), (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined), agentSteps);
+      const running = (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined);
+      const notes = savedNotes ?? parseStepNotes(Object.fromEntries(notePairs), running, agentSteps);
+      // A resume goes on with what its run started with: only new runs and re-runs check where settings apply.
+      if (!args.values["resume"]) checkSettingsRun(overrides, running);
       const checkpointFile = action === "run" && task ? checkpointPath(paths.forgeDir, def.name, task) : undefined;
       // A resume goes on with the settings the run started with (an agent file edited since does not change them).
       const saved = recorded ? recorded.settings : checkpointFile && args.values["resume"] ? await fileCheckpoint(checkpointFile, { workflow: def.name, task }).loadSettings() : undefined;

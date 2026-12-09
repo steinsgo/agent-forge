@@ -168,6 +168,24 @@ describe("forge mcp serve: run_workflow with rerun_steps", () => {
       const triedCmp = JSON.parse((await served.call("compare_runs", { a: id(tried.content) })).content) as { settingsDiffer?: string[] };
       expect(triedCmp.settingsDiffer?.some((d) => d.startsWith("review: ") && d.endsWith("· effort low"))).toBe(true);
       expect((await served.call("run_workflow", { workflow: "promote", task: "Spring launch", settings: { cover: { model: "x" } } })).content).toContain("cover is not an agent step");
+      // A setting for a step that does not run (reused here) is refused, as a note for it is.
+      expect((await served.call("run_workflow", { workflow: "promote", task: "Spring launch", rerun_steps: ["review"], settings: { draft: { effort: "low" } } })).content).toContain(
+        "draft does not run in this run (reused, edited or given): a model or effort set for it would not be used",
+      );
+      const cliIo = testIo();
+      expect(await main(["workflow", "run", "promote", "Spring launch", "--rerun", "review", "--node-effort", "draft=low", "--provider", "echo"], cliIo)).toBe(1);
+      expect(cliIo.stderr.join("\n")).toContain("draft does not run in this run");
+      // The effort set for the tried run carries on into re-runs of it; starting from the first run leaves it behind.
+      const carried = await served.call("run_workflow", { workflow: "promote", task: "Spring launch", rerun_steps: ["hashtags"] });
+      const settingsOf = async (text: string) => ((await readTrace(forge.paths, id(text))).find((e) => e.type === "workflow.start") as { settings?: Record<string, { effort?: string }> }).settings;
+      expect((await settingsOf(carried.content))?.["review"]?.effort).toBe("low");
+      const fresh = await served.call("run_workflow", { workflow: "promote", task: "Spring launch", rerun_steps: ["review"], trace: id(first.content) });
+      expect(fresh.isError).toBe(false);
+      expect(fresh.content).toContain(`reused from trace ${id(first.content)}`);
+      expect((await settingsOf(fresh.content))?.["review"]?.effort).toBeUndefined();
+      expect(await served.call("run_workflow", { workflow: "promote", task: "Spring launch", trace: id(first.content) })).toEqual({ content: 'Invalid input: "trace" picks the run rerun_steps or edits start from', isError: true });
+      expect(await served.call("run_workflow", { workflow: "promote", task: "Autumn", rerun_steps: ["review"], trace: id(first.content) })).toEqual({ content: `Invalid input: trace ${id(first.content)} ran another task: give its own task`, isError: true });
+      expect((await served.call("run_workflow", { workflow: "promote", task: "Spring launch", rerun_steps: ["review"], trace: "../x" })).content).toContain("is not a trace id");
     } finally {
       await forge.close();
     }

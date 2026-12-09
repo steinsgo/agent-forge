@@ -162,15 +162,20 @@ for), and refuses while another run of the task stopped part-way with its
 progress saved (finish that one first: a re-run would replace its progress).
 `--note step=text` also works on a plain run; notes are saved with a run's
 progress, so **Retry unfinished steps** / `--resume` adds them again. A re-run
-keeps the model settings its run started with (set others with `--node-model` /
-`--node-effort`), saves its progress like any run, and copies the reused images
+keeps the model settings its run started with, those set for that run only
+included (set others with `--node-model` / `--node-effort`; to go back to an
+agent's own model, name it); a model or effort for a step that does not run
+again (reused, edited or given) is refused, as a note for it is. A re-run
+saves its progress like any run, and copies the reused images
 into its own trace; render and attach steps are reused like the others, and so
 are steps reused before (a re-run of a re-run). A step whose output an older
 trace does not have runs again.
 API: `POST /api/workflows/<name>/runs` with `{"rerun": {"trace": "<id>",
 "steps": ["review"]}, "notes": {"review": "…"}}` (the task comes from the trace).
 A read-only dashboard shows the command instead of the button. Over MCP
-(`forge mcp serve`), `run_workflow` takes `rerun_steps` and `notes` the same way.
+(`forge mcp serve`), `run_workflow` takes `rerun_steps` and `notes` the same way,
+and `trace` for the run to start from (default: the newest finished one — start
+from an earlier run to leave behind settings set for a later one).
 
 **Comparing two runs.** A finished run's Final outputs card has **Compare
 with…**: other runs of the same workflow, the run it re-ran first. The compare
@@ -179,10 +184,15 @@ ended, its cost and time, the steps whose model or effort differ (when both
 runs recorded them), and each declared output side by side: text with what B
 added marked and what it removed struck through on A's side (by line, then by
 word or CJK character), images next to each other, and an output a re-run took
-over from the other run labelled as reused. Nothing is run or written. In a
-terminal: `forge trace latest --compare rerun` (the newest run against the run
-it re-ran) or `forge trace <id> --compare <id>` — text as a line difference
-with two lines around each change, `--json` for scripts.
+over from the other run labelled as reused; images that are the same files
+byte for byte (a re-run of a re-run copies them under new names) count as the
+same. Nothing is run or written. In a terminal: `forge trace latest --compare
+rerun` (the newest run against the run it re-ran), `forge trace <id> --compare
+latest` (against the newest other run of that workflow) or `forge trace <id>
+--compare <id>` — text as a line difference with two lines around each change
+(at most 400 printed per output), `--json` for scripts. A long text with few
+changes is still told apart line by line; only a near-total rewrite of a long
+text shows as everything removed and added.
 
 A step that failed with a **temporary error on the model API's side** is marked
 so (`errorCode: "backend_transient"` in the node result, "temporary API error"

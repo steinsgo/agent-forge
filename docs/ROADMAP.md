@@ -969,6 +969,21 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       `--save <dir>` collects the outputs: one folder per task (`01 <task>/`, laid out as Download all does), or
       the folder itself for a single run; a folder with files is refused before anything runs (`--force` writes
       into it), and so is a workflow that declares no outputs.
+- [x] 181. Fix the twenty-third review (an independent read of 176–177: 10 findings, 5 medium, each reproduced
+      with a script). Medium: the re-run form lost its model and effort on every live refresh, so "Run again"
+      quietly used the recorded model (kept per run like the note); a model or effort for a step that does not
+      run (reused, edited or given) was recorded as set for this run (refused, as a note for it is — MCP, CLI and
+      dashboard); "B reused A's" was claimed when B's output came from another step (a stand-in), and both runs'
+      output must now come from the same step; two unlabelled outputs of one step (its text and its images)
+      shared a row and the image vanished (rows told apart by kind); an output with several stand-ins compared
+      only the first (a row per stand-in). Low: a small change at both ends of a long text showed as a rewrite
+      — Myers' O(ND) pass (up to 2,000 edits) now runs when the table would be too large, in compare.ts and on
+      the page, and the CLI and `compare_runs` print at most 400 lines per output; images copied along a chain
+      of re-runs showed as changed (the same files byte for byte now count as the same images: CLI, MCP, page);
+      the settings line reached the terminal unescaped; MCP settings stayed on later re-runs with no way back
+      (documented; `run_workflow` takes `trace`, the run to start from); the re-run form had no model
+      suggestions on a trace page opened directly. Nits: `--compare latest` (the newest other run of that
+      workflow), "No events" for a missing trace first, "1 line", an empty text has no lines.
 
 ## Later / ideas
 

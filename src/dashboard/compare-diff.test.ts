@@ -33,5 +33,13 @@ describe("the compare page's text difference", () => {
     const zh = "每一步的花费都清清楚楚，预算会在失控之前停下运行。".repeat(52).slice(0, 1300);
     const one = textDiff(zh, `${zh.slice(0, 600)}改${zh.slice(601)}`);
     expect([changed(one.a, "del"), changed(one.b, "ins")]).toEqual([1, 1]);
+    // Changed at both ends: the middle is too large for the table, and the O(ND) pass still finds the two lines.
+    const lines = Array.from({ length: 2500 }, (_, i) => `line ${i}: ${"words ".repeat(6)}`);
+    const ends = [...lines];
+    ends[0] = "a new first line";
+    ends[2499] = "a new last line";
+    const both = textDiff(lines.join("\n"), ends.join("\n"));
+    expect(changed(both.b, "ins")).toBeLessThan(60);
+    expect(side(both.b, "del")).toBe(ends.join("\n"));
   });
 });

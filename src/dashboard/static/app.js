@@ -3164,6 +3164,21 @@ function editControl(pg, T, x) {
  * On a finished workflow run, under each step's header: run that step again — and the steps after it,
  * whose inputs change — reusing every other step's result; with a note for its prompt if wanted.
  */
+/** The workspace's model list as suggestions for model fields (made by the run form; fetched once when a trace is opened first). */
+let modelListAsked = false;
+function ensureModelList() {
+  if (modelListAsked || document.getElementById("forge-model-list")) return;
+  modelListAsked = true;
+  getJson("/api/workflows")
+    .then((w) => {
+      const models = Array.isArray(w?.models) ? w.models.filter((m) => typeof m === "string") : [];
+      if (models.length && !document.getElementById("forge-model-list")) document.body.append(h("datalist", { id: "forge-model-list" }, models.map((m) => h("option", { value: m }))));
+    })
+    .catch(() => {
+      modelListAsked = false;
+    });
+}
+
 function rerunControl(pg, T, run) {
   const wfStart = T.events.find((e) => e.type === "workflow.start");
   const step = T.events.find((e) => e.type === "workflow.node" && e.nodeRunId === run.runId && typeof e.node === "string")?.node;
@@ -3181,6 +3196,9 @@ function rerunControl(pg, T, run) {
   note.addEventListener("input", () => pg.state.rerunNotes.set(run.runId, note.value));
   // Another model or effort for this step, this run only: try it, then compare the two runs.
   const ran = wfStart.settings && typeof wfStart.settings === "object" ? wfStart.settings[step] : undefined;
+  // Kept across live refreshes, like the note (the page redraws on any run's events).
+  pg.state.rerunSettings ??= new Map();
+  const kept = pg.state.rerunSettings.get(run.runId) ?? { model: "", effort: "" };
   const model = h("input", {
     class: "input",
     id: `${id}-model`,
@@ -3190,12 +3208,18 @@ function rerunControl(pg, T, run) {
     spellcheck: "false",
     placeholder: typeof ran?.model === "string" ? `as before: ${ran.model}` : "as before",
   });
+  model.value = kept.model;
   const effort = h(
     "select",
     { class: "input", id: `${id}-effort` },
     h("option", { value: "" }, typeof ran?.effort === "string" ? `as before: ${ran.effort}` : "as before"),
     ["low", "medium", "high", "xhigh", "max"].map((l) => h("option", { value: l }, l)),
   );
+  effort.value = kept.effort;
+  const keep = () => pg.state.rerunSettings.set(run.runId, { model: model.value, effort: effort.value });
+  model.addEventListener("input", keep);
+  effort.addEventListener("change", keep);
+  ensureModelList();
   const btn = h("button", { class: "btn btn-primary", type: "submit" }, `Run ${step} again`);
   const msg = formMsg(`${id}-msg`);
   const form = h(
@@ -3228,6 +3252,7 @@ function rerunControl(pg, T, run) {
       });
       if (!res || typeof res.traceId !== "string" || !res.traceId) throw new Error("The server did not return a trace id");
       pg.state.rerunNotes.delete(run.runId);
+      pg.state.rerunSettings.delete(run.runId);
       launched.set(res.traceId, { task: typeof wfStart.task === "string" ? wfStart.task : "", workflow: wfStart.workflow });
       location.hash = traceHref(res.traceId);
     } catch (err) {
@@ -5296,6 +5321,69 @@ function lcsSteps(x, y) {
   return steps;
 }
 
+/** Myers' O(ND) difference (as in compare.ts): the steps for at most `maxEdits` edits, else undefined. */
+function myersSteps(xs, ys, maxEdits) {
+  const n = xs.length;
+  const m = ys.length;
+  const max = n + m;
+  const off = max + 1;
+  const v = new Int32Array(2 * max + 3);
+  const trace = [];
+  let found = -1;
+  for (let d = 0; d <= Math.min(max, maxEdits) && found < 0; d++) {
+    trace.push(v.slice(off - d - 1, off + d + 2));
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
+      let y = x - k;
+      while (x < n && y < m && xs[x] === ys[y]) {
+        x++;
+        y++;
+      }
+      v[off + k] = x;
+      if (x >= n && y >= m) {
+        found = d;
+        break;
+      }
+    }
+  }
+  if (found < 0) return undefined;
+  const out = [];
+  let x = n;
+  let y = m;
+  for (let d = found; d > 0; d--) {
+    const t = trace[d];
+    const at = (k) => t[k + d + 1];
+    const k = x - y;
+    const prevK = k === -d || (k !== d && at(k - 1) < at(k + 1)) ? k + 1 : k - 1;
+    const prevX = at(prevK);
+    const prevY = prevX - prevK;
+    while (x > prevX && y > prevY) out.push(["same", xs[--x]]), y--;
+    if (x === prevX) out.push(["ins", ys[--y]]);
+    else out.push(["del", xs[--x]]);
+  }
+  while (x > 0 && y > 0) out.push(["same", xs[--x]]), y--;
+  return out.reverse();
+}
+
+/** Whether two lists of images are the same files, byte for byte. */
+async function sameFiles(as, bs) {
+  try {
+    for (let i = 0; i < as.length; i++) {
+      const [x, y] = await Promise.all(
+        [as[i], bs[i]].map(async (a) => {
+          const res = await fetch(artifactUrl(a), { cache: "no-store" });
+          if (!res.ok) throw new Error(String(res.status)); // a file gone is not the same image
+          return new Uint8Array(await res.arrayBuffer());
+        }),
+      );
+      if (x.length !== y.length || x.some((byte, j) => byte !== y[j])) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * {@link lcsSteps} on what lies between the two lists' common head and tail (a small change in a long text
  * leaves most of it the same); a middle too large for the table is marked removed and added as a whole.
@@ -5307,7 +5395,8 @@ function lcsTrimmed(x, y) {
   while (tail < x.length - head && tail < y.length - head && x[x.length - 1 - tail] === y[y.length - 1 - tail]) tail++;
   const xs = x.slice(head, x.length - tail);
   const ys = y.slice(head, y.length - tail);
-  const mid = xs.length * ys.length <= DIFF_CELLS ? lcsSteps(xs, ys) : [...xs.map((t) => ["del", t]), ...ys.map((t) => ["ins", t])];
+  // A middle too large for the table: few edits are still found quickly (O(ND)); only a rewrite is marked whole.
+  const mid = xs.length * ys.length <= DIFF_CELLS ? lcsSteps(xs, ys) : (myersSteps(xs, ys, 2000) ?? [...xs.map((t) => ["del", t]), ...ys.map((t) => ["ins", t])]);
   return [...x.slice(0, head).map((t) => ["same", t]), ...mid, ...x.slice(x.length - tail).map((t) => ["same", t])];
 }
 
@@ -5428,22 +5517,27 @@ function renderCompare({ a, b }) {
       ? h("div", { class: "cmp-settings" }, h("span", { class: "field-label" }, "Settings that differ"), h("ul", { class: "plain" }, differ.map((n) => h("li", null, h("span", { class: "mono" }, n), `: ${a.setting(n) || "—"} → ${b.setting(n) || "—"}`))))
       : h("p", { class: "muted small" }, "Every step ran with the same model and effort settings.");
   // Outputs by label (or step), in A's order, then B's extra ones — not by kind: an image output a run
-  // could only stand in for with text is still the same output.
-  const key = (x) => x.label || x.node;
+  // could only stand in for with text is still the same output. Unlabelled outputs declared twice on one step
+  // (its text and its images) are told apart by kind; one with several stand-ins gets a row per stand-in.
+  const declared = [a, b].flatMap((s) => (Array.isArray(s.start.outputs) ? s.start.outputs : [])).filter((d) => d && typeof d.node === "string");
+  const standIn = (x) => (x.state === "partial" && declared.some((d) => d.node === x.node && Array.isArray(d.fallback) && d.fallback.length > 1) ? String(x.from ?? "") : "");
+  const key = (x) => JSON.stringify([x.label || x.node, !x.label && declared.filter((d) => d.node === x.node && !d.label).length > 1 ? x.type : "", standIn(x)]);
   const keys = [...new Set([...a.outputs.map(key), ...b.outputs.map(key)])];
   const stateNote = (x) => (!x ? "Not declared in this run" : x.state === "final" ? "" : x.state === "partial" ? `Partial: ${x.reason}` : x.reason || x.state);
   // Each cell says which run it is: on a narrow screen B's comes under A's.
   const cellHead = (name, x) => h("div", { class: "cmp-cell-head" }, h("span", { class: "cmp-badge" }, name), stateNote(x) ? h("span", { class: "muted small" }, stateNote(x)) : null);
-  // A step a re-run took over from the other run as it was (its files are copied, so their paths differ).
-  const reusedFrom = (s, x, o) => x?.ev?.detail === "restored from checkpoint" && s.start.rerunOf?.traceId === o.T.traceId;
+  // A step a re-run took over from the other run as it was (its files are copied, so their paths differ) —
+  // when both runs' output came from that step.
+  const reusedFrom = (s, x, o, ox) => x?.ev?.detail === "restored from checkpoint" && x.from === ox?.from && s.start.rerunOf?.traceId === o.T.traceId;
   const rows = keys.map((k) => {
     const xa = a.outputs.find((x) => key(x) === k);
     const xb = b.outputs.find((x) => key(x) === k);
     const x = xa ?? xb;
-    const title = x.label || x.node;
-    const reused = reusedFrom(b, xb, a) ? " (B reused A's: not run again)" : reusedFrom(a, xa, b) ? " (A reused B's: not run again)" : "";
+    const title = `${x.label || x.node}${standIn(x) ? ` (stand-in from ${standIn(x)})` : ""}`;
+    const reused = reusedFrom(b, xb, a, xa) ? " (B reused A's: not run again)" : reusedFrom(a, xa, b, xb) ? " (A reused B's: not run again)" : "";
     let cells;
     let summary = "";
+    let checkSame = null;
     const kinds = new Set([xa?.type, xb?.type].filter(Boolean));
     if (kinds.size > 1) {
       // One run has a stand-in of another kind (text for an image): each shown as it is.
@@ -5466,10 +5560,16 @@ function renderCompare({ a, b }) {
     } else {
       const same = reused || JSON.stringify((xa?.artifacts ?? []).map((i) => i.path)) === JSON.stringify((xb?.artifacts ?? []).map((i) => i.path));
       summary = same && xa?.artifacts?.length ? `the same images${reused}` : `${plural(xa?.artifacts?.length ?? 0, "image")} → ${plural(xb?.artifacts?.length ?? 0, "image")}`;
+      // Copied along a chain of re-runs under new paths: the same files, byte for byte, are the same images.
+      if (!same && xa?.artifacts?.length && xa.artifacts.length === xb?.artifacts?.length) checkSame = () => sameFiles(xa.artifacts, xb.artifacts);
       const cell = (name, xx) => h("div", { class: "cmp-cell" }, cellHead(name, xx), h("div", { class: "cmp-images" }, (xx?.artifacts ?? []).map((img) => imagePreview(img, `${title} in ${name}`))));
       cells = [cell("A", xa), cell("B", xb)];
     }
-    return h("section", { class: "cmp-output", "aria-label": title }, h("div", { class: "cmp-output-head" }, h("h3", { class: "cmp-output-title" }, title), h("span", { class: "muted small cmp-summary" }, summary)), h("div", { class: "cmp-cols" }, cells));
+    const summaryEl = h("span", { class: "muted small cmp-summary" }, summary);
+    checkSame?.().then((s) => {
+      if (s) summaryEl.textContent = "the same images (the same files)";
+    });
+    return h("section", { class: "cmp-output", "aria-label": title }, h("div", { class: "cmp-output-head" }, h("h3", { class: "cmp-output-title" }, title), summaryEl), h("div", { class: "cmp-cols" }, cells));
   });
   return [
     pageHead("Compare runs", a.start.workflow === b.start.workflow ? `Two runs of workflow ${a.start.workflow}: A before, B after` : `Runs of two workflows (${a.start.workflow}, ${b.start.workflow}): outputs are matched by label`),

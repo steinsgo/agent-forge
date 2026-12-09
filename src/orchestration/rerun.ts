@@ -300,6 +300,17 @@ export function planEdits(
 
 export const NOTE_MAX = 2000;
 
+/**
+ * A model or effort set for steps that do not run in this run (reused or edited in a re-run, or given) is
+ * refused, as a note for them is: it would not be used, yet the trace would record it as set for this run.
+ */
+export function checkSettingsRun(overrides: Readonly<Record<string, unknown>>, running: readonly string[]): void {
+  const idle = Object.keys(overrides).filter((id) => !running.includes(id));
+  if (idle.length) {
+    throw new ValidationError(`${idle.join(", ")} ${idle.length === 1 ? "does" : "do"} not run in this run (reused, edited or given): a model or effort set for ${idle.length === 1 ? "it" : "them"} would not be used`);
+  }
+}
+
 /** Notes for steps' prompts (`{ step: text }`): only for agent steps that run, plain text up to NOTE_MAX characters each. */
 export function parseStepNotes(raw: unknown, running: readonly string[], agentSteps: ReadonlySet<string>): Record<string, string> {
   if (raw === undefined || raw === null) return {};
