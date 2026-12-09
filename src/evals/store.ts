@@ -211,10 +211,11 @@ const PROVIDER_ALIASES: Record<string, string> = { default: "anthropic", unconfi
 const SETTING_DEFAULTS: Record<string, string> = { context: "balanced", provider: "anthropic", skills: "on", access: "read-only" };
 /**
  * Recorded only since 2026-12-04 (model) or 2026-12-09 UTC (workflows, stepModels: the steps' models of
- * the workflows a suite runs), or only when the run ran a case on an agent (agent): a run without it is
- * not compared on it.
+ * the workflows a suite runs): a run without it is not compared on it. The agent is recorded only when the
+ * run ran a case on an agent: a later run that ran none is not compared on it, but one that did is — a run
+ * of workflow cases alone cannot vouch for its agent cases.
  */
-const COMPARED_WHEN_RECORDED = new Set(["agent", "model", "workflows", "stepModels"]);
+const COMPARED_WHEN_RECORDED = new Set(["model", "workflows", "stepModels"]);
 
 function settingValue(s: Readonly<Record<string, string | number>>, key: string): string {
   const v = s[key];
@@ -225,11 +226,11 @@ function settingValue(s: Readonly<Record<string, string | number>>, key: string)
 
 /** Where two runs' settings differ, as `model claude-haiku-5-5 → claude-opus-5-5` (only settings that change what is measured). */
 export function settingsDiff(base: Readonly<Record<string, string | number>>, head: Readonly<Record<string, string | number>>): string[] {
+  const shown = (s: Readonly<Record<string, string | number>>, k: string) => settingValue(s, k) || (k === "agent" ? "(no agent case)" : "(default)");
   return COMPARED_SETTINGS.filter((k) => !(COMPARED_WHEN_RECORDED.has(k) && (base[k] === undefined || head[k] === undefined)))
+    .filter((k) => !(k === "agent" && head[k] === undefined))
     .filter((k) => settingValue(base, k) !== settingValue(head, k))
-    .map(
-    (k) => `${k} ${settingValue(base, k) || "(default)"} → ${settingValue(head, k) || "(default)"}`,
-  );
+    .map((k) => `${k} ${shown(base, k)} → ${shown(head, k)}`);
 }
 
 /** Ids of the cases a run actually ran (at least one attempt not skipped). */

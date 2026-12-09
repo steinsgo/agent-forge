@@ -9,7 +9,7 @@ import type { ModelRequest } from "../core/types.js";
 import { emptyUsage } from "../core/types.js";
 import { evaluateCheck, judgePrompt, parseJudgeReply, type EvalObservation } from "./checks.js";
 import { JUDGE_AGENT, runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunRecord } from "./runner.js";
-import { compareEvalRuns, evalGates, listEvalRuns, readEvalRun, saveEvalRun, summarizeCases } from "./store.js";
+import { compareEvalRuns, evalGates, listEvalRuns, readEvalRun, saveEvalRun, settingsDiff, summarizeCases } from "./store.js";
 import { loadEvalSuites, parseCheck, parseEvalSuite, type EvalSuite } from "./suite.js";
 
 let dir: string;
@@ -481,6 +481,17 @@ function record(id: string, startedAt: string, cases: [string, boolean, number, 
   const results: EvalCaseResult[] = cases.map(([cid, pass, cost, attempt = 1]) => ({ id: cid, attempt, agent: "a", status: "ok", pass, checks: [], output: "", costUsd: cost, usage: { ...emptyUsage(), inputTokens: cost * 1e6 }, turns: 1, modelCalls: 1, durationMs: 10, tools: {} }));
   return { version: 1, id, suite: "s", ...(label ? { label } : {}), startedAt, finishedAt: startedAt, settings: {}, cases: results, totals: { attempts: results.length, passed: results.filter((r) => r.pass).length, failed: 0, skipped: 0, passRate: 0, costUsd: 0, judgeCostUsd: 0, usage: emptyUsage(), tokens: 0, durationMs: 0 } };
 }
+
+describe("settingsDiff", () => {
+  it("compares the agent when the later run ran a case on one, and the model only when both recorded it", () => {
+    // A run of workflow cases alone records no agent: it cannot vouch for a run's agent cases…
+    expect(settingsDiff({ context: "balanced" }, { agent: "writer", context: "balanced" })).toEqual(["agent (no agent case) → writer"]);
+    // …but a run of workflow cases alone is compared with any run on its workflow settings.
+    expect(settingsDiff({ agent: "assistant", workflows: "post" }, { workflows: "post" })).toEqual([]);
+    expect(settingsDiff({ model: "claude-haiku-5-5" }, {})).toEqual([]);
+    expect(settingsDiff({ model: "claude-haiku-5-5" }, { model: "claude-opus-5-5" })).toEqual(["model claude-haiku-5-5 → claude-opus-5-5"]);
+  });
+});
 
 describe("saved runs", () => {
   it("saves, lists newest first, reads back and refuses odd ids", async () => {

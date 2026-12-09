@@ -134,6 +134,76 @@ interface Job {
   attempt: number;
 }
 
+/** The workflow a case runs: the one it names, or the suite's when the case names no agent. */
+export function caseWorkflow(suite: Pick<EvalSuite, "workflow">, c: Pick<EvalCase, "workflow" | "agent">): string | undefined {
+  return c.workflow ?? (c.agent ? undefined : suite.workflow);
+}
+
+/**
+ * What a run records about what ran its cases: the default agent (when a case ran on an agent), the model it
+ * actually ran on (an override, the agent definition's, or the workspace default) and, for workflow cases,
+ * the workflows and each agent step's model — a baseline must not be a run on other models.
+ */
+function identitySettings(p: {
+  agentCases: boolean;
+  defaultAgent: string;
+  model?: string;
+  defaultAgentModel?: string;
+  workflowDefs: ReadonlyMap<string, WorkflowFile>;
+  forge: Forge;
+}): { agent?: string; model?: string; workflows?: string; stepModels?: string } {
+  const usedModel = p.model ?? (p.agentCases ? (p.defaultAgentModel ?? p.forge.runtime.defaultModel) : undefined);
+  const out: { agent?: string; model?: string; workflows?: string; stepModels?: string } = {};
+  if (p.agentCases) out.agent = p.defaultAgent;
+  if (usedModel) out.model = usedModel;
+  if (p.workflowDefs.size) {
+    out.workflows = [...p.workflowDefs.keys()].join(", ");
+    out.stepModels = [...p.workflowDefs.entries()]
+      .map(([name, def]) => {
+        const model = p.model;
+        const overrides = model ? Object.fromEntries(def.nodes.filter((n) => n.agent).map((n) => [n.id, { model }])) : {};
+        const resolved = resolveNodeSettings(def.nodes, (a) => p.forge.agentSettings(a), overrides);
+        return `${name}: ${Object.entries(resolved).map(([id, s]) => `${id}=${s.model}${s.effort ? `/${s.effort}` : ""}`).join(", ")}`;
+      })
+      .join("; ");
+  }
+  return out;
+}
+
+/**
+ * The settings {@link runEvalSuite} will record about what runs the cases (agent, model, workflows, step
+ * models), worked out without running anything: a gated `forge eval run` checks that an earlier run has
+ * the same before it spends. Throws as the run would for an unknown case, agent or workflow.
+ */
+export async function plannedEvalSettings(forge: Forge, suite: EvalSuite, opts: Pick<EvalRunOptions, "cases" | "agent" | "model"> = {}): Promise<Record<string, string>> {
+  const wanted = opts.cases && opts.cases.length > 0 ? opts.cases : undefined;
+  const cases = wanted ? suite.cases.filter((c) => wanted.includes(c.id)) : suite.cases;
+  const model = opts.model ?? suite.model;
+  const defaultAgent = opts.agent ?? suite.agent ?? "assistant";
+  const agentCases = cases.filter((c) => !caseWorkflow(suite, c));
+  const usesDefault = agentCases.some((c) => (c.agent ?? defaultAgent) === defaultAgent);
+  const defaultAgentModel = usesDefault ? forge.agent(defaultAgent).model : undefined;
+  const workflowDefs = await loadCaseWorkflows(forge, suite, cases);
+  const id = identitySettings({ agentCases: agentCases.length > 0, defaultAgent, ...(model ? { model } : {}), ...(defaultAgentModel ? { defaultAgentModel } : {}), workflowDefs, forge });
+  return Object.fromEntries(Object.entries(id).filter((e): e is [string, string] => typeof e[1] === "string"));
+}
+
+/** The workflows these cases run, loaded and checked (every agent step's agent exists). */
+async function loadCaseWorkflows(forge: Forge, suite: EvalSuite, cases: readonly EvalCase[]): Promise<Map<string, WorkflowFile>> {
+  const workflowDefs = new Map<string, WorkflowFile>();
+  const wantedWorkflows = [...new Set(cases.map((c) => caseWorkflow(suite, c)).filter((w): w is string => w !== undefined))];
+  if (wantedWorkflows.length) {
+    const { workflows } = await loadWorkflowFiles(join(forge.paths.forgeDir, "workflows"));
+    for (const name of wantedWorkflows) {
+      const def = workflows.find((w) => w.name === name);
+      if (!def) throw new ValidationError(`suite "${suite.name}": no workflow "${name}" in .forge/workflows (or it did not load: forge workflow list)`);
+      for (const n of def.nodes) if (n.agent) forge.agent(n.agent);
+      workflowDefs.set(name, def);
+    }
+  }
+  return workflowDefs;
+}
+
 /**
  * Run an eval suite against a workspace: every case's task goes to its agent,
  * then the checks look at what came back. Runs are recorded like any other
@@ -143,11 +213,6 @@ interface Job {
  * (`snapshotMemory`) to keep evals out of the workspace's memory, as
  * `forge eval run` does.
  */
-/** The workflow a case runs: the one it names, or the suite's when the case names no agent. */
-export function caseWorkflow(suite: Pick<EvalSuite, "workflow">, c: Pick<EvalCase, "workflow" | "agent">): string | undefined {
-  return c.workflow ?? (c.agent ? undefined : suite.workflow);
-}
-
 export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRunOptions = {}): Promise<EvalRunRecord> {
   const wanted = opts.cases && opts.cases.length > 0 ? opts.cases : undefined;
   if (wanted) {
@@ -174,17 +239,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
     const spec = forge.agent(name);
     specs.set(name, model ? { ...spec, model } : spec);
   }
-  const workflowDefs = new Map<string, WorkflowFile>();
-  const wantedWorkflows = [...new Set(cases.map(workflowOf).filter((w): w is string => w !== undefined))];
-  if (wantedWorkflows.length) {
-    const { workflows } = await loadWorkflowFiles(join(forge.paths.forgeDir, "workflows"));
-    for (const name of wantedWorkflows) {
-      const def = workflows.find((w) => w.name === name);
-      if (!def) throw new ValidationError(`suite "${suite.name}": no workflow "${name}" in .forge/workflows (or it did not load: forge workflow list)`);
-      for (const n of def.nodes) if (n.agent) forge.agent(n.agent);
-      workflowDefs.set(name, def);
-    }
-  }
+  const workflowDefs = await loadCaseWorkflows(forge, suite, cases);
   const judge: AgentSpec = {
     name: JUDGE_AGENT,
     instructions: JUDGE_INSTRUCTIONS,
@@ -393,21 +448,18 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
   // The model the default agent actually ran on (its definition's, or the workspace default) when not overridden:
   // a baseline must not be a run on another model. A suite whose cases all run workflows has no default agent
   // run: its steps' models are recorded instead (stepModels), and compared like the model.
-  const agentCases = cases.some((c) => !workflowOf(c));
-  const usedModel = model ?? (agentCases ? (specs.get(defaultAgent)?.model ?? forge.runtime.defaultModel) : undefined);
-  const workflowSettings: Record<string, string> = workflowDefs.size
-    ? {
-        workflows: [...workflowDefs.keys()].join(", "),
-        stepModels: [...workflowDefs.entries()]
-          .map(([name, def]) => {
-            const overrides = model ? Object.fromEntries(def.nodes.filter((n) => n.agent).map((n) => [n.id, { model }])) : {};
-            const resolved = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), overrides);
-            return `${name}: ${Object.entries(resolved).map(([id, s]) => `${id}=${s.model}${s.effort ? `/${s.effort}` : ""}`).join(", ")}`;
-          })
-          .join("; "),
-      }
-    : {};
-  const settings: Record<string, string | number> = { ...(agentCases ? { agent: defaultAgent } : {}), repeat, concurrency, ...(usedModel ? { model: usedModel } : {}), ...workflowSettings, ...(judgeModel ? { judgeModel } : {}), ...(opts.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : {}), ...opts.settings };
+  const defaultAgentModel = specs.get(defaultAgent)?.model;
+  const id = identitySettings({ agentCases: cases.some((c) => !workflowOf(c)), defaultAgent, ...(model ? { model } : {}), ...(defaultAgentModel ? { defaultAgentModel } : {}), workflowDefs, forge });
+  const settings: Record<string, string | number> = {
+    ...(id.agent ? { agent: id.agent } : {}),
+    repeat,
+    concurrency,
+    ...(id.model ? { model: id.model } : {}),
+    ...(id.workflows ? { workflows: id.workflows, stepModels: id.stepModels ?? "" } : {}),
+    ...(judgeModel ? { judgeModel } : {}),
+    ...(opts.maxCostUsd !== undefined ? { maxCostUsd: opts.maxCostUsd } : {}),
+    ...opts.settings,
+  };
   const record: EvalRunRecord = {
     version: 1,
     id: opts.id ?? newId("eval"),

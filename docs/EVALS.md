@@ -329,12 +329,15 @@ model actually used — an override, the agent definition's or the workspace
 default; runs saved before 2026-12-04 recorded only overrides and are not
 compared on it — the workflows a suite runs and the model of each of their steps
 (`stepModels`, recorded since 2026-12-09 UTC; a run whose cases all run workflows
-records no agent of its own and is not compared on one), judge model, context preset, provider, access, skills mode) that ran
+records no agent of its own: it is not compared on one, but a run with agent
+cases needs a baseline that ran some), judge model, context preset, provider, access, skills mode) that ran
 every case this run ran — a quick `--case a` run, a run with another model or a
 run whose cases all failed before the model answered (an outage, a CLI at its
 usage limit: $0 says nothing about cost) is never the yardstick; if no such run ran them all, the newest with the same
 settings. With no run of the same settings and no `--baseline`, the command
-refuses to start. Cases the baseline did not run are not compared, and the
+refuses to start (checked once the workspace is open, before any case runs: the
+settings are worked out as the run will record them, so a `--model` that changes
+a workflow's step models counts). Cases the baseline did not run are not compared, and the
 output names them (`not compared (not run there): c`, `over 2 of 3 cases`), so
 a case added since the baseline is visible rather than silently ungated. A
 baseline from another suite, or a file that is not a saved run, is refused

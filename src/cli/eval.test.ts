@@ -336,6 +336,12 @@ describe("forge eval", () => {
     expect(await main(["eval", "run", "wf", "--provider", "echo", "--max-cost-increase", "50"], gated)).toBe(0);
     expect(gated.stdout.join("\n")).toMatch(/gate cost .*: ok/);
 
+    // On another model, the workflow's steps run on it too: no earlier run vouches for that, so nothing runs.
+    const other = testIo();
+    expect(await main(["eval", "run", "wf", "--provider", "echo", "--model", "claude-haiku-5-5", "--max-cost-increase", "50"], other)).toBe(1);
+    expect(other.stderr.join("\n")).toContain('no earlier run of "wf" has the same settings');
+    expect(await readdir(join(dir, ".forge", "eval-runs", "wf"))).toHaveLength(2);
+
     // A suite with an agent case and a workflow case: one workflow case is gated on the full run.
     await writeFile(join(dir, ".forge", "evals", "mixed.yaml"), "name: mixed\ncases:\n  - { id: plain, task: Hello }\n  - { id: wf, workflow: post, task: Spring }\n");
     expect(await main(["eval", "run", "mixed", "--provider", "echo"], testIo())).toBe(0);
@@ -500,11 +506,12 @@ describe("forge eval", () => {
     const first = testIo();
     expect(await main(["eval", "run", "smoke", "--provider", "echo", "--json"], first)).toBe(0);
     expect((JSON.parse(first.stdout.join("\n")) as EvalRunRecord).settings).toMatchObject({ model: "claude-haiku-4-5" });
-    // The definition now names another model: the haiku run cannot vouch for its cost.
+    // The definition now names another model: the haiku run cannot vouch for its cost, so nothing runs.
     await agent("claude-opus-5-5");
     const gated = testIo();
     expect(await main(["eval", "run", "smoke", "--provider", "echo", "--max-cost-increase", "10"], gated)).toBe(1);
-    expect(gated.stdout.join("\n")).toContain("gate: no earlier run with the same settings to compare with: FAIL");
+    expect(gated.stderr.join("\n")).toContain('no earlier run of "smoke" has the same settings');
+    expect(await readdir(join(dir, ".forge", "eval-runs", "smoke"))).toHaveLength(1);
   });
 
   it("init --template team adds the example eval suite", async () => {

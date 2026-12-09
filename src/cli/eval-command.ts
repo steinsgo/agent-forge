@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import { compareEvalRuns, evalGates, listEvalRuns, notCompared, pickBaseline, ranCaseIds, readEvalRun, readEvalRunFile, saveEvalRun, settingsDiff, summarizeCases, type EvalComparison, type EvalGate, type EvalGateLimits } from "../evals/store.js";
 import { loadEvalSuites, type EvalSuite } from "../evals/suite.js";
-import { caseWorkflow, isEvalTrace, JUDGE_AGENT, runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunOptions, type EvalRunRecord } from "../evals/runner.js";
+import { isEvalTrace, JUDGE_AGENT, plannedEvalSettings, runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunOptions, type EvalRunRecord } from "../evals/runner.js";
 import { addRecordedCase } from "../evals/record.js";
 import { listRuns, readTrace } from "../tracing/recorder.js";
 import { totalTokens } from "../evals/checks.js";
@@ -441,30 +441,9 @@ export const evalCommand: Command = {
     }
     // Loaded before anything runs: a wrong baseline should not cost a whole eval run.
     const baseline = typeof baselineRef === "string" ? await loadRun(paths.forgeDir, io.cwd, suite.name, baselineRef.trim()) : undefined;
-    if (gated && !baseline) {
-      // The default baseline is an earlier run with the same settings (see pickBaseline): check one exists up front.
-      // As the runner records them: no agent when every case this run runs is a workflow's.
-      const v = variants[0] as (typeof variants)[number];
-      const model = v.model ?? suite.model;
-      const judgeModel = runOpts.judgeModel ?? suite.judgeModel;
-      const selected = runOpts.cases ? suite.cases.filter((c) => runOpts.cases?.includes(c.id)) : suite.cases;
-      const planned: Record<string, string> = {
-        ...(selected.some((c) => !caseWorkflow(suite, c)) ? { agent: runOpts.agent ?? suite.agent ?? "assistant" } : {}),
-        ...(model ? { model } : {}),
-        ...(judgeModel ? { judgeModel } : {}),
-        context: v.context,
-        provider: flags.provider ?? "default",
-        ...(flags.cliAccess ? { access: flags.cliAccess } : {}),
-        ...(v.skills !== "on" ? { skills: v.skills } : {}),
-      };
-      if (!earlier.some((r) => settingsDiff(r.settings, planned).length === 0)) {
-        throw new ValidationError(
-          earlier.length
-            ? `the cost/token gates need a baseline: no earlier run of "${suite.name}" has the same settings (agent, model, context, provider, skills); pass --baseline <run id or file>`
-            : `the cost/token gates need a baseline: --baseline <run id or file>, or an earlier saved run of "${suite.name}"`,
-        );
-      }
-    }
+    // The default baseline is an earlier run with the same settings (see pickBaseline): with none saved at
+    // all, refused at once; otherwise checked once the workspace is open, before any case runs (below).
+    if (gated && !baseline && !earlier.length) throw new ValidationError(`the cost/token gates need a baseline: --baseline <run id or file>, or an earlier saved run of "${suite.name}"`);
     const repeatShown = runOpts.repeat ?? suite.repeat ?? 1;
     const done: { name: string; record: EvalRunRecord; file: string }[] = [];
     const warned = new Set<string>();
@@ -495,6 +474,21 @@ export const evalCommand: Command = {
           printWarnings(forge, io.err, warned);
           let record: EvalRunRecord;
           try {
+            if (gated && !baseline) {
+              // As the run will record them (agent, model, the workflows' step models…): nothing is spent first.
+              const judgeModel = runOpts.judgeModel ?? suite.judgeModel;
+              const planned: Record<string, string> = {
+                ...(await plannedEvalSettings(forge, suite, { ...(runOpts.cases ? { cases: runOpts.cases } : {}), ...(runOpts.agent ? { agent: runOpts.agent } : {}), ...(v.model ? { model: v.model } : {}) })),
+                ...(judgeModel ? { judgeModel } : {}),
+                context: v.context,
+                provider: flags.provider ?? "default",
+                ...(flags.cliAccess ? { access: flags.cliAccess } : {}),
+                ...(v.skills !== "on" ? { skills: v.skills } : {}),
+              };
+              if (!earlier.some((r) => settingsDiff(r.settings, planned).length === 0)) {
+                throw new ValidationError(`the cost/token gates need a baseline: no earlier run of "${suite.name}" has the same settings (agent, model, the workflows' step models, context, provider, skills); pass --baseline <run id or file>`);
+              }
+            }
             if (!json) io.err(style(io, "gray", `${suite.name}${name ? ` · ${name}` : ""}: ${(runOpts.cases?.length ?? suite.cases.length) * repeatShown} case run(s)…`));
             record = await runEvalSuite(forge, suite, {
               ...runOpts,
