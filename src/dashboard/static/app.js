@@ -2012,7 +2012,7 @@ function renderTrace(pg, resp) {
             ? chip(statusInfo(worst.status), worst.error)
             : null,
       workflow ? h("span", { class: "tag mono", title: "Started by a workflow" }, `workflow: ${workflow}`) : null,
-      rerunTag(wfStart),
+      rerunTag(wfStart, T.traceId),
       givenTag(wfStart),
       h("span", { class: "muted" }, `${rootAgents.join(", ")}${childAgents.length ? ` → ${childAgents.join(", ")}` : ""}`),
       running
@@ -3080,7 +3080,7 @@ function givenTag(wfStart) {
   return given.length ? h("span", { class: "tag", title: `${given.join(", ")}: text given by hand for this run (${given.length === 1 ? "that step" : "those steps"} did not run)` }, `given: ${given.join(", ")}`) : null;
 }
 
-function rerunTag(wfStart) {
+function rerunTag(wfStart, traceId) {
   const r = wfStart?.rerunOf;
   if (!r || typeof r.traceId !== "string") return null;
   const steps = Array.isArray(r.steps) ? r.steps.filter((s) => typeof s === "string") : [];
@@ -3096,6 +3096,8 @@ function rerunTag(wfStart) {
     steps.length ? ` · ${steps.join(", ")}` : "",
     edited.length ? ` · edited: ${edited.join(", ")}` : "",
     notes.length ? ` · ${plural(notes.length, "note")}` : "",
+    // The two runs side by side: what the re-run changed.
+    traceId ? [" · ", h("a", { href: compareHref(r.traceId, traceId), title: "This run and the one it re-ran, side by side" }, "compare")] : null,
   );
 }
 

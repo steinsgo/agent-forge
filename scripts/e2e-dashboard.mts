@@ -353,6 +353,8 @@ if (promoted && partial) {
       const head = (await ms.locator(".trace-chips").first().textContent()) ?? "";
       const review = await ms.evaluate(() => [...document.querySelectorAll(".fo-item")].map((i) => i.textContent ?? "").find((t) => t.includes("Final post")) ?? "");
       if (!head.includes("re-run of") || !head.includes("· review") || !head.includes("1 note")) problems.push(`run again: the new trace does not say it re-ran review (${JSON.stringify(head)})`);
+      const compareLink = await ms.locator(".trace-chips a", { hasText: "compare" }).first().getAttribute("href");
+      if (!compareLink?.startsWith(`#/compare?a=${encodeURIComponent(promoted.traceId)}&b=`)) problems.push(`run again: the re-run tag's compare link is ${JSON.stringify(compareLink)}`);
       if (!review.includes("Note for this run: shorter, warmer")) problems.push("run again: the review did not get its note");
       await ms.screenshot({ path: join(shots, "trace-rerun-desktop.png") });
       // Compare (ROADMAP 173): the re-run with the run it re-ran — first in the list — the post's changes
