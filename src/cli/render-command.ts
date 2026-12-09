@@ -139,7 +139,8 @@ export const renderCommand: Command = {
       if (force) await replaceFile(join(dir, f.name), f.svg);
       else await writeFile(join(dir, f.name), f.svg, { flag: "wx" });
     }
-    const stale = present.filter((name) => !files.some((f) => f.name === name));
+    // A card PNG goes only with its SVG: a PNG of your own with no SVG beside it stays (with --png too).
+    const stale = present.filter((name) => !files.some((f) => f.name === name) && (!name.endsWith(".png") || present.includes(name.replace(/\.png$/, ".svg"))));
     // With --force and without --png, the PNGs of cards past this drawing's count (an earlier --png drawing's) go
     // with their SVGs: they would read as part of it.
     if (force && !v["png"] && template === "cards") {

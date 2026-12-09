@@ -322,15 +322,13 @@ async function runTaskList(args: CommandArgs, io: Io, def: WorkflowFile, taskPar
   const bytes = await readFile(path);
   // UTF-16 (Windows PowerShell's > writes it) would run garbled tasks, each a paid run.
   if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff) || bytes.includes(0)) throw new ValidationError(`--tasks: ${file} is not UTF-8 text (save it as UTF-8)`);
-  // A tab (a list pasted from a spreadsheet) is a space; other control or text-direction characters are refused:
-  // the command printed to finish a run must give back the very same task.
-  const tasks: string[] = [];
-  for (const [i, raw] of bytes.toString("utf8").split(/\r?\n/).entries()) {
-    const line = raw.replace(/\t/g, " ").trim();
-    if (!line || line.startsWith("#")) continue;
-    if (terminalSafe(line) !== line) throw new ValidationError(`--tasks: line ${i + 1} of ${file} has a control or text-direction character: ${terminalSafe(cutChars(line, 60))}`);
-    tasks.push(line);
-  }
+  // A tab (a list pasted from a spreadsheet) is a space. Other invisible characters (a right-to-left mark in a
+  // Hebrew or Arabic task) stay: the command printed to finish a run quotes them so it gives back the same task.
+  const tasks = bytes
+    .toString("utf8")
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\t/g, " ").trim())
+    .filter((l) => l && !l.startsWith("#"));
   if (!tasks.length) throw new ValidationError(`--tasks: ${file} has no tasks (one per line; # starts a comment)`);
   if (tasks.length > TASKS_MAX) throw new ValidationError(`--tasks: at most ${TASKS_MAX} tasks in one command (${file} has ${tasks.length})`);
   // A run's progress is saved under its workflow and task: the same task twice would share it.
@@ -411,7 +409,8 @@ async function runTaskList(args: CommandArgs, io: Io, def: WorkflowFile, taskPar
     if (!progressWorthKeeping(await cp.load(), await cp.loadGiven(), await cp.loadNotes())) continue;
     const folder = folders[i];
     // The task last, after "--": one that starts with "-" (a list written as "- item") is not read as a flag.
-    unfinished.push({ task: r.task, command: `forge workflow run ${def.name} --resume${folder ? ` --save ${shellQuote(folder)} --force` : ""}${carried ? ` ${carried}` : ""} -- ${shellQuote(r.task)}` });
+    // The folder in full: the command works from any folder, as --root does.
+    unfinished.push({ task: r.task, command: `forge workflow run ${def.name} --resume${folder ? ` --save ${shellQuote(resolve(io.cwd, folder))} --force` : ""}${carried ? ` ${carried}` : ""} -- ${shellQuote(r.task)}` });
   }
   if (args.values["json"]) printJson(io, results);
   else {
@@ -432,9 +431,15 @@ function cutChars(s: string, max: number): string {
   return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : s;
 }
 
-/** A word for a POSIX shell: as it is when plain, else in single quotes. */
+/**
+ * A word for a POSIX shell: as it is when plain, else in single quotes — or, with characters a terminal must not
+ * be sent raw (controls, text-direction marks), as $'…' with \u escapes (bash, zsh).
+ */
 function shellQuote(s: string): string {
-  return /^[A-Za-z0-9_./:-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`;
+  if (/^[A-Za-z0-9_./:-]+$/.test(s)) return s;
+  if (terminalSafe(s) === s) return `'${s.replace(/'/g, "'\\''")}'`;
+  const body = [...s].map((c) => (terminalSafe(c) !== c ? `\\u${(c.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}` : c === "\\" || c === "'" ? `\\${c}` : c)).join("");
+  return `$'${body}'`;
 }
 
 /** --node-model <node>=<model> and --node-effort <node>=<level> as { node: { model, effort } }. */

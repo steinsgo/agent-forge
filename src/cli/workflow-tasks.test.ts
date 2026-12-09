@@ -87,11 +87,11 @@ describe("forge workflow run --tasks", () => {
     expect(r.code).toBe(1);
     expect(r.err).not.toContain("rerun with --resume");
     expect(r.out).toContain("Progress saved — to finish those runs (only the steps that did not end ok run):");
-    expect(r.out).toContain("  forge workflow run spec --resume --save 'out/01 Monday' --force --provider echo -- Monday");
-    expect(r.out).toContain("  forge workflow run spec --resume --save 'out/02 Tuesday'\\''s post' --force --provider echo -- 'Tuesday'\\''s post'");
+    expect(r.out).toContain(`  forge workflow run spec --resume --save '${dir}/out/01 Monday' --force --provider echo -- Monday`);
+    expect(r.out).toContain(`  forge workflow run spec --resume --save '${dir}/out/02 Tuesday'\\''s post' --force --provider echo -- 'Tuesday'\\''s post'`);
     // A task that starts with "-" comes after "--", so it is not read as a flag: the printed command works.
     const line = r.out.split("\n").find((l) => l.endsWith("-- '- v2'"));
-    expect(line).toBe("  forge workflow run spec --resume --save 'out/03 - v2' --force --provider echo -- '- v2'");
+    expect(line).toBe(`  forge workflow run spec --resume --save '${dir}/out/03 - v2' --force --provider echo -- '- v2'`);
     const resumed = await cli("workflow", "run", "spec", "--resume", "--save", "out/03 - v2", "--force", "--provider", "echo", "--", "- v2");
     expect(resumed.err).toContain("0 model calls");
     // Exactly what an earlier save wrote goes when --force writes there again (R25): files of your own stay,
@@ -105,12 +105,27 @@ describe("forge workflow run --tasks", () => {
     const spec = (JSON.parse((await cli("workflow", "run", "spec", "Monday", "--provider", "echo", "--json")).out) as { traceId: string }).traceId;
     expect((await cli("trace", spec, "--save", "out/01 Monday", "--force")).code).toBe(0);
     // The promote save's cover is gone (this run has none); everything of yours is there.
-    expect((await readdir(folder)).sort()).toEqual(["01 Post", "01 Post.txt", "02 cover", "03 baseline.csv", "my notes.md", "outputs.txt"]);
+    // outputs.txt was changed by hand (the line added above): it stays, and this save's goes next to it.
+    expect((await readdir(folder)).sort()).toEqual(["01 Post", "01 Post.txt", "02 cover", "03 baseline.csv", "my notes.md", "outputs (2).txt", "outputs.txt"]);
     // A file forge wrote that you changed since stays (R26), and so does everything in a folder made anew.
     expect((await cli("trace", promoted, "--save", "out/01 Monday", "--force")).code).toBe(0);
     await writeFile(join(folder, "02 cover.svg"), "<svg>mine now</svg>");
     const kept = await cli("trace", spec, "--save", "out/01 Monday", "--force");
     expect(kept.err).toContain("warning: 02 cover.svg: kept — it changed after forge saved it there");
+    // A hand fix to a file this save writes again is never written over (R27): the new one goes next to it.
+    await writeFile(join(folder, "01 Post.txt"), "my fixed post");
+    const fixed = await cli("trace", spec, "--save", "out/01 Monday", "--force");
+    expect(fixed.err).toContain("warning: 01 Post.txt in the folder is not a file forge saved there as it is: kept, and this save's is 01 Post (2).txt");
+    expect(await readFile(join(folder, "01 Post.txt"), "utf8")).toBe("my fixed post");
+    expect(await readFile(join(folder, "01 Post (2).txt"), "utf8")).toBe("echo: Monday");
+    // A record forge cannot read is said, and the save goes on.
+    for (const f of await readdir(join(dir, ".forge", "saves"))) {
+      const j = JSON.parse(await readFile(join(dir, ".forge", "saves", f), "utf8")) as { dir: string };
+      if (j.dir === folder) await writeFile(join(dir, ".forge", "saves", f), "{ torn");
+    }
+    const torn = await cli("trace", spec, "--save", "out/01 Monday", "--force");
+    expect(torn.code).toBe(0);
+    expect(torn.err).toMatch(/is not a record forge can read: nothing an earlier save wrote is removed/);
     expect(await readFile(join(folder, "02 cover.svg"), "utf8")).toBe("<svg>mine now</svg>");
     expect((await cli("trace", promoted, "--save", "out/01 Monday", "--force")).code).toBe(0);
     await rm(folder, { recursive: true });
@@ -148,8 +163,12 @@ describe("forge workflow run --tasks", () => {
     await writeFile(join(dir, "tabs.txt"), "Mon\tday\n");
     const tabbed = JSON.parse((await cli("workflow", "run", "promote", "--tasks", "tabs.txt", "--provider", "echo", "--json")).out) as { task: string }[];
     expect(tabbed.map((t) => t.task)).toEqual(["Mon day"]);
-    await writeFile(join(dir, "marks.txt"), "fine\nbad\u202Eline\n");
-    expect((await cli("workflow", "run", "promote", "--tasks", "marks.txt", "--provider", "echo")).err).toContain("--tasks: line 2 of marks.txt has a control or text-direction character: bad\\u202eline");
+    // A right-to-left mark (a Hebrew or Arabic task) stays in the task, and the finish command quotes it as $'…' (R27).
+    await writeFile(join(dir, "marks.txt"), "fine\nbad\u200Fline\n");
+    const marked = JSON.parse((await cli("workflow", "run", "promote", "--tasks", "marks.txt", "--provider", "echo", "--json")).out) as { task: string }[];
+    expect(marked.map((t) => t.task)).toEqual(["fine", "bad\u200Fline"]);
+    await writeFile(join(dir, ".forge", "workflows", "spec2.yaml"), 'name: spec2\nnodes:\n  - { id: draft, agent: assistant, prompt: "{{task}}" }\n  - { id: cover, deps: [draft], render: { template: cover, from: draft } }\noutputs:\n  - { node: draft, label: Post }\n');
+    expect((await cli("workflow", "run", "spec2", "--tasks", "marks.txt", "--provider", "echo")).out).toContain("--provider echo -- $'bad\\u200fline'");
     // --root goes into the command that finishes a run, so it runs in the same workspace.
     await writeFile(join(dir, ".forge", "workflows", "spec.yaml"), 'name: spec\nnodes:\n  - { id: draft, agent: assistant, prompt: "{{task}}" }\n  - { id: cover, deps: [draft], render: { template: cover, from: draft } }\noutputs:\n  - { node: draft, label: Post }\n');
     await writeFile(join(dir, "one.txt"), "Monday\n");

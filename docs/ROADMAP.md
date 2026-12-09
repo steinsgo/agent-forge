@@ -1038,6 +1038,16 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       one label shared a row (told apart by kind); `forge render --force` removed a card PNG with no SVG beside
       it (only next to one that was there); the finish command dropped `--root`; two saves at once could fail
       on a file the other removed (ENOENT ignored).
+- [x] 186. Fix the twenty-seventh review (a focused read of 185: 9 findings, 1 medium, each reproduced with a
+      script). Medium: a file kept as "changed since" was then written over by the same save when it wrote that
+      name again (a hand fix to `01 Post.txt`, a folder's own outputs.txt) — a save now only ever creates files:
+      a name taken by anything forge did not save there as it is stays, and the new file goes next to it as
+      `name (2)` with a warning (a link left there is not written through either). Low: forge records each
+      saved file's sha256 instead of inode, size and mtime (a same-size edit within a coarse timestamp matched;
+      a remount changed the folder's device and silently skipped the clean-up); records from before are said,
+      not dropped silently; a torn record is said instead of failing the save; `forge render --force --png`
+      kept a card PNG of your own; a right-to-left mark in a task is allowed again and quoted as `$'…'` in the
+      finish command; the finish command's `--save` is a full path; two saves at once pick another free name.
 
 ## Later / ideas
 

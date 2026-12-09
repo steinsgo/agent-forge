@@ -80,18 +80,20 @@ and `--given` are for one run. `--save posts/` puts each run's outputs in a
 folder of its own (`01 <task>/`, laid out as **Download all** lays them out:
 `01 Final post.txt`, the images, `outputs.txt`); on a single run, `--save <dir>`
 writes its outputs into that folder. The folder must be new or empty
-(`--force` writes into it, first removing exactly the files an earlier save
-from this workspace wrote there — forge keeps each one's name and identity in
-`.forge/saves/`; a file changed since (said as a warning), a folder made anew
-and any other file stay, whatever their names). Checked before anything
+(`--force` writes into it: first the files an earlier save from this workspace
+wrote there and nobody changed since are removed — forge keeps each one's name
+and sha256 in `.forge/saves/`. Nothing else is written over: a name taken by
+any other file, one you changed or put there, stays, and this save's file goes
+next to it as `name (2)`, said as a warning). Checked before anything
 runs, so a run is not paid for and then not saved: a folder that cannot be made
 or written, a link or a file where a task's folder goes, outputs to save, the
 steps `--note` and `--node-model` name. The tasks file must be UTF-8 (a tab
-counts as a space; a line with another control or text-direction character is
-refused, so the command printed to finish its run gives back the same task). A run that
+counts as a space; a task with invisible characters, such as a right-to-left
+mark, is printed in the finish command as `$'…'`, which bash and zsh read back
+as the same task). A run that
 stops part-way keeps its progress, and the summary names the command that
-finishes it (`forge workflow run <wf> --resume --save '<its folder>' --force
---provider … -- '<task>'`: the list's provider and run flags, the task after
+finishes it (`forge workflow run <wf> --resume --save '<its folder, in full>'
+--force --provider … -- '<task>'`: the list's provider and run flags, the task after
 `--` so one that starts with `-` is not read as a flag; only the steps that did
 not end ok run). `--png` adds a PNG next to each SVG, ready to post (see below).
 

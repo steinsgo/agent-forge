@@ -138,7 +138,7 @@ describe("forge trace --outputs", () => {
     expect(outputFileName(".svg")).toBe("output.svg");
   });
 
-  it("--force replaces a symlink left in the folder instead of writing through it (R18)", async () => {
+  it("--force never writes through a symlink left in the folder (R18): it stays, the file goes next to it (R27)", async () => {
     const run = JSON.parse((await forge(["workflow", "run", "promote", "Spring launch", "--provider", "echo", "--json"])).stdout.join("\n")) as { traceId: string };
     await forge(["trace", run.traceId, "--save", "packet"]);
     const [post] = (await readdir(join(dir, "packet"))).filter((n) => n.startsWith("01 "));
@@ -147,6 +147,7 @@ describe("forge trace --outputs", () => {
     await symlink(join(dir, "victim.txt"), join(dir, "packet", post as string));
     await forge(["trace", run.traceId, "--save", "packet", "--force"]);
     expect(await readFile(join(dir, "victim.txt"), "utf8")).toBe("precious");
-    expect((await lstat(join(dir, "packet", post as string))).isFile()).toBe(true);
+    expect((await lstat(join(dir, "packet", post as string))).isSymbolicLink()).toBe(true);
+    expect((await lstat(join(dir, "packet", (post as string).replace(/\.txt$/, " (2).txt")))).isFile()).toBe(true);
   });
 });

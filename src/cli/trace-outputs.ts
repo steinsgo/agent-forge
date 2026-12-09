@@ -81,48 +81,72 @@ export async function saveOutputs(
   if (!force && (await readdir(dir)).length) throw new ValidationError(`${dir} is not empty (--force writes into it)`);
   const real = await realpath(dir);
   const list = savedListPath(paths, real);
-  const here = await lstat(real, { bigint: true });
-  const folder = { dev: here.dev.toString(), ino: here.ino.toString() };
+  const sha = (data: Uint8Array | string) => createHash("sha256").update(data).digest("hex");
   if (force) {
-    // Exactly the files an earlier save from this workspace wrote here go first (forge keeps them under
-    // .forge/saves, each with its identity): a partial stand-in left next to this run's final text would read
-    // as part of it. A file changed or replaced since, a folder made anew, and any other file stay.
-    const before = await readFile(list, "utf8").then((t) => JSON.parse(t) as unknown, () => undefined);
-    const rec = before && typeof before === "object" ? (before as { dir?: unknown; folder?: { dev?: unknown; ino?: unknown }; files?: unknown }) : undefined;
-    const same = rec?.dir === real && rec.folder?.dev === folder.dev && rec.folder?.ino === folder.ino && Array.isArray(rec.files);
-    for (const f of same ? (rec?.files as unknown[]) : []) {
-      const e = f && typeof f === "object" ? (f as Partial<SavedFile>) : undefined;
+    // The files an earlier save from this workspace wrote here, as it wrote them (the sha256 of each is kept
+    // under .forge/saves), go first: a partial stand-in left next to this run's final text would read as part
+    // of it. A file changed since, and any other file, stays.
+    let before: unknown;
+    const text = await readFile(list, "utf8").catch(() => undefined);
+    if (text !== undefined) {
+      try {
+        before = JSON.parse(text) as unknown;
+      } catch {
+        opts.onProblem?.(`${list} is not a record forge can read: nothing an earlier save wrote is removed`);
+      }
+    }
+    const rec = before && typeof before === "object" ? (before as { dir?: unknown; files?: unknown }) : undefined;
+    const unchecked: string[] = [];
+    for (const f of rec?.dir === real && Array.isArray(rec.files) ? (rec.files as unknown[]) : []) {
+      const e = typeof f === "string" ? { name: f } : f && typeof f === "object" ? (f as { name?: unknown; sha256?: unknown }) : undefined;
       if (!e || !plainName(e.name)) continue;
-      const s = await lstat(join(dir, e.name), { bigint: true }).catch(() => undefined);
-      if (!s || s.isDirectory()) continue;
-      if (s.isFile() && s.ino.toString() === e.ino && s.size.toString() === e.size && s.mtimeNs.toString() === e.mtime) {
+      const s = await lstat(join(dir, e.name)).catch(() => undefined);
+      if (!s?.isFile()) continue;
+      // A record from before forge kept contents' hashes: those files cannot be told from yours, so they stay.
+      if (typeof e.sha256 !== "string" || s.size > 256 * 1024 * 1024) {
+        unchecked.push(e.name);
+        continue;
+      }
+      const data = await readFile(join(dir, e.name)).catch(() => undefined);
+      if (data && sha(data) === e.sha256) {
         await unlink(join(dir, e.name)).catch((err: NodeJS.ErrnoException) => {
           if (err.code !== "ENOENT") throw err; // another save removed it first
         });
       } else opts.onProblem?.(`${e.name}: kept — it changed after forge saved it there`);
     }
+    if (unchecked.length) opts.onProblem?.(`kept ${unchecked.join(", ")}: saved before forge recorded what it wrote, so it cannot tell them from yours`);
   }
   // What this save wrote, kept up to date file by file (a save stopped half-way is recorded too), for a later
   // save into the same folder with --force; never a link followed in .forge.
-  const saved: SavedFile[] = [];
-  const remember = async (name: string) => {
-    const s = await lstat(join(dir, name), { bigint: true });
-    saved.push({ name, ino: s.ino.toString(), size: s.size.toString(), mtime: s.mtimeNs.toString() });
+  const saved: { name: string; sha256: string }[] = [];
+  const remember = async (name: string, data: Uint8Array | string) => {
+    saved.push({ name, sha256: sha(data) });
     await assertRealDirs(paths.root, dirname(list));
     await mkdir(dirname(list), { recursive: true });
-    await writeFileAtomic(list, `${JSON.stringify({ dir: real, folder, traceId, files: saved })}\n`);
+    await writeFileAtomic(list, `${JSON.stringify({ v: 2, dir: real, traceId, files: saved })}\n`);
   };
   const written: string[] = [];
   const used = new Set<string>();
+  // A file is only ever created, never written over: a name taken by anything forge did not save there as it is
+  // (a file you changed or put there, outputs.txt of your own) stays, and this save's file goes next to it.
   const put = async (name: string, data: Uint8Array | string): Promise<string> => {
-    let n = name;
-    for (let i = 2; used.has(n.toLowerCase()); i++) n = name.replace(/(\.[^.]+)?$/, ` (${i})$1`);
-    used.add(n.toLowerCase());
-    if (force) await replaceFile(join(dir, n), data);
-    else await writeFile(join(dir, n), data, { flag: "wx" });
-    written.push(n);
-    await remember(n);
-    return n;
+    for (let i = 1; i < 1000; i++) {
+      const n = i === 1 ? name : name.replace(/(\.[^.]+)?$/, ` (${i})$1`);
+      if (used.has(n.toLowerCase())) continue;
+      if (force && (await lstat(join(dir, n)).then(() => true, () => false))) continue;
+      try {
+        await writeFile(join(dir, n), data, { flag: "wx" });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") continue; // made meanwhile (another save)
+        throw err;
+      }
+      used.add(n.toLowerCase());
+      written.push(n);
+      await remember(n, data);
+      if (n !== name && !used.has(name.toLowerCase())) opts.onProblem?.(`${name} in the folder is not a file forge saved there as it is: kept, and this save's is ${n}`);
+      return n;
+    }
+    throw new ValidationError(`${dir}: no free name for ${name}`);
   };
   const lines = [r.task, `${r.workflow} · ${traceId}${r.ended ? "" : " · the run had not finished"}`, ""];
   for (const [i, o] of r.outputs.entries()) {
@@ -161,14 +185,6 @@ export async function saveOutputs(
   );
   await put("outputs.txt", `${lines.join("\n")}\n`);
   return written;
-}
-
-/** A file a save wrote, with what tells it from a file put there later under the same name. */
-interface SavedFile {
-  name: string;
-  ino: string;
-  size: string;
-  mtime: string;
 }
 
 /** A plain file name: no separator, control character, "." or "..". */
