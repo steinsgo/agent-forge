@@ -618,6 +618,7 @@ describe("hand-written text after the review (R21)", () => {
     const failed = { status: "error" as const, attempts: 1, durationMs: 1, error: "x" };
     expect(progressWorthKeeping({ cards: failed }, undefined)).toBe(false); // a check failed before anything ran
     expect(progressWorthKeeping({ cards: failed }, { draft: "MINE" })).toBe(true);
+    expect(progressWorthKeeping({ cards: failed }, undefined, { draft: "a darker one" })).toBe(true); // --resume adds the note again
     expect(progressWorthKeeping({ draft: ok, cards: failed }, undefined)).toBe(true);
     expect(progressWorthKeeping({ draft: ok }, undefined)).toBe(false); // finished: nothing left to resume
     expect(progressWorthKeeping(undefined, { draft: "MINE" })).toBe(false);
@@ -681,5 +682,18 @@ describe("hand-written text after the review (R21)", () => {
     expect(resumed.code).toBe(0);
     expect(resumed.err).toContain("warning: the text saved for review is not given again: that step is no longer an agent step of logo");
     expect(resumed.out?.nodes["final"]?.output).toMatch(/^echo:/);
+  });
+});
+
+describe("a workflow's runs, for Compare with… (R22)", () => {
+  it("GET /api/workflows/<name>/runs lists them from their traces, a render-only re-run included", async () => {
+    const first = await run("Spring launch");
+    const cover = await run("--trace", first.traceId, "--rerun", "cover");
+    expect(cover.modelCalls).toBe(0); // no agent run at all
+    dash = await startDashboard({ root: dir, port: 0, userSkills: false } as never);
+    const listed = (await (await fetch(`${dash.url}/api/workflows/promote/runs`)).json()) as { runs: { traceId: string; task: string; startedAt: string }[] };
+    expect(listed.runs.map((r) => r.traceId)).toEqual([cover.traceId, first.traceId]);
+    expect(listed.runs[0]).toMatchObject({ task: "Spring launch" });
+    expect(((await (await fetch(`${dash.url}/api/workflows/nope/runs`)).json()) as { runs: unknown[] }).runs).toEqual([]);
   });
 });

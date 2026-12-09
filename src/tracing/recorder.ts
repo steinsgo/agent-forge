@@ -140,6 +140,28 @@ export async function findTraces(paths: WorkspacePaths, match: (first: Record<st
   return out;
 }
 
+/**
+ * Runs of `workflow` (their traces, newest first, up to `max`) among the `limit` most recent traces, with the
+ * task and start their `workflow.start` records — render-only re-runs included, which have no agent runs.
+ */
+export async function listWorkflowRuns(paths: WorkspacePaths, workflow: string, limit = 2000, max = 50): Promise<{ traceId: string; task: string; startedAt: string }[]> {
+  const out: { traceId: string; task: string; startedAt: string }[] = [];
+  for (const t of (await listTraces(paths)).slice(0, limit)) {
+    const line = await readFirstLine(traceFile(paths, t.traceId)).catch(() => undefined);
+    if (!line) continue;
+    try {
+      const e = JSON.parse(line) as Record<string, unknown>;
+      if (e && e["type"] === "workflow.start" && e["workflow"] === workflow) {
+        out.push({ traceId: t.traceId, task: typeof e["task"] === "string" ? e["task"] : "", startedAt: typeof e["ts"] === "string" ? e["ts"] : t.modifiedAt });
+      }
+    } catch {
+      // not an event: not a run
+    }
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 /** The traces of runs of `workflow` with exactly `task`, newest first. */
 export function findWorkflowTraces(paths: WorkspacePaths, workflow: string, task: string, limit = 500): Promise<string[]> {
   return findTraces(paths, (e) => e["type"] === "workflow.start" && e["workflow"] === workflow && e["task"] === task, limit);

@@ -205,12 +205,17 @@ export function givenStillFits(saved: Readonly<Record<string, string>> | undefin
 
 /**
  * A task's saved progress that a re-run would replace, worth finishing first: the run stopped part-way
- * with a step finished or text given by hand. A run whose checks failed before it started holds neither.
+ * with a step finished, text given by hand or notes (what `--resume` gives again, and the CLI says so). A
+ * run whose checks failed before it started, with none of those, holds nothing to keep.
  */
-export function progressWorthKeeping(saved: Readonly<Record<string, NodeResult>> | undefined, given: Readonly<Record<string, string>> | undefined): boolean {
+export function progressWorthKeeping(
+  saved: Readonly<Record<string, NodeResult>> | undefined,
+  given: Readonly<Record<string, string>> | undefined,
+  notes?: Readonly<Record<string, string>>,
+): boolean {
   if (!saved) return false;
   const results = Object.values(saved);
-  return results.some((n) => n.status !== "ok") && (results.some((n) => n.status === "ok") || Object.keys(given ?? {}).length > 0);
+  return results.some((n) => n.status !== "ok") && (results.some((n) => n.status === "ok") || Object.keys(given ?? {}).length > 0 || Object.keys(notes ?? {}).length > 0);
 }
 
 /**

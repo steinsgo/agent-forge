@@ -77,10 +77,11 @@ export function pointsFromText(text: string): string[] {
       } else if (cur && /^(\s{2,}|\t)/.test(l)) {
         const more = p.trim();
         if (cur.title) {
-          // "**标题：**" then its explanation: one colon, in the title's script (a CJK title with a Latin word in
-          // it too), none after a title that ends a sentence ("**更快！**").
+          // "**标题：**" then its explanation: one colon, in the script the explanation starts in (the title's,
+          // when it starts with no letter), none after a title that ends a sentence ("**更快！**").
           const head = cur.text.replace(/[:：]\s*$/, "");
-          const cjk = CJK_ANY.test(head);
+          const lead = /\p{L}/u.exec(more)?.[0];
+          const cjk = lead ? CJK_START.test(lead) : CJK_ANY.test(head);
           cur.text = `${head}${/[!?.。！？…]$/u.test(head) ? (cjk ? "" : " ") : cjk ? "：" : ": "}${more}`;
         } else cur.text = `${cur.text}${CJK_END.test(cur.text) && CJK_START.test(more) ? "" : " "}${more}`;
         cur.title = false;

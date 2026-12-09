@@ -947,6 +947,19 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       summaries carry that attempt's trace and whether it ran a workflow with outputs. Unit-tested at the data
       level; the link was checked once in Chromium on a throwaway workspace (two eval runs of a workflow case:
       the link opens the compare page) — the dashboard e2e's demo workspace has no workflow eval suite.
+- [x] 179. Fix the twenty-second review (an independent read of 172–175: 11 findings, 4 medium, each reproduced
+      with a script). Medium: Swap A and B and Back/Forward between compare pages changed the URL but not the page
+      (compare and Covers & cards pages are now keyed by their query); re-running a later step of a run whose
+      earlier step failed ran a step given by hand on the model (every recorded given step is now given again
+      unless named; a given step edited later stays given); a long text with a small change showed as rewritten
+      (the common head and tail are left out before the size cap; one word in a 1,300-line report marks 2
+      characters); `maxChars`/`minChars` with `output:` passed on a stand-in's text (a named output must be
+      final). Low: "Compare with…" missed render-only re-runs and older runs (now listed from the workflow's
+      traces, `GET /api/workflows/<name>/runs`, the run it re-ran always first); the preview read a "Make cards"
+      answer with a lead-in differently from the step it suggests (`asStep`), and suggested the stand-in's step;
+      the page's command broke on values starting with "-" (`--flag=value`); notes-only progress was advertised
+      for `--resume` but not kept from a re-run; a bold title's colon now follows the explanation's first letter;
+      the compare page split an output whose stand-in was of another kind into two rows; docs said "cut-off".
 
 ## Later / ideas
 

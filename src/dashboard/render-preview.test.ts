@@ -58,6 +58,11 @@ describe("renderPreview", () => {
     expect(drawn.join(" ")).toContain("&quot;title&quot;: &quot;Oops&quot;}"); // escaped in the SVG
     expect(drawn).not.toContain("Oops"); // not a title taken from it
     expect(drawn.at(-1)).toBe("Then run it");
+    // A run's answer as "Make cards" loaded it is read as the step would read it: a lead-in, then its JSON.
+    const answer = 'Here are your cards:\n```json\n{"cards": [{"points": ["one"]}, {"points": ["two"]}]}\n```';
+    expect((await renderPreview({ template: "cards", text: answer, asStep: true })).images).toHaveLength(2);
+    expect((await renderPreview({ template: "cards", text: answer })).images).toHaveLength(1); // typed: the post itself
+    expect((await renderPreview({ template: "cards", text: '``` json\n{"points": ["a", "b"]}\n```' })).images).toHaveLength(1);
   });
 
   it("stops drawing when the page no longer waits, and lets other requests in between cards", async () => {

@@ -29,7 +29,8 @@ export function compareTraces(io: Io, a: { traceId: string; events: readonly For
     const state = (name: string, x: ComparedOutputSide | null) => (!x ? `${name}: not declared` : x.status === "final" ? "" : `${name}: ${x.status}${x.reason ? ` — ${x.reason}` : ""}`);
     const notes = [state("A", r.a), state("B", r.b)].filter(Boolean);
     let head: string;
-    if (r.type === "image") head = r.same ? `the same images${r.reused ? ` (${r.reused}: not run again)` : ""}` : `${r.a?.images?.join(", ") || "no image"} → ${r.b?.images?.join(", ") || "no image"}`;
+    if (r.a && r.b && r.a.type !== r.b.type) head = `one run has a stand-in of another kind (A: ${r.a.type}, B: ${r.b.type})`;
+    else if (r.type === "image") head = r.same ? `the same images${r.reused ? ` (${r.reused}: not run again)` : ""}` : `${r.a?.images?.join(", ") || "no image"} → ${r.b?.images?.join(", ") || "no image"}`;
     else if (r.same) head = `same text${r.reused ? ` (${r.reused}: not run again)` : ""}`;
     else if (r.diff) head = `${r.diff.filter((d) => d.op === "+").length} lines added, ${r.diff.filter((d) => d.op === "-").length} removed`;
     else head = "not in both runs";

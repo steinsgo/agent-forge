@@ -22,7 +22,7 @@ import { checkEditsRestorable, givenAgain, givenStillFits, parseGiven, parseStep
 import { isRecord } from "../mcp/jsonrpc.js";
 import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
-import { listTraces, listRuns, readTrace, traceFile } from "../tracing/recorder.js";
+import { listTraces, listRuns, listWorkflowRuns, readTrace, traceFile } from "../tracing/recorder.js";
 import { skillUsage } from "../tracing/skill-usage.js";
 import { FileMemoryStore, type MemoryStore } from "../memory/index.js";
 import { fileMcpTrustStore, isHttpServer, mcpConfigDigest, parseMcpConfigText } from "../mcp/index.js";
@@ -620,7 +620,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
               // Another run of this task stopped part-way: re-running would replace its saved progress. The run being
               // re-run may own that progress itself (a failed run whose text is fixed by hand): it is replaced then.
               const owner = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, recorded.task), { workflow: def.name, task: recorded.task });
-              if (progressWorthKeeping(await owner.load(), await owner.loadGiven()) && (await owner.loadTraceId()) !== from) {
+              if (progressWorthKeeping(await owner.load(), await owner.loadGiven(), await owner.loadNotes()) && (await owner.loadTraceId()) !== from) {
                 throw new ValidationError("a run of this task stopped part-way and its progress is saved: finish it first (Retry unfinished steps), then run steps again");
               }
             }
@@ -785,6 +785,9 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
         return sendJson(res, 200, { agents, errors: loaded.errors.map((e) => describeFileError(paths.root, e.file, e.message)), runsEnabled, provider: providerName(), ...(await mcpStatus(paths)) });
       }
       if (p === "/api/integrations") return sendJson(res, 200, await integrations(paths));
+      // The runs of one workflow, from their traces (render-only re-runs have no agent runs): what to compare a run with.
+      const wfRuns = /^\/api\/workflows\/([A-Za-z0-9_-]{1,100})\/runs$/.exec(p);
+      if (wfRuns) return sendJson(res, 200, { runs: await listWorkflowRuns(paths, wfRuns[1] as string) });
       if (p === "/api/workflows") {
         const loaded = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
         // Which runs are in flight, taken before the files are read: a run that ends during the read must not

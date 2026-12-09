@@ -153,7 +153,7 @@ export const workflowCommand: Command = {
         // Another run of this task stopped part-way: re-running would replace its saved progress. The run being
         // re-run may own that progress itself (a failed run whose text is fixed by hand): it is replaced then.
         const cp = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task });
-        if (progressWorthKeeping(await cp.load(), await cp.loadGiven()) && (await cp.loadTraceId()) !== rerunTrace) {
+        if (progressWorthKeeping(await cp.load(), await cp.loadGiven(), await cp.loadNotes()) && (await cp.loadTraceId()) !== rerunTrace) {
           throw new ValidationError(`a run of ${def.name} with this task stopped part-way and its progress is saved: finish it first (--resume), then re-run steps`);
         }
         // Text the run was given by hand stays given for steps that run again only because of what came before.

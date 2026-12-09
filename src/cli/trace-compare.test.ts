@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Io } from "./format.js";
 import { main } from "./main.js";
-import { diffHunks, lineDiff, type DiffLine } from "../orchestration/compare.js";
+import type { ForgeEvent } from "../core/events.js";
+import { compareRuns, diffHunks, lineDiff, type DiffLine } from "../orchestration/compare.js";
 
 // forge trace <id> --compare <id|rerun>: two runs of a workflow side by side, in the terminal.
 
@@ -42,6 +43,30 @@ describe("lineDiff", () => {
     const hunks = diffHunks(lineDiff(a, b)).map((d) => (d ? `${d.op}${d.line}` : "…"));
     expect(hunks).toEqual([" line 1", " line 2", "-line 3", "+LINE 3", " line 4", " line 5", "…", " line 14", " line 15", "-line 16", "+LINE 16", " line 17", " line 18"]);
     expect(diffHunks(lineDiff("same", "same"))).toEqual([]);
+  });
+});
+
+describe("compareRuns", () => {
+  it("keeps an output on one row when a run could only stand in for its image with text", () => {
+    const ts = (s: number) => new Date(Date.UTC(2026, 11, 9, 10, 0, s)).toISOString();
+    const start = (t: number) => ({ type: "workflow.start", workflow: "w", task: "t", nodes: ["spec", "cover"], outputs: [{ node: "cover", type: "image", fallback: ["spec"], label: "Cover" }], ts: ts(t) });
+    const a = [
+      start(0),
+      { type: "workflow.node", workflow: "w", node: "spec", status: "ok", output: '{"title":"T"}', ts: ts(1) },
+      { type: "workflow.node", workflow: "w", node: "cover", status: "ok", artifacts: [{ path: "trace_a/cover.svg", mime: "image/svg+xml", bytes: 10 }], ts: ts(2) },
+      { type: "workflow.end", workflow: "w", status: "ok", durationMs: 2, ts: ts(3) },
+    ] as unknown as ForgeEvent[];
+    const b = [
+      start(10),
+      { type: "workflow.node", workflow: "w", node: "spec", status: "ok", output: "no JSON here", ts: ts(11) },
+      { type: "workflow.node", workflow: "w", node: "cover", status: "error", detail: "no title", ts: ts(12) },
+      { type: "workflow.end", workflow: "w", status: "error", durationMs: 2, ts: ts(13) },
+    ] as unknown as ForgeEvent[];
+    const c = compareRuns({ traceId: "trace_b", events: b }, { traceId: "trace_a", events: a });
+    expect([c.a.traceId, c.b.traceId]).toEqual(["trace_a", "trace_b"]); // A the earlier
+    expect(c.outputs).toHaveLength(1);
+    expect(c.outputs[0]).toMatchObject({ label: "Cover", same: false, a: { type: "image", status: "final", images: ["cover.svg"] }, b: { type: "text", status: "partial", text: "no JSON here" } });
+    expect(c.outputs[0]?.diff).toBeUndefined();
   });
 });
 

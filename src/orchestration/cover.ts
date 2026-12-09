@@ -116,7 +116,7 @@ export function jsonObjectIn(text: string): Record<string, unknown> | undefined 
  */
 export function wholeJsonObject(text: string): Record<string, unknown> | undefined {
   const t = text.trim();
-  const fenced = /^```[A-Za-z0-9_-]*[ \t]*\n([\s\S]*?)\n?[ \t]*```$/.exec(t);
+  const fenced = /^```[ \t]*[A-Za-z0-9_-]*[ \t]*\n([\s\S]*?)\n?[ \t]*```$/.exec(t);
   const body = (fenced ? (fenced[1] ?? "") : t).trim();
   if (!body.startsWith("{") || !body.endsWith("}")) return undefined;
   try {

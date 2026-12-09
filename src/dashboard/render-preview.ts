@@ -57,9 +57,11 @@ export async function renderPreview(body: Record<string, unknown>, gone: () => b
   const { subtitle: _subtitle, ...cardFields } = fields;
   let plan: ReturnType<typeof planCardContents>;
   try {
-    // A step's JSON answer pasted in (the whole text, bare or fenced) is read as a workflow reads it; any other
-    // text is the post itself, JSON quoted in it included — as `forge render cards --text` reads a file.
-    plan = planCardContents(wholeJsonObject(text) ? { from: { node: "text", text }, fields: cardFields } : { body: text, fields: cardFields }, size, { logo: Boolean(logo) });
+    // A step's JSON answer pasted in (the whole text, bare or fenced) — or a run's text as "Make cards" loaded it
+    // (`asStep`) — is read as a workflow step reads it; any other text is the post itself, JSON quoted in it
+    // included, as `forge render cards --text` reads a file.
+    const asStep = body["asStep"] === true || wholeJsonObject(text) !== undefined;
+    plan = planCardContents(asStep ? { from: { node: "text", text }, fields: cardFields } : { body: text, fields: cardFields }, size, { logo: Boolean(logo) });
   } catch (err) {
     if (err instanceof ValidationError) {
       throw new ValidationError(/JSON object/.test(err.message) ? 'the text is a JSON object without "cards", "points" or "body"' : "the text has no points to put on cards (headings, rules and hashtag lines are left out)");

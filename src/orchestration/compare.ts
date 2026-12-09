@@ -82,6 +82,8 @@ export interface ComparedRun {
 }
 
 export interface ComparedOutputSide {
+  /** Text or images: a stand-in can be of another kind than the output (text for an image). */
+  type: ResolvedOutput["type"];
   status: ResolvedOutput["status"];
   reason?: string;
   text?: string;
@@ -166,20 +168,23 @@ export function compareRuns(first: { traceId: string; events: readonly ForgeEven
   };
   const nodes = [...new Set([...A.start.nodes, ...B.start.nodes])];
   const recorded = Boolean(A.start.settings && B.start.settings);
-  const key = (o: ResolvedOutput) => `${o.type}:${o.label ?? o.node}`;
+  // By label (or step), not kind: an image output a run could only stand in for with text is the same output.
+  const key = (o: ResolvedOutput) => o.label ?? o.node;
   const keys = [...new Set([...A.outputs.map(key), ...B.outputs.map(key)])];
   const reusedBy = (s: Side, o: ResolvedOutput | undefined, other: Side) => Boolean(o?.from && s.restored.has(o.from) && s.start.rerunOf?.traceId === other.run.traceId);
   const files = (x: ResolvedOutput | undefined) => (x?.artifacts ?? []).map((f) => f.path.split("/").pop() ?? f.path);
   const state = (x: ResolvedOutput | undefined): ComparedOutputSide | null =>
-    x ? { status: x.status, ...(x.reason ? { reason: x.reason } : {}), ...(x.text !== undefined ? { text: x.text } : {}), ...(x.artifacts ? { images: files(x) } : {}) } : null;
+    x ? { type: x.type, status: x.status, ...(x.reason ? { reason: x.reason } : {}), ...(x.text !== undefined ? { text: x.text } : {}), ...(x.artifacts ? { images: files(x) } : {}) } : null;
   const outputs = keys.map((k): ComparedOutput => {
     const oa = A.outputs.find((o) => key(o) === k);
     const ob = B.outputs.find((o) => key(o) === k);
     const o = (oa ?? ob) as ResolvedOutput;
     const reused = reusedBy(B, ob, A) ? "B reused A's" : reusedBy(A, oa, B) ? "A reused B's" : undefined;
-    const diff = o.type === "text" && oa?.text !== undefined && ob?.text !== undefined && oa.text !== ob.text ? lineDiff(oa.text, ob.text) : undefined;
-    const same =
-      o.type === "text"
+    const mixed = Boolean(oa && ob && oa.type !== ob.type);
+    const diff = !mixed && o.type === "text" && oa?.text !== undefined && ob?.text !== undefined && oa.text !== ob.text ? lineDiff(oa.text, ob.text) : undefined;
+    const same = mixed
+      ? false
+      : o.type === "text"
         ? oa?.text !== undefined && oa.text === ob?.text
         : Boolean(reused) || (files(oa).length > 0 && JSON.stringify(oa?.artifacts?.map((f) => f.path)) === JSON.stringify(ob?.artifacts?.map((f) => f.path)));
     return { label: o.label ?? o.node, node: o.node, type: o.type, a: state(oa), b: state(ob), same, ...(reused ? { reused } : {}), ...(diff ? { diff } : {}) };

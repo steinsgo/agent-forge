@@ -2274,7 +2274,8 @@ function outputItem(pg, T, x, i) {
   if (shown && x.text !== undefined) {
     actions.push(copyButton(() => x.text, "Copy text"));
     // The post as numbered image cards, on the Covers & cards page (nothing is run or saved).
-    if (x.text.trim()) actions.push(h("a", { class: "btn", href: `#/render?trace=${encodeURIComponent(T.traceId)}&node=${encodeURIComponent(x.from ?? x.node)}`, title: "Open this text on the Covers & cards page" }, "Make cards"));
+    // The declared output's step: in a workflow, cards drawn from it (a stand-in's text now, its own later).
+    if (x.text.trim()) actions.push(h("a", { class: "btn", href: `#/render?trace=${encodeURIComponent(T.traceId)}&node=${encodeURIComponent(x.node)}`, title: "Open this text on the Covers & cards page" }, "Make cards"));
   }
   if (shown && !several) for (const a of x.artifacts ?? []) actions.push(...imageActions(a));
   const note =
@@ -4935,7 +4936,7 @@ function studioStep(v, o) {
 /** A step's JSON answer pasted in as the whole text (bare or fenced), as the server reads it. */
 function wholeJson(text) {
   const t = text.trim();
-  const fenced = /^```[A-Za-z0-9_-]*[ \t]*\n([\s\S]*?)\n?[ \t]*```$/.exec(t);
+  const fenced = /^```[ \t]*[A-Za-z0-9_-]*[ \t]*\n([\s\S]*?)\n?[ \t]*```$/.exec(t);
   const body = (fenced ? fenced[1] : t).trim();
   if (!body.startsWith("{") || !body.endsWith("}")) return false;
   try {
@@ -4950,19 +4951,37 @@ function wholeJson(text) {
 function studioCommand(v, o) {
   const sh = (s) => (/^[A-Za-z0-9_.,:/@+=-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
   const args = ["forge", "render", v.template];
-  if (v.template === "cards") args.push(...(wholeJson(v.text) ? ["--spec", "answer.json"] : ["--text", "post.md"]));
+  if (v.template === "cards") args.push(...(wholeJson(v.text) || (o.asStep && jsonIn(v.text)) ? ["--spec", "answer.json"] : ["--text", "post.md"]));
+  // --flag=value: a value that starts with "-" is not read as another flag.
   const add = (flag, value) => {
-    if (value.trim()) args.push(`--${flag}`, sh(value.trim()));
+    if (value.trim()) args.push(`--${flag}=${sh(value.trim())}`);
   };
   add("title", v.title);
   if (v.template === "cover") add("subtitle", v.subtitle);
   add("kicker", v.kicker);
   add("footer", v.footer);
   args.push("--theme", v.theme);
-  if (v.brand) args.push("--accent", sh(v.accent.toUpperCase()));
+  if (v.brand) args.push(`--accent=${sh(v.accent.toUpperCase())}`);
   args.push("--size", v.size);
-  if (v.logo) args.push("--logo", sh(o.logoName || "logo.png"));
+  if (v.logo) args.push(`--logo=${sh(o.logoName || "logo.png")}`);
   return args.join(" ");
+}
+
+/** Whether a text holds a JSON object as a step's answer does (bare, fenced, or after a lead-in), as the server reads it. */
+function jsonIn(text) {
+  const obj = (s) => {
+    try {
+      const v = JSON.parse(s);
+      return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+    } catch {
+      return false;
+    }
+  };
+  if (obj(text.trim())) return true;
+  for (const m of text.matchAll(/```[A-Za-z0-9_-]*\s*\n([\s\S]*?)```/g)) if (obj((m[1] ?? "").trim())) return true;
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  return start >= 0 && end > start && obj(text.slice(start, end + 1));
 }
 
 function studio(pg) {
@@ -5016,7 +5035,7 @@ function studio(pg) {
     // Cards from the run's step "Make cards" came from; a cover from a step answering {"title": …}.
     const from = v.template === "cover" ? "cover-spec" : pg.from?.node || "post";
     stepCode.textContent = studioStep(v, { from, logoName });
-    commandCode.textContent = studioCommand(v, { logoName });
+    commandCode.textContent = studioCommand(v, { logoName, asStep: prefilled !== null && v.text === prefilled });
   };
   const subtitleField = field("subtitle", "Subtitle", subtitle);
   const titleField = field("title", "Title", title);
@@ -5069,6 +5088,8 @@ function studio(pg) {
       size: v.size,
       fields: { title: v.title, kicker: v.kicker, footer: v.footer, theme: v.theme, ...(v.template === "cover" ? { subtitle: v.subtitle } : {}), ...(v.brand ? { accent: v.accent } : {}) },
       ...(v.template === "cards" ? { text: v.text } : {}),
+      // The run's text, as loaded: read as the suggested step would read it (a JSON answer after a lead-in too).
+      ...(v.template === "cards" && prefilled !== null && v.text === prefilled ? { asStep: true } : {}),
       ...(v.logo ? { logo: v.logo } : {}),
     };
     images.classList.add("is-stale");
@@ -5193,7 +5214,8 @@ function studio(pg) {
         const resp = await getJson(`/api/traces/${encodeURIComponent(pg.from.trace)}`);
         const T = prepareTrace(resp, pg.from.trace);
         const wfStart = T.events.find((e) => e.type === "workflow.start");
-        const entry = workflowOutputs(T, wfStart, T.events.some((e) => e.type === "workflow.end")).find((x) => (x.from ?? x.node) === pg.from.node && typeof x.text === "string" && x.text.trim());
+        const entries = workflowOutputs(T, wfStart, T.events.some((e) => e.type === "workflow.end")).filter((x) => typeof x.text === "string" && x.text.trim());
+        const entry = entries.find((x) => x.node === pg.from.node) ?? entries.find((x) => x.from === pg.from.node);
         if (!entry) throw new Error(`step ${pg.from.node} of that run has no text output`);
         text.value = entry.text;
         prefilled = entry.text;
@@ -5405,8 +5427,9 @@ function renderCompare({ a, b }) {
     : differ.length
       ? h("div", { class: "cmp-settings" }, h("span", { class: "field-label" }, "Settings that differ"), h("ul", { class: "plain" }, differ.map((n) => h("li", null, h("span", { class: "mono" }, n), `: ${a.setting(n) || "—"} → ${b.setting(n) || "—"}`))))
       : h("p", { class: "muted small" }, "Every step ran with the same model and effort settings.");
-  // Outputs by label (or step), in A's order, then B's extra ones.
-  const key = (x) => `${x.type}:${x.label || x.node}`;
+  // Outputs by label (or step), in A's order, then B's extra ones — not by kind: an image output a run
+  // could only stand in for with text is still the same output.
+  const key = (x) => x.label || x.node;
   const keys = [...new Set([...a.outputs.map(key), ...b.outputs.map(key)])];
   const stateNote = (x) => (!x ? "Not declared in this run" : x.state === "final" ? "" : x.state === "partial" ? `Partial: ${x.reason}` : x.reason || x.state);
   // Each cell says which run it is: on a narrow screen B's comes under A's.
@@ -5421,7 +5444,19 @@ function renderCompare({ a, b }) {
     const reused = reusedFrom(b, xb, a) ? " (B reused A's: not run again)" : reusedFrom(a, xa, b) ? " (A reused B's: not run again)" : "";
     let cells;
     let summary = "";
-    if (x.type === "text") {
+    const kinds = new Set([xa?.type, xb?.type].filter(Boolean));
+    if (kinds.size > 1) {
+      // One run has a stand-in of another kind (text for an image): each shown as it is.
+      summary = "one run has a stand-in of another kind";
+      const cell = (name, xx) =>
+        h(
+          "div",
+          { class: "cmp-cell" },
+          cellHead(name, xx),
+          xx?.type === "text" ? h("div", { class: "cmp-text" }, xx.text ?? "") : h("div", { class: "cmp-images" }, (xx?.artifacts ?? []).map((img) => imagePreview(img, `${title} in ${name}`))),
+        );
+      cells = [cell("A", xa), cell("B", xb)];
+    } else if (x.type === "text") {
       const ta = typeof xa?.text === "string" ? xa.text : "";
       const tb = typeof xb?.text === "string" ? xb.text : "";
       const d = textDiff(ta, tb);
@@ -5462,16 +5497,16 @@ function compareControl(T, wfStart) {
     if (!box.open || loaded) return;
     loaded = true;
     try {
-      const data = await getJson("/api/runs?limit=2000");
-      const runs = Array.isArray(data?.runs) ? data.runs : Array.isArray(data) ? data : [];
+      // The workflow's runs from their traces (a re-run of a render step alone has no agent runs to list).
+      const data = await getJson(`/api/workflows/${encodeURIComponent(wfStart.workflow)}/runs`);
       const byTrace = new Map();
-      for (const r of runs) {
-        const fo = finalOutputsOf(r);
-        if (!fo || fo.workflow !== wfStart.workflow || typeof r.traceId !== "string" || r.traceId === T.traceId) continue;
-        const prev = byTrace.get(r.traceId);
-        if (!prev || parseTs(r.startedAt) < parseTs(prev.startedAt)) byTrace.set(r.traceId, { traceId: r.traceId, startedAt: r.startedAt, task: fo.task, status: fo.status });
+      for (const r of Array.isArray(data?.runs) ? data.runs : []) {
+        if (!r || typeof r.traceId !== "string" || r.traceId === T.traceId) continue;
+        byTrace.set(r.traceId, { traceId: r.traceId, startedAt: typeof r.startedAt === "string" ? r.startedAt : "", task: typeof r.task === "string" ? r.task : "" });
       }
+      // The run this one re-ran, listed or not (an older one may be past the newest the server looks at).
       const rerunOf = typeof wfStart.rerunOf?.traceId === "string" ? wfStart.rerunOf.traceId : "";
+      if (rerunOf && rerunOf !== T.traceId && !byTrace.has(rerunOf)) byTrace.set(rerunOf, { traceId: rerunOf, startedAt: "", task: "" });
       const others = [...byTrace.values()].sort((x, y) => (x.traceId === rerunOf ? -1 : y.traceId === rerunOf ? 1 : parseTs(y.startedAt) - parseTs(x.startedAt))).slice(0, 20);
       // A is the earlier run, B the later one.
       const mine = parseTs(wfStart.ts);
@@ -5481,7 +5516,8 @@ function compareControl(T, wfStart) {
               h(
                 "li",
                 null,
-                h("a", { href: parseTs(o.startedAt) <= mine ? compareHref(o.traceId, T.traceId) : compareHref(T.traceId, o.traceId) }, fmtDateTime(o.startedAt)),
+                // A is the earlier run (the run this re-ran always is).
+                h("a", { href: o.traceId === rerunOf || parseTs(o.startedAt) <= mine ? compareHref(o.traceId, T.traceId) : compareHref(T.traceId, o.traceId) }, o.startedAt ? fmtDateTime(o.startedAt) : shortId(o.traceId)),
                 o.traceId === rerunOf ? h("span", { class: "tag" }, "the run this re-ran") : null,
                 h("span", { class: "muted small" }, ` ${o.task.length > 70 ? `${o.task.slice(0, 70)}…` : o.task}`),
               ),
