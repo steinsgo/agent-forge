@@ -534,7 +534,16 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
           if (req.headers["x-forge-token"] !== token) return sendJson(res, 403, { error: "missing or invalid x-forge-token" });
           const origin = req.headers.origin;
           if (origin && origin !== `http://${hostHeader}`) return sendJson(res, 403, { error: "cross-origin request rejected" });
-          return sendJson(res, 200, renderPreview(await readJsonBody(req, 512 * 1024)));
+          // Drawing stops when the page no longer waits (it asks again on each pause in typing).
+          let gone = false;
+          res.on("close", () => (gone = true));
+          const asked = await readJsonBody(req, 512 * 1024);
+          try {
+            return sendJson(res, 200, await renderPreview(asked, () => gone));
+          } catch (err) {
+            if (gone) return; // nobody left to answer
+            throw err;
+          }
         }
         const stop = /^\/api\/traces\/([A-Za-z0-9_-][A-Za-z0-9_.-]{0,127})\/stop$/.exec(p);
         if (stop) {

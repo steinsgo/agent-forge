@@ -76,9 +76,23 @@ describe("cardsFromJson", () => {
     const many = Array.from({ length: CARDS_MAX + 5 }, (_, i) => ({ points: [`p${i}`, `q${i}`] }));
     expect(cardsFromJson({ cards: many })).toMatchObject({ dropped: 10 });
     expect(cardsFromJson({ cards: many })?.cards).toHaveLength(CARDS_MAX);
+    // Cards past the last are counted as they would have been read: a body's points, cleaned points.
+    const past = [...many.slice(0, CARDS_MAX), { body: "- a\n- b\n- c" }, { points: ["x", " ", 7] }, "not a card"];
+    expect(cardsFromJson({ cards: past })?.dropped).toBe(4);
     const crowded = cardsFromJson({ points: Array.from({ length: 40 }, (_, i) => `point ${i}`) });
     expect(crowded?.cards[0]?.points).toHaveLength(JSON_POINTS_MAX);
     expect(crowded?.dropped).toBe(40 - JSON_POINTS_MAX);
+  });
+
+  it("lays out a long post it has not seen before in bounded time (segmenting was redone on each fitting pass)", () => {
+    let seed = 7;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const cjk = (n: number) => Array.from({ length: n }, () => String.fromCodePoint(0x4e00 + Math.floor(rnd() * 20000))).join("");
+    const text = Array.from({ length: 8 }, () => `- ${cjk(330)}`).join("\n");
+    const started = performance.now();
+    const plan = planCards({ from: { node: "post", text } });
+    expect(performance.now() - started).toBeLessThan(1500); // measured: ~55 ms (2.9 s before)
+    expect(plan.cards.length).toBeGreaterThan(1);
   });
 
   it("draws a card crowded by a model in bounded time (it used to take a minute and block the process)", () => {

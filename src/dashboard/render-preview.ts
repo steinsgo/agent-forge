@@ -1,11 +1,11 @@
 import { ValidationError } from "../core/errors.js";
 import { isRecord } from "../mcp/jsonrpc.js";
-import { CARDS_MAX, planCards } from "../orchestration/cards.js";
+import { CARDS_MAX, JSON_POINTS_MAX, planCardContents, renderCardSvg } from "../orchestration/cards.js";
 import { coverFields, DEFAULT_COVER_SIZE, isCoverTheme, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFields, type CoverLogo } from "../orchestration/cover.js";
 import { coverLogoFromDataUri } from "../orchestration/logo.js";
 
-/** Longest text the preview takes (a long post is a few thousand characters). */
-export const PREVIEW_TEXT_MAX = 100_000;
+/** Longest text the preview takes: a long post is a few thousand characters, and 18 cards cannot show more than this. */
+export const PREVIEW_TEXT_MAX = 60_000;
 const FIELD_MAX = 2_000;
 const FIELDS = ["title", "subtitle", "kicker", "footer", "theme", "accent"] as const;
 
@@ -18,11 +18,13 @@ export interface RenderPreview {
 }
 
 /**
- * The dashboard's "Covers & cards" page: a request body (`{ template, fields, text?, size? }`) drawn with
- * the workflow render templates. Nothing is saved and no model is called. Throws a ValidationError (a 400)
- * naming what is missing or wrong.
+ * The dashboard's "Covers & cards" page: a request body (`{ template, fields, text?, size?, logo? }`) drawn
+ * with the workflow render templates. Nothing is saved and no model is called. Cards are drawn one at a
+ * time with a turn for the server's other requests in between, and drawing stops when `gone()` says the
+ * page no longer waits. The text may also be a step's JSON answer (`{"cards": [...]}`), as in a workflow.
+ * Throws a ValidationError (a 400) naming what is missing or wrong.
  */
-export function renderPreview(body: Record<string, unknown>): RenderPreview {
+export async function renderPreview(body: Record<string, unknown>, gone: () => boolean = () => false): Promise<RenderPreview> {
   const template = body["template"];
   if (template !== "cover" && template !== "cards") throw new ValidationError('template must be "cover" or "cards"');
   const size = body["size"] === undefined ? DEFAULT_COVER_SIZE : parseCoverSize(body["size"]);
@@ -53,16 +55,27 @@ export function renderPreview(body: Record<string, unknown>): RenderPreview {
   if (typeof text !== "string" || !text.trim()) throw new ValidationError("the cards need text: bullet lines or paragraphs");
   if (text.length > PREVIEW_TEXT_MAX) throw new ValidationError(`the text is over ${PREVIEW_TEXT_MAX} characters`);
   const { subtitle: _subtitle, ...cardFields } = fields;
-  let plan: ReturnType<typeof planCards>;
+  let plan: ReturnType<typeof planCardContents>;
   try {
-    plan = planCards({ body: text, fields: cardFields }, size, opts);
+    // As a step's output: its JSON cards when it holds them, else its text.
+    plan = planCardContents({ from: { node: "text", text }, fields: cardFields }, size, { logo: Boolean(logo) });
   } catch (err) {
-    if (err instanceof ValidationError) throw new ValidationError("the text has no points to put on cards (headings, rules and hashtag lines are left out)");
+    if (err instanceof ValidationError) {
+      throw new ValidationError(/JSON object/.test(err.message) ? 'the text is a JSON object without "cards", "points" or "body"' : "the text has no points to put on cards (headings, rules and hashtag lines are left out)");
+    }
     throw err;
   }
+  const images: { name: string; svg: string }[] = [];
+  const cut: number[] = [];
+  for (const [i, card] of plan.cards.entries()) {
+    await new Promise((resolve) => setImmediate(resolve));
+    if (gone()) throw new ValidationError("the page stopped waiting");
+    const drawn = renderCardSvg(card, { index: i + 1, count: plan.cards.length }, plan.fields, size, opts);
+    if (drawn.cut) cut.push(i + 1);
+    images.push({ name: `cards-${i + 1}.svg`, svg: drawn.svg });
+  }
   const notes: string[] = [];
-  const cut = plan.cards.flatMap((c, i) => (c.cut ? [i + 1] : []));
   if (cut.length) notes.push(`${cut.length === 1 ? "Card" : "Cards"} ${cut.join(", ")} cut to fit ("…"): shorter points would fit.`);
-  if (plan.dropped) notes.push(`${plan.dropped} ${plan.dropped === 1 ? "point" : "points"} left out: at most ${CARDS_MAX} cards.`);
-  return { ...base, images: plan.cards.map((c, i) => ({ name: `cards-${i + 1}.svg`, svg: c.svg })), notes };
+  if (plan.dropped) notes.push(`${plan.dropped} ${plan.dropped === 1 ? "point" : "points"} left out: at most ${CARDS_MAX} cards, ${JSON_POINTS_MAX} points on a card.`);
+  return { ...base, images, notes };
 }

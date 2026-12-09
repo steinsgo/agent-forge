@@ -199,7 +199,30 @@ interface Token {
   space: boolean;
 }
 
-function tokenize(paragraph: string): Token[] {
+/**
+ * Tokens per paragraph, kept: fitting text lays the same paragraph out many times (each size a balance
+ * pass tries, each card's bisection, each packing step), and segmenting it is most of the cost — a long
+ * CJK point took ~4 ms a pass, a model's crowded JSON cards tens of seconds in all. Bounded by the
+ * characters kept (more than 18 full cards hold); the arrays are frozen (callers copy before changing).
+ */
+const TOKEN_CACHE_CHARS = 250_000;
+const tokenCache = new Map<string, readonly Token[]>();
+let tokenCacheChars = 0;
+function tokenize(paragraph: string): readonly Token[] {
+  const hit = tokenCache.get(paragraph);
+  if (hit) return hit;
+  const tokens = Object.freeze(tokenizeUncached(paragraph).map((t) => Object.freeze(t)));
+  if (paragraph.length > TOKEN_CACHE_CHARS) return tokens;
+  if (tokenCacheChars + paragraph.length > TOKEN_CACHE_CHARS) {
+    tokenCache.clear();
+    tokenCacheChars = 0;
+  }
+  tokenCache.set(paragraph, tokens);
+  tokenCacheChars += paragraph.length;
+  return tokens;
+}
+
+function tokenizeUncached(paragraph: string): Token[] {
   const raw: Token[] = [];
   let word: Token | undefined;
   const flushWord = () => {

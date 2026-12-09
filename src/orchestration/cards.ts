@@ -103,14 +103,18 @@ export const JSON_POINTS_MAX = 12;
  */
 export function cardsFromJson(json: Record<string, unknown>): { cards: CardContent[]; dropped: number } | undefined {
   let dropped = 0;
-  const one = (raw: unknown): CardContent | undefined => {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-    const r = raw as Record<string, unknown>;
-    const all = Array.isArray(r["points"])
+  const record = (raw: unknown): Record<string, unknown> | undefined => (raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined);
+  // A card's points as they are read: its `points` strings, or its `body` split like text.
+  const pointsOf = (r: Record<string, unknown>): string[] =>
+    Array.isArray(r["points"])
       ? r["points"].filter((p): p is string => typeof p === "string").map((p) => cleanText(p, POINT_MAX)).filter(Boolean)
       : typeof r["body"] === "string"
         ? pointsFromText(r["body"])
         : [];
+  const one = (raw: unknown): CardContent | undefined => {
+    const r = record(raw);
+    if (!r) return undefined;
+    const all = pointsOf(r);
     if (!all.length) return undefined;
     dropped += Math.max(0, all.length - JSON_POINTS_MAX);
     const title = typeof r["title"] === "string" ? cleanText(r["title"], 200) : "";
@@ -120,9 +124,9 @@ export function cardsFromJson(json: Record<string, unknown>): { cards: CardConte
   const cards: CardContent[] = [];
   for (const item of raw) {
     if (cards.length === CARDS_MAX) {
-      // Past the last card: only counted (each one's points, as they would have been read).
-      const r = item && typeof item === "object" && !Array.isArray(item) ? (item as Record<string, unknown>) : {};
-      dropped += Array.isArray(r["points"]) ? r["points"].filter((p) => typeof p === "string" && p.trim()).length : typeof r["body"] === "string" && r["body"].trim() ? 1 : 0;
+      // Past the last card: only counted, each one's points as they would have been read.
+      const r = record(item);
+      dropped += r ? pointsOf(r).length : 0;
       continue;
     }
     const c = one(item);
