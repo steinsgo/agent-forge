@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { COVER_THEMES, coverFields, coverPalette, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, wrapText } from "./cover.js";
+import { coverLogo } from "./logo.js";
 
 const lines = (text: string, maxEm: number) => wrapText(text, maxEm).map((l) => l.text);
 
@@ -121,6 +122,31 @@ describe("renderCoverSvg", () => {
     for (const m of svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)"/g)) {
       expect(Number(m[1])).toBeLessThan(1080);
       expect(Number(m[2])).toBeLessThan(1440);
+    }
+  });
+
+  it("fits the title and subtitle between the top row and the footer, on a wide canvas too", () => {
+    const logo = coverLogo(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"/>'));
+    const texts = (svg: string) => [...svg.matchAll(/<text x="[\d.]+" y="([\d.]+)" font-size="(\d+)" font-weight="(\d+)"/g)].map((m) => ({ y: Number(m[1]), size: Number(m[2]), weight: m[3] }));
+    const words = "every agent's cost at a glance budgets stop runaway runs re-run one failed step reuse the rest".split(" ");
+    const latin = (n: number) => Array.from({ length: n }, (_, i) => words[i % words.length]).join(" ").slice(0, n).trim();
+    const cjk = (n: number) => "每一步的花费都清清楚楚，预算会在失控之前停下运行，还能只重跑失败的那一步。".repeat(10).slice(0, n);
+    for (const [width, height] of [[1080, 1440], [1080, 1080], [1200, 630]] as const) {
+      for (const text of [latin, cjk]) {
+        for (const [titleLen, subLen] of [[80, 120], [200, 300]] as const) {
+          for (const withLogo of [false, true]) {
+            const svg = renderCoverSvg({ title: text(titleLen), subtitle: text(subLen), footer: "@my-shop · 2026", kicker: "New" }, { width, height }, withLogo ? { logo } : {});
+            const all = texts(svg);
+            const pill = all.find((t) => t.weight === "700");
+            const firstTitle = all.find((t) => t.weight === "800");
+            const lastSub = all.filter((t) => t.weight === "500").at(-1);
+            const footer = all.find((t) => t.weight === "600");
+            const where = `${width}x${height} ${titleLen}/${subLen} logo=${withLogo}`;
+            expect(lastSub && footer && lastSub.y + lastSub.size * 0.25 <= footer.y - footer.size * 0.75, where).toBe(true);
+            expect(pill && firstTitle && firstTitle.y - firstTitle.size > pill.y, where).toBe(true);
+          }
+        }
+      }
     }
   });
 

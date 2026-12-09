@@ -488,16 +488,36 @@ export function renderCoverSvg(fields: CoverFields, size: CoverSize = DEFAULT_CO
     bottom -= Math.round(fs * 2.4);
   }
 
-  // Title, accent bar and subtitle as one block, a little above the middle of what is left.
-  const title = fitText(fields.title, contentW, { max: Math.round(S * 0.13), min: Math.round(S * 0.058) }, fields.subtitle ? 4 : 5, 1.08);
-  const titleLH = title.size * 1.2;
+  // Title, accent bar and subtitle as one block, a little above the middle of what is left: smaller, then
+  // in fewer lines, until it fits between the top row and the footer (a wide canvas has little height).
   const barW = Math.round(S * 0.11);
   const barH = Math.max(4, Math.round(S * 0.012));
   const gapA = Math.round(S * 0.045);
   const gapB = Math.round(S * 0.05);
-  const sub = fields.subtitle ? fitText(fields.subtitle, contentW, { max: Math.round(S * 0.046), min: Math.round(S * 0.034) }, 3, 1.02) : undefined;
+  const titleMin = Math.round(S * 0.058);
+  const subMin = Math.round(S * 0.034);
+  const layout = (scale: number, titleLines: number, subLines: number) => {
+    const title = fitText(fields.title, contentW, { max: Math.max(titleMin, Math.round(S * 0.13 * scale)), min: titleMin }, titleLines, 1.08);
+    const sub = fields.subtitle ? fitText(fields.subtitle, contentW, { max: Math.max(subMin, Math.round(S * 0.046 * scale)), min: subMin }, subLines, 1.02) : undefined;
+    const blockH = title.lines.length * title.size * 1.2 + gapA + barH + (sub ? gapB + sub.lines.length * sub.size * 1.45 : 0);
+    return { title, sub, blockH };
+  };
+  const room = bottom - top;
+  const titleLinesMax = fields.subtitle ? 4 : 5;
+  const tries: [number, number, number][] = [
+    ...[1, 0.85, 0.72, 0.6, 0.5, 0.4].map((scale): [number, number, number] => [scale, titleLinesMax, 3]),
+    [0, titleLinesMax, 2],
+    [0, titleLinesMax, 1],
+    ...Array.from({ length: titleLinesMax - 1 }, (_, i): [number, number, number] => [0, titleLinesMax - 1 - i, 1]),
+  ];
+  let block = layout(...(tries[0] as [number, number, number]));
+  for (const t of tries.slice(1)) {
+    if (block.blockH <= room) break;
+    block = layout(...t);
+  }
+  const { title, sub, blockH } = block;
+  const titleLH = title.size * 1.2;
   const subLH = sub ? sub.size * 1.45 : 0;
-  const blockH = title.lines.length * titleLH + gapA + barH + (sub ? gapB + sub.lines.length * subLH : 0);
   const y0 = Math.max(top, top + (bottom - top - blockH) * 0.42);
   title.lines.forEach((line, i) => {
     parts.push(`<text x="${pad}" y="${r1(y0 + i * titleLH + title.size * 0.98)}" font-size="${title.size}" font-weight="800" fill="${t.ink}">${escapeXml(line.text)}</text>`);
