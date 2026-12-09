@@ -92,7 +92,16 @@ describe("packCards", () => {
     const { cards, dropped } = packCards(points);
     expect(cards).toHaveLength(CARDS_MAX);
     expect(dropped).toBe(points.length - cards.reduce((a, c) => a + c.points.length, 0));
-    expect(dropped).toBeGreaterThan(0);
+    expect(dropped).toBe(7);
+    expect(cards.flatMap((c) => c.points)).toEqual(points.slice(0, CARDS_MAX * 5));
+  });
+
+  it("stops measuring once the cards are full, so a huge text stays quick", () => {
+    const started = performance.now();
+    const { cards, dropped } = packCards(Array.from({ length: 50_000 }, (_, i) => `point number ${i}`));
+    expect(cards).toHaveLength(CARDS_MAX);
+    expect(dropped).toBe(50_000 - cards.reduce((a, c) => a + c.points.length, 0));
+    expect(performance.now() - started).toBeLessThan(2000); // measured: ~0.1 s; every point measured took seconds
   });
 });
 

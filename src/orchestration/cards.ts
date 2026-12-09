@@ -178,31 +178,41 @@ export function packCards(points: readonly string[], fields: CardsFields = {}, s
   const { comfortable, min } = sizesOf(m);
   const fits = (ps: readonly string[], at: number) => setPoints(ps, m, at).height <= room;
   // A point that cannot fit a card on its own even at the smallest size: its sentences, as several points.
-  const parts = points.flatMap((p) => (fits([p], min) ? [p] : sentences(p).length > 1 ? sentences(p) : [p]));
+  // Worked out point by point while cards are being filled: nothing is measured past the last card.
+  const partsOf = (p: string) => (fits([p], min) ? [p] : sentences(p).length > 1 ? sentences(p) : [p]);
+  const placed: string[] = [];
   const cards: CardContent[] = [];
   let cur: string[] = [];
-  for (const p of parts) {
-    if (cur.length && (cur.length >= POINTS_PER_CARD || !fits([...cur, p], comfortable))) {
-      cards.push({ points: cur });
-      cur = [];
+  let dropped = 0;
+  outer: for (const [i, point] of points.entries()) {
+    const parts = partsOf(point);
+    for (const [j, p] of parts.entries()) {
+      if (cur.length && (cur.length >= POINTS_PER_CARD || !fits([...cur, p], comfortable))) {
+        cards.push({ points: cur });
+        cur = [];
+        if (cards.length === CARDS_MAX) {
+          dropped = parts.length - j + (points.length - i - 1);
+          break outer;
+        }
+      }
+      cur.push(p);
+      placed.push(p);
     }
-    cur.push(p);
   }
   if (cur.length) cards.push({ points: cur });
   // As many cards, the points spread evenly (6 points: 3 + 3, not 5 + 1) when each card still fits.
+  // (`placed` is exactly the cards' points, in order.)
   if (cards.length > 1) {
     const even: CardContent[] = [];
     let at = 0;
     for (let i = 0; i < cards.length; i++) {
-      const n = Math.ceil((parts.length - at) / (cards.length - i));
-      even.push({ points: parts.slice(at, at + n) });
+      const n = Math.ceil((placed.length - at) / (cards.length - i));
+      even.push({ points: placed.slice(at, at + n) });
       at += n;
     }
     if (even.every((c) => c.points.length <= POINTS_PER_CARD && fits(c.points, comfortable))) cards.splice(0, cards.length, ...even);
   }
-  const kept = cards.slice(0, CARDS_MAX);
-  const dropped = cards.slice(CARDS_MAX).reduce((a, c) => a + c.points.length, 0);
-  return { cards: kept, dropped };
+  return { cards, dropped };
 }
 
 /**
