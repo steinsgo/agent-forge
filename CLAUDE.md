@@ -56,7 +56,10 @@ src/
   orchestration/ pipeline, parallel, supervisor/delegate, handoffs, evaluator,
                  Workflow (DAG) + YAML workflows + checkpoints; declared final
                  outputs (resolveOutputs), render steps (cover.ts: SVG cover
-                 template), artifacts.ts (images per trace in .forge/artifacts),
+                 template, brand accent; cards.ts: text → numbered SVG cards;
+                 logo.ts: a workspace logo, never from a model), preflight checks
+                 before a run starts, artifacts.ts (images per trace in .forge/artifacts,
+                 readWorkspaceImage), rerun.ts (re-run steps of a finished run),
                  node-settings.ts (model/effort per node for one run, kept in
                  checkpoints; providers' describeModel says what each effort is sent as)
   mcp/           MCP clients: stdio (client.ts) and Streamable HTTP (http-client.ts),
@@ -76,9 +79,11 @@ src/
                  (memory snapshot, cost cap, repeat), saved runs + comparison
   tools/         workspace-confined file tools (symlink-safe)
   dashboard/     server (JSON API, SSE, control plane with CSRF token + Host
-                 allowlist) and zero-build UI in static/ (vanilla JS)
+                 allowlist), render-preview.ts (POST /api/render for the Covers &
+                 cards page: draws, writes nothing) and zero-build UI in static/ (vanilla JS)
   bench/         offline token-savings scenarios + markdown report
-  cli/           `forge` commands (node:util parseArgs, no framework)
+  cli/           `forge` commands (node:util parseArgs, no framework); render-command.ts
+                 (`forge render cover|cards`), trace-outputs.ts (`forge trace --outputs/--save`)
   forge.ts       Forge facade: wires a workspace (bus, recorder, ledger, budgets,
                  skills, memory, MCP, context policy, runtime, agent definitions)
 bench/run.ts     writes docs/BENCHMARKS.md
