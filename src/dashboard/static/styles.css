@@ -1099,6 +1099,13 @@ table.data {
   display: none;
 }
 
+.fo-all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* run a workflow step again (trace page, under the step's header) */
 details.rerun {
   margin: 4px 0 10px;

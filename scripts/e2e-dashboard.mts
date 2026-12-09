@@ -20,7 +20,8 @@ const compacted = runs.find((r) => r.agent === "explorer") ?? runs[0];
 const latestEval = (await listEvalRuns(join(ws, ".forge")))[0];
 // The promotion workflow's two runs (scripts/demo-workspace.mts): all outputs final, and one whose edit failed.
 // (Picked by the editor's prompt: the launch workflow's editor, below, answers too.)
-const promoted = runs.find((r) => r.agent === "editor" && r.status === "ok" && r.task.includes("(brief:"));
+// The oldest: re-runs this script starts (below) add newer ones, and the script can run again on the same workspace.
+const promoted = runs.findLast((r) => r.agent === "editor" && r.status === "ok" && r.task.includes("(brief:"));
 const partial = runs.find((r) => r.agent === "editor" && r.status !== "ok" && r.task.includes("(brief:"));
 const problems: string[] = [];
 const pages: [string, string][] = [
@@ -91,6 +92,19 @@ if (promoted && partial) {
   }
   const [svgFile] = await Promise.all([fo.waitForEvent("download"), fo.getByRole("link", { name: "Download cover.svg as SVG" }).click()]);
   if (svgFile.suggestedFilename() !== "cover.svg") problems.push(`final outputs: Download SVG gave ${svgFile.suggestedFilename()}`);
+  // Download all (ROADMAP 150): one .zip with the post, the cover as SVG and as PNG, and a list of what is what;
+  // checked with Python's zipfile (CRC of every entry).
+  const [zip] = await Promise.all([fo.waitForEvent("download"), fo.getByRole("button", { name: "Download all (.zip)" }).click()]);
+  const zipPath = join(shots, "outputs.zip");
+  await zip.saveAs(zipPath);
+  const { execFileSync } = await import("node:child_process");
+  const listing = JSON.parse(
+    execFileSync("python3", ["-I", "-c", "import json,sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);bad=z.testzip();print(json.dumps({'bad':bad,'names':z.namelist(),'post':z.read([n for n in z.namelist() if n.endswith('.txt') and not n.endswith('outputs.txt')][0]).decode(),'list':z.read([n for n in z.namelist() if n.endswith('outputs.txt')][0]).decode(),'png':z.read([n for n in z.namelist() if n.endswith('.png')][0])[:8].hex()}))", zipPath], { encoding: "utf8" }),
+  ) as { bad: string | null; names: string[]; post: string; list: string; png: string };
+  const folder = `promote-${promoted.traceId.slice(-6)}`;
+  const expected = [`${folder}/01 Final post.txt`, `${folder}/02 cover.svg`, `${folder}/02 cover.png`, `${folder}/outputs.txt`];
+  if (listing.bad !== null || JSON.stringify(listing.names) !== JSON.stringify(expected)) problems.push(`download all: ${JSON.stringify({ bad: listing.bad, names: listing.names })}`);
+  if (listing.post !== copied || listing.png !== "89504e470d0a1a0a" || !listing.list.includes("01 Final post — final (from review)") || zip.suggestedFilename() !== `${folder}-outputs.zip`) problems.push(`download all: contents ${JSON.stringify({ list: listing.list.slice(0, 200), png: listing.png, file: zip.suggestedFilename() })}`);
   await fo.getByRole("link", { name: "review" }).first().click();
   await fo.waitForTimeout(600);
   if (!(await fo.evaluate(() => document.querySelector(".run-sec.flash h2")?.textContent === "editor"))) problems.push("final outputs: 'from review' does not lead to the editor's run");
@@ -119,6 +133,12 @@ if (promoted && partial) {
     if (att.images.length !== 2 || !att.images.every(Boolean) || att.names[0] !== "screenshots-1-terminal.svg" || att.names[1] !== "screenshots-2-logo.svg") problems.push(`final outputs: attached images ${JSON.stringify(att)}`);
     if (!att.notAttached.includes("assets/diagram.png") || !att.notAttached.includes("no such file")) problems.push(`final outputs: the missing attachment is not named (${JSON.stringify(att.notAttached)})`);
     await fo.screenshot({ path: join(shots, "trace-attach-desktop.png"), fullPage: true });
+    const [launchZip] = await Promise.all([fo.waitForEvent("download"), fo.getByRole("button", { name: "Download all (.zip)" }).click()]);
+    await launchZip.saveAs(join(shots, "launch-outputs.zip"));
+    const { execFileSync } = await import("node:child_process");
+    const got = JSON.parse(execFileSync("python3", ["-I", "-c", "import json,sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);print(json.dumps({'bad':z.testzip(),'names':[n.split('/',1)[1] for n in z.namelist()],'list':z.read([n for n in z.namelist() if n.endswith('outputs.txt')][0]).decode()}))", join(shots, "launch-outputs.zip")], { encoding: "utf8" })) as { bad: string | null; names: string[]; list: string };
+    const want = ["01 Final post.txt", "02 cover.svg", "02 cover.png", "03 screenshots-1-terminal.svg", "03 screenshots-1-terminal.png", "03 screenshots-2-logo.svg", "03 screenshots-2-logo.png", "outputs.txt"];
+    if (got.bad !== null || JSON.stringify(got.names) !== JSON.stringify(want) || !got.list.includes("not attached: assets/diagram.png — no such file")) problems.push(`download all (launch): ${JSON.stringify(got)}`);
   }
   await ctx.close();
 }
@@ -257,4 +277,4 @@ try {
 
 await browser.close();
 await dash.close();
-console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, final outputs (copy, PNG/SVG download, partial, Runs shortcut) work, model settings and step re-runs work, live refresh works, config problems shown");
+console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, final outputs (copy, PNG/SVG download, download all, partial, Runs shortcut) work, model settings and step re-runs work, live refresh works, config problems shown");

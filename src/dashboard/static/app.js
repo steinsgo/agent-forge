@@ -2117,6 +2117,7 @@ function finalOutputsCard(pg, T, entries) {
         h("h2", { class: "card-title", id: "fo-title" }, "Final outputs"),
         h("div", { class: "card-sub" }, incomplete ? "Not every step finished: what is shown instead is marked partial" : "What this workflow is for, in the order it declares them"),
       ),
+      downloadAllButton(T, entries, T.events.find((e) => e.type === "workflow.start")),
     ),
     h("div", { class: "fo-list" }, entries.map((x, i) => outputItem(pg, T, x, i))),
   );
@@ -2248,8 +2249,8 @@ function imageActions(a) {
   return [png, file, msg.el];
 }
 
-/** Draw an SVG at its size on a canvas and save it as a PNG. */
-async function downloadPng(url, name, width, height) {
+/** An SVG drawn at its size on a canvas, as a PNG. */
+async function pngBlob(url, width, height) {
   const img = new Image();
   img.src = url;
   await img.decode();
@@ -2259,13 +2260,124 @@ async function downloadPng(url, name, width, height) {
   canvas.width = w;
   canvas.height = ht;
   canvas.getContext("2d").drawImage(img, 0, 0, w, ht);
-  const blob = await new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("the browser could not encode it"))), "image/png"));
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("the browser could not encode it"))), "image/png"));
+}
+
+function saveBlob(blob, name) {
   const href = URL.createObjectURL(blob);
   const link = h("a", { href, download: name, class: "sr-only" });
   document.body.append(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(href), 30_000);
+}
+
+/** Draw an SVG at its size on a canvas and save it as a PNG. */
+async function downloadPng(url, name, width, height) {
+  saveBlob(await pngBlob(url, width, height), name);
+}
+
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** A .zip of `{ name, data }` files, stored as they are (images are compressed already), names in UTF-8. */
+function zipBlob(files, date = new Date()) {
+  const enc = new TextEncoder();
+  const time = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
+  const day = ((Math.max(1980, date.getFullYear()) - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name);
+    const crc = crc32(f.data);
+    const size = f.data.length;
+    const local = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [10, time, 2], [12, day, 2], [14, crc, 4], [18, size, 4], [22, size, 4], [26, name.length, 2]].forEach(([at, v, n]) => (n === 4 ? local.setUint32(at, v, true) : local.setUint16(at, v, true)));
+    parts.push(new Uint8Array(local.buffer), name, f.data);
+    const entry = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [12, time, 2], [14, day, 2], [16, crc, 4], [20, size, 4], [24, size, 4], [28, name.length, 2], [42, offset, 4]].forEach(([at, v, n]) => (n === 4 ? entry.setUint32(at, v, true) : entry.setUint16(at, v, true)));
+    central.push(new Uint8Array(entry.buffer), name);
+    offset += 30 + name.length + size;
+  }
+  const size = central.reduce((a, p) => a + p.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [8, files.length, 2], [10, files.length, 2], [12, size, 4], [16, offset, 4]].forEach(([at, v, n]) => (n === 4 ? end.setUint32(at, v, true) : end.setUint16(at, v, true)));
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: "application/zip" });
+}
+
+/** A file name from a label: path and control characters out, the rest (CJK included) kept. */
+const fileSafe = (s) => String(s).replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "output";
+
+/**
+ * Everything the Final outputs card shows, in one .zip: each text as a .txt, each image as it is (and an
+ * SVG also as the PNG "Download PNG" draws), plus outputs.txt saying what each file is and what is missing.
+ */
+function downloadAllButton(T, entries, wfStart) {
+  const shown = entries.filter((x) => x.state === "final" || x.state === "partial");
+  if (!shown.length) return null;
+  const workflow = typeof wfStart?.workflow === "string" ? wfStart.workflow : "workflow";
+  const folder = `${fileSafe(workflow)}-${T.traceId.slice(-6)}`;
+  const btn = h("button", { class: "btn", type: "button", title: "The texts, the images and PNGs of the SVGs, with a list of what is what" }, "Download all (.zip)");
+  const msg = formMsg(`fo-zip-${T.traceId}`);
+  btn.addEventListener("click", async () => {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = "Preparing…";
+    msg.clear();
+    try {
+      const enc = new TextEncoder();
+      const files = [];
+      const used = new Set();
+      const add = (name, data) => {
+        let n = name;
+        for (let i = 2; used.has(n.toLowerCase()); i++) n = name.replace(/(\.[^.]+)?$/, ` (${i})$1`);
+        used.add(n.toLowerCase());
+        files.push({ name: `${folder}/${n}`, data });
+        return n;
+      };
+      const lines = [typeof wfStart?.task === "string" ? wfStart.task : "", `${workflow} · ${T.traceId} · ${new Date(T.t0).toISOString().slice(0, 16).replace("T", " ")}`, ""];
+      for (const [i, x] of entries.entries()) {
+        const no = String(i + 1).padStart(2, "0");
+        const title = x.label || x.node;
+        const state = x.state === "partial" ? `partial — stand-in from ${x.from}: ${x.reason}` : x.state === "final" ? `final (from ${x.from})` : `${OUTPUT_STATE[x.state]?.label ?? x.state}${x.reason ? `: ${x.reason}` : ""}`;
+        const names = [];
+        if ((x.state === "final" || x.state === "partial") && x.text !== undefined && !(x.artifacts?.length)) names.push(add(`${no} ${fileSafe(title)}${x.state === "partial" ? " (partial)" : ""}.txt`, enc.encode(x.text)));
+        if (x.state === "final" || x.state === "partial") {
+          for (const a of x.artifacts ?? []) {
+            const base = `${no} ${fileSafe(a.path.split("/").pop() ?? "image")}`;
+            const res = await fetch(artifactUrl(a), { cache: "no-store" });
+            if (!res.ok) throw new Error(`${a.path.split("/").pop()} is not on disk any more`);
+            names.push(add(base, new Uint8Array(await res.arrayBuffer())));
+            if (a.mime === "image/svg+xml") names.push(add(base.replace(/\.svg$/i, "") + ".png", new Uint8Array(await (await pngBlob(artifactUrl(a), num(a.width), num(a.height))).arrayBuffer())));
+          }
+        }
+        lines.push(`${no} ${title} — ${state}${names.length ? `\n   ${names.join(", ")}` : ""}`);
+        for (const u of x.unattached ?? []) lines.push(`   not attached: ${u.file} — ${u.reason}`);
+      }
+      add("outputs.txt", enc.encode(`${lines.join("\n")}\n`));
+      saveBlob(zipBlob(files), `${folder}-outputs.zip`);
+    } catch (err) {
+      msg.error(`Could not make the .zip: ${err?.message ?? err}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Download all (.zip)";
+    }
+  });
+  return h("div", { class: "fo-all" }, btn, msg.el);
 }
 
 function copyButton(getText, label) {

@@ -219,6 +219,12 @@ outputs:
 - **Images** get a preview, **Download SVG**/**Download PNG** for an SVG (the PNG
   is drawn by your browser at the image's size, with your system's fonts) and
   **Download PNG** for a PNG.
+- **Download all (.zip)** puts everything the card shows in one archive, in the
+  declared order: each text as `01 <label>.txt` (a stand-in marked
+  `(partial)`), each image as it is, an SVG also as the PNG the browser draws,
+  and `outputs.txt` listing what each file is, which entries are partial or
+  missing and why, and files an attach step could not take in. Made in the
+  browser from what the card shows; nothing is sent anywhere.
 - **Each output says which step made it** and links to it: the step's run
   section, or its event for a step without a model run (a render step).
 - **A failed step's output is not lost.** When a declared step fails (or is

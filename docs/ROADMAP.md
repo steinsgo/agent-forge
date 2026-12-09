@@ -700,8 +700,14 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       (1 model call instead of 3, images copied, chained re-runs, errors), helpers, the dashboard endpoint with a
       scripted provider (only the re-run agent is called, note reaches its prompt, validation, token), and a
       Chromium check (button → new trace tagged "re-run of … · review · 1 note").
-
-## Later / ideas
+- [x] 150. **Download all (.zip)** on the Final outputs card (self-directed: a launch packet is a post plus
+      several images, and posting means downloading each one). Built in the browser: a stored-entry zip writer
+      with CRC-32 and UTF-8 names (`zipBlob`), the texts as `.txt`, images as they are plus the PNG of each SVG
+      (the same drawing as Download PNG), and `outputs.txt` saying what is what, what is partial or missing and
+      why, and what an attach step could not take in; names keep CJK labels, collisions get ` (2)`. Checked in
+      the Chromium e2e for the promotion run and the launch run (Python's zipfile reads both, every CRC checks,
+      the text equals what Copy text copies, the PNG is a PNG). The e2e now picks the demo's own promotion run,
+      so it can run again on a workspace where it already re-ran a step.
 
 - SQLite storage backend for large ledgers — measured on a 100,000-call (29 MB) ledger: the
   dashboard overview takes ~0.4 s per refresh (aggregation; parsing is cached since 99) and
