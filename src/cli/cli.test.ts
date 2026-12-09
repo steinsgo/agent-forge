@@ -504,6 +504,18 @@ describe("doctor", () => {
     expect(await main(["doctor"], testIo(dir))).toBe(1);
   });
 
+  it("says whether --png can draw, where a workflow makes images", async () => {
+    await main(["init", "--template", "promo"], testIo(dir));
+    const png = async (env: Record<string, string>) => {
+      const io = { ...testIo(dir), env };
+      await main(["doctor", "--json"], io);
+      return (JSON.parse(io.stdout.join("\n")) as { name: string; status: string; detail: string }[]).find((c) => c.name === "png");
+    };
+    expect(await png({ PATH: "", FORGE_CHROME_BIN: process.execPath })).toEqual({ name: "png", status: "ok", detail: `--png (PNG files next to the SVGs saved) draws with ${process.execPath}` });
+    expect(await png({ PATH: "", FORGE_CHROME_BIN: join(dir, "nope") })).toMatchObject({ status: "fail", detail: `FORGE_CHROME_BIN: ${join(dir, "nope")} is not a program forge can run` });
+    if (process.platform === "linux") expect((await png({ PATH: "" }))?.status).toBe("warn");
+  });
+
   it("names each config file that did not load once, by its path in the workspace, workflows included", async () => {
     await main(["init"], testIo(dir));
     const forge = join(dir, ".forge");

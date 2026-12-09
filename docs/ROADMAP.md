@@ -994,7 +994,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       outputs.txt; `forge render` draws all before writing any. Tests use a stand-in browser
       (`__fixtures__/fake-chrome.mjs`): sizes, flags, no keys, failures, a hang, none found. Checked by hand
       with Chrome for Testing 158 on Linux (a two-task list with a CJK cover and cards, a dark cover with a
-      logo); macOS and Windows places are not tested.
+      logo); macOS and Windows places are not tested. `forge doctor` says which browser `--png` draws with
+      (where a workflow makes images), and `forge init --template promo` names the week-of-posts command.
 
 ## Later / ideas
 

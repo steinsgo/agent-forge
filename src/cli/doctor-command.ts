@@ -11,6 +11,7 @@ import { isOpenAIHost, OPENAI_PREFIX, OpenAICompatibleProvider, openAIOptionsFro
 import { loadPricingFile } from "../pricing/file.js";
 import { loadEvalSuites } from "../evals/suite.js";
 import { buildWorkflow, loadWorkflowFiles, workflowFileProblems } from "../orchestration/workflow-file.js";
+import { findBrowser } from "../orchestration/png.js";
 import { openWorkspaceSkills, skillLoadErrorText, validateSkill } from "../skills/index.js";
 import { describeFileError, relativeToWorkspace, shortWorkspacePath } from "../storage/workspace.js";
 import { Forge } from "../forge.js";
@@ -139,6 +140,21 @@ export const doctorCommand: Command = {
     const workflowProblems = [...workflows.errors.map((e) => fileError(e.file, e.message)), ...unrunnable];
     if (workflowProblems.length) add("workflows", "fail", workflowProblems.join("; "));
     else if (workflows.workflows.length) add("workflows", "ok", workflows.workflows.map((w) => `${w.name} (${w.nodes.length} node${w.nodes.length === 1 ? "" : "s"})`).join(", "));
+    // --png draws a workflow's SVG images as PNG files with a local browser: said where a workflow makes images.
+    if (workflows.workflows.some((w) => w.nodes.some((n) => n.render) || (w.outputs ?? []).some((o) => o.type === "image"))) {
+      try {
+        const browser = await findBrowser(io.env);
+        add(
+          "png",
+          browser ? "ok" : "warn",
+          browser
+            ? `--png (PNG files next to the SVGs saved) draws with ${browser.bin}`
+            : "no Chrome, Chromium or Edge found: --png (PNG files next to the SVGs saved) needs one, or FORGE_CHROME_BIN; the dashboard's Download PNG works without",
+        );
+      } catch (err) {
+        add("png", "fail", errorMessage(err));
+      }
+    }
 
     const evals = await loadEvalSuites(join(paths.forgeDir, "evals"));
     if (evals.errors.length) add("evals", "fail", evals.errors.map((e) => fileError(e.file, e.message)).join("; "));

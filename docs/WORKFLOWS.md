@@ -89,8 +89,8 @@ image's size, as the dashboard's Download PNG does, with a Chrome, Chromium or
 Edge already on the computer: `FORGE_CHROME_BIN` (a path, or a name on PATH)
 picks one, `FORGE_CHROME_ARGS` adds flags; otherwise forge looks for
 `google-chrome`, `chromium`, `msedge` … on PATH and where macOS and Windows
-install them. The browser is found before anything runs (none: an error saying
-so). Each image is a headless run of its own with a throwaway profile; the SVG
+install them (`forge doctor` says which one it found). The browser is found
+before anything runs (none: an error saying so). Each image is a headless run of its own with a throwaway profile; the SVG
 is shown through an `<img>`, so no script in it runs and nothing outside it
 loads; the browser's environment has no keys. Text is drawn with that
 computer's fonts — CJK text needs a CJK font installed. Run as root (a

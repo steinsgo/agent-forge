@@ -164,6 +164,7 @@ export const initCommand: Command = {
     }
     if (template === "promo") {
       io.out(`      forge workflow run promote "<what to promote>"   (then open the trace in forge dashboard: copy the post, download the cover)`);
+      io.out(`      forge workflow run promote --tasks week.txt --save posts --png   (a run per line; each post, its cover as SVG and PNG, in posts/)`);
       io.out(`      forge eval run promote-check   (the post and cover come out final, the post within the length limit)`);
     }
     if (template === "cross-vendor") {
