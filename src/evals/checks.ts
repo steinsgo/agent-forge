@@ -1,4 +1,5 @@
 import type { Usage } from "../core/types.js";
+import type { ResolvedOutput } from "../orchestration/workflow.js";
 import { totalInputTokens } from "../core/types.js";
 import { formatUsd } from "../pricing/models.js";
 import type { EvalCheck, EvalCheckKind, EvalRunStatus } from "./suite.js";
@@ -22,6 +23,8 @@ export interface EvalObservation {
   toolAttempts?: Record<string, number>;
   /** Models called without a price: `costUsd` is then a lower bound, not the cost. */
   unpriced?: string[];
+  /** A workflow case: its declared outputs as the run resolved them. */
+  outputs?: ResolvedOutput[];
 }
 
 export interface EvalCheckResult {
@@ -62,6 +65,8 @@ export function describeCheck(c: EvalCheck): string {
       return `${c.kind} ${c.value}`;
     case "status":
       return `status ${c.value}`;
+    case "finalOutputs":
+      return `finalOutputs ${c.names === "all" ? "all" : c.names.join(", ")}`;
     case "judge":
       return `judge ${q(c.rubric)}`;
   }
@@ -119,6 +124,16 @@ export function evaluateCheck(c: Exclude<EvalCheck, { kind: "judge" }>, o: EvalO
       return result(o.durationMs <= c.value * 1000, `took ${(o.durationMs / 1000).toFixed(1)}s`);
     case "status":
       return result(o.status === c.value, `ended ${o.status}`);
+    case "finalOutputs": {
+      if (!o.outputs) return result(false, "the run declared no outputs");
+      const named = (n: string) => o.outputs?.find((x) => x.label === n || x.node === n);
+      const wanted = c.names === "all" ? o.outputs : c.names.map((n) => named(n) ?? n);
+      const problems = wanted.flatMap((x) =>
+        typeof x === "string" ? [`${x} is not among this run's outputs`] : x.status === "final" ? [] : [`${x.label ?? x.node} is ${x.status} — ${x.reason ?? ""}`.replace(/ — $/, "")],
+      );
+      if (c.names === "all" && !wanted.length) return result(false, "no output was produced");
+      return result(problems.length === 0, problems.length ? problems.join("; ") : "final");
+    }
   }
 }
 

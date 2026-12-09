@@ -8,6 +8,10 @@ import { newId, nowIso } from "../core/ids.js";
 import { addUsage, emptyUsage, type Message, type Usage } from "../core/types.js";
 import type { Forge } from "../forge.js";
 import { TraceMeter } from "../orchestration/meter.js";
+import { fileArtifactStore } from "../orchestration/artifacts.js";
+import { applyNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
+import type { ResolvedOutput } from "../orchestration/workflow.js";
+import { buildWorkflow, loadWorkflowFiles, type WorkflowFile } from "../orchestration/workflow-file.js";
 import { describeCheck, evaluateCheck, JUDGE_INSTRUCTIONS, judgePrompt, parseJudgeReply, totalTokens, type EvalCheckResult, type EvalObservation } from "./checks.js";
 import type { EvalCase, EvalCheck, EvalRunStatus, EvalSuite } from "./suite.js";
 
@@ -23,7 +27,10 @@ export interface EvalCaseResult {
   id: string;
   /** 1-based; >1 only with repeat. */
   attempt: number;
+  /** The agent, or `workflow:<name>` for a case that ran a workflow. */
   agent: string;
+  /** A case that ran a workflow: its name. */
+  workflow?: string;
   model?: string;
   status: EvalRunStatus | "skipped";
   pass: boolean;
@@ -151,13 +158,27 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
   const defaultAgent = opts.agent ?? suite.agent ?? "assistant";
   const timeoutSeconds = opts.timeoutSeconds ?? suite.timeoutSeconds;
 
-  // Resolve every agent before spending anything: a typo fails the whole run up front.
+  // A case runs a workflow when it names one, or names no agent in a suite that has one.
+  const workflowOf = (c: EvalCase): string | undefined => c.workflow ?? (c.agent ? undefined : suite.workflow);
+  // Resolve every agent and workflow before spending anything: a typo fails the whole run up front.
   const specs = new Map<string, AgentSpec>();
   for (const c of cases) {
+    if (workflowOf(c)) continue;
     const name = c.agent ?? defaultAgent;
     if (specs.has(name)) continue;
     const spec = forge.agent(name);
     specs.set(name, model ? { ...spec, model } : spec);
+  }
+  const workflowDefs = new Map<string, WorkflowFile>();
+  const wantedWorkflows = [...new Set(cases.map(workflowOf).filter((w): w is string => w !== undefined))];
+  if (wantedWorkflows.length) {
+    const { workflows } = await loadWorkflowFiles(join(forge.paths.forgeDir, "workflows"));
+    for (const name of wantedWorkflows) {
+      const def = workflows.find((w) => w.name === name);
+      if (!def) throw new ValidationError(`suite "${suite.name}": no workflow "${name}" in .forge/workflows (or it did not load: forge workflow list)`);
+      for (const n of def.nodes) if (n.agent) forge.agent(n.agent);
+      workflowDefs.set(name, def);
+    }
   }
   const judge: AgentSpec = {
     name: JUDGE_AGENT,
@@ -200,9 +221,12 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
 
   const runJob = async (job: Job): Promise<EvalCaseResult> => {
     const { c, attempt } = job;
+    const wfName = workflowOf(c);
     const agentName = c.agent ?? defaultAgent;
-    const spec = specs.get(agentName) as AgentSpec;
-    const base = { id: c.id, attempt, agent: agentName, ...(spec.model ? { model: spec.model } : {}) };
+    const spec = wfName ? undefined : (specs.get(agentName) as AgentSpec);
+    const base = wfName
+      ? { id: c.id, attempt, agent: `workflow:${wfName}`, workflow: wfName, ...(model ? { model } : {}) }
+      : { id: c.id, attempt, agent: agentName, ...(spec?.model ? { model: spec.model } : {}) };
     if (opts.signal?.aborted) stopped ??= "aborted";
     if (!stopped && opts.maxCostUsd !== undefined && spent >= opts.maxCostUsd) stopped = `cost cap of $${opts.maxCostUsd} reached`;
     if (stopped) {
@@ -218,10 +242,29 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
     let output = "";
     let error: string | undefined;
     let turns = 0;
+    let outputs: ResolvedOutput[] | undefined;
     try {
       const timeout = c.timeoutSeconds ?? timeoutSeconds;
+      if (wfName) {
+        // The workflow on the case's task, each agent step on its model (or the suite's), in the case's trace.
+        const def = workflowDefs.get(wfName) as WorkflowFile;
+        const overrides = model ? Object.fromEntries(def.nodes.filter((n) => n.agent).map((n) => [n.id, { model }])) : {};
+        const settings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), overrides);
+        const wf = buildWorkflow(def, (name, nodeId) => applyNodeSettings(forge.agent(name), settings[nodeId]));
+        const timer = timeout ? AbortSignal.timeout(timeout * 1000) : undefined;
+        const signals = [...(timer ? [timer] : []), ...(opts.signal ? [opts.signal] : [])];
+        const artifacts = fileArtifactStore({ root: forge.paths.root, forgeDir: forge.paths.forgeDir });
+        const r = await wf.run(forge.runtime, c.task, { traceId, artifacts, nodeSettings: settings, concurrency: def.concurrency ?? 4, ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) });
+        status = r.stopped ? "aborted" : r.status;
+        output = r.output;
+        turns = r.modelCalls;
+        if (r.outputs) outputs = r.outputs;
+        const failed = Object.entries(r.nodes).filter(([, n]) => n.status === "error");
+        if (r.stopped) error = timer?.aborted ? `timed out after ${timeout}s` : "aborted";
+        else if (failed.length) error = failed.map(([id, n]) => `${id}: ${n.error ?? "failed"}`).join("; ");
+      }
       const deadline = timeout ? t0 + timeout * 1000 : undefined;
-      const messages = c.turns ?? [c.task];
+      const messages = wfName ? [] : (c.turns ?? [c.task]);
       // One trace; each turn continues the conversation of the previous one.
       let history: Message[] = [];
       // The case's time limit covers every turn: report it as the limit, not as the time a turn had left.
@@ -234,7 +277,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
           error = timedOut(i);
           break;
         }
-        const r = await forge.run(spec, message, { traceId, history, ...(left !== undefined ? { timeoutMs: left } : {}), ...(opts.signal ? { signal: opts.signal } : {}) });
+        const r = await forge.run(spec as AgentSpec, message, { traceId, history, ...(left !== undefined ? { timeoutMs: left } : {}), ...(opts.signal ? { signal: opts.signal } : {}) });
         status = r.status;
         output = r.output;
         turns += r.turns;
@@ -259,7 +302,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
     const notRun = Object.fromEntries(Object.entries(tried).flatMap(([t, n]) => (n > (used[t] ?? 0) ? [[t, n - (used[t] ?? 0)]] : [])));
     spent += totals.costUsd;
 
-    const observation: EvalObservation = { output, status, costUsd: totals.costUsd, usage: totals.usage, turns, durationMs, tools: used, toolAttempts: tried, ...(totals.unpriced.length ? { unpriced: totals.unpriced } : {}) };
+    const observation: EvalObservation = { output, status, costUsd: totals.costUsd, usage: totals.usage, turns, durationMs, tools: used, toolAttempts: tried, ...(totals.unpriced.length ? { unpriced: totals.unpriced } : {}), ...(outputs ? { outputs } : {}) };
     const judgeUnpriced = new Set<string>();
     const checks: EvalCheckResult[] = [];
     if (!c.expect.some((e) => e.kind === "status")) checks.push(evaluateCheck({ kind: "status", value: "ok" }, observation));

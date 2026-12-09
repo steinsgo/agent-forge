@@ -38,6 +38,8 @@ export type EvalCheck =
   | { kind: "maxTurns"; value: number }
   | { kind: "maxSeconds"; value: number }
   | { kind: "status"; value: EvalRunStatus }
+  /** A workflow case: these declared outputs (or "all") ended final — not partial, not missing. */
+  | { kind: "finalOutputs"; names: string[] | "all" }
   /** Graded by a model against the rubric (costs one extra model call). */
   | { kind: "judge"; rubric: string };
 
@@ -55,6 +57,11 @@ export interface EvalCase {
   turns?: string[];
   /** Agent for this case; overrides the suite's (and --agent). */
   agent?: string;
+  /**
+   * Run this workflow (.forge/workflows) on the task instead of an agent; checks look at its final
+   * text outputs (joined) and, with `finalOutputs`, at which declared outputs it produced.
+   */
+  workflow?: string;
   expect: EvalCheck[];
   /** Abort the case after this many seconds. */
   timeoutSeconds?: number;
@@ -65,7 +72,9 @@ export interface EvalSuite {
   description?: string;
   /** Default agent for cases that name none (default "assistant"). */
   agent?: string;
-  /** Model for the cases' top-level agent, replacing the agent's own (delegates keep theirs). */
+  /** Default workflow: cases that name no agent run it (see EvalCase.workflow). */
+  workflow?: string;
+  /** Model for the cases' top-level agent, replacing the agent's own (delegates keep theirs); a workflow case's every agent step. */
   model?: string;
   /** Model that grades `judge` checks (default: the workspace default model). */
   judgeModel?: string;
@@ -78,7 +87,7 @@ export interface EvalSuite {
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const CHECK_KINDS: readonly EvalCheckKind[] = ["contains", "notContains", "equals", "regex", "toolCalled", "toolNotCalled", "maxCostUsd", "maxTokens", "maxTurns", "maxSeconds", "status", "judge"];
+const CHECK_KINDS: readonly EvalCheckKind[] = ["contains", "notContains", "equals", "regex", "toolCalled", "toolNotCalled", "maxCostUsd", "maxTokens", "maxTurns", "maxSeconds", "status", "finalOutputs", "judge"];
 /** Keys allowed next to a check's own key. */
 const MODIFIERS: Partial<Record<EvalCheckKind, readonly string[]>> = {
   contains: ["ignoreCase"],
@@ -145,6 +154,9 @@ export function parseCheck(raw: unknown, at: string): EvalCheck {
     case "status":
       if (typeof v !== "string" || !(RUN_STATUSES as readonly string[]).includes(v)) throw new ValidationError(`${at2} must be one of ${RUN_STATUSES.join(", ")}`);
       return { kind, value: v as EvalRunStatus };
+    case "finalOutputs":
+      if (v === "all") return { kind, names: "all" };
+      return { kind, names: strings(v, at2) };
     case "judge":
       if (typeof v !== "string" || !v.trim()) throw new ValidationError(`${at2} must be a rubric (non-empty string)`);
       return { kind, rubric: v.trim() };
@@ -195,9 +207,14 @@ export function parseEvalSuite(text: string, file?: string): EvalSuite {
       if (typeof c["agent"] !== "string" || !c["agent"]) throw new ValidationError(`${cat}.agent must be an agent name`);
       out.agent = c["agent"];
     }
+    if (c["workflow"] !== undefined) {
+      if (typeof c["workflow"] !== "string" || !ID_RE.test(c["workflow"])) throw new ValidationError(`${cat}.workflow must be a workflow name`);
+      if (out.agent) throw new ValidationError(`${cat}: give either agent or workflow, not both`);
+      out.workflow = c["workflow"];
+    }
     const timeout = c["timeoutSeconds"] === undefined ? undefined : positive(c["timeoutSeconds"], `${cat}.timeoutSeconds`);
     if (timeout !== undefined) out.timeoutSeconds = timeout;
-    const unknown = Object.keys(c).filter((k) => !["id", "task", "turns", "agent", "expect", "timeoutSeconds"].includes(k));
+    const unknown = Object.keys(c).filter((k) => !["id", "task", "turns", "agent", "workflow", "expect", "timeoutSeconds"].includes(k));
     if (unknown.length > 0) throw new ValidationError(`${cat}: unknown field(s) ${unknown.join(", ")}`);
     return out;
   });
@@ -205,16 +222,23 @@ export function parseEvalSuite(text: string, file?: string): EvalSuite {
   const suite: EvalSuite = { name: raw["name"], cases };
   const description = optName("description");
   if (description) suite.description = description;
-  for (const key of ["agent", "model", "judgeModel"] as const) {
+  for (const key of ["agent", "workflow", "model", "judgeModel"] as const) {
     const v = optName(key);
     if (v) suite[key] = v;
+  }
+  if (suite.workflow && !ID_RE.test(suite.workflow)) throw new ValidationError(`${at}: "workflow" must be a workflow name`);
+  // A case runs a workflow when it names one, or names no agent in a suite that has one.
+  for (const [i, c] of cases.entries()) {
+    const workflow = c.workflow ?? (c.agent ? undefined : suite.workflow);
+    if (workflow && c.turns) throw new ValidationError(`${at}: cases[${i}] runs workflow ${workflow}: it takes one task, not turns`);
+    if (!workflow && c.expect.some((e) => e.kind === "finalOutputs")) throw new ValidationError(`${at}: cases[${i}]: finalOutputs is for a case that runs a workflow`);
   }
   const repeat = optInt(raw, "repeat", at);
   if (repeat !== undefined) suite.repeat = repeat;
   const concurrency = optInt(raw, "concurrency", at);
   if (concurrency !== undefined) suite.concurrency = concurrency;
   if (raw["timeoutSeconds"] !== undefined) suite.timeoutSeconds = positive(raw["timeoutSeconds"], `${at}.timeoutSeconds`);
-  const unknown = Object.keys(raw).filter((k) => !["name", "description", "agent", "model", "judgeModel", "repeat", "concurrency", "timeoutSeconds", "cases"].includes(k));
+  const unknown = Object.keys(raw).filter((k) => !["name", "description", "agent", "workflow", "model", "judgeModel", "repeat", "concurrency", "timeoutSeconds", "cases"].includes(k));
   if (unknown.length > 0) throw new ValidationError(`${at}: unknown field(s) ${unknown.join(", ")}`);
   if (file) suite.file = file;
   return suite;

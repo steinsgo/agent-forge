@@ -119,6 +119,7 @@ Each `expect` item is a mapping with exactly one of these keys. Lists mean
 | `maxTurns: 5` | model calls of the top-level agent |
 | `maxSeconds: 30` | wall-clock time of the case |
 | `status: ok` | how the run ended: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted` |
+| `finalOutputs: all` or `[Final post, cover]` | a [workflow case](#testing-a-workflow): those declared outputs (by label or step id), or all of them, came out final — not partial, not missing |
 | `judge: rubric` | a model grades the answer against the rubric (PASS/FAIL plus a reason) |
 
 Every case also gets an implicit `status: ok` check unless it lists a `status`
@@ -141,6 +142,34 @@ not run). `toolNotCalled` fails on any attempt, run or not — trying a tool you
 forbade is a failure even when it was blocked. A CLI agent's own tool calls are
 counted as the CLI reports them; forge cannot see whether the CLI then refused
 one.
+
+### Testing a workflow
+
+A case can run a whole workflow (`.forge/workflows`) instead of one agent: give
+the suite a `workflow:` (its cases run it unless they name an `agent`) or a case
+its own `workflow:`. The task is the workflow's task; `contains`, `regex`,
+`judge` … look at its final text — its declared text outputs, joined (partial
+stand-ins included, as `forge workflow run` prints them); cost, tokens, tools
+and time cover every step; `maxTurns` counts its model calls; the status is the
+workflow's (`error` when a step failed, `aborted` on a timeout). `finalOutputs`
+checks that the deliverables came out final:
+
+```yaml
+name: launch-packet
+workflow: promote
+cases:
+  - id: spring
+    task: "Spring launch of agent-forge (brief: one post, one cover)"
+    expect:
+      - finalOutputs: all          # the post and the cover, not stand-ins
+      - notContains: ["TODO", "lorem"]
+      - maxCostUsd: 0.50
+      - judge: "Reads as a finished social post, not a draft"
+```
+
+A suite `model:` runs every agent step of the workflow on that model. A workflow
+case takes one task (no `turns`). Its images are kept with its trace like any
+run's.
 
 **Judge checks** run only when every other check of the case passed (a case
 that already failed is not worth paying a judge for). The judge is a separate
