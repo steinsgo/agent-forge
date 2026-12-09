@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describeFileError } from "../storage/workspace.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
@@ -9,9 +9,9 @@ import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestratio
 import { applyNodeSettings, checkNodeSettings, parseNodeSettings, resolveNodeSettings, type ResolvedNodeSettings } from "../orchestration/node-settings.js";
 import type { ResolvedOutput } from "../orchestration/workflow.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { checkEditsRestorable, EDIT_MAX, givenAgain, givenStillFits, latestFinishedRun, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedWorkflowRun, rerunCheckpoint, stepsReused, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { checkEditsRestorable, EDIT_MAX, givenAgain, givenStillFits, latestFinishedRun, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedOutputs, recordedWorkflowRun, rerunCheckpoint, stepsReused, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { readTrace } from "../tracing/recorder.js";
-import { printOutputs } from "./trace-outputs.js";
+import { outputFileName, printOutputs, saveOutputs } from "./trace-outputs.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings, terminalSafe } from "./session.js";
 import { formatUsd } from "../pricing/models.js";
@@ -21,7 +21,7 @@ import type { CommandArgs } from "./commands.js";
 
 export const workflowCommand: Command = {
   usage:
-    'workflow [list|show <name>|run <name> "<task>" | run <name> --tasks <file>] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume | --rerun <step> | --edit <step>=@<file> [--trace <id>]] [--given <step>=@<file>] [--note <step>=<text>] [--node-model <node>=<model>] [--node-effort <node>=<level>] [--yes]',
+    'workflow [list|show <name>|run <name> "<task>" | run <name> --tasks <file>] [--save <dir> [--force]] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume | --rerun <step> | --edit <step>=@<file> [--trace <id>]] [--given <step>=@<file>] [--note <step>=<text>] [--node-model <node>=<model>] [--node-effort <node>=<level>] [--yes]',
   summary: "Run declarative multi-agent workflows from .forge/workflows/*.yaml",
   help:
     "Nodes reference agents from .forge/agents (or the built-in assistant). Prompts may use {{task}} and {{<node id>}}.\n" +
@@ -40,7 +40,9 @@ export const workflowCommand: Command = {
     "--given draft=@my-draft.md starts a new run with your own text for that agent step: it does not run, the rest\n" +
     "works from your text (the editor edits it, the cover and cards are drawn from it).\n" +
     "--tasks week.txt runs the workflow on each line of the file (# comments and blank lines skipped), one run after\n" +
-    "another, each with its own trace; the other flags apply to every run; a summary at the end, exit 1 if any failed.",
+    "another, each with its own trace; the other flags apply to every run; a summary at the end, exit 1 if any failed.\n" +
+    "--save <dir> writes the declared outputs into a new or empty folder (--force: into one with files), one\n" +
+    "subfolder per task with --tasks (01 <task>/), as forge trace --save does.",
   options: {
     ...providerOptions,
     concurrency: { type: "string" },
@@ -52,6 +54,8 @@ export const workflowCommand: Command = {
     given: { type: "string", multiple: true },
     yes: { type: "boolean", short: "y" },
     tasks: { type: "string" },
+    save: { type: "string" },
+    force: { type: "boolean" },
     "node-model": { type: "string", multiple: true },
     "node-effort": { type: "string", multiple: true },
   },
@@ -88,6 +92,8 @@ export const workflowCommand: Command = {
 
     const def = workflows.find((w) => w.name === name);
     if (!def) throw new ValidationError(`unknown workflow "${name ?? ""}"`);
+    // --save <dir>: the run's outputs into a folder, as forge trace --save writes them; checked before anything runs.
+    const saveDir = action === "run" ? await saveTarget(args, io) : undefined;
     // --tasks <file>: the workflow on each task of a file, each a run of its own.
     if (action === "run" && args.values["tasks"] !== undefined) return runTaskList(args, io, def.name, taskParts);
     const opts: ForgeOptions = { root: paths.root, ...parseProviderFlags(args.values, io.env), cliEnv: io.env };
@@ -208,6 +214,7 @@ export const workflowCommand: Command = {
       }
       if (action !== "run") throw new ValidationError(`unknown workflow action "${action}"`);
       if (!task) throw new ValidationError('workflow run needs a task, e.g. forge workflow run report "Q3 churn"');
+      if (saveDir && !def.outputs?.length) throw new ValidationError(`--save writes a run's declared outputs, and ${def.name} declares none (add outputs: to the workflow)`);
       const concurrency = Number(args.values["concurrency"] ?? def.concurrency ?? 4);
       if (!Number.isInteger(concurrency) || concurrency < 1) throw new ValidationError("--concurrency must be a positive integer");
       // The run's trace is chosen now: it is saved with the progress (a later --edit of this run may replace it).
@@ -264,6 +271,13 @@ export const workflowCommand: Command = {
         // What the re-run changed, next to the run it re-ran.
         if (recorded && rerunTrace && r.outputs) io.err(style(io, "gray", `compare with the run it re-ran: forge trace ${r.traceId} --compare rerun`));
       }
+      if (saveDir) {
+        const rec = recordedOutputs(await readTrace(paths, r.traceId));
+        if (rec) {
+          const written = await saveOutputs(paths, r.traceId, rec, saveDir, Boolean(args.values["force"]));
+          io.err(`saved ${written.length} files to ${terminalSafe(String(args.values["save"]))}`);
+        }
+      }
       return r.status === "ok" ? 0 : 1;
     } finally {
       await forge.close();
@@ -309,16 +323,19 @@ async function runTaskList(args: CommandArgs, io: Io, workflow: string, taskPart
     .filter((l) => l && !l.startsWith("#"));
   if (!tasks.length) throw new ValidationError(`--tasks: ${file} has no tasks (one per line; # starts a comment)`);
   if (tasks.length > TASKS_MAX) throw new ValidationError(`--tasks: at most ${TASKS_MAX} tasks in one command (${file} has ${tasks.length})`);
-  const results: { task: string; status: string; traceId?: string; costUsd: number; simulated?: boolean; error?: string }[] = [];
+  const results: { task: string; status: string; traceId?: string; costUsd: number; simulated?: boolean; error?: string; saved?: string }[] = [];
+  const save = typeof args.values["save"] === "string" ? args.values["save"] : undefined;
   for (const [i, task] of tasks.entries()) {
     io.err(style(io, "gray", `[${i + 1}/${tasks.length}] ${terminalSafe(truncate(task, 90))}`));
     const out: string[] = [];
     const sub: Io = { ...io, out: (s) => out.push(s) };
+    // Each run's outputs in a folder of its own: "01 <task>", "02 <task>" …
+    const folder = save !== undefined ? join(save, `${String(i + 1).padStart(2, "0")} ${outputFileName(truncate(task, 60))}`) : undefined;
     try {
-      const code = await workflowCommand.run({ values: { ...args.values, tasks: undefined, json: true }, positionals: ["run", workflow, task] }, sub);
+      const code = await workflowCommand.run({ values: { ...args.values, tasks: undefined, json: true, ...(folder ? { save: folder } : {}) }, positionals: ["run", workflow, task] }, sub);
       const r = JSON.parse(out.join("\n")) as { status?: string; traceId?: string; costUsd?: number; modelCalls?: number; simulatedCalls?: number };
       const status = r.status ?? (code === 0 ? "ok" : "error");
-      results.push({ task, status, ...(r.traceId ? { traceId: r.traceId } : {}), costUsd: r.costUsd ?? 0, ...(r.simulatedCalls ? { simulated: true } : {}) });
+      results.push({ task, status, ...(r.traceId ? { traceId: r.traceId } : {}), costUsd: r.costUsd ?? 0, ...(r.simulatedCalls ? { simulated: true } : {}), ...(folder ? { saved: folder } : {}) });
       io.err(`  ${status === "ok" ? style(io, "green", "ok") : style(io, "red", status)} · ${formatUsd(r.costUsd ?? 0)}${r.simulatedCalls ? " simulated" : ""} · trace ${r.traceId ?? "?"}`);
     } catch (err) {
       // One task's failure (a budget, a check before the run) does not stop the others.
@@ -331,7 +348,23 @@ async function runTaskList(args: CommandArgs, io: Io, workflow: string, taskPart
   if (args.values["json"]) printJson(io, results);
   else {
     io.out(table(["task", "status", "cost", "trace"], results.map((r) => [terminalSafe(truncate(r.task, 60)), r.status, `${formatUsd(r.costUsd)}${r.simulated ? " sim" : ""}`, r.traceId ?? (r.error ? truncate(r.error, 60) : "")])));
-    io.out(`${ok}/${results.length} ok · ${formatUsd(total)}${results.some((r) => r.simulated) ? " (simulated by an offline provider: not spent)" : ""} · outputs: forge trace <trace> --outputs`);
+    io.out(`${ok}/${results.length} ok · ${formatUsd(total)}${results.some((r) => r.simulated) ? " (simulated by an offline provider: not spent)" : ""} · ${save !== undefined ? `outputs in ${terminalSafe(save)}/` : "outputs: forge trace <trace> --outputs"}`);
   }
   return ok === results.length ? 0 : 1;
+}
+
+/**
+ * `--save <dir>` (with `--force` to write into a folder that has files): the folder, checked before anything
+ * runs — a run that would end in "not empty" is not paid for. Undefined without --save.
+ */
+async function saveTarget(args: CommandArgs, io: Io): Promise<string | undefined> {
+  const save = args.values["save"];
+  if (args.values["force"] && save === undefined) throw new ValidationError("--force is for --save");
+  if (save === undefined) return undefined;
+  if (typeof save !== "string" || !save.trim()) throw new ValidationError("--save needs a folder");
+  const dir = resolve(io.cwd, save);
+  const st = await stat(dir).catch(() => undefined);
+  if (st && !st.isDirectory()) throw new ValidationError(`--save: ${save} is a file, not a folder`);
+  if (st && !args.values["force"] && (await readdir(dir)).length) throw new ValidationError(`--save: ${save} is not empty (--force writes into it)`);
+  return dir;
 }

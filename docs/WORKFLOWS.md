@@ -76,7 +76,11 @@ a plain run with its own trace and progress; the command's other flags
 (`--provider`, `--note`, `--node-model` …) apply to every run. A line per run
 as it ends, then a table of tasks, status, cost and trace (`--json` for
 scripts); exit 1 when any run did not end ok. `--resume`, `--rerun`, `--edit`
-and `--given` are for one run.
+and `--given` are for one run. `--save posts/` puts each run's outputs in a
+folder of its own (`01 <task>/`, laid out as **Download all** lays them out:
+`01 Final post.txt`, the images, `outputs.txt`); on a single run, `--save <dir>`
+writes its outputs into that folder. The folder must be new or empty
+(`--force` writes into it) — checked before anything runs.
 
 Progress is checkpointed after every node (`.forge/checkpoints/`, one file per
 workflow and task). If a run fails, `forge workflow run report "Q3 churn

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -45,6 +45,24 @@ describe("forge workflow run --tasks", () => {
     expect(shown.out).toContain("Note for this run: short");
   });
 
+  it("--save puts each run's outputs in a folder of its own (and a single run's in the folder)", async () => {
+    await writeFile(join(dir, "week.txt"), "Monday: spring launch\nTuesday\n");
+    const r = await cli("workflow", "run", "promote", "--tasks", "week.txt", "--provider", "echo", "--save", "posts");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("outputs in posts/");
+    expect((await readdir(join(dir, "posts"))).sort()).toEqual(["01 Monday spring launch", "02 Tuesday"]);
+    expect((await readdir(join(dir, "posts", "02 Tuesday"))).sort()).toEqual(["01 Post.txt", "02 cover.svg", "outputs.txt"]);
+    expect(await readFile(join(dir, "posts", "02 Tuesday", "01 Post.txt"), "utf8")).toBe("echo: Write a post about: Tuesday");
+    // Not into a folder that has files, unless --force; checked before anything runs.
+    const again = await cli("workflow", "run", "promote", "--tasks", "week.txt", "--provider", "echo", "--save", "posts");
+    expect(again.err).toContain("--save: posts is not empty (--force writes into it)");
+    expect((await readdir(join(dir, ".forge", "traces"))).length).toBe(2);
+    expect((await cli("workflow", "run", "promote", "--tasks", "week.txt", "--provider", "echo", "--save", "posts", "--force")).code).toBe(0);
+    const one = await cli("workflow", "run", "promote", "Friday", "--provider", "echo", "--save", "friday");
+    expect(one.err).toContain("saved 3 files to friday");
+    expect((await cli("workflow", "run", "promote", "Friday", "--force")).err).toContain("--force is for --save");
+  });
+
   it("refuses what is for one run, and says what is wrong with the file", async () => {
     await writeFile(join(dir, "week.txt"), "Monday\n");
     await writeFile(join(dir, "empty.txt"), "# nothing\n\n");
@@ -54,5 +72,7 @@ describe("forge workflow run --tasks", () => {
     expect((await cli("workflow", "run", "promote", "--tasks", "nope.txt")).err).toContain("--tasks: no such file: nope.txt");
     expect((await cli("workflow", "run", "promote", "--tasks", "empty.txt")).err).toContain("has no tasks");
     expect((await cli("workflow", "run", "promote", "--tasks", "many.txt")).err).toContain("at most 100 tasks");
+    await writeFile(join(dir, ".forge", "workflows", "plain.yaml"), "name: plain\nnodes:\n  - { id: a, agent: assistant }\n");
+    expect((await cli("workflow", "run", "plain", "x", "--provider", "echo", "--save", "out")).err).toContain("plain declares none");
   });
 });

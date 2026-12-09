@@ -966,6 +966,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       run as it ends, then a table (task, status, cost — simulated marked — and trace), `--json` for scripts, exit 1
       when any run did not end ok; one run's failure does not stop the others. `--resume` / `--rerun` / `--edit` /
       `--given` / a task on the command line are refused with it. Tests: two runs with a note each, the errors.
+      `--save <dir>` collects the outputs: one folder per task (`01 <task>/`, laid out as Download all does), or
+      the folder itself for a single run; a folder with files is refused before anything runs (`--force` writes
+      into it), and so is a workflow that declares no outputs.
 
 ## Later / ideas
 
