@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -89,5 +89,30 @@ describe("forge trace --outputs", () => {
     expect(outputFileName("封面\u0000图")).toBe("封面 图");
     expect(outputFileName("..")).toBe("output");
     expect(outputFileName("  ")).toBe("output");
+  });
+
+  it("cuts a long name in its stem, keeping the extension and staying under the file system's 255 bytes (R18)", () => {
+    const long = outputFileName(`images-1-${"launch-cover-final-version-".repeat(5)}december.svg`);
+    expect(long).toMatch(/\.svg$/);
+    expect([...long.replace(/\.svg$/, "")]).toHaveLength(80);
+    const cjk = outputFileName(`${"封面标题很长".repeat(16)}.png`);
+    expect(cjk.endsWith(".png")).toBe(true);
+    expect(Buffer.byteLength(cjk)).toBeLessThanOrEqual(200);
+    expect(Buffer.byteLength(`01 ${outputFileName("长".repeat(96))} (partial).txt`)).toBeLessThan(255);
+    // Never half an emoji.
+    expect(outputFileName("🎉".repeat(100))).toBe("🎉".repeat(50)); // 4 bytes each: 200 bytes, never half of one
+    expect(outputFileName(".svg")).toBe("output.svg");
+  });
+
+  it("--force replaces a symlink left in the folder instead of writing through it (R18)", async () => {
+    const run = JSON.parse((await forge(["workflow", "run", "promote", "Spring launch", "--provider", "echo", "--json"])).stdout.join("\n")) as { traceId: string };
+    await forge(["trace", run.traceId, "--save", "packet"]);
+    const [post] = (await readdir(join(dir, "packet"))).filter((n) => n.startsWith("01 "));
+    await writeFile(join(dir, "victim.txt"), "precious");
+    await rm(join(dir, "packet", post as string));
+    await symlink(join(dir, "victim.txt"), join(dir, "packet", post as string));
+    await forge(["trace", run.traceId, "--save", "packet", "--force"]);
+    expect(await readFile(join(dir, "victim.txt"), "utf8")).toBe("precious");
+    expect((await lstat(join(dir, "packet", post as string))).isFile()).toBe(true);
   });
 });

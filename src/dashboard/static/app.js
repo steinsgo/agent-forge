@@ -1157,10 +1157,14 @@ function recentEntries(runs, max = 10) {
 }
 
 function recentWorkflowItem(g) {
-  const u = g.runs.reduce((a, r) => addUsage(a, usageOf(r.usage)), usageOf());
-  const sum = (k) => g.runs.reduce((a, r) => a + num(r[k]), 0);
-  const starts = g.runs.map((r) => parseTs(r.startedAt)).filter(Boolean);
-  const ends = g.runs.map((r) => parseTs(r.endedAt)).filter(Boolean);
+  // The whole trace's totals when the server sent them (every step, and the runs they delegated to);
+  // else what the list holds.
+  const T = g.outputs.totals && typeof g.outputs.totals === "object" ? g.outputs.totals : null;
+  const u = T ? usageOf(T.usage) : g.runs.reduce((a, r) => addUsage(a, usageOf(r.usage)), usageOf());
+  const sum = (k) => (T ? num(T[k]) : g.runs.reduce((a, r) => a + num(r[k]), 0));
+  const steps = T ? num(T.steps) : g.runs.length;
+  const starts = (T ? [T.startedAt] : g.runs.map((r) => r.startedAt)).map((t) => parseTs(t)).filter(Boolean);
+  const ends = (T ? [T.endedAt] : g.runs.map((r) => r.endedAt)).map((t) => parseTs(t)).filter(Boolean);
   const startedAt = starts.length ? new Date(Math.min(...starts)).toISOString() : undefined;
   const st = workflowStatus(g, [...g.runs].reverse());
   return h(
@@ -1175,7 +1179,7 @@ function recentWorkflowItem(g) {
         "span",
         { class: "ri-meta" },
         chip(statusInfo(st.status), st.title),
-        h("span", null, h("span", { class: "ri-fo" }, `Final outputs (${g.outputs.count}) →`), ` · ${plural(g.runs.length, "step")} · ${fmtTok(promptTokens(u) + u.outputTokens)} tokens${starts.length && ends.length ? ` · ${fmtDur(Math.max(0, Math.max(...ends) - Math.min(...starts)))}` : ""}`),
+        h("span", null, h("span", { class: "ri-fo" }, `Final outputs (${g.outputs.count}) →`), ` · ${plural(steps, "step")} · ${fmtTok(promptTokens(u) + u.outputTokens)} tokens${starts.length && ends.length ? ` · ${fmtDur(Math.max(0, Math.max(...ends) - Math.min(...starts)))}` : ""}`),
       ),
       startedAt ? h("span", { class: "ri-ago", title: fmtFull(startedAt) }, fmtAgo(startedAt)) : null,
     ),
@@ -2416,8 +2420,28 @@ function zipBlob(files, date = new Date()) {
   return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: "application/zip" });
 }
 
-/** A file name from a label: path and control characters out, the rest (CJK included) kept. */
-const fileSafe = (s) => String(s).replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "output";
+/**
+ * A file name from a label or a file's name: path and control characters out, the rest (CJK included)
+ * kept; a long one is cut in its stem by whole characters (80, and 200 UTF-8 bytes), so its extension
+ * stays and the unzipped name fits every file system. As `forge trace --save` names them.
+ */
+function fileSafe(s) {
+  const clean = String(s).replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+  const ext = /\.[A-Za-z0-9]{1,8}$/.exec(clean)?.[0] ?? "";
+  const enc = new TextEncoder();
+  let stem = "";
+  let bytes = enc.encode(ext).length;
+  let chars = 0;
+  for (const ch of clean.slice(0, clean.length - ext.length)) {
+    const b = enc.encode(ch).length;
+    if (chars + 1 > 80 || bytes + b > 200) break;
+    stem += ch;
+    bytes += b;
+    chars++;
+  }
+  stem = stem.trim();
+  return stem && stem !== "." && stem !== ".." ? `${stem}${ext}` : `output${ext}`;
+}
 
 /**
  * Everything the Final outputs card shows, in one .zip: each text as a .txt, each image as it is (and an

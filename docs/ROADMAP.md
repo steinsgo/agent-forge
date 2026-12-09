@@ -804,6 +804,21 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       that text (the same text the card shows, a stand-in's included) as cards, and a link back to the run; a run
       or step that cannot be read is said on the page, which still draws. Checked in the Chromium e2e (the launch
       run's final post opens as two cards).
+- [x] 163. Fix the eighteenth review (an independent read of 150–158: 10 findings, each reproduced with a script;
+      fixed in three commits with regression tests). Medium: a model's JSON card of hundreds of points was laid out
+      at every font size in one synchronous step (an 87 KB answer blocked the process for 59 s; the run's timeout
+      and Stop could not fire) — now at most 12 points a JSON card, bisection for the size, one card at a time with
+      a turn for the event loop and a stop check in between (0.3 s); `forge mcp serve` re-runs recorded the earlier
+      run's models but ran the agents' current ones (now applied, as in the CLI and dashboard); eval checks of a
+      workflow case did not see a partial stand-in's text although EVALS.md said they did; workflow suites recorded
+      an agent and model that never ran (now `workflows` and `stepModels`, compared for baselines and gates). Low:
+      `rerun_steps: []` re-ran (and paid for) everything; Overview workflow entries summed only the runs in the
+      newest 40 and left out delegated runs (the server now sends the trace's totals); JSON cards past 18 vanished
+      without a note; the indented explanation under a bullet was dropped; saved and zipped file names were cut at
+      80 UTF-16 units, losing the extension (and a long CJK label failed with ENAMETOOLONG) — now cut in the stem
+      by whole characters to 80 characters / 200 bytes; `--save --force` (and `forge render --force`) wrote through
+      a symlink left in the folder (now the entry is replaced). Nothing found in the zip writer, SVG escaping,
+      `notes` validation or `--save` paths.
 
 ## Later / ideas
 

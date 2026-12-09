@@ -59,6 +59,23 @@ export interface RunFinalOutputs {
   count: number;
   /** How the workflow run ended (a render or attach step can fail while every agent run is ok); absent while it goes on. */
   status?: "ok" | "error" | "stopped";
+  /**
+   * GET /api/overview: the whole trace's totals — every step and the runs they delegated to — which the
+   * newest-runs list it sends cannot add up (it is cut at 40 runs and holds no delegated runs).
+   */
+  totals?: TraceTotals;
+}
+
+export interface TraceTotals {
+  /** The workflow's agent steps (runs without a parent run). */
+  steps: number;
+  costUsd: number;
+  simulatedCostUsd?: number;
+  simulatedCalls?: number;
+  turns: number;
+  usage: Usage;
+  startedAt: string;
+  endedAt?: string;
 }
 
 export interface BudgetRow {

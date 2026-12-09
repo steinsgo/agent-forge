@@ -4,6 +4,7 @@ import { ValidationError } from "../core/errors.js";
 import { CARDS_MAX, JSON_POINTS_MAX, planCards } from "../orchestration/cards.js";
 import { coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFields } from "../orchestration/cover.js";
 import { printJson, type Command } from "./commands.js";
+import { replaceFile } from "./trace-outputs.js";
 
 /** Largest --text / --spec file read (a post is a few KB). */
 const INPUT_MAX = 1_000_000;
@@ -101,7 +102,10 @@ export const renderCommand: Command = {
       for (const f of files) if (await stat(join(dir, f.name)).catch(() => undefined)) taken.push(f.name);
       if (taken.length) throw new ValidationError(`${taken.join(", ")} already ${taken.length === 1 ? "exists" : "exist"} in ${dir} (--force replaces ${taken.length === 1 ? "it" : "them"})`);
     }
-    for (const f of files) await writeFile(join(dir, f.name), f.svg, { flag: force ? "w" : "wx" });
+    for (const f of files) {
+      if (force) await replaceFile(join(dir, f.name), f.svg);
+      else await writeFile(join(dir, f.name), f.svg, { flag: "wx" });
+    }
     const paths = files.map((f) => join(dir, f.name));
     if (v["json"]) {
       printJson(io, { template, size, files: paths, notes });

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -61,6 +61,14 @@ describe("forge render", () => {
     expect(await readFile(join(dir, "cover.svg"), "utf8")).toBe("mine");
     await forge(["render", "cover", "--title", "T", "--force"]);
     expect(await readFile(join(dir, "cover.svg"), "utf8")).toContain("<svg");
+    // A symlink there is replaced, never written through.
+    await writeFile(join(dir, "victim.txt"), "precious");
+    await rm(join(dir, "cover.svg"));
+    await symlink(join(dir, "victim.txt"), join(dir, "cover.svg"));
+    await forge(["render", "cover", "--title", "T", "--force"]);
+    expect(await readFile(join(dir, "victim.txt"), "utf8")).toBe("precious");
+    expect((await lstat(join(dir, "cover.svg"))).isFile()).toBe(true);
+    await rm(join(dir, "victim.txt"));
 
     const long = Array.from({ length: 6 }, (_, i) => `Point ${i}: ${"a long explanation that keeps going ".repeat(12)}`);
     await writeFile(join(dir, "cards.json"), JSON.stringify({ cards: [{ points: long }] }));

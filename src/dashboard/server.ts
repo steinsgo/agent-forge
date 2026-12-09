@@ -11,6 +11,7 @@ import { parseBackendModel } from "../backends/provider.js";
 import type { BackendId } from "../backends/types.js";
 import { getPricing, hasPrice } from "../pricing/models.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
+import { addUsage } from "../core/types.js";
 import { newId, nowIso } from "../core/ids.js";
 import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { fileArtifactStore, parseArtifactPath, readArtifact } from "../orchestration/artifacts.js";
@@ -43,6 +44,7 @@ import type {
   RunRow,
   SkillsResponse,
   TraceResponse,
+  TraceTotals,
   UsageRow,
   WorkspaceProblem,
 } from "./api-types.js";
@@ -256,12 +258,27 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
         byBackend: summarizeLedger(entries.map((e) => ({ ...e, model: e.simulated ? SIMULATED_BACKEND : backendLabel(e.model) })), "model").rows.map(toUsageRow),
         // The agents' own runs: eval judges are helper calls (their cost is in the totals, their runs on the Runs page).
         // Enough of them for ten entries once a workflow run's steps are shown as one (they carry finalOutputs).
-        recentRuns: await Promise.all(
-          (runs.filter((r) => !r.parentRunId && r.agent !== JUDGE_AGENT).slice(0, 40) as RunRow[]).map(async (r) => {
-            const fo = await runFinalOutputs(r.traceId);
-            return fo ? { ...r, finalOutputs: fo } : r;
-          }),
-        ),
+        recentRuns: await (async () => {
+          const shown = runs.filter((r) => !r.parentRunId && r.agent !== JUDGE_AGENT).slice(0, 40) as RunRow[];
+          const withOutputs = await Promise.all(shown.map(async (r) => ({ r, fo: await runFinalOutputs(r.traceId) })));
+          // A workflow entry shows its trace's totals: all its steps (some may be past the 40 sent) and the runs they delegated to.
+          const wanted = new Set(withOutputs.filter((x) => x.fo).map((x) => x.r.traceId));
+          const totals = new Map<string, TraceTotals>();
+          for (const run of runs as RunRow[]) {
+            if (!wanted.has(run.traceId)) continue;
+            const t = totals.get(run.traceId) ?? { steps: 0, costUsd: 0, turns: 0, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, startedAt: run.startedAt };
+            if (!run.parentRunId) t.steps++;
+            t.costUsd += run.costUsd ?? 0;
+            if (run.simulatedCostUsd) t.simulatedCostUsd = (t.simulatedCostUsd ?? 0) + run.simulatedCostUsd;
+            if (run.simulatedCalls) t.simulatedCalls = (t.simulatedCalls ?? 0) + run.simulatedCalls;
+            t.turns += run.turns ?? 0;
+            t.usage = addUsage(t.usage, run.usage);
+            if (run.startedAt < t.startedAt) t.startedAt = run.startedAt;
+            if (run.endedAt && (!t.endedAt || run.endedAt > t.endedAt)) t.endedAt = run.endedAt;
+            totals.set(run.traceId, t);
+          }
+          return withOutputs.map(({ r, fo }) => (fo ? { ...r, finalOutputs: { ...fo, ...(totals.has(r.traceId) ? { totals: totals.get(r.traceId) as TraceTotals } : {}) } } : r));
+        })(),
         budgets: status,
       };
     },

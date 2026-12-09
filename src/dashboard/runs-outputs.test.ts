@@ -75,6 +75,33 @@ describe("GET /api/runs: final outputs of workflow runs", () => {
     ]);
   });
 
+  it("gives an Overview workflow entry its whole trace's totals: steps past the newest 40 runs and delegated runs (R18)", async () => {
+    const paths = workspacePaths(dir);
+    await mkdir(paths.tracesDir, { recursive: true });
+    const usage = { inputTokens: 100, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    let t = Date.parse("2026-12-01T10:00:00Z");
+    const iso = () => new Date((t += 1000)).toISOString();
+    const lines: string[] = [];
+    for (let w = 1; w <= 7; w++) {
+      const traceId = `trace_w${w}`;
+      const start = { type: "workflow.start", ts: iso(), traceId, workflow: "launch", task: `Launch ${w}`, nodes: [], outputs: [{ node: "s6" }] };
+      await writeFile(join(paths.tracesDir, `${traceId}.jsonl`), `${JSON.stringify(start)}\n${JSON.stringify({ type: "workflow.end", ts: iso(), traceId, workflow: "launch", status: "ok", durationMs: 1 })}\n`);
+      for (let s = 1; s <= 6; s++) {
+        if (w === 7 && s === 1) lines.push(JSON.stringify({ runId: "child_7", traceId, parentRunId: "run_7_1", agent: "researcher", task: "dig", model: "m", status: "ok", usage, costUsd: 0.05, turns: 1, durationMs: 5, startedAt: iso(), endedAt: iso() }));
+        lines.push(JSON.stringify({ runId: `run_${w}_${s}`, traceId, agent: `step${s}`, task: `step ${s}`, model: "m", status: "ok", usage, costUsd: 0.01, turns: 1, durationMs: 5, startedAt: iso(), endedAt: iso() }));
+      }
+    }
+    await writeFile(paths.runsFile, `${lines.join("\n")}\n`);
+    const overview = await createDashboardApi(paths).overview();
+    expect(overview.recentRuns).toHaveLength(40);
+    const totals = new Map(overview.recentRuns.map((r) => [r.traceId, r.finalOutputs?.totals]));
+    expect(totals.get("trace_w7")).toMatchObject({ steps: 6, turns: 7 });
+    expect(totals.get("trace_w7")?.costUsd).toBeCloseTo(0.11);
+    // Its oldest two steps are past the 40 runs sent: the totals still count them.
+    expect(overview.recentRuns.filter((r) => r.traceId === "trace_w1")).toHaveLength(4);
+    expect(totals.get("trace_w1")).toMatchObject({ steps: 6, usage: { inputTokens: 600, outputTokens: 60 } });
+  });
+
   it("says how the workflow run ended: a render step can fail while every agent run is ok", async () => {
     await forge("workflow", "run", "promote", "Spring launch");
     const io: Io = { out: () => {}, err: () => {}, cwd: dir, env: {}, color: false };

@@ -1,4 +1,4 @@
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import type { ForgeEvent } from "../core/events.js";
@@ -24,10 +24,39 @@ export function printOutputs(io: Io, outputs: readonly ResolvedOutput[]): void {
   }
 }
 
-/** A file name from a label: path and control characters out, the rest (CJK included) kept — as the dashboard's Download all names them. */
+/**
+ * A file name from a label or a file's name: path and control characters out, the rest (CJK included)
+ * kept — as the dashboard's Download all names them. A long one is cut in its stem, by whole characters,
+ * to 80 characters and 200 UTF-8 bytes, so its extension stays and the name fits every file system
+ * (255 bytes, with the "01 " and " (partial).txt" put around it).
+ */
 export function outputFileName(s: string): string {
-  const name = s.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
-  return name && name !== "." && name !== ".." ? name : "output";
+  const clean = s.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim();
+  const ext = /\.[A-Za-z0-9]{1,8}$/.exec(clean)?.[0] ?? "";
+  let stem = "";
+  let bytes = Buffer.byteLength(ext);
+  let chars = 0;
+  for (const ch of clean.slice(0, clean.length - ext.length)) {
+    const b = Buffer.byteLength(ch);
+    if (chars + 1 > 80 || bytes + b > 200) break;
+    stem += ch;
+    bytes += b;
+    chars++;
+  }
+  stem = stem.trim();
+  if (!stem || stem === "." || stem === "..") return `output${ext}`;
+  return `${stem}${ext}`;
+}
+
+/**
+ * Write a file in a folder the user chose, replacing one that is there: the old entry is removed first
+ * and the new one created afresh (never written through: a symlink left there would point elsewhere).
+ */
+export async function replaceFile(path: string, data: Uint8Array | string): Promise<void> {
+  await unlink(path).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== "ENOENT") throw err;
+  });
+  await writeFile(path, data, { flag: "wx" });
 }
 
 /**
@@ -43,7 +72,8 @@ export async function saveOutputs(paths: WorkspacePaths, traceId: string, r: Non
     let n = name;
     for (let i = 2; used.has(n.toLowerCase()); i++) n = name.replace(/(\.[^.]+)?$/, ` (${i})$1`);
     used.add(n.toLowerCase());
-    await writeFile(join(dir, n), data, { flag: force ? "w" : "wx" });
+    if (force) await replaceFile(join(dir, n), data);
+    else await writeFile(join(dir, n), data, { flag: "wx" });
     written.push(n);
     return n;
   };
