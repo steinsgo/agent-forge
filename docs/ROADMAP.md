@@ -843,6 +843,9 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       together with a re-run of the same step or of a step before it. Tests: planEdits rules, the CLI (0 model
       calls; a later edit of an edited run), the dashboard endpoint, the MCP tool; the Chromium e2e edits the
       launch run's final post and finds the new run's post and cards.
+- [x] 167. A render step's logo that cannot be used is a workspace problem before anyone runs the workflow:
+      `forge doctor` fails the workflows check with it, and the dashboard lists it with the other config problems
+      (`workflowFileProblems`, the same check the run makes before it starts). Tests: the check, the dashboard list.
 
 ## Later / ideas
 

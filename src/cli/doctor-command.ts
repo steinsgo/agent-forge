@@ -10,7 +10,7 @@ import { hasAnthropicCredentials } from "../providers/anthropic.js";
 import { isOpenAIHost, OPENAI_PREFIX, OpenAICompatibleProvider, openAIOptionsFromEnv } from "../providers/openai-compatible.js";
 import { loadPricingFile } from "../pricing/file.js";
 import { loadEvalSuites } from "../evals/suite.js";
-import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
+import { buildWorkflow, loadWorkflowFiles, workflowFileProblems } from "../orchestration/workflow-file.js";
 import { openWorkspaceSkills, skillLoadErrorText, validateSkill } from "../skills/index.js";
 import { describeFileError, relativeToWorkspace, shortWorkspacePath } from "../storage/workspace.js";
 import { Forge } from "../forge.js";
@@ -131,7 +131,10 @@ export const doctorCommand: Command = {
       } catch (err) {
         // ("workflow <name>: …" from the builder: the name is in front already.)
         unrunnable.push(`${w.name}: ${errorMessage(err).replace(`workflow ${w.name}: `, "")}`);
+        continue;
       }
+      // Files it names that are not there (a render step's logo): its run would stop before it starts.
+      for (const p of await workflowFileProblems(w, paths.root)) unrunnable.push(`${w.name}: ${p}`);
     }
     const workflowProblems = [...workflows.errors.map((e) => fileError(e.file, e.message)), ...unrunnable];
     if (workflowProblems.length) add("workflows", "fail", workflowProblems.join("; "));

@@ -9,7 +9,9 @@ import { fileArtifactStore } from "./artifacts.js";
 import { renderCardSvg } from "./cards.js";
 import { renderCoverSvg } from "./cover.js";
 import { coverLogo, coverLogoFromDataUri, LOGO_MAX_BYTES } from "./logo.js";
-import { buildWorkflow, parseWorkflowFile } from "./workflow-file.js";
+import { buildWorkflow, parseWorkflowFile, workflowFileProblems } from "./workflow-file.js";
+import { createDashboardApi } from "../dashboard/server.js";
+import { workspacePaths } from "../storage/workspace.js";
 
 // A brand logo on covers and cards: a workspace PNG or SVG named in the workflow file (never by a model).
 
@@ -103,5 +105,20 @@ outputs:
     await writeFile(join(dir, "assets", "big.png"), Buffer.concat([PNG_1x1, Buffer.alloc(LOGO_MAX_BYTES)]));
     expect((await run(yaml("assets/big.png"))).nodes["cover"]?.error).toMatch(/larger than 256 KB/);
     for (const bad of ["/etc/logo.png", "../logo.png", "'{{draft}}.png'", "logo.gif"]) expect(() => parseWorkflowFile(yaml(bad)), bad).toThrow(/fields\.logo must be a relative \.png or \.svg path inside the workspace/);
+  });
+
+  it("are reported as workspace problems before anyone runs them (forge doctor, the dashboard)", async () => {
+    expect(await workflowFileProblems(parseWorkflowFile(yaml("assets/logo.svg")), dir)).toEqual([]);
+    expect(await workflowFileProblems(parseWorkflowFile(yaml("assets/nope.png")), dir)).toEqual([
+      "step cover: its logo cannot be used: no such file: assets/nope.png",
+      "step cards: its logo cannot be used: no such file: assets/nope.png",
+    ]);
+    await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+    await writeFile(join(dir, ".forge", "workflows", "post.yaml"), yaml("assets/nope.png"));
+    const problems = (await createDashboardApi(workspacePaths(dir)).overview()).problems;
+    expect(problems.filter((p) => p.area === "workflows").map((p) => [p.file, p.message])).toEqual([
+      [".forge/workflows/post.yaml", "workflow post: step cover: its logo cannot be used: no such file: assets/nope.png"],
+      [".forge/workflows/post.yaml", "workflow post: step cards: its logo cannot be used: no such file: assets/nope.png"],
+    ]);
   });
 });

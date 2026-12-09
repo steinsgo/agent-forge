@@ -17,7 +17,7 @@ import { Forge, type ContextPreset, type ForgeOptions } from "../forge.js";
 import { fileArtifactStore, parseArtifactPath, readArtifact } from "../orchestration/artifacts.js";
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
 import { applyNodeSettings, checkNodeSettings, modelSuggestions, parseNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
-import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
+import { buildWorkflow, loadWorkflowFiles, workflowFileProblems } from "../orchestration/workflow-file.js";
 import { parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { isRecord } from "../mcp/jsonrpc.js";
 import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
@@ -216,7 +216,10 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
     // Loaders name the file in the message too; it is in `file` already (and relative to the workspace).
     const add = (area: WorkspaceProblem["area"], file: string, message: string) => out.push({ area, ...describeFileError(paths.root, file, message) });
     for (const e of (await loadAgentDefinitions(join(paths.forgeDir, "agents"))).errors) add("agents", e.file, e.message);
-    for (const e of (await loadWorkflowFiles(join(paths.forgeDir, "workflows"))).errors) add("workflows", e.file, e.message);
+    const wfs = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
+    for (const e of wfs.errors) add("workflows", e.file, e.message);
+    // What a workflow names that is not there (a render step's logo): its runs would stop before they start.
+    for (const w of wfs.workflows) for (const p of await workflowFileProblems(w, paths.root)) add("workflows", w.file ?? join(paths.forgeDir, "workflows"), `workflow ${w.name}: ${p}`);
     for (const e of (await loadEvalSuites(join(paths.forgeDir, "evals"))).errors) add("evals", e.file, e.message);
     const pricingFile = join(paths.forgeDir, "pricing.json");
     const pricing = await loadPricingFile(pricingFile);

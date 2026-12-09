@@ -6,7 +6,7 @@ import { errorMessage, ForgeError, ValidationError } from "../core/errors.js";
 import { CARDS_FIELD_NAMES, CARDS_MAX, JSON_POINTS_MAX, planCardContents, renderCardSvg, type CardsFieldName } from "./cards.js";
 import { COVER_FIELD_NAMES, coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFieldName, type CoverFields, type CoverLogo, type CoverSize } from "./cover.js";
 import { coverLogo, LOGO_MAX_BYTES } from "./logo.js";
-import type { ArtifactRef } from "./artifacts.js";
+import { readWorkspaceImage, type ArtifactRef } from "./artifacts.js";
 import { Workflow, type NodeInputs, type UnattachedFile, type WorkflowNode, type WorkflowOutput } from "./workflow.js";
 
 /**
@@ -378,6 +378,25 @@ function renderNode(id: string, spec: RenderSpec): NonNullable<WorkflowNode["fn"
     const ref = await ctx.artifacts.save(`${id}.svg`, renderCoverSvg(fields as CoverFields, size, logo ? { logo } : {}), size);
     return { output: `.forge/artifacts/${ref.path} (${size.width}×${size.height} cover: ${fields.title.replace(/\n/g, " ")})`, artifacts: [ref] };
   };
+}
+
+/**
+ * What a workflow file names that is not there to use — a render step's logo that cannot be read — as
+ * messages naming the step. The run checks the same before it starts (preflight); this says it before
+ * anyone runs it (`forge doctor`, the dashboard's problems).
+ */
+export async function workflowFileProblems(def: WorkflowFile, root: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const n of def.nodes) {
+    const logo = n.render?.fields?.logo?.trim();
+    if (!logo) continue;
+    try {
+      coverLogo((await readWorkspaceImage(root, logo, { maxBytes: LOGO_MAX_BYTES })).data, `the logo ${logo}`);
+    } catch (err) {
+      out.push(`step ${n.id}: its logo cannot be used: ${errorMessage(err)}`);
+    }
+  }
+  return out;
 }
 
 export interface LoadedWorkflows {
