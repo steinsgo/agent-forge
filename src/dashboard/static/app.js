@@ -4638,7 +4638,15 @@ function renderEvalRun(pg, d) {
           dataTable(
             [{ label: "Case" }, { label: "Change" }, { label: "Before → after" }, { label: "Cost", r: true, cls: "hide-sm" }, { label: "Tokens", r: true, cls: "hide-sm" }],
             (Array.isArray(cmp.cases) ? cmp.cases : []).filter(Boolean).map((c) => [
-              h("span", { class: "mono" }, c.id),
+              h(
+                "span",
+                null,
+                h("span", { class: "mono" }, c.id),
+                // A workflow case in both runs: what each delivered, side by side.
+                c.base?.workflowOutputs && c.head?.workflowOutputs && typeof c.base.traceId === "string" && typeof c.head.traceId === "string"
+                  ? [" ", h("a", { class: "small", href: compareHref(c.base.traceId, c.head.traceId), title: "This case's outputs in both runs, side by side" }, "compare outputs")]
+                  : null,
+              ),
               chip(EVAL_CHANGE[c.change] ?? { tone: "neutral", icon: "dot", label: String(c.change) }),
               `${c.base ? `${c.base.passed}/${c.base.attempts}` : "—"} → ${c.head ? `${c.head.passed}/${c.head.attempts}` : "—"}`,
               { v: c.base && c.head ? `${fmtUsd(c.base.avgCostUsd)} → ${fmtUsd(c.head.avgCostUsd)}` : "—", cls: "hide-sm" },

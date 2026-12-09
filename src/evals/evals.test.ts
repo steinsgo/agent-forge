@@ -532,6 +532,12 @@ describe("saved runs", () => {
     expect(cmp.common.head.costUsd).toBeCloseTo(0.005 + 0.01 + 0.01 + 0.01 + 0.01, 10);
     expect(cmp.common.base.passRate).toBeCloseTo((1 + 0 + 1 + 0.5 + 0) / 5, 10);
     expect(cmp.common.head.passRate).toBeCloseTo((1 + 1 + 0 + 0.5 + 0) / 5, 10);
+    // Each side names its first attempt's trace, and says when it ran a workflow with outputs (to compare them).
+    const withTraces = (r: EvalRunRecord, wf: boolean) => ({ ...r, cases: r.cases.map((c, i) => ({ ...c, traceId: `evaltrace_${r.id}_${i}`, ...(wf ? { outputs: [{ node: "review", type: "text" as const, status: "final" as const }] } : {}) })) });
+    const wfCmp = compareEvalRuns(withTraces(base, true), withTraces(head, false));
+    expect(wfCmp.cases.find((c) => c.id === "same")?.base).toMatchObject({ traceId: "evaltrace_eval_1_0", workflowOutputs: true });
+    expect(wfCmp.cases.find((c) => c.id === "same")?.head).toMatchObject({ traceId: "evaltrace_eval_2_0" });
+    expect(wfCmp.cases.find((c) => c.id === "same")?.head?.workflowOutputs).toBeUndefined();
   });
 });
 

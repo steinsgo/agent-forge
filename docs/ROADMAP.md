@@ -942,6 +942,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       run". With the compare page this is issue #3's loop: re-run the review on another model, then compare.
       E2E: a re-run with effort low is tagged so. `forge mcp serve`'s `run_workflow` takes the same `settings`
       (checked as for any run), so an MCP client can re-run a step on another model and call `compare_runs`.
+- [x] 178. Eval runs of workflow cases: the case-by-case comparison with the previous run links each workflow case
+      to its two runs side by side (**compare outputs**: the compare page on the first attempt of each). Case
+      summaries carry that attempt's trace and whether it ran a workflow with outputs. Unit-tested at the data
+      level; the link was checked once in Chromium on a throwaway workspace (two eval runs of a workflow case:
+      the link opens the compare page) — the dashboard e2e's demo workspace has no workflow eval suite.
 
 ## Later / ideas
 

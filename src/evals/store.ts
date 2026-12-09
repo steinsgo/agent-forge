@@ -114,6 +114,9 @@ export interface EvalCaseSummary {
   avgDurationMs: number;
   /** Models the agent called without a price in any attempt: avgCostUsd is not the whole cost. */
   unpriced?: string[];
+  /** The first attempt that ran: its trace, and whether it ran a workflow that declares outputs (two runs' can be compared). */
+  traceId?: string;
+  workflowOutputs?: true;
 }
 
 export function summarizeCases(cases: readonly EvalCaseResult[]): EvalCaseSummary[] {
@@ -124,6 +127,7 @@ export function summarizeCases(cases: readonly EvalCaseResult[]): EvalCaseSummar
     const n = ran.length || 1;
     const passed = ran.filter((r) => r.pass).length;
     const unpriced = [...new Set(ran.flatMap((r) => r.unpriced ?? []))].sort();
+    const first = ran.find((r) => r.traceId);
     return {
       id,
       attempts: ran.length,
@@ -133,6 +137,8 @@ export function summarizeCases(cases: readonly EvalCaseResult[]): EvalCaseSummar
       avgTokens: ran.reduce((s, r) => s + totalTokens(r.usage), 0) / n,
       avgDurationMs: ran.reduce((s, r) => s + r.durationMs, 0) / n,
       ...(unpriced.length ? { unpriced } : {}),
+      ...(first?.traceId ? { traceId: first.traceId } : {}),
+      ...(first?.outputs?.length ? { workflowOutputs: true as const } : {}),
     };
   });
 }
