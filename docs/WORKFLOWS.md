@@ -116,7 +116,8 @@ settings its run started with (set others with `--node-model` /
 into its own trace. A step whose output an older trace does not have runs again.
 API: `POST /api/workflows/<name>/runs` with `{"rerun": {"trace": "<id>",
 "steps": ["review"]}, "notes": {"review": "…"}}` (the task comes from the trace).
-A read-only dashboard shows the command instead of the button.
+A read-only dashboard shows the command instead of the button. Over MCP
+(`forge mcp serve`), `run_workflow` takes `rerun_steps` and `notes` the same way.
 
 A step that failed with a **temporary error on the model API's side** is marked
 so (`errorCode: "backend_transient"` in the node result, "temporary API error"

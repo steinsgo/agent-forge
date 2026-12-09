@@ -7,7 +7,9 @@ import { main } from "../cli/main.js";
 import type { EventOf, ForgeEvent } from "../core/events.js";
 import type { StartRunResponse, TraceResponse } from "../dashboard/api-types.js";
 import { startDashboard, type DashboardHandle } from "../dashboard/server.js";
+import { Forge } from "../forge.js";
 import { ScriptedProvider } from "../providers/scripted.js";
+import { forgeMcpTools } from "../serve/forge-tools.js";
 import { workspacePaths } from "../storage/workspace.js";
 import { readTrace } from "../tracing/recorder.js";
 import { parseStepNotes, recordedWorkflowRun, stepsToRerun } from "./rerun.js";
@@ -133,6 +135,26 @@ describe("forge workflow run --rerun", () => {
     const recorded = recordedWorkflowRun(await readTrace(workspacePaths(dir), plain.traceId));
     expect(Object.keys(recorded?.nodes ?? {})).toEqual([]);
     expect((await run("--rerun", "hashtags", "--trace", plain.traceId)).modelCalls).toBe(3);
+  });
+});
+
+describe("forge mcp serve: run_workflow with rerun_steps", () => {
+  it("redoes the steps asked for with their notes, reusing the rest of the last run", async () => {
+    const forge = await Forge.open({ root: dir, provider: "echo", userSkills: false, bundledSkills: false });
+    try {
+      const served = await forgeMcpTools(forge);
+      const none = await served.call("run_workflow", { workflow: "promote", task: "Spring launch", rerun_steps: ["review"] });
+      expect(none).toEqual({ content: 'No recorded run of workflow "promote" with this task: run it first.', isError: true });
+      const first = await served.call("run_workflow", { workflow: "promote", task: "Spring launch" });
+      expect(first.content).toContain("· 3 model calls ·");
+      const again = await served.call("run_workflow", { workflow: "promote", task: "Spring launch", rerun_steps: ["review"], notes: { review: "shorter" } });
+      expect(again.isError).toBe(false);
+      expect(again.content).toContain("## Final post (review)\necho: Edit: echo: Write a post about: Spring launch\n\nNote for this run: shorter");
+      expect(again.content).toMatch(/ran again: review; reused from trace trace_\w+: draft, hashtags, cover\n\[forge: ok · 1 model call ·/);
+      expect(await served.call("run_workflow", { workflow: "promote", task: "Spring launch", rerun_steps: "review" })).toEqual({ content: 'Invalid input: "rerun_steps" must be a list of step ids', isError: true });
+    } finally {
+      await forge.close();
+    }
   });
 });
 
