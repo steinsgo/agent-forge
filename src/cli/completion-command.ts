@@ -21,7 +21,7 @@ export const COMMAND_ACTIONS: Readonly<Record<string, readonly string[]>> = {
   budget: ["show", "set", "rm"],
   workflow: ["list", "show", "run"],
   eval: ["list", "run", "history", "show", "compare", "add"],
-  mcp: ["list", "trust", "catalog", "add", "remove", "serve"],
+  mcp: ["list", "trust", "search", "catalog", "add", "remove", "serve"],
   completion: ["bash", "zsh", "fish"],
   new: ["agent", "workflow", "eval", "skill", "plugin"],
 };

@@ -554,15 +554,25 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       the live measurements in collapsible blocks; the MCP details moved to ECOSYSTEM.md. Checked by
       rendering with cmark-gfm + GitHub's markdown CSS in Chromium, light/dark, desktop/phone (the
       CI badge is GitHub's own, so it shows only to people who can see the private repository)
-- [ ] 138. `forge mcp search` / `forge mcp add <io.github.x/y>` from the official MCP Registry
+- [x] 138. `forge mcp search` / `forge mcp add <io.github.x/y>` from the official MCP Registry
       (`registry.modelcontextprotocol.io/v0.1/servers?search=…&version=latest`, and
-      `/v0.1/servers/{name}/versions/latest`). Survey of 6,000 latest entries (Dec 2026): 5,412 remote
-      only, 318 package only, 252 both; remotes are streamable-http 5,725 vs sse 59 (forge has no SSE);
-      packages npm 426, mcpb 83, pypi 68, oci 17, cargo 17; 28 packages use runtimeArguments (can make
-      npx/uvx/docker run other code: refuse or show them), 7 need an argument without a value, 56
-      remotes have `{vars}` in the URL. Plan: npm → `npx -y id@version`, pypi → `uvx`, remote →
-      `type: http`; secrets and `{placeholders}` as `${VAR}`; strict identifier/version checks (no
-      leading `-`); all registry text through `terminalSafe`; injectable fetch for offline tests
+      `/v0.1/servers/{name}/versions/latest`). Re-surveyed 12,000 latest entries (December 2026): 10,906 remote
+      only, 580 package only, 479 both; remotes streamable-http 11,588 vs sse 126; packages npm 796, pypi 151,
+      mcpb 123, oci 36, cargo 17, nuget 1; 49 packages use runtimeArguments (5 only `-y`), 86 pin no version,
+      101 remotes have `{vars}` in the URL, 1,802 secret headers. Built (`src/mcp/registry.ts`): search ranks the
+      registry's substring matches by the server's own name; `add` takes the Streamable HTTP remote (default) or,
+      with `--package`, the npm (`npx -y id@version`) / PyPI (`uvx id@version`) package pinned to its version;
+      secrets become `${VAR}` references (remote ones named `MCP_<SERVER>_<VAR>` so an entry cannot ask for
+      `ANTHROPIC_API_KEY`; package env keeps its names and warns for forge's own keys), other values from
+      `--var NAME=VALUE` (choices checked) or defaults, all missing values reported at once; refused with the
+      reason: SSE, OCI/mcpb/cargo/nuget, no or ranged version, another registry, runtime arguments other than
+      `-y`, a host from a secret, unreadable arguments, and any registry value containing `${` or a control
+      character or spelling `${` once joined (forge marks its own references while building a value). The
+      config always needs review and `forge mcp trust` afterwards. `FORGE_MCP_REGISTRY` for mirrors (https or
+      local http). Tests: 15 unit (with the injection attempts) + 5 CLI against a local stand-in registry;
+      checked live against the real registry (search, a remote with a secret header, a URL variable with
+      choices, an npm and a PyPI package, SSE / OCI / runtime-argument refusals) — none of the added servers
+      was started.
 
 - [x] 139. Fix the sixteenth review (a second pass over plugins and installs; 11 regression tests in
       `src/plugins/install-r16.test.ts`, each failing on the old code, and the reviewer's own scripts

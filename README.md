@@ -92,7 +92,7 @@ forge runs && forge trace latest              # what happened, and what it cost
 | `forge bench [--quick]` | offline token-savings benchmark |
 | `forge export <trace> [--endpoint url]` | OpenTelemetry (OTLP/JSON) spans for Jaeger, Tempo, Langfuse… |
 | `forge mcp [list\|trust] [--connect]` | MCP servers from `.forge/mcp.json` / `.mcp.json`: trust a config, list tools |
-| `forge mcp catalog` / `add` / `remove` | add a well-known server by id (`forge mcp add filesystem`) or your own (`-- <command>` or `--url`); keys only as `${VAR}` references |
+| `forge mcp catalog` / `search` / `add` / `remove` | add a well-known server by id (`forge mcp add filesystem`), one from the official MCP Registry (`forge mcp search postgres`, `forge mcp add <namespace/name>`), or your own (`-- <command>` or `--url`); keys only as `${VAR}` references |
 | `forge mcp serve` | forge as an MCP server (stdio): run agents and workflows, shared memory, skills, cost report |
 | `forge prune --older-than 30d` | delete old traces (the cost ledger is kept) |
 | `forge doctor` / `forge models` | health check / model price table (plus `.forge/pricing.json`) |
@@ -183,7 +183,7 @@ Code navigation on this repository (measured tool outputs, `npx tsx scripts/navi
 |------|--------------|
 | **Claude Code** | `claude mcp add forge -- forge mcp serve` gives it forge's agents, workflows, memory and skills (connection verified). `/plugin install forge-skills@agent-forge` adds forge's skills. `forge agents import .claude/agents` and `forge agents export` move subagents both ways. `--provider claude-code` runs forge agents inside it (verified live). |
 | **Codex CLI**, **Gemini CLI** | `--provider codex` / `gemini` run forge agents inside them with their own logins; both can also connect to `forge mcp serve`. |
-| **MCP servers** | `forge mcp add filesystem` (13 well-known servers in `forge mcp catalog`), or any stdio or Streamable HTTP server. A config starts only once you trust it. |
+| **MCP servers** | `forge mcp add filesystem` (13 well-known servers in `forge mcp catalog`), any entry of the official MCP Registry (`forge mcp search`), or any stdio or Streamable HTTP server. A config starts only once you trust it. |
 | **Claude Code plugins** | `forge plugin add neon@claude-plugins-official` turns a plugin's skills, agents and MCP servers into forge files; nothing from a plugin runs on install. |
 | **OpenAI-compatible** | `--provider openai`: OpenAI, Ollama, vLLM, LM Studio, OpenRouter. |
 | **GitHub Actions** | an eval suite as a check, with cost and token gates and a JUnit report. |

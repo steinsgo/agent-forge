@@ -60,7 +60,8 @@ src/
                  node-settings.ts (model/effort per node for one run, kept in
                  checkpoints; providers' describeModel says what each effort is sent as)
   mcp/           MCP clients: stdio (client.ts) and Streamable HTTP (http-client.ts),
-                 config (.forge/mcp.json / .mcp.json), plugin,
+                 config (.forge/mcp.json / .mcp.json), plugin, official MCP Registry
+                 client (registry.ts: search, entry → config entry; never trusted on its word),
                  HTTP tool server (server.ts: the tool bridge for CLI agents),
                  trust store (configs start only once trusted; keyed by path + sha256)
   backends/      vendor agent CLIs as providers: claude-code, codex, gemini adapters

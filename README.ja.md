@@ -92,7 +92,7 @@ forge runs && forge trace latest              # 何が起きて、いくらか�
 | `forge bench [--quick]` | オフラインのトークン節約ベンチマーク |
 | `forge export <trace> [--endpoint url]` | Jaeger、Tempo、Langfuse などに向けた OpenTelemetry（OTLP/JSON）スパン |
 | `forge mcp [list\|trust] [--connect]` | `.forge/mcp.json` / `.mcp.json` の MCP サーバー：設定の信任、ツールの一覧 |
-| `forge mcp catalog` / `add` / `remove` | よく使われるサーバーを ID で追加（`forge mcp add filesystem`）、または独自のもの（`-- <コマンド>` か `--url`）。キーは `${VAR}` 参照としてのみ記述 |
+| `forge mcp catalog` / `search` / `add` / `remove` | よく使われるサーバーを ID で追加（`forge mcp add filesystem`）、公式 MCP Registry から検索・追加（`forge mcp search postgres`、`forge mcp add <namespace/name>`）、または独自のもの（`-- <コマンド>` か `--url`）。キーは `${VAR}` 参照としてのみ記述 |
 | `forge mcp serve` | forge を MCP サーバー（stdio）として提供：エージェントとワークフローの実行、共有メモリ、スキル、コストレポート |
 | `forge prune --older-than 30d` | 古いトレースを削除（コスト台帳は残る） |
 | `forge doctor` / `forge models` | ヘルスチェック / モデルの価格表（`.forge/pricing.json` を含む） |
@@ -182,7 +182,7 @@ Claude Code 2.1.335 と haiku、API キーなし。詳細は
 |--------|------------|
 | **Claude Code** | `claude mcp add forge -- forge mcp serve` で forge のエージェント・ワークフロー・メモリ・スキルが使えます（接続を確認済み）。`/plugin install forge-skills@agent-forge` で forge のスキルを追加。`forge agents import .claude/agents` と `forge agents export` でサブエージェントを双方向に移せます。`--provider claude-code` で forge のエージェントを Claude Code の中で実行（実際に検証済み）。 |
 | **Codex CLI**、**Gemini CLI** | `--provider codex` / `gemini` で、forge のエージェントをそれぞれのログインのまま実行。どちらも `forge mcp serve` に接続できます。 |
-| **MCP サーバー** | `forge mcp add filesystem`（`forge mcp catalog` に 13 のよく使われるサーバー）、または任意の stdio / Streamable HTTP サーバー。設定は信任してから起動します。 |
+| **MCP サーバー** | `forge mcp add filesystem`（`forge mcp catalog` に 13 のよく使われるサーバー）、公式 MCP Registry のエントリ（`forge mcp search`）、または任意の stdio / Streamable HTTP サーバー。設定は信任してから起動します。 |
 | **Claude Code プラグイン** | `forge plugin add neon@claude-plugins-official` でプラグインのスキル・エージェント・MCP サーバーを forge のファイルに変換。インストール時にプラグインのものは何も実行しません。 |
 | **OpenAI 互換 API** | `--provider openai`：OpenAI、Ollama、vLLM、LM Studio、OpenRouter。 |
 | **GitHub Actions** | 評価スイートを CI のチェックに。コストとトークンのゲート、JUnit レポート付き。 |

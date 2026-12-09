@@ -10,3 +10,4 @@ export * from "./trust.js";
 export * from "./server.js";
 export * from "./stdio-server.js";
 export * from "./catalog.js";
+export * from "./registry.js";

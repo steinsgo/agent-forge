@@ -138,6 +138,8 @@ forge mcp add brave-search                # needs BRAVE_API_KEY in your environm
 forge mcp add db --env DB_URL='${DATABASE_URL}' -- node tools/db-server.js --readonly
 forge mcp add docs --url https://mcp.example.com/mcp --header 'Authorization: Bearer ${DOCS_TOKEN}'
 forge mcp remove db
+forge mcp search postgres                 # the official MCP Registry
+forge mcp add io.github.acme/weather      # one of its entries, by name
 ```
 
 The catalog: `filesystem` and `git` (both confined to the workspace through
@@ -158,6 +160,45 @@ since the only change is your own; a config that was not trusted — say, one
 that came with a `git pull` — still has to be reviewed and trusted
 (`forge mcp list`, `forge mcp trust`). An agent gets a server's tools with
 `mcp: [name]` (or `mcp: true`) in its definition.
+
+### From the official MCP Registry
+
+`forge mcp search <word>` looks through the latest entries of the
+[MCP Registry](https://registry.modelcontextprotocol.io) (it matches names;
+closest names first) and says how forge can add each: `remote`, `npm`, `pypi`,
+or `-` when it cannot. `forge mcp add <namespace/name>` then writes one entry:
+
+- **Its Streamable HTTP remote** by default (nothing runs on your machine), or
+  with `--package` its npm package (`npx -y name@version`) or PyPI package
+  (`uvx name@version`, needs uv), always pinned to the version the registry
+  lists. `--remote` insists on the remote, `--version 1.2.3` takes an older
+  entry, `--name` picks the name in your config (default: the entry's own name,
+  or its publisher's when the name is just `mcp`).
+- **Secrets become `${VAR}` references.** A remote's secret header or URL part
+  is named after the server in your config (`Bearer ${MCP_WEATHER_API_KEY}`),
+  so an entry cannot ask for a variable like `ANTHROPIC_API_KEY`; a package's
+  environment variables keep the names the package reads (`ACME_API_KEY:
+  ${ACME_API_KEY}`), and forge warns when one is a key forge itself uses.
+  Optional variables with a default become `${NAME:-default}`; other optional
+  settings are left out and listed with the flag that adds them.
+- **Values that are not secret** come from `--var NAME=VALUE` (checked against
+  the entry's choices) or the entry's default; when one is missing, `add` says
+  every `--var` it needs at once.
+- **What it refuses**, saying why: SSE-only remotes, packages forge does not
+  install (OCI images, `.mcpb` bundles, Cargo, NuGet), packages without a
+  pinned version, from another registry, or with runtime arguments that change
+  what `npx`/`uvx` runs (add those yourself after reading them), remotes whose
+  host would come from a secret, and any value from the entry that contains
+  `${` — or would spell one once joined — since forge would expand it.
+- **The config always needs your review afterwards** (`forge mcp list`, then
+  `forge mcp trust`), even if it was trusted before: unlike the catalog, an
+  entry is its publisher's word, not forge's. Registry text is shown with
+  control characters escaped.
+
+`FORGE_MCP_REGISTRY` points forge at a mirror (https, or http on this machine).
+In the registry's December 2026 listing (12,000 latest entries sampled), 91%
+are remote-only, 99% of remotes speak Streamable HTTP, and npm and PyPI cover
+947 of the 1,124 packages.
 
 ### Using MCP servers in agents
 

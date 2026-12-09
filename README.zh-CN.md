@@ -92,7 +92,7 @@ forge runs && forge trace latest              # 发生了什么、花了多少�
 | `forge bench [--quick]` | 离线的 token 节省基准测试 |
 | `forge export <trace> [--endpoint url]` | 导出 OpenTelemetry（OTLP/JSON）span，给 Jaeger、Tempo、Langfuse 等 |
 | `forge mcp [list\|trust] [--connect]` | `.forge/mcp.json` / `.mcp.json` 里的 MCP 服务器：信任配置、列出工具 |
-| `forge mcp catalog` / `add` / `remove` | 按 id 添加常用服务器（`forge mcp add filesystem`），或添加你自己的（`-- <命令>` 或 `--url`）；密钥只能写成 `${VAR}` 引用 |
+| `forge mcp catalog` / `search` / `add` / `remove` | 按 id 添加常用服务器（`forge mcp add filesystem`），从官方 MCP Registry 搜索和添加（`forge mcp search postgres`、`forge mcp add <命名空间/名字>`），或添加你自己的（`-- <命令>` 或 `--url`）；密钥只能写成 `${VAR}` 引用 |
 | `forge mcp serve` | 把 forge 作为 MCP 服务器（stdio）：运行 agent 和工作流、共享记忆、技能、费用报告 |
 | `forge prune --older-than 30d` | 删除旧的 trace（成本台账保留） |
 | `forge doctor` / `forge models` | 健康检查 / 模型价格表（含 `.forge/pricing.json`） |
@@ -182,7 +182,7 @@ Claude Code 2.1.335 + haiku，没有 API key；详见
 |------|----------|
 | **Claude Code** | `claude mcp add forge -- forge mcp serve` 让它用上 forge 的 agent、工作流、记忆和技能（已验证能连上）。`/plugin install forge-skills@agent-forge` 安装 forge 的技能。`forge agents import .claude/agents` 和 `forge agents export` 让 subagent 双向流转。`--provider claude-code` 让 forge 的 agent 在 Claude Code 里运行（已真实实测）。 |
 | **Codex CLI**、**Gemini CLI** | `--provider codex` / `gemini` 让 forge 的 agent 用它们各自的登录态运行；它们也都能连接 `forge mcp serve`。 |
-| **MCP 服务器** | `forge mcp add filesystem`（`forge mcp catalog` 里有 13 个常用服务器），或任何 stdio / Streamable HTTP 服务器。配置要先信任才会启动。 |
+| **MCP 服务器** | `forge mcp add filesystem`（`forge mcp catalog` 里有 13 个常用服务器）、官方 MCP Registry 里的条目（`forge mcp search`），或任何 stdio / Streamable HTTP 服务器。配置要先信任才会启动。 |
 | **Claude Code 插件** | `forge plugin add neon@claude-plugins-official` 把插件里的技能、agent 和 MCP 服务器转成 forge 的文件；安装时不执行插件里的任何东西。 |
 | **OpenAI 兼容 API** | `--provider openai`：OpenAI、Ollama、vLLM、LM Studio、OpenRouter。 |
 | **GitHub Actions** | 把评测套件作为 CI 检查，带成本和 token 门禁，以及 JUnit 报告。 |
