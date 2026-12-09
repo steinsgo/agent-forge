@@ -537,7 +537,8 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
           // Drawing stops when the page no longer waits (it asks again on each pause in typing).
           let gone = false;
           res.on("close", () => (gone = true));
-          const asked = await readJsonBody(req, 512 * 1024);
+          // Room for the longest text (60k characters, up to 4 bytes each) beside a 256 KB logo as a data: URI.
+          const asked = await readJsonBody(req, 1024 * 1024);
           try {
             return sendJson(res, 200, await renderPreview(asked, () => gone));
           } catch (err) {

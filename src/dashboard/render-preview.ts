@@ -1,7 +1,7 @@
 import { ValidationError } from "../core/errors.js";
 import { isRecord } from "../mcp/jsonrpc.js";
-import { CARDS_MAX, JSON_POINTS_MAX, planCardContents, renderCardSvg } from "../orchestration/cards.js";
-import { coverFields, DEFAULT_COVER_SIZE, isCoverTheme, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFields, type CoverLogo } from "../orchestration/cover.js";
+import { droppedNote, planCardContents, renderCardSvg } from "../orchestration/cards.js";
+import { coverFields, DEFAULT_COVER_SIZE, isCoverTheme, parseCoverSize, parseHexColor, renderCoverSvg, wholeJsonObject, type CoverFields, type CoverLogo } from "../orchestration/cover.js";
 import { coverLogoFromDataUri } from "../orchestration/logo.js";
 
 /** Longest text the preview takes: a long post is a few thousand characters, and 18 cards cannot show more than this. */
@@ -57,8 +57,9 @@ export async function renderPreview(body: Record<string, unknown>, gone: () => b
   const { subtitle: _subtitle, ...cardFields } = fields;
   let plan: ReturnType<typeof planCardContents>;
   try {
-    // As a step's output: its JSON cards when it holds them, else its text.
-    plan = planCardContents({ from: { node: "text", text }, fields: cardFields }, size, { logo: Boolean(logo) });
+    // A step's JSON answer pasted in (the whole text, bare or fenced) is read as a workflow reads it; any other
+    // text is the post itself, JSON quoted in it included — as `forge render cards --text` reads a file.
+    plan = planCardContents(wholeJsonObject(text) ? { from: { node: "text", text }, fields: cardFields } : { body: text, fields: cardFields }, size, { logo: Boolean(logo) });
   } catch (err) {
     if (err instanceof ValidationError) {
       throw new ValidationError(/JSON object/.test(err.message) ? 'the text is a JSON object without "cards", "points" or "body"' : "the text has no points to put on cards (headings, rules and hashtag lines are left out)");
@@ -76,6 +77,6 @@ export async function renderPreview(body: Record<string, unknown>, gone: () => b
   }
   const notes: string[] = [];
   if (cut.length) notes.push(`${cut.length === 1 ? "Card" : "Cards"} ${cut.join(", ")} cut to fit ("…"): shorter points would fit.`);
-  if (plan.dropped) notes.push(`${plan.dropped} ${plan.dropped === 1 ? "point" : "points"} left out: at most ${CARDS_MAX} cards, ${JSON_POINTS_MAX} points on a card.`);
+  if (plan.dropped) notes.push(`${droppedNote(plan)}.`);
   return { ...base, images, notes };
 }

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { AgentSpec } from "../agents/agent.js";
 import { errorMessage, ForgeError, ValidationError } from "../core/errors.js";
-import { CARDS_FIELD_NAMES, CARDS_MAX, JSON_POINTS_MAX, planCardContents, renderCardSvg, type CardsFieldName } from "./cards.js";
+import { CARDS_FIELD_NAMES, droppedNote, planCardContents, renderCardSvg, type CardsFieldName } from "./cards.js";
 import { COVER_FIELD_NAMES, coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFieldName, type CoverFields, type CoverLogo, type CoverSize } from "./cover.js";
 import { coverLogo, LOGO_MAX_BYTES } from "./logo.js";
 import { readWorkspaceImage, type ArtifactRef } from "./artifacts.js";
@@ -360,7 +360,7 @@ function renderNode(id: string, spec: RenderSpec): NonNullable<WorkflowNode["fn"
       }
       const notes = [
         ...(cut.length ? [`${cut.length === 1 ? "card" : "cards"} ${cut.join(", ")} cut to fit ("…")`] : []),
-        ...(plan.dropped ? [`${plan.dropped} ${plan.dropped === 1 ? "point" : "points"} left out (at most ${CARDS_MAX} cards, ${JSON_POINTS_MAX} points on a card)`] : []),
+        ...(plan.dropped ? [droppedNote(plan)] : []),
       ];
       const count = `${artifacts.length} ${artifacts.length === 1 ? "card" : "cards"}`;
       return { output: `${count} (${size.width}×${size.height}${plan.fields.title ? `: ${plan.fields.title.replace(/\n/g, " ")}` : ""}): ${artifacts.map((a) => `.forge/artifacts/${a.path}`).join(", ")}${notes.length ? `; ${notes.join("; ")}` : ""}`, artifacts };

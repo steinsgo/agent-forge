@@ -1,7 +1,7 @@
 import { lstat, mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
-import { CARDS_MAX, JSON_POINTS_MAX, planCards } from "../orchestration/cards.js";
+import { CARDS_MAX, droppedNote, planCards } from "../orchestration/cards.js";
 import { coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFields, type CoverLogo } from "../orchestration/cover.js";
 import { coverLogo, LOGO_MAX_BYTES } from "../orchestration/logo.js";
 import { printJson, type Command } from "./commands.js";
@@ -103,7 +103,7 @@ export const renderCommand: Command = {
       files = plan.cards.map((c, i) => ({ name: `cards-${i + 1}.svg`, svg: c.svg }));
       const cut = plan.cards.flatMap((c, i) => (c.cut ? [i + 1] : []));
       if (cut.length) notes.push(`${cut.length === 1 ? "card" : "cards"} ${cut.join(", ")} cut to fit ("…"): fewer or shorter points per card would fit`);
-      if (plan.dropped) notes.push(`${plan.dropped} ${plan.dropped === 1 ? "point" : "points"} left out: at most ${CARDS_MAX} cards, ${JSON_POINTS_MAX} points on a card`);
+      if (plan.dropped) notes.push(droppedNote(plan));
     }
 
     const dir = resolve(io.cwd, typeof v["out"] === "string" ? v["out"] : ".");
@@ -113,10 +113,15 @@ export const renderCommand: Command = {
     // read as part of it. Checked with lstat: a link there, even a broken one, is taken too.
     const names = template === "cover" ? ["cover.svg"] : Array.from({ length: CARDS_MAX }, (_, i) => `cards-${i + 1}.svg`);
     const present: string[] = [];
+    const folders: string[] = [];
     for (const name of names) {
       const s = await lstat(join(dir, name)).catch(() => undefined);
-      if (s && !s.isDirectory()) present.push(name);
+      if (s?.isDirectory()) {
+        // Not ours to remove, and nothing can be written there: said before any card is written.
+        if (files.some((f) => f.name === name)) folders.push(name);
+      } else if (s) present.push(name);
     }
+    if (folders.length) throw new ValidationError(`${folders.join(", ")} in ${dir} ${folders.length === 1 ? "is a folder" : "are folders"}: move ${folders.length === 1 ? "it" : "them"}, or draw into another --out`);
     if (!force && present.length) throw new ValidationError(`${present.join(", ")} already ${present.length === 1 ? "exists" : "exist"} in ${dir} (--force replaces ${present.length === 1 ? "it" : "them"})`);
     for (const f of files) {
       if (force) await replaceFile(join(dir, f.name), f.svg);

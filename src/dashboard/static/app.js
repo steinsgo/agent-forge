@@ -4894,11 +4894,25 @@ function studioStep(v, o) {
   return [`  - id: ${v.template === "cover" ? "cover" : "cards"}`, `    deps: [${from}]`, "    render:", `      template: ${v.template}`, `      from: ${from}`, `      size: ${v.size}`, "      fields:", ...fields].join("\n");
 }
 
-/** The same look as a `forge render` command line (POSIX shell quoting; the text in a file). */
+/** A step's JSON answer pasted in as the whole text (bare or fenced), as the server reads it. */
+function wholeJson(text) {
+  const t = text.trim();
+  const fenced = /^```[A-Za-z0-9_-]*[ \t]*\n([\s\S]*?)\n?[ \t]*```$/.exec(t);
+  const body = (fenced ? fenced[1] : t).trim();
+  if (!body.startsWith("{") || !body.endsWith("}")) return false;
+  try {
+    const v = JSON.parse(body);
+    return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+  } catch {
+    return false;
+  }
+}
+
+/** The same look as a `forge render` command line (POSIX shell quoting; the text in a file, a JSON answer as --spec). */
 function studioCommand(v, o) {
   const sh = (s) => (/^[A-Za-z0-9_.,:/@+=-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
   const args = ["forge", "render", v.template];
-  if (v.template === "cards") args.push("--text", "post.md");
+  if (v.template === "cards") args.push(...(wholeJson(v.text) ? ["--spec", "answer.json"] : ["--text", "post.md"]));
   const add = (flag, value) => {
     if (value.trim()) args.push(`--${flag}`, sh(value.trim()));
   };
@@ -4954,7 +4968,7 @@ function studio(pg) {
     h("p", { class: "muted small" }, "A render step for ", h("code", null, ".forge/workflows/<name>.yaml"), ", under ", h("code", null, "nodes:"), " — ", h("code", null, "from"), " is the step whose text or JSON it draws (see docs/WORKFLOWS.md, render steps):"),
     stepCode,
     h("div", { class: "fo-actions" }, copyButton(() => stepCode.textContent ?? "", "Copy step")),
-    h("p", { class: "muted small" }, "From a terminal, with the post's text in a file:"),
+    h("p", { class: "muted small" }, "From a terminal, with the post's text (or a step's JSON answer) in a file:"),
     commandCode,
     h("div", { class: "fo-actions" }, copyButton(() => commandCode.textContent ?? "", "Copy command")),
   );
@@ -4998,7 +5012,7 @@ function studio(pg) {
     showUse();
     const v = values();
     try {
-      localStorage.setItem(STUDIO_KEY, JSON.stringify(prefilled !== null && v.text === prefilled ? { ...v, text: st.text } : v));
+      localStorage.setItem(STUDIO_KEY, JSON.stringify(prefilled !== null && v.text === prefilled ? { ...v, text: st.text, template: st.template } : v));
     } catch {
       /* private window: the page still works */
     }

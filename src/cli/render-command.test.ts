@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -101,6 +101,13 @@ describe("forge render", () => {
     const fewer = await forge(["render", "cards", "--text", "few.md", "--force"]);
     expect(fewer.stderr).toEqual(["note: removed cards-2.svg, cards-3.svg, cards-9.svg: left from an earlier drawing with more cards"]);
     expect((await readdir(dir)).filter((n) => n.startsWith("cards-"))).toEqual(["cards-1.svg"]);
+    // A folder where a card goes: said before any card is written.
+    await mkdir(join(dir, "cards-2.svg"));
+    const folder = await forge(["render", "cards", "--text", "many.md", "--force"], 1);
+    expect(folder.stderr.join("\n")).toMatch(/cards-2\.svg in .* is a folder: move it, or draw into another --out/);
+    expect(await readFile(join(dir, "cards-1.svg"), "utf8")).toContain("<svg"); // the earlier drawing's, untouched
+    expect((await readdir(dir)).filter((n) => n.startsWith("cards-")).sort()).toEqual(["cards-1.svg", "cards-2.svg"]);
+    await rm(join(dir, "cards-2.svg"), { recursive: true });
     for (const f of ["cards-1.svg", "few.md", "many.md"]) await rm(join(dir, f));
 
     const long = Array.from({ length: 6 }, (_, i) => `Point ${i}: ${"a long explanation that keeps going ".repeat(12)}`);

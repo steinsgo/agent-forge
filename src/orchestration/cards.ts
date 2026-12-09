@@ -40,6 +40,7 @@ const HASHTAGS = /^\s*(?:#[^\s#]+\s*)+$/u;
 /** Text that ends in Chinese or Japanese (full-width punctuation included) / starts with it: joined without a space. */
 const CJK_END = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303f\uff00-\uffef]$/u;
 const CJK_START = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const CJK_ANY = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
 /**
  * Points from text: bullet or numbered lines when there are two or more, else paragraphs (a single
@@ -76,9 +77,11 @@ export function pointsFromText(text: string): string[] {
       } else if (cur && /^(\s{2,}|\t)/.test(l)) {
         const more = p.trim();
         if (cur.title) {
-          // "**标题：**" then its explanation: one colon, in the title's script.
+          // "**标题：**" then its explanation: one colon, in the title's script (a CJK title with a Latin word in
+          // it too), none after a title that ends a sentence ("**更快！**").
           const head = cur.text.replace(/[:：]\s*$/, "");
-          cur.text = `${head}${CJK_END.test(head) ? "：" : ": "}${more}`;
+          const cjk = CJK_ANY.test(head);
+          cur.text = `${head}${/[!?.。！？…]$/u.test(head) ? (cjk ? "" : " ") : cjk ? "：" : ": "}${more}`;
         } else cur.text = `${cur.text}${CJK_END.test(cur.text) && CJK_START.test(more) ? "" : " "}${more}`;
         cur.title = false;
         points[points.length - 1] = cur.text;
@@ -152,6 +155,8 @@ export interface CardsPlan {
   /** Points left out: past CARDS_MAX cards (or JSON_POINTS_MAX points on a JSON card). */
   dropped: number;
   fields: CardsFields;
+  /** The cards came from a step's JSON (where JSON_POINTS_MAX applies), not from text. */
+  fromJson?: true;
 }
 
 export interface PlannedCards {
@@ -159,6 +164,13 @@ export interface PlannedCards {
   /** Points left out: past CARDS_MAX cards (or JSON_POINTS_MAX points on a JSON card). */
   dropped: number;
   fields: CardsFields;
+  /** The cards came from a step's JSON (where JSON_POINTS_MAX applies), not from text. */
+  fromJson?: true;
+}
+
+/** Why points were left out, for a note: the card limit, and the per-card one for JSON cards. */
+export function droppedNote(plan: Pick<CardsPlan, "dropped" | "fromJson">): string {
+  return `${plan.dropped} ${plan.dropped === 1 ? "point" : "points"} left out: at most ${CARDS_MAX} cards${plan.fromJson ? `, ${JSON_POINTS_MAX} points on a card` : ""}`;
 }
 
 /**
@@ -173,7 +185,7 @@ export function planCardContents(src: { from?: { node: string; text: string }; b
   const json = body === undefined && src.from ? jsonObjectIn(src.from.text) : undefined;
   const fields: CardsFields = { ...(json ? cardsFields(json) : {}), ...cardsFields(src.fields ?? {}) };
   const fromJson = json ? cardsFromJson(json) : undefined;
-  if (fromJson) return { ...fromJson, fields };
+  if (fromJson) return { ...fromJson, fields, fromJson: true };
   let text: string;
   if (body !== undefined) text = body;
   else if (src.from) {
@@ -189,7 +201,7 @@ export function planCardContents(src: { from?: { node: string; text: string }; b
 /** {@link planCardContents}, each card drawn ({@link renderCardSvg}), with the logo on each when there is one. */
 export function planCards(src: { from?: { node: string; text: string }; body?: string; fields?: Record<string, string> }, size: CoverSize = DEFAULT_COVER_SIZE, opts: { logo?: CoverLogo } = {}): PlannedCards {
   const plan = planCardContents(src, size, { logo: Boolean(opts.logo) });
-  return { cards: plan.cards.map((card, i) => renderCardSvg(card, { index: i + 1, count: plan.cards.length }, plan.fields, size, opts)), dropped: plan.dropped, fields: plan.fields };
+  return { cards: plan.cards.map((card, i) => renderCardSvg(card, { index: i + 1, count: plan.cards.length }, plan.fields, size, opts)), dropped: plan.dropped, fields: plan.fields, ...(plan.fromJson ? { fromJson: true as const } : {}) };
 }
 
 // ---------------------------------------------------------------- layout

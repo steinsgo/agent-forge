@@ -35,7 +35,10 @@ describe("renderPreview", () => {
 
   it("says when a card is cut or points are left out", async () => {
     const long = Array.from({ length: 200 }, (_, i) => `- point ${i}`).join("\n");
-    expect((await renderPreview({ template: "cards", text: long })).notes).toEqual(["110 points left out: at most 18 cards, 12 points on a card."]);
+    expect((await renderPreview({ template: "cards", text: long })).notes).toEqual(["110 points left out: at most 18 cards."]);
+    // JSON cards have a limit of their own per card.
+    const crowded = JSON.stringify({ cards: [{ points: Array.from({ length: 15 }, (_, i) => `p${i}`) }] });
+    expect((await renderPreview({ template: "cards", text: crowded })).notes.at(-1)).toBe("3 points left out: at most 18 cards, 12 points on a card.");
   });
 
   it("reads a step's JSON answer as a workflow does: its cards, its fields under the page's", async () => {
@@ -48,6 +51,13 @@ describe("renderPreview", () => {
     // A model's answer in a code fence reads the same; a JSON object without cards says so.
     expect((await renderPreview({ template: "cards", text: "```json\n" + JSON.stringify({ points: ["x"] }) + "\n```" })).images).toHaveLength(1);
     await expect(renderPreview({ template: "cards", text: '{"title": "no cards"}' })).rejects.toThrow('the text is a JSON object without "cards", "points" or "body"');
+    // JSON quoted inside a post is part of the post, as `forge render cards --text` reads it.
+    const post = '- Configure it with {"theme": "dark", "title": "Oops"}\n- Then run it';
+    const asText = await renderPreview({ template: "cards", text: post });
+    const drawn = texts(asText.images[0]?.svg ?? "");
+    expect(drawn.join(" ")).toContain("&quot;title&quot;: &quot;Oops&quot;}"); // escaped in the SVG
+    expect(drawn).not.toContain("Oops"); // not a title taken from it
+    expect(drawn.at(-1)).toBe("Then run it");
   });
 
   it("stops drawing when the page no longer waits, and lets other requests in between cards", async () => {

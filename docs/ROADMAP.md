@@ -909,6 +909,21 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       `promote-check` (`forge init --template promo`): the post and the cover final, the post between 120 and
       1000 characters, no placeholders, and a judge for "a finished post" — tested to fail on the echo
       provider's stand-in cover without paying for the judge.
+- [x] 175. Fix the twenty-first review (an independent read of the nineteenth and twentieth reviews' fixes: 7
+      findings, none high, plus cosmetic ones; each reproduced with a script). Medium: a gated eval of workflow
+      cases on another `--model` passed the pre-run check (it planned no workflows or step models), ran every case,
+      then failed — the settings a run records now come from one helper shared by the runner and the check, which
+      runs before any case; following the edit refusal's advice (`--rerun` the failed step before a given one)
+      ran the given step on the model — re-runs (CLI, dashboard, MCP) now give again the text given for steps
+      that run again only because of what came before. Low–medium: a resume gave saved text to steps the
+      workflow no longer has as agent steps (now dropped, with a warning); the preview read JSON quoted inside a
+      post as a step's answer (now only a whole pasted answer; the page's command then offers `--spec`). Low: a
+      run of workflow cases alone vouched for a later run's agent cases (the agent is compared when the later run
+      ran one); a folder at a card's name failed `forge render` part-way (refused before writing); a run whose
+      checks failed before anything ran blocked re-runs of an earlier one (only progress with a finished step or
+      given text blocks now, and the CLI says when such progress is worth `--resume`). Cosmetic: the "12 points
+      on a card" note only for JSON cards; a bold title's colon follows its script and is left out after "！";
+      `/api/render` takes 1 MB (the longest text beside the largest logo); Make cards keeps the saved template.
 
 ## Later / ideas
 

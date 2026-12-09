@@ -110,6 +110,23 @@ export function jsonObjectIn(text: string): Record<string, unknown> | undefined 
   return start >= 0 && end > start ? tryParse(text.slice(start, end + 1)) : undefined;
 }
 
+/**
+ * The JSON object a text is as a whole — bare, or as the one fenced block it is — as a step's JSON answer
+ * pasted in. Unlike {@link jsonObjectIn}, JSON inside prose (a post that quotes some) is not taken.
+ */
+export function wholeJsonObject(text: string): Record<string, unknown> | undefined {
+  const t = text.trim();
+  const fenced = /^```[A-Za-z0-9_-]*[ \t]*\n([\s\S]*?)\n?[ \t]*```$/.exec(t);
+  const body = (fenced ? (fenced[1] ?? "") : t).trim();
+  if (!body.startsWith("{") || !body.endsWith("}")) return undefined;
+  try {
+    const v: unknown = JSON.parse(body);
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Cover fields from untrusted values (a model's JSON): known keys, strings only, cleaned and capped. */
 export function coverFields(raw: Record<string, unknown>): Partial<CoverFields> {
   const lower: Record<string, unknown> = {};

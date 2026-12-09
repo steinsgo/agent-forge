@@ -45,6 +45,8 @@ describe("pointsFromText", () => {
       "步骤：先安装",
       "Steps: install first",
     ]);
+    // The title's script decides, not its last character; a title that ends a sentence needs no colon.
+    expect(pointsFromText("- **支持 MCP**\n  一行配置即可接入\n- **更快！**\n  三倍\n- **Faster!**\n  three times")).toEqual(["支持 MCP：一行配置即可接入", "更快！三倍", "Faster! three times"]);
     // A post's lines are statements of their own: a line that is not indented never joins the bullet above.
     expect(pointsFromText("✅ 每个 agent 花了多少钱\n✅ 预算超了自动停\n本地运行，不上传任何数据。")).toEqual(["每个 agent 花了多少钱", "预算超了自动停"]);
   });
