@@ -29,8 +29,9 @@ export interface EvalCaseResult {
   attempt: number;
   /** The agent, or `workflow:<name>` for a case that ran a workflow. */
   agent: string;
-  /** A case that ran a workflow: its name. */
+  /** A case that ran a workflow: its name, and how each declared output came out. */
   workflow?: string;
+  outputs?: { node: string; label?: string; type: "text" | "image"; status: "final" | "partial" | "missing" }[];
   model?: string;
   status: EvalRunStatus | "skipped";
   pass: boolean;
@@ -356,6 +357,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
       durationMs,
       tools: used,
       ...(Object.keys(notRun).length ? { toolsNotRun: notRun } : {}),
+      ...(outputs ? { outputs: outputs.map((o) => ({ node: o.node, ...(o.label ? { label: o.label } : {}), type: o.type, status: o.status })) } : {}),
       traceId,
       ...(judged.traceIds.length > 0 ? { judge: { ...judged, ...(judgeUnpriced.size ? { unpriced: [...judgeUnpriced].sort() } : {}) } } : {}),
       ...(totals.unpriced.length ? { unpriced: totals.unpriced } : {}),

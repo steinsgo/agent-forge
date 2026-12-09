@@ -71,6 +71,8 @@ export function evalTemplate(name: string, agent: string): string {
 ${yamlLine("name", name)}
 description: What these cases check
 ${yamlLine("agent", agent)}
+# workflow: promote                 # or run a whole workflow (.forge/workflows) on each task and check
+#                                   # what it delivered: - finalOutputs: all   (see docs/EVALS.md)
 cases:
   - id: example
     task: List the top-level folders of this workspace.

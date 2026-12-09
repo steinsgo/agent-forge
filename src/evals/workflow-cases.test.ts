@@ -64,6 +64,10 @@ describe("eval cases that run a workflow", () => {
       expect(byId["launch"]).toMatchObject({ agent: "workflow:promote", workflow: "promote", status: "ok", pass: true, modelCalls: 2, turns: 2 });
       expect(byId["launch"]?.output).toBe("echo: Edit: echo: Write a post about: Spring launch");
       expect(byId["launch"]?.checks.map((c) => c.detail)).toContain("finalOutputs all: final");
+      expect(byId["launch"]?.outputs).toEqual([
+        { node: "review", label: "Final post", type: "text", status: "final" },
+        { node: "cover", label: "Cover", type: "image", status: "final" },
+      ]);
       expect(byId["named"]?.pass).toBe(false);
       expect(byId["named"]?.checks.map((c) => [c.detail, c.pass])).toEqual([
         ["status ok: ended ok", true],

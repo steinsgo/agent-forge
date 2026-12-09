@@ -169,7 +169,8 @@ cases:
 
 A suite `model:` runs every agent step of the workflow on that model. A workflow
 case takes one task (no `turns`). Its images are kept with its trace like any
-run's.
+run's; the result lists how each declared output came out, and the dashboard's
+eval run page links the case to its **Final outputs**.
 
 **Judge checks** run only when every other check of the case passed (a case
 that already failed is not worth paying a judge for). The judge is a separate

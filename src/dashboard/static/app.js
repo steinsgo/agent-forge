@@ -4436,7 +4436,8 @@ function renderEvalRun(pg, d) {
                 c.status && c.status !== "ok" && c.status !== "skipped" ? chip(statusInfo(c.status)) : null,
                 h("span", { class: "muted" }, `${c.agent ?? ""}${c.model ? ` · ${c.model}` : ""}`),
                 h("span", { class: "eval-case-stats" }, `${fmtUsd(num(c.costUsd))}${c.judge ? ` + judge ${fmtUsd(num(c.judge.costUsd))}` : ""} · ${fmtTok(promptTokens(u) + u.outputTokens)} tokens · ${fmtDur(num(c.durationMs))}`),
-                c.traceId ? h("a", { href: traceHref(c.traceId), class: "jump" }, "Trace →") : null,
+                // A case that ran a workflow opens on what it delivered.
+                c.traceId ? h("a", { href: Array.isArray(c.outputs) && c.outputs.length ? outputsHref(c.traceId) : traceHref(c.traceId), class: "jump" }, Array.isArray(c.outputs) && c.outputs.length ? "Final outputs →" : "Trace →") : null,
               ),
               c.status === "skipped"
                 ? h("p", { class: "muted" }, c.error ?? "skipped")
