@@ -255,6 +255,8 @@ export const workflowCommand: Command = {
           ),
         );
         io.err(`${r.status} · ${r.modelCalls} model calls · ${formatUsd(r.totalCostUsd)}${simulatedNote({ simulatedCostUsd: r.simulatedCostUsd, costUsd: r.totalCostUsd, simulatedCalls: r.simulatedCalls ?? 0, calls: r.modelCalls })} · trace ${r.traceId}`);
+        // What the re-run changed, next to the run it re-ran.
+        if (recorded && rerunTrace && r.outputs) io.err(style(io, "gray", `compare with the run it re-ran: forge trace ${r.traceId} --compare rerun`));
       }
       return r.status === "ok" ? 0 : 1;
     } finally {

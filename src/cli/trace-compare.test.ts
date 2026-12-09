@@ -106,6 +106,9 @@ describe("forge trace --compare", () => {
       ["Cover", true, "B reused A's"],
     ]);
     expect(json.outputs[0]?.diff?.some((d) => d.op === "+" && d.line === "Note for this run: shorter")).toBe(true);
+    // A re-run in the terminal says how to see what it changed.
+    const plain = await cli("workflow", "run", "promote", "--trace", second.traceId, "--rerun", "review", "--provider", "echo");
+    expect(plain.err).toMatch(/compare with the run it re-ran: forge trace trace_\S+ --compare rerun/);
   });
 
   it("says what it needs", async () => {
