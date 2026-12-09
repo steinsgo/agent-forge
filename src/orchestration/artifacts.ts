@@ -158,7 +158,8 @@ export function fileArtifactStore(opts: { root: string; forgeDir: string }): Art
       });
       if (isSecretPath(relative(root, file).split(sep).join("/"))) throw new ValidationError(`${workspacePath} looks like a secrets file: forge does not keep it as an output`);
       const st = await lstat(file).catch(() => undefined);
-      if (!st) throw new ValidationError(`the step did not write ${workspacePath}`);
+      // With notBefore the step was to write it (an agent's file: output); without, it was to be there already (attach).
+      if (!st) throw new ValidationError(notBefore !== undefined ? `the step did not write ${workspacePath}` : `no such file: ${workspacePath}`);
       if (!st.isFile()) throw new ValidationError(`${workspacePath} is not a regular file`);
       // File times can be coarser than the clock: allow a second of slack.
       if (notBefore !== undefined && st.mtimeMs < notBefore - 1000) throw new ValidationError(`${workspacePath} was not written by this step (it is older than the step)`);

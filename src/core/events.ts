@@ -124,6 +124,8 @@ export type ForgeEventBody =
       outputTruncated?: true;
       /** With "ok": files the node made (images), under `.forge/artifacts/`. */
       artifacts?: { path: string; mime: "image/svg+xml" | "image/png"; bytes: number; width?: number; height?: number }[];
+      /** With "ok", an attach step: files it could not take in, and why. */
+      unattached?: { file: string; reason: string }[];
     }
   | { type: "workflow.end"; workflow: string; status: "ok" | "error"; durationMs: number }
   | {

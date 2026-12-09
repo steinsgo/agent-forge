@@ -195,10 +195,11 @@ export interface WorkflowsResponse {
     name: string;
     description?: string;
     /**
-     * `agent` for agent nodes, `render` (the template) for nodes that render an image. With runs on,
+     * `agent` for agent nodes, `render` (the template) for nodes that render an image, `attach` (the files)
+     * for nodes that hand over existing workspace images. With runs on,
      * an agent node's `settings`: the model and effort its agent runs with, and how that model is served.
      */
-    nodes: { id: string; agent?: string; render?: string; deps: string[]; settings?: { model: string; effort?: Effort; route?: ModelRoute } }[];
+    nodes: { id: string; agent?: string; render?: string; attach?: string[]; deps: string[]; settings?: { model: string; effort?: Effort; route?: ModelRoute } }[];
     /** The results the workflow is for, in the order declared. */
     outputs?: { node: string; type: "text" | "image"; label?: string }[];
     unfinished?: UnfinishedWorkflowRun[];

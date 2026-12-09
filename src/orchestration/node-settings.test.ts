@@ -17,7 +17,7 @@ describe("per-node model settings", () => {
     expect(parseNodeSettings({ implement: { model: " codex:gpt-5.5 ", effort: "max" }, review: { model: "", effort: "" } }, "w", nodes)).toEqual({ implement: { model: "codex:gpt-5.5", effort: "max" } });
     expect(() => parseNodeSettings([], "w", nodes)).toThrow(/must be an object/);
     expect(() => parseNodeSettings({ deploy: { model: "x" } }, "w", nodes)).toThrow(/workflow w has no node "deploy"/);
-    expect(() => parseNodeSettings({ cover: { model: "x" } }, "w", nodes)).toThrow(/renders an image/);
+    expect(() => parseNodeSettings({ cover: { model: "x" } }, "w", nodes)).toThrow(/not an agent step/);
     expect(() => parseNodeSettings({ implement: { temperature: 1 } }, "w", nodes)).toThrow(/unknown key "temperature"/);
     expect(() => parseNodeSettings({ implement: { effort: "extreme" } }, "w", nodes)).toThrow(/low, medium, high, xhigh, max/);
     expect(() => parseNodeSettings({ implement: { model: "--yolo" } }, "w", nodes)).toThrow(/not a model id/);

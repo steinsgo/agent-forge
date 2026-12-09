@@ -1911,6 +1911,8 @@ function workflowOutputs(T, wfStart, ended) {
     return typeof full === "string" ? full : "";
   };
   const images = (e) => (Array.isArray(e?.artifacts) ? e.artifacts.filter((a) => a && typeof a.path === "string" && (a.mime === "image/svg+xml" || a.mime === "image/png")) : []);
+  // Files an attach step could not take in: shown with the rest, by name and reason.
+  const unattached = (e) => (Array.isArray(e?.unattached) ? e.unattached.filter((u) => u && typeof u.file === "string").map((u) => ({ file: u.file, reason: String(u.reason ?? "") })) : []);
   const typeOf = (o) => (o.type === "image" ? "image" : "text");
   const declared = new Set(decl.map((o) => `${typeOf(o)}:${o.node}`));
   const out = [];
@@ -1921,8 +1923,8 @@ function workflowOutputs(T, wfStart, ended) {
     if (e?.status === "skipped" && e.detail === "condition false") continue;
     if (e?.status === "ok") {
       if (type === "text") out.push({ ...base, state: "final", from: o.node, ev: e, text: textOf(e) });
-      else if (images(e).length) out.push({ ...base, state: "final", from: o.node, ev: e, artifacts: images(e) });
-      else out.push({ ...base, state: "missing", ev: e, reason: `${o.node} finished without saving an image` });
+      else if (images(e).length) out.push({ ...base, state: "final", from: o.node, ev: e, artifacts: images(e), unattached: unattached(e) });
+      else out.push({ ...base, state: "missing", ev: e, reason: `${o.node} finished without saving an image`, unattached: unattached(e) });
       continue;
     }
     if (e?.status !== "error" && e?.status !== "skipped" && !ended) {
@@ -1942,7 +1944,11 @@ function workflowOutputs(T, wfStart, ended) {
       if (fe?.status !== "ok") continue;
       const imgs = type === "image" ? images(fe) : [];
       if (declared.has(`${imgs.length ? "image" : "text"}:${f}`)) continue;
-      out.push(imgs.length ? { ...base, type: "image", state: "partial", from: f, ev: fe, artifacts: imgs, reason } : { ...base, type: "text", state: "partial", from: f, ev: fe, text: textOf(fe), reason });
+      out.push(
+        imgs.length
+          ? { ...base, type: "image", state: "partial", from: f, ev: fe, artifacts: imgs, unattached: unattached(fe), reason }
+          : { ...base, type: "text", state: "partial", from: f, ev: fe, text: textOf(fe), reason },
+      );
       stoodIn = true;
     }
     if (!stoodIn) out.push({ ...base, state: "missing", ev: e, reason });
@@ -1981,8 +1987,10 @@ function outputItem(pg, T, x, i) {
   const title = x.label || x.node;
   const shown = x.state === "final" || x.state === "partial";
   const actions = [];
+  // Several images: each gets its own download buttons, under it; one image: in the header.
+  const several = (x.artifacts?.length ?? 0) > 1;
   if (shown && x.text !== undefined) actions.push(copyButton(() => x.text, "Copy text"));
-  if (shown) for (const a of x.artifacts ?? []) actions.push(...imageActions(a));
+  if (shown && !several) for (const a of x.artifacts ?? []) actions.push(...imageActions(a));
   const note =
     x.state === "partial"
       ? h("p", { class: "fo-note" }, `${x.reason}. This is ${x.from}'s result, not the final version.`)
@@ -2002,7 +2010,14 @@ function outputItem(pg, T, x, i) {
       actions.length ? h("span", { class: "fo-actions" }, actions) : null,
     ),
     note,
-    shown ? (x.artifacts?.length ? h("div", { class: "fo-images" }, x.artifacts.map((a) => imagePreview(a, title))) : outputText(pg, `${x.node}:${x.from}`, x.text ?? "")) : null,
+    shown ? (x.artifacts?.length ? h("div", { class: "fo-images" }, x.artifacts.map((a) => imagePreview(a, title, several))) : outputText(pg, `${x.node}:${x.from}`, x.text ?? "")) : null,
+    x.unattached?.length
+      ? h(
+          "ul",
+          { class: "fo-unattached", "aria-label": `Files not attached to ${title}` },
+          x.unattached.map((u) => h("li", null, chip({ tone: "warning", icon: "bang", label: "Not attached" }), h("code", null, u.file), h("span", { class: "muted" }, ` — ${u.reason}`))),
+        )
+      : null,
   );
 }
 
@@ -2056,21 +2071,22 @@ function fmtSize(bytes) {
   return b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b / 1024)} KB` : `${b} B`;
 }
 
-function imagePreview(a, title) {
+function imagePreview(a, title, withActions = false) {
   const name = a.path.split("/").pop();
   const img = h("img", { src: artifactUrl(a), alt: `${title} (${name})`, loading: "lazy", decoding: "async", ...(a.width && a.height ? { width: a.width, height: a.height } : {}) });
   img.addEventListener("error", () => img.replaceWith(h("p", { class: "fo-gone muted small" }, "This file is not on disk any more (forge prune removes the files of old traces).")), { once: true });
   const meta = [name, a.width && a.height ? `${a.width}×${a.height}` : null, a.bytes ? fmtSize(a.bytes) : null].filter(Boolean).join(" · ");
-  return h("figure", { class: "fo-figure" }, img, h("figcaption", { class: "muted small" }, meta));
+  return h("figure", { class: "fo-figure" }, img, h("figcaption", { class: "muted small" }, meta), withActions ? h("div", { class: "fo-actions fo-fig-actions" }, imageActions(a)) : null);
 }
 
 /** Download buttons for an image: a PNG as it is; an SVG as SVG, or as a PNG the browser draws at the image's size. */
 function imageActions(a) {
   const name = a.path.split("/").pop();
-  const file = h("a", { class: "btn", href: artifactUrl(a, true), download: name }, a.mime === "image/png" ? "Download PNG" : "Download SVG");
+  const kind = a.mime === "image/png" ? "PNG" : "SVG";
+  const file = h("a", { class: "btn", href: artifactUrl(a, true), download: name, "aria-label": `Download ${name} as ${kind}` }, `Download ${kind}`);
   if (a.mime === "image/png") return [file];
   const msg = formMsg(`fo-png-${name}-${Math.random().toString(36).slice(2, 8)}`);
-  const png = h("button", { class: "btn", type: "button", title: "Drawn by your browser at the image's size, with your system's fonts" }, "Download PNG");
+  const png = h("button", { class: "btn", type: "button", title: "Drawn by your browser at the image's size, with your system's fonts", "aria-label": `Download ${name} as PNG` }, "Download PNG");
   png.addEventListener("click", async () => {
     if (png.disabled) return;
     png.disabled = true;
@@ -3417,12 +3433,19 @@ function flowItem(w, enabled, ctx = {}) {
   const agentsUsed = new Set(nodes.filter((n) => n.agent).map((n) => n.agent));
   const step = (n) => {
     const deps = (Array.isArray(n.deps) ? n.deps : []).filter(Boolean);
-    const what = n.render ? `renders a ${n.render} image (no model call)` : `agent ${n.agent}`;
+    const files = Array.isArray(n.attach) ? n.attach.filter((f) => typeof f === "string") : [];
+    const what = n.render ? `renders a ${n.render} image (no model call)` : files.length ? `attaches ${files.join(", ")} (no model call)` : `agent ${n.agent}`;
     return h(
       "span",
       { class: "flow-step", title: `${n.id}: ${what}${deps.length ? ` · after ${deps.join(", ")}` : " · starts first"}` },
       h("span", { class: "flow-step-id" }, n.id),
-      n.render ? h("span", { class: "flow-step-agent" }, `render · ${n.render}`) : n.agent && n.agent !== n.id ? h("span", { class: "flow-step-agent" }, n.agent) : null,
+      n.render
+        ? h("span", { class: "flow-step-agent" }, `render · ${n.render}`)
+        : files.length
+          ? h("span", { class: "flow-step-agent" }, `attach · ${plural(files.length, "file")}`)
+          : n.agent && n.agent !== n.id
+            ? h("span", { class: "flow-step-agent" }, n.agent)
+            : null,
     );
   };
   const outs = (Array.isArray(w.outputs) ? w.outputs : []).filter((o) => o && typeof o.node === "string");

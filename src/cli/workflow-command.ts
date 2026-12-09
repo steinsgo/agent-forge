@@ -103,7 +103,7 @@ export const workflowCommand: Command = {
               `  step ${i + 1}: ${layer
                 .map((id) => {
                   const n = def.nodes.find((x) => x.id === id);
-                  return `${id} (${n?.render ? `renders a ${n.render.template}` : `${n?.agent} · ${describeSettings(settings[id])}`})`;
+                  return `${id} (${n?.render ? `renders a ${n.render.template}` : n?.attach ? `attaches ${n.attach.length === 1 ? "1 file" : `${n.attach.length} files`}` : `${n?.agent} · ${describeSettings(settings[id])}`})`;
                 })
                 .join(" ∥ ")}`,
             ),
@@ -167,5 +167,6 @@ function printOutputs(io: Parameters<Command["run"]>[1], outputs: ResolvedOutput
     if (o.status === "missing") io.err(style(io, "red", `${name}: missing — ${o.reason}`));
     else if (o.status === "partial") io.err(style(io, "yellow", `${name}: partial — ${o.reason}; ${o.type === "image" ? "images" : "printed"}: ${o.from}'s result instead`));
     for (const a of o.artifacts ?? []) io.err(`${name}: .forge/artifacts/${a.path}${a.width && a.height ? ` (${a.width}×${a.height})` : ""}`);
+    for (const u of o.unattached ?? []) io.err(style(io, "yellow", `${name}: not attached: ${u.file} — ${u.reason}`));
   }
 }

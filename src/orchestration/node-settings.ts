@@ -47,7 +47,7 @@ export function parseNodeSettings(raw: unknown, workflow: string, nodes: readonl
   for (const [id, v] of Object.entries(raw)) {
     const node = nodes.find((n) => n.id === id);
     if (!node) throw new ValidationError(`settings: workflow ${workflow} has no node "${id}"`);
-    if (!node.agent) throw new ValidationError(`settings: ${id} renders an image: it has no model or effort`);
+    if (!node.agent) throw new ValidationError(`settings: ${id} is not an agent step (it renders or attaches images): it has no model or effort`);
     if (!isMapping(v)) throw new ValidationError(`settings.${id} must be an object: { "model": "…", "effort": "…" }`);
     for (const k of Object.keys(v)) {
       if (k !== "model" && k !== "effort") throw new ValidationError(`settings.${id}: unknown key "${k}" (model, effort)`);

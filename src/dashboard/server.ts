@@ -624,7 +624,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
               ...(w.description ? { description: w.description } : {}),
               nodes: w.nodes.map((n) => {
                 const settings = n.agent ? defaults(n.agent) : undefined;
-                return { id: n.id, ...(n.render ? { render: n.render.template } : { agent: n.agent ?? "" }), deps: n.deps, ...(settings ? { settings } : {}) };
+                return { id: n.id, ...(n.render ? { render: n.render.template } : n.attach ? { attach: n.attach } : { agent: n.agent ?? "" }), deps: n.deps, ...(settings ? { settings } : {}) };
               }),
               ...(w.outputs ? { outputs: w.outputs.map((o) => ({ node: o.node, type: o.type, ...(o.label ? { label: o.label } : {}) })) } : {}),
               ...(open.length ? { unfinished: open } : {}),

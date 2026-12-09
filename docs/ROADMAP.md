@@ -645,6 +645,16 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       `跨模型任务，/每一步都/查得清` at 140 px. Over 222 test layouts (three sources, 4–40 characters, with and
       without a subtitle) the old code left 6 orphans and the new none, text unchanged. Regression tests on
       `renderCoverSvg`'s lines fail on the old code; explicit breaks and truncation are covered too.
+- [x] 146. Issue #5 (existing workspace images as final outputs): `attach: [paths…]` steps copy listed PNG/SVG
+      files into the trace's artifacts (`<node>-<n>-<name>`, in order) with no model call and no agent write
+      access, through the same checks as `file:` outputs (containment, no symlinks out or secrets files,
+      content sniffed, 16 MB) minus freshness, which agent outputs keep. A file that cannot be taken in is
+      named with its reason (`unattached` on the node result, the `workflow.node` event and the resolved
+      output; "Not attached" in the dashboard, stderr in the CLI, a line in `forge mcp serve`) while the rest
+      go through; the step fails only when none can. The trace keeps the copy when the source changes. With
+      several images in one output each gets its own download buttons. The demo workspace has a launch run
+      (post, cover, two existing images, one missing file), checked in the Chromium e2e. Tests fail on the
+      old code.
 
 ## Later / ideas
 

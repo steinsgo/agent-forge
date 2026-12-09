@@ -19,8 +19,9 @@ const delegated = runs.find((r) => r.agent === "lead") ?? runs[0];
 const compacted = runs.find((r) => r.agent === "explorer") ?? runs[0];
 const latestEval = (await listEvalRuns(join(ws, ".forge")))[0];
 // The promotion workflow's two runs (scripts/demo-workspace.mts): all outputs final, and one whose edit failed.
-const promoted = runs.find((r) => r.agent === "editor" && r.status === "ok");
-const partial = runs.find((r) => r.agent === "editor" && r.status !== "ok");
+// (Picked by the editor's prompt: the launch workflow's editor, below, answers too.)
+const promoted = runs.find((r) => r.agent === "editor" && r.status === "ok" && r.task.includes("(brief:"));
+const partial = runs.find((r) => r.agent === "editor" && r.status !== "ok" && r.task.includes("(brief:"));
 const problems: string[] = [];
 const pages: [string, string][] = [
   ["overview", "#/"],
@@ -80,7 +81,7 @@ if (promoted && partial) {
   await fo.getByRole("button", { name: "Copy text" }).click();
   const copied = await fo.evaluate(() => navigator.clipboard.readText());
   if (!copied.includes("agent-forge") || !copied.startsWith("🔥")) problems.push(`final outputs: Copy text copied ${JSON.stringify(copied.slice(0, 40))}`);
-  const [png] = await Promise.all([fo.waitForEvent("download"), fo.getByRole("button", { name: "Download PNG" }).click()]);
+  const [png] = await Promise.all([fo.waitForEvent("download"), fo.getByRole("button", { name: "Download cover.svg as PNG" }).click()]);
   const pngPath = join(shots, "cover-download.png");
   await png.saveAs(pngPath);
   const bytes = await (await import("node:fs/promises")).readFile(pngPath);
@@ -88,7 +89,7 @@ if (promoted && partial) {
   if (!isPng || bytes.readUInt32BE(16) !== 1080 || bytes.readUInt32BE(20) !== 1440 || png.suggestedFilename() !== "cover.png") {
     problems.push(`final outputs: Download PNG gave ${png.suggestedFilename()} (${isPng ? `${bytes.readUInt32BE(16)}×${bytes.readUInt32BE(20)}` : "not a PNG"})`);
   }
-  const [svgFile] = await Promise.all([fo.waitForEvent("download"), fo.getByRole("link", { name: "Download SVG" }).click()]);
+  const [svgFile] = await Promise.all([fo.waitForEvent("download"), fo.getByRole("link", { name: "Download cover.svg as SVG" }).click()]);
   if (svgFile.suggestedFilename() !== "cover.svg") problems.push(`final outputs: Download SVG gave ${svgFile.suggestedFilename()}`);
   await fo.getByRole("link", { name: "review" }).first().click();
   await fo.waitForTimeout(600);
@@ -97,6 +98,28 @@ if (promoted && partial) {
   await fo.waitForTimeout(400);
   const shown = await fo.evaluate(() => ({ partial: document.querySelectorAll(".fo-partial").length, text: document.querySelector(".fo-partial")?.textContent ?? "" }));
   if (shown.partial !== 1 || !shown.text.includes("Partial") || !shown.text.includes("review failed") || !shown.text.includes("draft's result")) problems.push(`final outputs: the failed run's draft is not marked partial (${JSON.stringify(shown)})`);
+  // Existing images attached by the launch workflow (issue #5): after the post and the cover, in the order
+  // listed, and the one that is missing named with its reason.
+  const launchRun = runs.find((r) => r.agent === "editor" && r.task.startsWith("Edit this draft into its final version:"));
+  if (!launchRun) problems.push("final outputs: the demo workspace has no launch run (attached images)");
+  else {
+    await fo.goto(`${dash.url}/#/trace/${launchRun.traceId}`, { waitUntil: "networkidle" });
+    await fo.waitForTimeout(500);
+    const att = await fo.evaluate(() => {
+      const items = [...document.querySelectorAll(".fo-item")];
+      const shots = items[2];
+      return {
+        titles: items.map((i) => i.querySelector(".fo-title")?.textContent),
+        images: [...(shots?.querySelectorAll(".fo-figure img") ?? [])].map((i) => (i as HTMLImageElement).naturalWidth > 0),
+        names: [...(shots?.querySelectorAll("figcaption") ?? [])].map((c) => (c.textContent ?? "").split(" · ")[0]),
+        notAttached: shots?.querySelector(".fo-unattached")?.textContent ?? "",
+      };
+    });
+    if (JSON.stringify(att.titles) !== JSON.stringify(["Final post", "Cover", "Screenshots"])) problems.push(`final outputs: launch outputs in the wrong order ${JSON.stringify(att.titles)}`);
+    if (att.images.length !== 2 || !att.images.every(Boolean) || att.names[0] !== "screenshots-1-terminal.svg" || att.names[1] !== "screenshots-2-logo.svg") problems.push(`final outputs: attached images ${JSON.stringify(att)}`);
+    if (!att.notAttached.includes("assets/diagram.png") || !att.notAttached.includes("no such file")) problems.push(`final outputs: the missing attachment is not named (${JSON.stringify(att.notAttached)})`);
+    await fo.screenshot({ path: join(shots, "trace-attach-desktop.png"), fullPage: true });
+  }
   await ctx.close();
 }
 

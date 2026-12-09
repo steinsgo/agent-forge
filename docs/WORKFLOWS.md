@@ -213,6 +213,31 @@ the workspace (no symlinks out, no secrets files), be the PNG or SVG its name
 says, at most 16 MB, and be written during the step — a file older than the step
 fails it (with `retries`, the step runs again).
 
+### Attach steps: images the workspace already has
+
+A launch packet often needs images that exist already — README screenshots, an
+exported diagram. An `attach:` step hands them over with the run, in the order
+listed, without a model call and without giving any agent write access:
+
+```yaml
+  - id: screenshots
+    attach: [docs/screenshot-trace.png, docs/flow.svg]
+outputs:
+  - { node: review, label: Final post }
+  - { node: cover, type: image, label: Cover }
+  - { node: screenshots, type: image, label: Screenshots }
+```
+
+Each file is copied into the trace's `.forge/artifacts/<trace>/` as
+`<node>-<n>-<name>`, so the run keeps the version it took even if the file
+changes later. The checks are the ones for an agent's `file:` output — inside
+the workspace (no symlinks out, no secrets files), a PNG or SVG by its content,
+at most 16 MB — except freshness: an attached file may be as old as it likes
+(an agent's `file:` output must still be written during its step). A file that
+cannot be taken in is named with the reason (`Not attached: docs/flow.svg — no
+such file`) and the others still go through; only when none can is the step a
+failure. Up to 20 files per step; paths are relative `.png` / `.svg` paths.
+
 ### Render steps: a cover image without a model call
 
 ```yaml

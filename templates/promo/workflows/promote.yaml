@@ -26,6 +26,9 @@ nodes:
       template: cover
       from: cover-spec
       size: 1080x1440
+  # Images the workspace already has (screenshots, a diagram) can come along too, copied in as they are:
+  # - id: screenshots
+  #   attach: [docs/screenshot-1.png, docs/flow.svg]
 # Shown first in the dashboard trace (copy the post, download the cover as PNG or SVG);
 # `forge workflow run` prints the post and where the cover is.
 outputs:
@@ -34,3 +37,4 @@ outputs:
   - node: cover
     type: image
     label: Cover
+  # - { node: screenshots, type: image, label: Screenshots }

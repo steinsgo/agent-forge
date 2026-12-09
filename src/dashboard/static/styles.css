@@ -3197,3 +3197,32 @@ kbd {
   border-radius: 4px;
   padding: 0 4px;
 }
+
+.fo-unattached {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.fo-unattached li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fo-figure .fo-fig-actions {
+  margin-left: 0;
+}
+
+.fo-images {
+  align-items: flex-start;
+}
+
+.fo-figure {
+  align-content: start;
+}

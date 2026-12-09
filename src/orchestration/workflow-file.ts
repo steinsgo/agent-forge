@@ -4,7 +4,8 @@ import { parse as parseYaml } from "yaml";
 import type { AgentSpec } from "../agents/agent.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import { COVER_FIELD_NAMES, coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, renderCoverSvg, type CoverFieldName, type CoverFields, type CoverSize } from "./cover.js";
-import { Workflow, type NodeInputs, type WorkflowNode, type WorkflowOutput } from "./workflow.js";
+import type { ArtifactRef } from "./artifacts.js";
+import { Workflow, type NodeInputs, type UnattachedFile, type WorkflowNode, type WorkflowOutput } from "./workflow.js";
 
 /**
  * Declarative multi-agent workflows, e.g. `.forge/workflows/report.yaml`:
@@ -34,9 +35,12 @@ import { Workflow, type NodeInputs, type WorkflowNode, type WorkflowOutput } fro
  *   - id: cover
  *     deps: [cover-spec]
  *     render: { template: cover, from: cover-spec, size: 1080x1440 }
+ *   - id: screenshots
+ *     attach: [docs/screenshot-1.png, docs/flow.svg]   # existing images, copied in as they are
  * outputs:
  *   - { node: review, label: Reviewed draft }
  *   - { node: cover, type: image, label: Cover }
+ *   - { node: screenshots, type: image, label: Screenshots }
  */
 export interface WorkflowFileNode {
   id: string;
@@ -48,6 +52,8 @@ export interface WorkflowFileNode {
   retries?: number;
   /** Render an image (no model call) instead of running an agent. */
   render?: RenderSpec;
+  /** Hand over existing workspace images (.png / .svg, in this order) instead of running an agent. */
+  attach?: string[];
 }
 
 /** A render node: the built-in cover template, filled from a dependency's JSON and/or field templates. */
@@ -102,11 +108,15 @@ export function parseWorkflowFile(text: string, file?: string): WorkflowFile {
     const deps = o["deps"] ?? [];
     if (!Array.isArray(deps) || !deps.every((d) => typeof d === "string")) throw new ValidationError(`${at}.deps must be a list of node ids`);
     const node: WorkflowFileNode = { id: o["id"], deps: deps as string[] };
+    if (o["render"] !== undefined && o["attach"] !== undefined) throw new ValidationError(`${at}: a node either renders an image or attaches files, not both`);
     if (o["render"] !== undefined) {
       if (o["agent"] !== undefined || o["prompt"] !== undefined) throw new ValidationError(`${at}: a render node has no agent or prompt`);
       node.render = parseRender(o["render"], node.deps, `${at}.render`);
+    } else if (o["attach"] !== undefined) {
+      if (o["agent"] !== undefined || o["prompt"] !== undefined) throw new ValidationError(`${at}: an attach node has no agent or prompt`);
+      node.attach = parseAttach(o["attach"], `${at}.attach`);
     } else {
-      if (typeof o["agent"] !== "string" || !o["agent"]) throw new ValidationError(`${at}.agent must be an agent name (or give the node a render: block)`);
+      if (typeof o["agent"] !== "string" || !o["agent"]) throw new ValidationError(`${at}.agent must be an agent name (or give the node a render: or attach: block)`);
       node.agent = o["agent"];
     }
     if (o["prompt"] !== undefined) {
@@ -174,6 +184,21 @@ function parseRender(v: unknown, deps: string[], at: string): RenderSpec {
   return spec;
 }
 
+/** A workspace-relative .svg or .png path (no absolute paths, no `..`). */
+function isImagePath(file: string): boolean {
+  return /\.(?:svg|png)$/i.test(file) && !file.startsWith("/") && !/^[A-Za-z]:/.test(file) && !file.split(/[\\/]/).includes("..");
+}
+
+function parseAttach(v: unknown, at: string): string[] {
+  const list = typeof v === "string" ? [v] : v;
+  if (!Array.isArray(list) || list.length === 0) throw new ValidationError(`${at} must be a list of image paths (.png or .svg, relative to the workspace)`);
+  if (list.length > 20) throw new ValidationError(`${at}: at most 20 files per node`);
+  return list.map((f: unknown, i: number) => {
+    if (typeof f !== "string" || !f.trim() || !isImagePath(f.trim())) throw new ValidationError(`${at}[${i}] must be a relative .png or .svg path inside the workspace`);
+    return f.trim();
+  });
+}
+
 function parseOutputs(v: unknown, nodes: WorkflowFileNode[], at: string): WorkflowFileOutput[] {
   if (!Array.isArray(v) || v.length === 0) throw new ValidationError(`${at} must be a non-empty list of { node, type?, label? }`);
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -203,14 +228,12 @@ function parseOutputs(v: unknown, nodes: WorkflowFileNode[], at: string): Workfl
       out.fallback = fb as string[];
     }
     if (type === "image") {
-      if (node.render) {
-        if (o["file"] !== undefined) throw new ValidationError(`${where}.file: a render node saves its own image`);
+      if (node.render || node.attach) {
+        if (o["file"] !== undefined) throw new ValidationError(`${where}.file: ${node.render ? "a render node saves its own image" : "an attach node's files are its attach: list"}`);
       } else {
         const file = o["file"];
         if (typeof file !== "string" || !file.trim()) throw new ValidationError(`${where}: an agent node's image output needs file: (the .svg or .png path the agent writes, relative to the workspace)`);
-        if (!/\.(?:svg|png)$/i.test(file) || file.startsWith("/") || /^[A-Za-z]:/.test(file) || file.split(/[\\/]/).includes("..")) {
-          throw new ValidationError(`${where}.file must be a relative .svg or .png path inside the workspace`);
-        }
+        if (!isImagePath(file)) throw new ValidationError(`${where}.file must be a relative .svg or .png path inside the workspace`);
         out.file = file;
       }
     } else if (o["file"] !== undefined) throw new ValidationError(`${where}.file goes with type: image`);
@@ -232,7 +255,11 @@ export function renderTemplate(template: string, task: string, inputs: NodeInput
  */
 export function buildWorkflow(def: WorkflowFile, resolveAgent: (name: string, nodeId: string) => AgentSpec): Workflow {
   const nodes: WorkflowNode[] = def.nodes.map((n) => {
-    const node: WorkflowNode = n.render ? { id: n.id, deps: n.deps, fn: renderNode(n.id, n.render) } : { id: n.id, deps: n.deps, agent: resolveAgent(n.agent ?? "", n.id) };
+    const node: WorkflowNode = n.render
+      ? { id: n.id, deps: n.deps, fn: renderNode(n.id, n.render) }
+      : n.attach
+        ? { id: n.id, deps: n.deps, fn: attachNode(n.id, n.attach) }
+        : { id: n.id, deps: n.deps, agent: resolveAgent(n.agent ?? "", n.id) };
     const collect = (def.outputs ?? []).filter((o) => o.node === n.id && o.file).map((o) => o.file as string);
     if (collect.length) node.collect = collect;
     if (n.prompt !== undefined) {
@@ -251,6 +278,30 @@ export function buildWorkflow(def: WorkflowFile, resolveAgent: (name: string, no
   });
   const outputs: WorkflowOutput[] = (def.outputs ?? []).map((o) => ({ node: o.node, type: o.type, ...(o.label ? { label: o.label } : {}), ...(o.fallback ? { fallback: o.fallback } : {}) }));
   return new Workflow(def.name, nodes, outputs.length ? { outputs } : {});
+}
+
+/**
+ * An attach node's function: each listed image is copied into the trace as it is now (no model call,
+ * nothing written in the workspace; unlike an agent's `file:` output, the file may be older than the
+ * step). A file that cannot be taken in is named with the reason and the rest still go through; only
+ * when none can is the step a failure.
+ */
+function attachNode(id: string, files: readonly string[]): NonNullable<WorkflowNode["fn"]> {
+  return async (_inputs, ctx) => {
+    if (!ctx.artifacts) throw new ValidationError(`node ${id} attaches files: run the workflow with an artifacts store (forge workflow run, the dashboard and forge mcp serve do)`);
+    const artifacts: ArtifactRef[] = [];
+    const unattached: UnattachedFile[] = [];
+    for (const [i, file] of files.entries()) {
+      try {
+        artifacts.push(await ctx.artifacts.collect(file, { name: `${id}-${i + 1}-${file.split(/[\\/]/).pop() ?? file}` }));
+      } catch (err) {
+        unattached.push({ file, reason: errorMessage(err) });
+      }
+    }
+    if (!artifacts.length) throw new ValidationError(`no file could be attached: ${unattached.map((u) => `${u.file}: ${u.reason}`).join("; ")}`);
+    const output = `attached ${artifacts.length} of ${files.length}: ${artifacts.map((a) => `.forge/artifacts/${a.path}`).join(", ")}${unattached.length ? ` (not attached: ${unattached.map((u) => `${u.file} — ${u.reason}`).join("; ")})` : ""}`;
+    return { output, artifacts, ...(unattached.length ? { unattached } : {}) };
+  };
 }
 
 /** A render node's function: cover fields from `from`'s JSON and the field templates, saved as `<id>.svg`. */

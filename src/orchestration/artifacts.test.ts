@@ -93,7 +93,9 @@ describe("fileArtifactStore", () => {
     const ref = await store.collect("trace_b", "out/chart.png", { name: "figure-chart.png", notBefore: started - 5000 });
     expect(ref).toMatchObject({ path: "trace_b/figure-chart.png", mime: "image/png", width: 3, height: 2 });
 
-    await expect(store.collect("trace_b", "out/missing.svg", { name: "x.svg" })).rejects.toThrow(/did not write out\/missing\.svg/);
+    // An agent's output names a file the step was to write; an attachment one that was to be there already.
+    await expect(store.collect("trace_b", "out/missing.svg", { name: "x.svg", notBefore: started })).rejects.toThrow(/the step did not write out\/missing\.svg/);
+    await expect(store.collect("trace_b", "out/missing.svg", { name: "x.svg" })).rejects.toThrow(/^no such file: out\/missing\.svg$/);
     await writeFile(join(root, "out", "fake.png"), SVG);
     await expect(store.collect("trace_b", "out/fake.png", { name: "x.png" })).rejects.toThrow(/not a PNG/);
     await writeFile(join(root, ".env"), "KEY=1");

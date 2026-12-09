@@ -291,6 +291,6 @@ describe("workflow files with outputs and render steps", () => {
     expect(bad("  - { id: c, render: { template: cover, fields: { title: T, theme: neon } } }")).toThrow(/theme must be one of/);
     expect(bad("  - { id: c, render: { template: cover, fields: { title: T }, size: huge } }")).toThrow(/size must look like/);
     expect(bad("  - { id: c, render: { template: cover, fields: { title: T }, font: x } }")).toThrow(/unknown key "font"/);
-    expect(bad("  - { id: c }")).toThrow(/agent must be an agent name \(or give the node a render: block\)/);
+    expect(bad("  - { id: c }")).toThrow(/agent must be an agent name \(or give the node a render: or attach: block\)/);
   });
 });

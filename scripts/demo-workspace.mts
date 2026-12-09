@@ -120,6 +120,41 @@ for (const [task, editFails] of [
   await buildWorkflow(promote, (name) => f.agent(name)).run(f.runtime, task, { artifacts: fileArtifactStore({ root: dir, forgeDir: join(dir, ".forge") }) });
   await f.close();
 }
+// 3d) a launch packet: the post and its cover plus images the workspace already has (issue #5), one of
+// which is missing, so the run says which file did not come along and hands over the rest.
+const repoAssets = join(dirname(fileURLToPath(import.meta.url)), "..", "docs", "assets");
+await mkdir(join(dir, "assets"), { recursive: true });
+await cp(join(repoAssets, "logo-light.svg"), join(dir, "assets", "logo.svg"));
+await cp(join(repoAssets, "terminal.svg"), join(dir, "assets", "terminal.svg"));
+await writeFile(
+  join(dir, ".forge", "workflows", "launch.yaml"),
+  [
+    "name: launch",
+    "description: the promotion post and its cover, plus the images the workspace already has",
+    "nodes:",
+    "  - { id: draft, agent: copywriter }",
+    "  - { id: review, agent: editor, deps: [draft], prompt: \"Edit this draft into its final version:\\n{{draft}}\" }",
+    "  - { id: cover-spec, agent: designer, deps: [draft] }",
+    "  - { id: cover, deps: [cover-spec], render: { template: cover, from: cover-spec } }",
+    "  - id: screenshots",
+    "    attach: [assets/terminal.svg, assets/logo.svg, assets/diagram.png]",
+    "outputs:",
+    "  - { node: review, label: Final post }",
+    "  - { node: cover, type: image, label: Cover }",
+    "  - { node: screenshots, type: image, label: Screenshots }",
+    "",
+  ].join("\n"),
+);
+const launch = (await loadWorkflowFiles(join(dir, ".forge", "workflows"))).workflows.find((w) => w.name === "launch");
+if (!launch) throw new Error("the launch workflow did not load");
+const launchBrain = new ScriptedProvider((req): string => {
+  const system = req.system.map((b) => b.text).join("\n");
+  if (system.includes("You design covers")) return JSON.stringify({ title: "一个面板，看清每个 agent", subtitle: "成本、预算、trace，全在本地", kicker: "发布 · v0.1", theme: "mint" });
+  return system.includes("You edit drafts") ? finalPost : draftPost;
+});
+const fl = await Forge.open({ root: dir, provider: launchBrain, userSkills: false });
+await buildWorkflow(launch, (name) => fl.agent(name)).run(fl.runtime, "agent-forge v0.1 发布素材包（小红书）", { artifacts: fileArtifactStore({ root: dir, forgeDir: join(dir, ".forge") }) });
+await fl.close();
 
 // 4) an eval suite run twice: a baseline that misses two answers, then a run that gets them
 const faq = [

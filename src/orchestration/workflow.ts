@@ -51,13 +51,25 @@ export interface WorkflowFnContext {
   events: ContextEmitter;
   traceId: string;
   /** Keeps files the node makes (images) with the trace; set when the run has an artifacts store. */
-  artifacts?: { save(name: string, data: Uint8Array | string, meta?: { width?: number; height?: number }): Promise<ArtifactRef> };
+  artifacts?: {
+    save(name: string, data: Uint8Array | string, meta?: { width?: number; height?: number }): Promise<ArtifactRef>;
+    /** Copy an image the workspace has (a path relative to its root) into the trace; see ArtifactStore.collect. */
+    collect(workspacePath: string, opts: { name: string; notBefore?: number }): Promise<ArtifactRef>;
+  };
+}
+
+/** A file a step was asked to hand over but could not (missing, not an image, too large…), and why. */
+export interface UnattachedFile {
+  file: string;
+  reason: string;
 }
 
 /** A function node's result when it made files besides its text output. */
 export interface WorkflowFnResult {
   output: string;
   artifacts?: ArtifactRef[];
+  /** Files it could not take in; the node still succeeds with the rest. */
+  unattached?: UnattachedFile[];
 }
 
 export type OutputType = "text" | "image";
@@ -93,6 +105,8 @@ export interface ResolvedOutput {
   from?: string;
   text?: string;
   artifacts?: ArtifactRef[];
+  /** Files the step could not take in (an attach step): the entry shows the rest. */
+  unattached?: UnattachedFile[];
   /** Why the declared node has no result of its own (partial, missing). */
   reason?: string;
 }
@@ -110,6 +124,8 @@ export interface NodeResult {
   runId?: string;
   /** Files the node made (images), kept in `.forge/artifacts/<traceId>/`. */
   artifacts?: ArtifactRef[];
+  /** Files an attach step could not take in, and why (the ones it could are in `artifacts`). */
+  unattached?: UnattachedFile[];
   attempts: number;
   durationMs: number;
 }
@@ -242,6 +258,7 @@ export class Workflow {
         ...(extra.nodeRunId !== undefined ? { nodeRunId: extra.nodeRunId } : {}),
         ...(output !== undefined ? { output: output.slice(0, EVENT_OUTPUT_MAX), ...(output.length > EVENT_OUTPUT_MAX ? { outputTruncated: true as const } : {}) } : {}),
         ...(r?.artifacts?.length ? { artifacts: r.artifacts } : {}),
+        ...(r?.unattached?.length ? { unattached: r.unattached } : {}),
       });
     };
     // Restore successful nodes from a checkpoint (their dependencies must be restored too). The files a
@@ -325,9 +342,21 @@ export class Workflow {
         const attemptStarted = Date.now();
         try {
           if (node.fn) {
-            const ctx: WorkflowFnContext = { task, events, traceId, ...(store ? { artifacts: { save: (name, data, meta) => store.save(traceId, name, data, meta) } } : {}) };
+            const ctx: WorkflowFnContext = {
+              task,
+              events,
+              traceId,
+              ...(store ? { artifacts: { save: (name, data, meta) => store.save(traceId, name, data, meta), collect: (path, o) => store.collect(traceId, path, o) } } : {}),
+            };
             const out = fnResult(id, await node.fn(inputs, ctx));
-            results[id] = { status: "ok", output: out.output, ...(out.artifacts?.length ? { artifacts: out.artifacts } : {}), attempts: attempt, durationMs: Date.now() - started };
+            results[id] = {
+              status: "ok",
+              output: out.output,
+              ...(out.artifacts?.length ? { artifacts: out.artifacts } : {}),
+              ...(out.unattached?.length ? { unattached: out.unattached } : {}),
+              attempts: attempt,
+              durationMs: Date.now() - started,
+            };
           } else {
             const agent = node.agent as AgentSpec;
             const prompt = node.prompt ? node.prompt(inputs, task) : defaultPrompt(task, inputs);
@@ -400,9 +429,10 @@ export function resolveOutputs(outputs: readonly DeclaredOutput[], results: Reco
     const r = results[o.node];
     if (r?.status === "skipped" && r.error === undefined) continue;
     if (r?.status === "ok") {
+      const unattached = r.unattached?.length ? { unattached: r.unattached } : {};
       if (o.type === "text") resolved.push({ ...base, type: "text", status: "final", from: o.node, text: r.output ?? "" });
-      else if (r.artifacts?.length) resolved.push({ ...base, type: "image", status: "final", from: o.node, artifacts: r.artifacts });
-      else resolved.push({ ...base, type: "image", status: "missing", reason: `${o.node} finished without saving an image` });
+      else if (r.artifacts?.length) resolved.push({ ...base, type: "image", status: "final", from: o.node, artifacts: r.artifacts, ...unattached });
+      else resolved.push({ ...base, type: "image", status: "missing", reason: `${o.node} finished without saving an image`, ...unattached });
       continue;
     }
     const reason = !r ? `${o.node} did not run` : r.status === "error" ? `${o.node} failed${r.error ? `: ${r.error}` : ""}` : `${o.node} was skipped: ${r.error ?? "dependency did not succeed"}`;
@@ -412,7 +442,11 @@ export function resolveOutputs(outputs: readonly DeclaredOutput[], results: Reco
       if (rf?.status !== "ok") continue;
       const images = o.type === "image" && Boolean(rf.artifacts?.length);
       if (declared.has(`${images ? "image" : "text"}:${f}`)) continue;
-      resolved.push(images ? { ...base, type: "image", status: "partial", from: f, artifacts: rf.artifacts ?? [], reason } : { ...base, type: "text", status: "partial", from: f, text: rf.output ?? "", reason });
+      resolved.push(
+        images
+          ? { ...base, type: "image", status: "partial", from: f, artifacts: rf.artifacts ?? [], ...(rf.unattached?.length ? { unattached: rf.unattached } : {}), reason }
+          : { ...base, type: "text", status: "partial", from: f, text: rf.output ?? "", reason },
+      );
       stoodIn = true;
     }
     if (!stoodIn) resolved.push({ ...base, type: o.type, status: "missing", reason });
@@ -429,9 +463,14 @@ export function describeOutputs(outputs: readonly ResolvedOutput[], artifactsRoo
     .map((o) => {
       const name = o.label ? `${o.label} (${o.node})` : o.node;
       const head = o.status === "final" ? `## ${name}` : o.status === "partial" ? `## ${name} — partial: ${o.reason}; this is ${o.from}'s result` : `## ${name} — missing: ${o.reason}`;
-      const body = o.artifacts?.length
-        ? o.artifacts.map((a) => `${join(artifactsRoot, ...a.path.split("/"))} (${a.mime === "image/png" ? "PNG" : "SVG"}${a.width && a.height ? `, ${a.width}×${a.height}` : ""})`).join("\n")
-        : (o.text ?? "");
+      const body = [
+        ...(o.artifacts?.length
+          ? o.artifacts.map((a) => `${join(artifactsRoot, ...a.path.split("/"))} (${a.mime === "image/png" ? "PNG" : "SVG"}${a.width && a.height ? `, ${a.width}×${a.height}` : ""})`)
+          : o.text
+            ? [o.text]
+            : []),
+        ...(o.unattached ?? []).map((u) => `not attached: ${u.file} — ${u.reason}`),
+      ].join("\n");
       return body ? `${head}\n${body}` : head;
     })
     .join("\n\n");
@@ -440,9 +479,10 @@ export function describeOutputs(outputs: readonly ResolvedOutput[], artifactsRoo
 function fnResult(id: string, out: unknown): WorkflowFnResult {
   if (typeof out === "string") return { output: out };
   if (out && typeof out === "object" && typeof (out as WorkflowFnResult).output === "string") {
-    const artifacts = (out as WorkflowFnResult).artifacts;
+    const { artifacts, unattached } = out as WorkflowFnResult;
     if (artifacts !== undefined && !Array.isArray(artifacts)) throw new ValidationError(`node ${id}: artifacts must be a list`);
-    return { output: (out as WorkflowFnResult).output, ...(artifacts?.length ? { artifacts } : {}) };
+    if (unattached !== undefined && !Array.isArray(unattached)) throw new ValidationError(`node ${id}: unattached must be a list`);
+    return { output: (out as WorkflowFnResult).output, ...(artifacts?.length ? { artifacts } : {}), ...(unattached?.length ? { unattached } : {}) };
   }
   throw new ValidationError(`node ${id}: a function node returns a string or { output, artifacts }`);
 }

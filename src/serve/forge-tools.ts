@@ -280,7 +280,7 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
         workflows: current.map((w) => ({
           name: w.name,
           description: w.description ?? "",
-          steps: w.nodes.map((n) => ({ id: n.id, ...(n.render ? { render: n.render.template } : { agent: n.agent }), after: n.deps })),
+          steps: w.nodes.map((n) => ({ id: n.id, ...(n.render ? { render: n.render.template } : n.attach ? { attach: n.attach } : { agent: n.agent }), after: n.deps })),
           ...(w.outputs ? { outputs: w.outputs.map((o) => ({ node: o.node, type: o.type, ...(o.label ? { label: o.label } : {}) })) } : {}),
         })),
         ...(errors.length ? { errors: errors.map((e) => e.message) } : {}),
