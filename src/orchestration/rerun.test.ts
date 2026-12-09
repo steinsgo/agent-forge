@@ -12,7 +12,7 @@ import { ScriptedProvider } from "../providers/scripted.js";
 import { forgeMcpTools } from "../serve/forge-tools.js";
 import { workspacePaths } from "../storage/workspace.js";
 import { readTrace } from "../tracing/recorder.js";
-import { checkEditsRestorable, EDIT_MAX, parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, stepsToRerun } from "./rerun.js";
+import { checkEditsRestorable, EDIT_MAX, givenAgain, givenStillFits, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedWorkflowRun, stepsToRerun, type RecordedWorkflowRun } from "./rerun.js";
 
 // Running steps of a finished workflow run again (ROADMAP 149): the chosen steps and the ones after
 // them run; every other step's result — its text and its images — comes from the run's trace.
@@ -52,7 +52,7 @@ interface RunJson {
   output: string;
   traceId: string;
   modelCalls: number;
-  nodes: Record<string, { status: string; restored?: boolean; artifacts?: { path: string }[] }>;
+  nodes: Record<string, { status: string; restored?: boolean; artifacts?: { path: string }[]; output?: string; byHand?: string }>;
 }
 const run = async (...args: string[]): Promise<RunJson> => {
   const io = testIo();
@@ -573,5 +573,85 @@ describe("hand-written text after the review (R20)", () => {
     expect(await main(["workflow", "run", "spec", "--trace", fixedRun.traceId, "--rerun", "tags", "--provider", "echo", "--json"], later)).toBe(0);
     const events = await readTrace(workspacePaths(dir), (JSON.parse(later.stdout.join("\n")) as RunJson).traceId);
     expect(events.find((e) => e.type === "workflow.node" && e.node === "spec")).toMatchObject({ status: "ok", detail: "edited by hand" });
+  });
+});
+
+describe("hand-written text after the review (R21)", () => {
+  const go = async (wf: string, ...args: string[]) => {
+    const io = testIo();
+    const code = await main(["workflow", "run", wf, ...args, "--provider", "echo", "--json"], io);
+    return { code, out: io.stdout.length ? (JSON.parse(io.stdout.join("\n")) as RunJson) : undefined, err: io.stderr.join("\n") };
+  };
+
+  it("helpers: given text carried into a re-run, saved text that still fits, progress worth keeping", () => {
+    const nodes = [{ id: "research", agent: "a" }, { id: "draft", agent: "a", deps: ["research"] }, { id: "review", agent: "a", deps: ["draft"] }, { id: "cover", deps: ["draft"] }];
+    const recorded: RecordedWorkflowRun = {
+      workflow: "w",
+      task: "t",
+      ended: true,
+      nodes: { draft: { status: "ok", output: "MINE", byHand: "given", attempts: 0, durationMs: 0 }, review: { status: "ok", output: "R", attempts: 1, durationMs: 1 } },
+    };
+    // A step after one that runs again keeps its given text; a step named to run again is the model's to write.
+    expect({ ...givenAgain(recorded, ["research", "draft", "review"], ["research"]) }).toEqual({ draft: "MINE" });
+    expect({ ...givenAgain(recorded, ["draft", "review"], ["draft"]) }).toEqual({});
+    const fits = givenStillFits({ draft: "MINE", cover: "x", gone: "y" }, nodes);
+    expect({ ...fits.given }).toEqual({ draft: "MINE" });
+    expect(fits.dropped).toEqual(["cover", "gone"]);
+    const ok = { status: "ok" as const, attempts: 1, durationMs: 1 };
+    const failed = { status: "error" as const, attempts: 1, durationMs: 1, error: "x" };
+    expect(progressWorthKeeping({ cards: failed }, undefined)).toBe(false); // a check failed before anything ran
+    expect(progressWorthKeeping({ cards: failed }, { draft: "MINE" })).toBe(true);
+    expect(progressWorthKeeping({ draft: ok, cards: failed }, undefined)).toBe(true);
+    expect(progressWorthKeeping({ draft: ok }, undefined)).toBe(false); // finished: nothing left to resume
+    expect(progressWorthKeeping(undefined, { draft: "MINE" })).toBe(false);
+  });
+
+  it("re-running a failed step before a given one keeps the given text (the edit refusal's advice)", async () => {
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    await writeFile(join(dir, ".forge", "agents", "first.md"), "---\nname: first\ndescription: d\n---\nResearch.\n");
+    await writeFile(join(dir, ".forge", "workflows", "chain.yaml"), "name: chain\nnodes:\n  - { id: research, agent: first }\n  - { id: draft, agent: assistant, deps: [research] }\n  - { id: review, agent: assistant, deps: [draft], prompt: 'review: {{draft}}' }\n");
+    expect(await main(["budget", "set", "--scope", "agent", "--agent", "first", "--max-tokens", "1", "--id", "cap"], testIo())).toBe(0);
+    const b = await go("chain", "spring", "--given", "draft=MY OWN DRAFT");
+    expect(b.out?.nodes["research"]?.status).toBe("error");
+    expect(b.out?.nodes["draft"]).toMatchObject({ status: "ok", byHand: "given" });
+    expect(await main(["budget", "rm", "cap"], testIo())).toBe(0);
+    const edit = await go("chain", "--edit", "review=FIXED", "--trace", b.out?.traceId ?? "");
+    expect(edit.err).toContain("run those again first (--rerun), then edit");
+    const again = await go("chain", "--rerun", "research", "--trace", b.out?.traceId ?? "");
+    expect(again.code).toBe(0);
+    expect(again.err).toContain("running again: research, review");
+    expect(again.err).toContain("given by hand: draft (it does not run)");
+    expect(again.out?.nodes["draft"]).toMatchObject({ output: "MY OWN DRAFT", byHand: "given" });
+    // Named to run again, the step is the model's to write.
+    const named = await go("chain", "--rerun", "draft", "--trace", again.out?.traceId ?? "");
+    expect(named.out?.nodes["draft"]?.output).toMatch(/^echo:/);
+  });
+
+  it("a check that fails before anything runs blocks no re-run, and --resume gives again only text that still fits", async () => {
+    await mkdir(join(dir, "assets"), { recursive: true });
+    const logo = () => writeFile(join(dir, "assets", "logo.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
+    await logo();
+    const wf = (final: string) => `name: logo\nnodes:\n  - { id: draft, agent: assistant }\n  - { id: ${final}, agent: assistant, deps: [draft] }\n  - id: cards\n    deps: [${final}]\n    render: { template: cards, from: ${final}, fields: { logo: assets/logo.svg } }\noutputs: [${final}, { node: cards, type: image }]\n`;
+    await writeFile(join(dir, ".forge", "workflows", "logo.yaml"), wf("review"));
+    const a = await go("logo", "Spring");
+    expect(a.code).toBe(0);
+    await rm(join(dir, "assets", "logo.svg"));
+    // Nothing ran and nothing was given: the re-run of the finished run is not blocked.
+    expect((await go("logo", "Spring")).code).toBe(1);
+    await logo();
+    expect((await go("logo", "--rerun", "review", "--trace", a.out?.traceId ?? "")).code).toBe(0);
+    // Text given by hand is worth resuming for: the CLI says so, and a re-run of another run waits for it.
+    await rm(join(dir, "assets", "logo.svg"));
+    const given = await go("logo", "Spring", "--given", "review=- mine\n- also mine");
+    expect(given.code).toBe(1);
+    expect(given.err).toContain("progress saved — --resume starts it again with the text given for review");
+    expect((await go("logo", "--rerun", "review", "--trace", a.out?.traceId ?? "")).err).toContain("stopped part-way and its progress is saved");
+    // The step was renamed since: its saved text is not given to another step, and the run says so.
+    await logo();
+    await writeFile(join(dir, ".forge", "workflows", "logo.yaml"), wf("final"));
+    const resumed = await go("logo", "Spring", "--resume");
+    expect(resumed.code).toBe(0);
+    expect(resumed.err).toContain("warning: the text saved for review is not given again: that step is no longer an agent step of logo");
+    expect(resumed.out?.nodes["final"]?.output).toMatch(/^echo:/);
   });
 });

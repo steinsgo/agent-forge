@@ -118,7 +118,10 @@ after it work from it: the editor edits your draft, the cover and cards are
 drawn from it — whatever the steps before it do (it is not skipped when one of
 them fails, nor by its `when`). Any agent step can be given (only for a new run;
 a re-run takes `--edit`); the text is saved with the run's progress, so
-`--resume` and the dashboard's Retry give it again. The dashboard's run form has **Start from your own text** (pick the
+`--resume` and the dashboard's Retry give it again (to steps the workflow still
+has as agent steps; any other is named in a warning and runs). A re-run of steps
+before a given one keeps its text — only a step named in `--rerun` is the
+model's to write again. The dashboard's run form has **Start from your own text** (pick the
 step, paste the text), and `forge mcp serve` takes `given: { step: text }`.
 
 **Running a step again.** A finished run whose cover or edit you want redone does

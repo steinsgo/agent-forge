@@ -9,7 +9,7 @@ import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestratio
 import { applyNodeSettings, checkNodeSettings, parseNodeSettings, resolveNodeSettings, type ResolvedNodeSettings } from "../orchestration/node-settings.js";
 import type { ResolvedOutput } from "../orchestration/workflow.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { checkEditsRestorable, EDIT_MAX, latestFinishedRun, parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, stepsReused, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { checkEditsRestorable, EDIT_MAX, givenAgain, givenStillFits, latestFinishedRun, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedWorkflowRun, rerunCheckpoint, stepsReused, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { readTrace } from "../tracing/recorder.js";
 import { printOutputs } from "./trace-outputs.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
@@ -153,10 +153,11 @@ export const workflowCommand: Command = {
         // Another run of this task stopped part-way: re-running would replace its saved progress. The run being
         // re-run may own that progress itself (a failed run whose text is fixed by hand): it is replaced then.
         const cp = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task });
-        const saved = await cp.load();
-        if (saved && Object.values(saved).some((n) => n.status !== "ok") && (await cp.loadTraceId()) !== rerunTrace) {
+        if (progressWorthKeeping(await cp.load(), await cp.loadGiven()) && (await cp.loadTraceId()) !== rerunTrace) {
           throw new ValidationError(`a run of ${def.name} with this task stopped part-way and its progress is saved: finish it first (--resume), then re-run steps`);
         }
+        // Text the run was given by hand stays given for steps that run again only because of what came before.
+        given = givenAgain(recorded, again, rerunAsked);
       }
       const notePairs = ((args.values["note"] as string[] | undefined) ?? []).map((pair) => {
         const eq = pair.indexOf("=");
@@ -167,9 +168,13 @@ export const workflowCommand: Command = {
       const agentSteps = new Set(def.nodes.filter((n) => n.agent).map((n) => n.id));
       // A resume adds again the notes its run started with (they are saved with its progress).
       const savedNotes = args.values["resume"] && task ? await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).loadNotes() : undefined;
-      // …and the text it was given for steps (those steps still do not run).
-      if (args.values["resume"] && task) given = (await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).loadGiven()) ?? given;
-      const notes = savedNotes ?? parseStepNotes(Object.fromEntries(notePairs), recorded ? again : def.nodes.map((n) => n.id).filter((id) => given[id] === undefined), agentSteps);
+      // …and the text it was given for steps (those steps still do not run), where the workflow still has them.
+      if (args.values["resume"] && task) {
+        const fits = givenStillFits(await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).loadGiven(), def.nodes);
+        if (fits.dropped.length) io.err(`warning: the text saved for ${fits.dropped.join(", ")} is not given again: ${fits.dropped.length === 1 ? "that step is" : "those steps are"} no longer an agent step of ${def.name}`);
+        given = fits.given;
+      }
+      const notes = savedNotes ?? parseStepNotes(Object.fromEntries(notePairs), (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined), agentSteps);
       const checkpointFile = action === "run" && task ? checkpointPath(paths.forgeDir, def.name, task) : undefined;
       // A resume goes on with the settings the run started with (an agent file edited since does not change them).
       const saved = recorded ? recorded.settings : checkpointFile && args.values["resume"] ? await fileCheckpoint(checkpointFile, { workflow: def.name, task }).loadSettings() : undefined;
@@ -208,7 +213,7 @@ export const workflowCommand: Command = {
       const edited = Object.keys(edits);
       if (recorded && rerunTrace) {
         const reused = stepsReused(def.nodes, recorded, again).filter((id) => !edited.includes(id));
-        const running = def.nodes.filter((n) => !reused.includes(n.id) && !edited.includes(n.id)).map((n) => n.id);
+        const running = def.nodes.filter((n) => !reused.includes(n.id) && !edited.includes(n.id) && given[n.id] === undefined).map((n) => n.id);
         io.err(`${running.length ? `running again: ${running.join(", ")}` : "nothing runs again"}${edited.length ? ` (edited: ${edited.join(", ")})` : ""}${reused.length ? ` (reusing ${reused.join(", ")} from ${rerunTrace})` : ""}`);
       }
       if (Object.keys(given).length) io.err(`given by hand: ${Object.keys(given).join(", ")} (${Object.keys(given).length === 1 ? "it does" : "they do"} not run)`);
@@ -231,8 +236,12 @@ export const workflowCommand: Command = {
         if (transient.length) io.err(`${transient.join(", ")}: a temporary error on the model API's side — running it again usually works`);
         const finished = Object.values(r.nodes).filter((n) => n.status === "ok").length;
         if (r.checkpointError) io.err(`could not save progress (${r.checkpointError}); --resume will start over`);
-        // Nothing finished (a check before the run started failed, or the first steps failed): nothing to resume from.
         else if (finished) io.err(`progress saved — rerun with --resume to skip the ${finished} finished node(s) and run only the rest`);
+        // Nothing finished (a check before the run started failed, or the first steps failed): worth resuming
+        // only for what the run was given (text by hand, notes), which --resume gives again.
+        else if (Object.keys(given).length || Object.keys(notes).length) {
+          io.err(`progress saved — --resume starts it again with ${[Object.keys(given).length ? `the text given for ${Object.keys(given).join(", ")}` : "", Object.keys(notes).length ? `the notes for ${Object.keys(notes).join(", ")}` : ""].filter(Boolean).join(" and ")}`);
+        }
       }
       if (args.values["json"]) {
         printJson(io, { status: r.status, output: r.output, ...(r.outputs ? { outputs: r.outputs } : {}), nodes: r.nodes, traceId: r.traceId, costUsd: r.totalCostUsd, modelCalls: r.modelCalls, ...(r.simulatedCalls ? { simulatedCalls: r.simulatedCalls, simulatedCostUsd: r.simulatedCostUsd } : {}) });

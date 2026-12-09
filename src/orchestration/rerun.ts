@@ -175,6 +175,44 @@ export function checkEditsRestorable(edits: Readonly<Record<string, string>>, no
 export const EDIT_MAX = 100_000;
 
 /**
+ * Text given by hand in the recorded run for steps a re-run runs again without their being named (a step
+ * after one that runs again): given again, since that text never depended on the step's inputs. A step
+ * named to run again is the model's to write.
+ */
+export function givenAgain(recorded: RecordedWorkflowRun, again: readonly string[], named: readonly string[]): Record<string, string> {
+  const out: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (const id of again) {
+    const r = recorded.nodes[id];
+    if (r?.byHand === "given" && !named.includes(id) && typeof r.output === "string" && r.output.trim()) out[id] = r.output;
+  }
+  return out;
+}
+
+/**
+ * Text saved with a run's progress for its steps, as a resume gives it again: kept only where the workflow,
+ * as it is now, still has that agent step (a step renamed or turned into a render step since runs instead).
+ */
+export function givenStillFits(saved: Readonly<Record<string, string>> | undefined, nodes: readonly { id: string; agent?: string }[]): { given: Record<string, string>; dropped: string[] } {
+  const given: Record<string, string> = Object.create(null) as Record<string, string>;
+  const dropped: string[] = [];
+  for (const [step, text] of Object.entries(saved ?? {})) {
+    if (nodes.find((n) => n.id === step)?.agent && typeof text === "string" && text.trim()) given[step] = text;
+    else dropped.push(step);
+  }
+  return { given, dropped };
+}
+
+/**
+ * A task's saved progress that a re-run would replace, worth finishing first: the run stopped part-way
+ * with a step finished or text given by hand. A run whose checks failed before it started holds neither.
+ */
+export function progressWorthKeeping(saved: Readonly<Record<string, NodeResult>> | undefined, given: Readonly<Record<string, string>> | undefined): boolean {
+  if (!saved) return false;
+  const results = Object.values(saved);
+  return results.some((n) => n.status !== "ok") && (results.some((n) => n.status === "ok") || Object.keys(given ?? {}).length > 0);
+}
+
+/**
  * Text given for agent steps of a new run (`{ step: text }`, a writer's own draft): those steps do not
  * run, their output is that text. Agent steps only, not empty, at most EDIT_MAX characters each.
  */

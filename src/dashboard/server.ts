@@ -18,7 +18,7 @@ import { fileArtifactStore, parseArtifactPath, readArtifact } from "../orchestra
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
 import { applyNodeSettings, checkNodeSettings, modelSuggestions, parseNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles, workflowFileProblems } from "../orchestration/workflow-file.js";
-import { checkEditsRestorable, parseGiven, parseStepNotes, planEdits, recordedWorkflowRun, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { checkEditsRestorable, givenAgain, givenStillFits, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedWorkflowRun, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { isRecord } from "../mcp/jsonrpc.js";
 import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
@@ -619,8 +619,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
               // Another run of this task stopped part-way: re-running would replace its saved progress. The run being
               // re-run may own that progress itself (a failed run whose text is fixed by hand): it is replaced then.
               const owner = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, recorded.task), { workflow: def.name, task: recorded.task });
-              const saved = await owner.load();
-              if (saved && Object.values(saved).some((n) => n.status !== "ok") && (await owner.loadTraceId()) !== from) {
+              if (progressWorthKeeping(await owner.load(), await owner.loadGiven()) && (await owner.loadTraceId()) !== from) {
                 throw new ValidationError("a run of this task stopped part-way and its progress is saved: finish it first (Retry unfinished steps), then run steps again");
               }
             }
@@ -632,8 +631,13 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             // "given": { step: text } — a new run in which those agent steps do not run; their output is that text.
             if (body["given"] !== undefined && (recorded || body["resume"] === true)) throw new ValidationError("given is for a new run (a re-run takes edits)");
             // A resume gives again the text its run was given (saved with its progress).
-            const given = body["resume"] === true ? ((await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).loadGiven()) ?? {}) : parseGiven(body["given"], def.nodes);
-            const notes = savedNotes ?? parseStepNotes(body["notes"], recorded ? again : def.nodes.map((n) => n.id).filter((id) => given[id] === undefined), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
+            // A re-run gives again the text its run was given for steps that run again only because of what came before.
+            const given = recorded
+              ? givenAgain(recorded, again, rerunOf?.steps ?? [])
+              : body["resume"] === true
+                ? givenStillFits(await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).loadGiven(), def.nodes).given
+                : parseGiven(body["given"], def.nodes);
+            const notes = savedNotes ?? parseStepNotes(body["notes"], (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
             // Model and effort per node for this run only ("settings": { "<node>": { "model", "effort" } }).
             const overrides = parseNodeSettings(body["settings"], def.name, def.nodes);
             await dashboardBudget(); // budgets.json as it is now

@@ -10,7 +10,7 @@ import { artifactsDir, fileArtifactStore } from "../orchestration/artifacts.js";
 import { describeOutputs } from "../orchestration/workflow.js";
 import { applyNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
-import { checkEditsRestorable, latestFinishedRun, parseGiven, parseStepNotes, planEdits, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { checkEditsRestorable, givenAgain, latestFinishedRun, parseGiven, parseStepNotes, planEdits, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { formatUsd } from "../pricing/models.js";
 import { skillTools } from "../skills/tools.js";
 import { EventBus } from "../core/events.js";
@@ -286,8 +286,9 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
         rerunOf = { traceId: latest.traceId, steps: (asked as string[] | undefined) ?? [], ...(Object.keys(edits).length ? { edited: Object.keys(edits) } : {}) };
       }
       if (input["given"] !== undefined && recorded) throw new ValidationError('"given" is for a new run (a re-run takes "edits")');
-      const given = parseGiven(input["given"], def.nodes);
-      const notes = parseStepNotes(input["notes"], recorded ? again : def.nodes.map((n) => n.id).filter((id) => given[id] === undefined), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
+      // A re-run gives again the text its run was given for steps that run again only because of what came before.
+      const given = recorded ? givenAgain(recorded, again, (asked as string[] | undefined) ?? []) : parseGiven(input["given"], def.nodes);
+      const notes = parseStepNotes(input["notes"], (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
       // Each step on its agent's model and effort — a re-run on the settings its run was recorded with —
       // applied to the steps that run and recorded in the trace, like dashboard and CLI runs.
       const nodeSettings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), {}, recorded?.settings);
