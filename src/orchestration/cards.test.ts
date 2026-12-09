@@ -141,6 +141,13 @@ describe("planCards", () => {
     expect(texts(text.cards[0]?.svg ?? "")).toEqual(["Guide · 1 / 1", "one", "two", "three"]);
   });
 
+  it("draws a brand accent from the fields or the JSON, and ignores one that is not a hex colour", () => {
+    const plan = planCards({ body: "- a\n- b", fields: { accent: "#123" } });
+    expect(plan.fields.accent).toBe("#112233");
+    expect(plan.cards[0]?.svg).toContain('fill="#112233"');
+    expect(planCards({ from: { node: "d", text: '{"accent":"url(#x)","points":["p"]}' } }).fields.accent).toBeUndefined();
+  });
+
   it("lets the field templates override the JSON's fields", () => {
     const plan = planCards({ from: { node: "spec", text: '{"title":"From JSON","footer":"json.example","points":["p"]}' }, fields: { title: "From fields" } });
     expect(plan.fields).toEqual({ title: "From fields", footer: "json.example" });
@@ -205,9 +212,13 @@ outputs:
     const base = (render: string) => `name: x\nnodes:\n  - { id: draft, agent: a }\n  - { id: c, deps: [draft], render: ${render} }\n`;
     expect(parseWorkflowFile(base("{ template: cards, fields: { body: '{{draft}}' } }")).nodes[1]?.render).toEqual({ template: "cards", fields: { body: "{{draft}}" } });
     expect(() => parseWorkflowFile(base("{ template: cards }"))).toThrow(/needs text for the cards: from .* or fields\.body/);
-    expect(() => parseWorkflowFile(base("{ template: cards, from: draft, fields: { subtitle: s } }"))).toThrow(/unknown field "subtitle" for cards \(title, kicker, footer, theme, body\)/);
+    expect(() => parseWorkflowFile(base("{ template: cards, from: draft, fields: { subtitle: s } }"))).toThrow(/unknown field "subtitle" for cards \(title, kicker, footer, theme, accent, body\)/);
     expect(() => parseWorkflowFile(base("{ template: cover, from: draft, fields: { body: b } }"))).toThrow(/unknown field "body" for cover/);
     expect(() => parseWorkflowFile(base("{ template: slides, from: draft }"))).toThrow(/template must be "cover" .* or "cards"/);
     expect(() => parseWorkflowFile(base("{ template: cards, from: draft, fields: { theme: neon } }"))).toThrow(/theme must be one of/);
+    expect(parseWorkflowFile(base('{ template: cards, from: draft, fields: { accent: "#FF2442" } }')).nodes[1]?.render?.fields).toEqual({ accent: "#FF2442" });
+    expect(() => parseWorkflowFile(base("{ template: cover, from: draft, fields: { accent: red } }"))).toThrow(/accent must be a hex colour such as "#FF2442"/);
+    const unquoted = "name: x\nnodes:\n  - { id: draft, agent: a }\n  - id: c\n    deps: [draft]\n    render:\n      template: cover\n      from: draft\n      fields:\n        accent: #FF2442\n";
+    expect(() => parseWorkflowFile(unquoted)).toThrow(/quote the colour/);
   });
 });

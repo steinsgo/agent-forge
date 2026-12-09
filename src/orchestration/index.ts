@@ -5,6 +5,6 @@ export * from "./workflow-file.js";
 export * from "./checkpoint.js";
 export * from "./artifacts.js";
 export { CARDS_FIELD_NAMES, CARDS_MAX, cardsFromJson, packCards, planCards, pointsFromText, renderCardSvg, type CardContent, type CardsFieldName, type CardsFields, type PlannedCards } from "./cards.js";
-export { COVER_FIELD_NAMES, COVER_SIZE_LIMITS, COVER_THEMES, coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, renderCoverSvg, wrapText, type CoverFieldName, type CoverFields, type CoverSize, type CoverTheme } from "./cover.js";
+export { COVER_FIELD_NAMES, COVER_SIZE_LIMITS, COVER_THEMES, coverFields, coverPalette, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, wrapText, type CoverFieldName, type CoverFields, type CoverPalette, type CoverSize, type CoverTheme } from "./cover.js";
 export * from "./node-settings.js";
 export * from "./rerun.js";

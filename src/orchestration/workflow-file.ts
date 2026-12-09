@@ -4,7 +4,7 @@ import { parse as parseYaml } from "yaml";
 import type { AgentSpec } from "../agents/agent.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import { CARDS_FIELD_NAMES, CARDS_MAX, planCards, type CardsFieldName } from "./cards.js";
-import { COVER_FIELD_NAMES, coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, renderCoverSvg, type CoverFieldName, type CoverFields, type CoverSize } from "./cover.js";
+import { COVER_FIELD_NAMES, coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFieldName, type CoverFields, type CoverSize } from "./cover.js";
 import type { ArtifactRef } from "./artifacts.js";
 import { Workflow, type NodeInputs, type UnattachedFile, type WorkflowNode, type WorkflowOutput } from "./workflow.js";
 
@@ -68,7 +68,7 @@ export interface RenderSpec {
   template: "cover" | "cards";
   /**
    * A dependency to fill it from. For a cover, its output holds a JSON object of cover fields
-   * ({"title", "subtitle", "kicker", "footer", "theme"}); for cards, its text (bullet lines or
+   * ({"title", "subtitle", "kicker", "footer", "theme", "accent"}); for cards, its text (bullet lines or
    * paragraphs) or a JSON object with "cards" (see cards.ts).
    */
   from?: string;
@@ -182,8 +182,9 @@ function parseRender(v: unknown, deps: string[], at: string): RenderSpec {
     const fields: Partial<Record<CoverFieldName | CardsFieldName, string>> = {};
     for (const [k, val] of Object.entries(f)) {
       if (!names.includes(k)) throw new ValidationError(`${at}.fields: unknown field "${k}" for ${template} (${names.join(", ")})`);
-      if (typeof val !== "string") throw new ValidationError(`${at}.fields.${k} must be a string`);
+      if (typeof val !== "string") throw new ValidationError(`${at}.fields.${k} must be a string${k === "accent" && val === null ? ' (quote the colour, "#FF2442": YAML reads # as the start of a comment)' : ""}`);
       if (k === "theme" && !val.includes("{{") && !isCoverTheme(val)) throw new ValidationError(`${at}.fields.theme must be one of warm, cool, mint, dark, mono`);
+      if (k === "accent" && !val.includes("{{") && !parseHexColor(val)) throw new ValidationError(`${at}.fields.accent must be a hex colour such as "#FF2442" (quoted: YAML reads # as a comment)`);
       fields[k as CoverFieldName | CardsFieldName] = val;
     }
     spec.fields = fields;

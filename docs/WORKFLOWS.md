@@ -304,7 +304,7 @@ failure. Up to 20 files per step; paths are relative `.png` / `.svg` paths.
 
 ```yaml
   - id: cover-spec
-    agent: designer         # answers with JSON: {"title", "subtitle", "kicker", "footer", "theme"}
+    agent: designer         # answers with JSON: {"title", "subtitle", "kicker", "footer", "theme", "accent"?}
     deps: [draft]
     prompt: "Plan the cover of this post:\n{{draft}}"
   - id: cover
@@ -319,7 +319,11 @@ failure. Up to 20 files per step; paths are relative `.png` / `.svg` paths.
 
 The cover is an SVG: the title (large, bold), a short accent bar, the subtitle,
 an optional `kicker` label in a pill above the title and a `footer` line, on one
-of five themes (`warm` — the default —, `cool`, `mint`, `dark`, `mono`). Text is
+of five themes (`warm` — the default —, `cool`, `mint`, `dark`, `mono`). A brand
+colour goes in `accent` (`"#FF2442"`, quoted — YAML reads `#` as a comment): the
+pill, the bar, the dots and the background circles take it, and the pill's text
+turns near-black when white would not read on it (yellows, pastels). Only
+`#RRGGBB` / `#RGB` is taken; anything else from a step's JSON is ignored. Text is
 wrapped and sized to fit: CJK text breaks between words (Node's ICU
 dictionaries), closing punctuation never starts a line, lines are balanced, and
 a title never ends in a lone character when that can be helped: the break before
@@ -359,6 +363,7 @@ them from a step's text, again without a model call:
         kicker: 开源         # in the page pill: "开源 · 2 / 5"
         footer: "@my-shop"
         theme: warm         # warm, cool, mint, dark, mono
+        accent: "#FF2442"   # optional brand colour, as for the cover
         # body: "{{review}}"  # the text, instead of from
       size: 1080x1440
 outputs:
@@ -378,7 +383,7 @@ for a card of its own is split at its sentences. At most 18 cards: what does not
 fit is left out, and the step's output says how many points were.
 
 A step can also choose the cards itself with JSON (whole answer, fenced or in
-prose): `{"title", "kicker", "footer", "theme", "cards": [{"title"?, "points":
+prose): `{"title", "kicker", "footer", "theme", "accent", "cards": [{"title"?, "points":
 […]} or {"body": "…"}]}`, or one card's `{"points": […]}`. Those cards are kept
 as written; one whose points do not fit even at the smallest size is cut with
 `…` where the room ends, and the step's output names it (`cards 3 cut to fit`).

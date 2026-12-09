@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coverFields, jsonObjectIn, parseCoverSize, renderCoverSvg, wrapText } from "./cover.js";
+import { COVER_THEMES, coverFields, coverPalette, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, wrapText } from "./cover.js";
 
 const lines = (text: string, maxEm: number) => wrapText(text, maxEm).map((l) => l.text);
 
@@ -127,5 +127,32 @@ describe("renderCoverSvg", () => {
   it("drops characters XML cannot hold", () => {
     const svg = renderCoverSvg({ title: coverFields({ title: "bad\u0001￾chars" }).title ?? "" });
     expect(svg).toContain(">bad chars</text>");
+  });
+});
+
+describe("brand accent", () => {
+  it("takes hex colours only, from fields and from a model's JSON", () => {
+    expect(parseHexColor("#ff2442")).toBe("#FF2442");
+    expect(parseHexColor(" #f24 ")).toBe("#FF2244");
+    for (const bad of ["red", "#12345", "rgb(1,2,3)", '#FFF" onload="x', "#GGGGGG", 0x123456, undefined, null]) expect(parseHexColor(bad)).toBeUndefined();
+    expect(coverFields({ title: "t", accent: '#FFF" onload="alert(1)' })).toEqual({ title: "t" });
+    expect(coverFields({ title: "t", Accent: "#0a0" })).toEqual({ title: "t", accent: "#00AA00" });
+  });
+
+  it("replaces the theme's accent, and the pill's text stays readable on it", () => {
+    const svg = renderCoverSvg({ title: "T", kicker: "K", footer: "F", accent: "#FF2442" });
+    expect(svg).not.toContain(COVER_THEMES.warm.accent);
+    expect(svg.match(/fill="#FF2442"/g)?.length).toBe(5); // pill, footer dot, bar, both circles
+    expect(/<rect[^>]*fill="#FF2442"\/>\n<text[^>]*fill="(#[0-9A-F]{6})"/.exec(svg)?.[1]).toBe("#FFFFFF");
+    expect(coverPalette("warm", "#FFE066").accentInk).toBe("#111111");
+    expect(coverPalette("mono", "#1D9BF0").accentInk).toBe("#FFFFFF");
+    for (const theme of ["warm", "cool", "mint", "dark", "mono"] as const) expect(coverPalette(theme, COVER_THEMES[theme].accent).accentInk).toBe(COVER_THEMES[theme].accentInk);
+    expect(coverPalette("dark", "nope")).toEqual(COVER_THEMES.dark);
+  });
+
+  it("clips everything to the canvas, so an <img> of another shape shows no circle outside it", () => {
+    const svg = renderCoverSvg({ title: "T" }, { width: 800, height: 600 });
+    expect(svg).toContain('<clipPath id="canvas"><rect width="800" height="600"/></clipPath>');
+    expect(svg.indexOf('<g clip-path="url(#canvas)">')).toBeLessThan(svg.indexOf("<circle"));
   });
 });

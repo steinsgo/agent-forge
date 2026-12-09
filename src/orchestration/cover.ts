@@ -14,7 +14,8 @@ export const COVER_THEMES = {
 } as const;
 
 export type CoverTheme = keyof typeof COVER_THEMES;
-export const COVER_FIELD_NAMES = ["title", "subtitle", "kicker", "footer", "theme"] as const;
+export type CoverPalette = { -readonly [K in keyof (typeof COVER_THEMES)["warm"]]: string };
+export const COVER_FIELD_NAMES = ["title", "subtitle", "kicker", "footer", "theme", "accent"] as const;
 export type CoverFieldName = (typeof COVER_FIELD_NAMES)[number];
 
 export interface CoverFields {
@@ -25,6 +26,8 @@ export interface CoverFields {
   /** A line at the bottom (an account name, a date). */
   footer?: string;
   theme?: CoverTheme;
+  /** A brand colour (`#RRGGBB` or `#RGB`) in place of the theme's accent. */
+  accent?: string;
 }
 
 export interface CoverSize {
@@ -35,11 +38,42 @@ export interface CoverSize {
 /** 3:4 portrait, the usual cover for image-and-text social posts. */
 export const DEFAULT_COVER_SIZE: CoverSize = { width: 1080, height: 1440 };
 export const COVER_SIZE_LIMITS = { min: 200, max: 4096 };
-const FIELD_LIMITS: Record<Exclude<CoverFieldName, "theme">, number> = { title: 200, subtitle: 300, kicker: 40, footer: 80 };
+const FIELD_LIMITS: Record<Exclude<CoverFieldName, "theme" | "accent">, number> = { title: 200, subtitle: 300, kicker: 40, footer: 80 };
 export const FONT_STACK = "'PingFang SC','Hiragino Sans GB','Noto Sans CJK SC','Source Han Sans SC','Microsoft YaHei','Helvetica Neue',Arial,sans-serif";
 
 export function isCoverTheme(v: unknown): v is CoverTheme {
   return typeof v === "string" && Object.prototype.hasOwnProperty.call(COVER_THEMES, v);
+}
+
+/** `#RRGGBB` (upper case) from `#RRGGBB` or `#RGB`; undefined for anything else (names, rgb(), stray text). */
+export function parseHexColor(v: unknown): string | undefined {
+  const m = typeof v === "string" ? /^\s*#([0-9a-f]{3}|[0-9a-f]{6})\s*$/i.exec(v) : null;
+  if (!m) return undefined;
+  const hex = (m[1] as string).toUpperCase();
+  return `#${hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex}`;
+}
+
+/** WCAG relative luminance of a `#RRGGBB` colour. */
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * A theme's colours, with a brand `accent` in place of its own: the pill, the bar, the dots and both
+ * background circles take it (no second colour of the theme to clash with it). The pill's (bold) text is white when it has at least 2.8:1 contrast on the
+ * accent, as on most brand reds, blues and greens and every built-in theme's accent; else near-black
+ * (yellows, oranges, pastels).
+ */
+export function coverPalette(theme: CoverTheme = "warm", accent?: string): CoverPalette {
+  const base: CoverPalette = { ...COVER_THEMES[theme] };
+  const hex = parseHexColor(accent);
+  if (!hex) return base;
+  const whiteContrast = 1.05 / (luminance(hex) + 0.05);
+  return { ...base, accent: hex, blob1: hex, blob2: hex, accentInk: whiteContrast >= 2.8 ? "#FFFFFF" : "#111111" };
 }
 
 /** Parse "1080x1440" (also "1080×1440"); undefined when it is not a size within the limits. */
@@ -89,6 +123,8 @@ export function coverFields(raw: Record<string, unknown>): Partial<CoverFields> 
   }
   const theme = typeof lower["theme"] === "string" ? lower["theme"].trim().toLowerCase() : undefined;
   if (isCoverTheme(theme)) out.theme = theme;
+  const accent = parseHexColor(lower["accent"]);
+  if (accent) out.accent = accent;
   return out;
 }
 
@@ -364,7 +400,7 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 /** The cover as an SVG document of exactly `size` pixels. */
 export function renderCoverSvg(fields: CoverFields, size: CoverSize = DEFAULT_COVER_SIZE): string {
   const { width, height } = size;
-  const t = COVER_THEMES[fields.theme ?? "warm"];
+  const t = coverPalette(fields.theme, fields.accent);
   const S = Math.min(width, height);
   const pad = Math.round(S * 0.08);
   const contentW = width - pad * 2;
@@ -424,12 +460,15 @@ export function renderCoverSvg(fields: CoverFields, size: CoverSize = DEFAULT_CO
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
-    `<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${t.bg1}"/><stop offset="1" stop-color="${t.bg2}"/></linearGradient></defs>`,
+    // Clipped to the canvas: an <img> box of another shape shows the area around the viewBox too.
+    `<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${t.bg1}"/><stop offset="1" stop-color="${t.bg2}"/></linearGradient><clipPath id="canvas"><rect width="${width}" height="${height}"/></clipPath></defs>`,
+    `<g clip-path="url(#canvas)">`,
     `<rect width="${width}" height="${height}" fill="url(#bg)"/>`,
     `<circle cx="${r1(width * 0.94)}" cy="${r1(height * 0.05)}" r="${r1(S * 0.42)}" fill="${t.blob1}" opacity="0.28"/>`,
     `<circle cx="${r1(width * 0.02)}" cy="${r1(height * 0.99)}" r="${r1(S * 0.36)}" fill="${t.blob2}" opacity="0.32"/>`,
     `<g font-family="${FONT_STACK}">`,
     ...parts,
+    `</g>`,
     `</g>`,
     `</svg>`,
     "",

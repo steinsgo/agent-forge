@@ -775,6 +775,15 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       run (two SVGs as one image output), the file checks. The demo's launch workflow has a cards step, checked
       in the Chromium e2e (both cards load; Download all has them with their PNGs). Not checked: how the cards
       look with other fonts than Chromium's on Linux (widths are estimated, as for the cover).
+- [x] 159. A brand colour for covers and cards (self-directed: a shop or a project posts in its own colour, and
+      five fixed themes made every cover look like forge's). `accent: "#FF2442"` in a render step's `fields:` or
+      in the step's JSON: the pill, the bar, the dots and both background circles take it, and the pill's text
+      turns near-black when white would fall under 2.8:1 contrast (yellows, oranges, pastels; every built-in
+      accent keeps its white). Only `#RRGGBB` / `#RGB` is taken: anything else from a model is ignored, a literal
+      in the workflow file is checked when the file is read, and an unquoted `#…` (a YAML comment, so no value)
+      gets a hint to quote it. Covers are now clipped to their canvas like cards: an `<img>` box of another
+      shape showed the circles outside the cover. Tests: colour parsing (incl. attribute-injection attempts), the
+      palette, a cover and cards with an accent, the file checks; looked at in Chromium on four theme/accent pairs.
 
 ## Later / ideas
 

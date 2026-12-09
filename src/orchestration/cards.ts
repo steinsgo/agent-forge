@@ -4,10 +4,10 @@
  * numbered cards in the cover's themes, each sized so its points fit; SVG, no model call, no network.
  */
 import { ValidationError } from "../core/errors.js";
-import { cleanText, coverFields, COVER_THEMES, DEFAULT_COVER_SIZE, escapeXml, fitText, FONT_STACK, jsonObjectIn, wrapText, type CoverSize, type CoverTheme, type Line } from "./cover.js";
+import { cleanText, coverFields, coverPalette, DEFAULT_COVER_SIZE, escapeXml, fitText, FONT_STACK, jsonObjectIn, wrapText, type CoverSize, type CoverTheme, type Line } from "./cover.js";
 
 /** The fields a workflow's `render: { template: cards }` takes (each a template over `{{task}}` / `{{<dep>}}`). */
-export const CARDS_FIELD_NAMES = ["title", "kicker", "footer", "theme", "body"] as const;
+export const CARDS_FIELD_NAMES = ["title", "kicker", "footer", "theme", "accent", "body"] as const;
 export type CardsFieldName = (typeof CARDS_FIELD_NAMES)[number];
 
 export interface CardContent {
@@ -21,6 +21,8 @@ export interface CardsFields {
   kicker?: string;
   footer?: string;
   theme?: CoverTheme;
+  /** A brand colour (`#RRGGBB` or `#RGB`) in place of the theme's accent. */
+  accent?: string;
 }
 
 /** At most this many cards (the most an image post takes on the usual platforms). */
@@ -85,8 +87,8 @@ export function cardsFromJson(json: Record<string, unknown>): CardContent[] | un
 
 /** Card fields from untrusted values (a model's JSON, rendered templates): as for a cover, without the subtitle. */
 export function cardsFields(raw: Record<string, unknown>): CardsFields {
-  const { title, kicker, footer, theme } = coverFields(raw);
-  return { ...(title ? { title } : {}), ...(kicker ? { kicker } : {}), ...(footer ? { footer } : {}), ...(theme ? { theme } : {}) };
+  const { title, kicker, footer, theme, accent } = coverFields(raw);
+  return { ...(title ? { title } : {}), ...(kicker ? { kicker } : {}), ...(footer ? { footer } : {}), ...(theme ? { theme } : {}), ...(accent ? { accent } : {}) };
 }
 
 export interface PlannedCards {
@@ -210,7 +212,7 @@ export function packCards(points: readonly string[], fields: CardsFields = {}, s
  */
 export function renderCardSvg(card: CardContent, page: { index: number; count: number }, fields: CardsFields = {}, size: CoverSize = DEFAULT_COVER_SIZE): { svg: string; cut: boolean } {
   const m = metrics(size);
-  const t = COVER_THEMES[fields.theme ?? "warm"];
+  const t = coverPalette(fields.theme, fields.accent);
   const title = card.title ?? fields.title;
   const area = pointsArea(m, title, Boolean(fields.footer));
   const parts: string[] = [];
