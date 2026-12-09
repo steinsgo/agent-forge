@@ -327,6 +327,24 @@ describe("forge eval", () => {
     expect(rec.stopped).toBe("aborted");
   });
 
+  it("gates a run of workflow cases on an earlier run with the same settings (no agent of its own)", async () => {
+    await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+    await writeFile(join(dir, ".forge", "workflows", "post.yaml"), 'name: post\nnodes:\n  - { id: draft, agent: assistant, prompt: "Write about {{task}}" }\noutputs: [draft]\n');
+    await writeFile(join(dir, ".forge", "evals", "wf.yaml"), "name: wf\nworkflow: post\ncases:\n  - { id: c, task: Spring }\n");
+    expect(await main(["eval", "run", "wf", "--provider", "echo"], testIo())).toBe(0);
+    const gated = testIo();
+    expect(await main(["eval", "run", "wf", "--provider", "echo", "--max-cost-increase", "50"], gated)).toBe(0);
+    expect(gated.stdout.join("\n")).toMatch(/gate cost .*: ok/);
+
+    // A suite with an agent case and a workflow case: one workflow case is gated on the full run.
+    await writeFile(join(dir, ".forge", "evals", "mixed.yaml"), "name: mixed\ncases:\n  - { id: plain, task: Hello }\n  - { id: wf, workflow: post, task: Spring }\n");
+    expect(await main(["eval", "run", "mixed", "--provider", "echo"], testIo())).toBe(0);
+    // (Tokens: the offline provider's simulated cache made the full run's workflow case cheaper.)
+    const one = testIo();
+    expect(await main(["eval", "run", "mixed", "--case", "wf", "--provider", "echo", "--max-token-increase", "50"], one)).toBe(0);
+    expect(one.stdout.join("\n")).toMatch(/gate tokens .*: ok/);
+  });
+
   it("gates cost and tokens against a committed baseline file in run and compare", async () => {
     await writeFile(join(dir, ".forge", "evals", "smoke.yaml"), SUITE);
     // Gates need something to compare with: refused before anything runs.

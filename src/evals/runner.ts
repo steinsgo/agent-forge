@@ -143,6 +143,11 @@ interface Job {
  * (`snapshotMemory`) to keep evals out of the workspace's memory, as
  * `forge eval run` does.
  */
+/** The workflow a case runs: the one it names, or the suite's when the case names no agent. */
+export function caseWorkflow(suite: Pick<EvalSuite, "workflow">, c: Pick<EvalCase, "workflow" | "agent">): string | undefined {
+  return c.workflow ?? (c.agent ? undefined : suite.workflow);
+}
+
 export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRunOptions = {}): Promise<EvalRunRecord> {
   const wanted = opts.cases && opts.cases.length > 0 ? opts.cases : undefined;
   if (wanted) {
@@ -159,8 +164,7 @@ export async function runEvalSuite(forge: Forge, suite: EvalSuite, opts: EvalRun
   const defaultAgent = opts.agent ?? suite.agent ?? "assistant";
   const timeoutSeconds = opts.timeoutSeconds ?? suite.timeoutSeconds;
 
-  // A case runs a workflow when it names one, or names no agent in a suite that has one.
-  const workflowOf = (c: EvalCase): string | undefined => c.workflow ?? (c.agent ? undefined : suite.workflow);
+  const workflowOf = (c: EvalCase): string | undefined => caseWorkflow(suite, c);
   // Resolve every agent and workflow before spending anything: a typo fails the whole run up front.
   const specs = new Map<string, AgentSpec>();
   for (const c of cases) {

@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
 import { compareEvalRuns, evalGates, listEvalRuns, notCompared, pickBaseline, ranCaseIds, readEvalRun, readEvalRunFile, saveEvalRun, settingsDiff, summarizeCases, type EvalComparison, type EvalGate, type EvalGateLimits } from "../evals/store.js";
 import { loadEvalSuites, type EvalSuite } from "../evals/suite.js";
-import { isEvalTrace, JUDGE_AGENT, runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunOptions, type EvalRunRecord } from "../evals/runner.js";
+import { caseWorkflow, isEvalTrace, JUDGE_AGENT, runEvalSuite, snapshotMemory, type EvalCaseResult, type EvalRunOptions, type EvalRunRecord } from "../evals/runner.js";
 import { addRecordedCase } from "../evals/record.js";
 import { listRuns, readTrace } from "../tracing/recorder.js";
 import { totalTokens } from "../evals/checks.js";
@@ -443,11 +443,13 @@ export const evalCommand: Command = {
     const baseline = typeof baselineRef === "string" ? await loadRun(paths.forgeDir, io.cwd, suite.name, baselineRef.trim()) : undefined;
     if (gated && !baseline) {
       // The default baseline is an earlier run with the same settings (see pickBaseline): check one exists up front.
+      // As the runner records them: no agent when every case this run runs is a workflow's.
       const v = variants[0] as (typeof variants)[number];
       const model = v.model ?? suite.model;
       const judgeModel = runOpts.judgeModel ?? suite.judgeModel;
+      const selected = runOpts.cases ? suite.cases.filter((c) => runOpts.cases?.includes(c.id)) : suite.cases;
       const planned: Record<string, string> = {
-        agent: runOpts.agent ?? suite.agent ?? "assistant",
+        ...(selected.some((c) => !caseWorkflow(suite, c)) ? { agent: runOpts.agent ?? suite.agent ?? "assistant" } : {}),
         ...(model ? { model } : {}),
         ...(judgeModel ? { judgeModel } : {}),
         context: v.context,

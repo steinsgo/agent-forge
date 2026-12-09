@@ -324,8 +324,8 @@ when the cases both runs ran cost / use more than N% more than the baseline
 model actually used — an override, the agent definition's or the workspace
 default; runs saved before 2026-12-04 recorded only overrides and are not
 compared on it — the workflows a suite runs and the model of each of their steps
-(`stepModels`, recorded since 2026-12-10; a suite whose cases all run workflows
-records no agent of its own), judge model, context preset, provider, access, skills mode) that ran
+(`stepModels`, recorded since 2026-12-09 UTC; a run whose cases all run workflows
+records no agent of its own and is not compared on one), judge model, context preset, provider, access, skills mode) that ran
 every case this run ran — a quick `--case a` run, a run with another model or a
 run whose cases all failed before the model answered (an outage, a CLI at its
 usage limit: $0 says nothing about cost) is never the yardstick; if no such run ran them all, the newest with the same

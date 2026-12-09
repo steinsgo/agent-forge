@@ -210,10 +210,11 @@ const COMPARED_SETTINGS = ["agent", "model", "workflows", "stepModels", "judgeMo
 const PROVIDER_ALIASES: Record<string, string> = { default: "anthropic", unconfigured: "anthropic" };
 const SETTING_DEFAULTS: Record<string, string> = { context: "balanced", provider: "anthropic", skills: "on", access: "read-only" };
 /**
- * Recorded only since 2026-12-04 (model) or 2026-12-10 (workflows, stepModels: the steps' models of the
- * workflows a suite runs): a run without it is not compared on it.
+ * Recorded only since 2026-12-04 (model) or 2026-12-09 UTC (workflows, stepModels: the steps' models of
+ * the workflows a suite runs), or only when the run ran a case on an agent (agent): a run without it is
+ * not compared on it.
  */
-const COMPARED_WHEN_RECORDED = new Set(["model", "workflows", "stepModels"]);
+const COMPARED_WHEN_RECORDED = new Set(["agent", "model", "workflows", "stepModels"]);
 
 function settingValue(s: Readonly<Record<string, string | number>>, key: string): string {
   const v = s[key];
