@@ -12,7 +12,7 @@ TypeScript library, CLI (`forge`) and local dashboard.
 ```bash
 npm install                 # install deps (Node >= 22.6)
 npm run typecheck           # tsc --noEmit over src/, bench/, examples/
-npm test                    # vitest run (all *.test.ts, offline, ~750 tests)
+npm test                    # vitest run (all *.test.ts, offline, ~1,050 tests)
 npm run check               # typecheck + tests — must be green before every commit
 npm run coverage            # coverage summary (v8)
 npm run build               # dist/ via tsconfig.build.json + copy dashboard assets

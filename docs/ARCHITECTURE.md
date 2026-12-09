@@ -82,7 +82,7 @@ two runtime dependencies (`@anthropic-ai/sdk`, `yaml`), JSONL files for state.
 | `memory/` | scoped persistent memory, BM25 recall, memory tools/plugin |
 | `budget/` | cost ledger, budget policies, `BudgetGuard` |
 | `agents/` | `AgentSpec`, `AgentRuntime`, Markdown agent definitions |
-| `orchestration/` | multi-agent patterns and the DAG workflow engine |
+| `orchestration/` | multi-agent patterns and the DAG workflow engine; declared final outputs, render steps (covers, cards), re-runs from a recorded run (`rerun.ts`), two runs side by side (`compare.ts`), SVG → PNG with a local browser (`png.ts`) — see [WORKFLOWS.md](WORKFLOWS.md) |
 | `evals/` | eval suites (YAML), checks incl. LLM judge, runner (repeat, concurrency, cost cap, memory snapshot), saved runs, comparison and cost gates, JUnit, recording runs as cases — see [EVALS.md](EVALS.md) |
 | `backends/` | vendor agent CLIs (Claude Code, Codex CLI, Gemini CLI) as providers: per-CLI invocation + stream parser, `CliAgentProvider`, `RouterProvider`, access modes — see [BACKENDS.md](BACKENDS.md) |
 | `tools/` | workspace-confined file tools (symlink-safe), `repo_map` (files + top-level symbols within a token budget) and `run_command` |
@@ -199,6 +199,14 @@ Statuses: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted`.
   requires a per-start token header plus a same-origin check.
 - **Skills from the internet** are copied, never executed; `forge skills add`
   validates them first.
+- **`--png`** starts a Chrome, Chromium or Edge already on the computer
+  (`FORGE_CHROME_BIN` / `FORGE_CHROME_ARGS` from the environment, else PATH and
+  the usual install places — never a path from workspace files), headless, one
+  run per image with a throwaway profile, with the environment minus anything
+  credential-like. The SVG is shown through an `<img>`, so a script in it does
+  not run and nothing outside it loads. Chrome's own sandbox stays on except
+  when forge runs as root (Chrome does not start as root with it), and the
+  browser and its helpers are stopped after 60 s.
 
 ## Observability exports
 
