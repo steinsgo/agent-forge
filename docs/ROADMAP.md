@@ -686,6 +686,20 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       unchanged; the text filter matching the workflow lists its steps too. API tests fail on the old code;
       the Chromium e2e checks grouping, mouse and keyboard (complete and partial runs) and that agent runs
       keep their links.
+- [x] 149. Run a step of a finished workflow run again (self-directed, after issues #1/#6: content runs are
+      iterated, and starting over re-bills every step). `src/orchestration/rerun.ts` reads a run back from its
+      trace (each ok step's output from its event, or in full from its run's `run.end`; images as recorded) and
+      hands it to the engine as the checkpoint to restore from, minus the chosen steps — the engine already
+      re-runs every step downstream of one it did not restore; reused images are copied into the new trace.
+      Restored steps now carry their output in their events, so a re-run of a re-run reuses them too. A note
+      can be added to a step's prompt for one run (`notes`, recorded on `workflow.start` with `rerunOf`).
+      Surfaces: `forge workflow run <wf> "<task>" --rerun <step> [--trace <id>] [--note step=text]`; on the trace
+      page, **Run <step> again…** under each step's header (note field; a read-only dashboard shows the command —
+      the trace response now says `runsEnabled`, which also stops Retry buttons from showing where they would
+      fail); `POST /api/workflows/<name>/runs` with `rerun: { trace, steps }` and `notes`. Tests: CLI re-runs
+      (1 model call instead of 3, images copied, chained re-runs, errors), helpers, the dashboard endpoint with a
+      scripted provider (only the re-run agent is called, note reaches its prompt, validation, token), and a
+      Chromium check (button → new trace tagged "re-run of … · review · 1 note").
 
 ## Later / ideas
 

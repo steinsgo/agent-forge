@@ -119,6 +119,8 @@ export interface TraceResponse {
   stoppable?: true;
   /** It was asked to stop and is winding down. */
   stopping?: true;
+  /** The dashboard can start runs (--allow-runs): the page offers Retry and Run again instead of the CLI command. */
+  runsEnabled?: boolean;
 }
 
 /**
@@ -277,6 +279,8 @@ export interface StartRunResponse {
   status: "started";
   /** A workflow run that picked up saved progress. */
   resumed?: boolean;
+  /** A re-run (`"rerun": { "trace", "steps" }`): the steps that run again (those asked for and the ones after them). */
+  rerun?: string[];
   /** A workflow run: the model and effort each agent node runs with. */
   settings?: Record<string, ResolvedNodeSettings>;
 }

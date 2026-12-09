@@ -1905,6 +1905,7 @@ function renderTrace(pg, resp) {
       { class: "trace-chips" },
       stoppedRun ? chip(statusInfo("stopped"), "Stopped from the dashboard: steps not started did not run") : worst ? chip(statusInfo(worst.status), worst.error) : null,
       workflow ? h("span", { class: "tag mono", title: "Started by a workflow" }, `workflow: ${workflow}`) : null,
+      rerunTag(wfStart),
       h("span", { class: "muted" }, `${rootAgents.join(", ")}${childAgents.length ? ` → ${childAgents.join(", ")}` : ""}`),
       running
         ? h("span", { class: "muted small" }, stale ? `No events for ${fmtDur(quietMs)}: the run may have stopped without finishing` : "In progress — updates live as events arrive")
@@ -1933,7 +1934,7 @@ function renderTrace(pg, resp) {
   if (orphan?.length) sections.append(h("section", { class: "card" }, h("h3", { class: "run-sec-title" }, "Trace-level events"), eventList(pg, T, orphan)));
 
   const failedSteps = workflow && !running ? T.events.filter((e) => e.type === "workflow.node" && e.status === "error" && typeof e.node === "string") : [];
-  const resume = (failedSteps.length || stoppedRun) && !running && typeof wfStart?.task === "string" && wfStart.task ? workflowResumeCallout(workflow, wfStart.task, failedSteps, stoppedRun) : null;
+  const resume = (failedSteps.length || stoppedRun) && !running && typeof wfStart?.task === "string" && wfStart.task ? workflowResumeCallout(workflow, wfStart.task, failedSteps, stoppedRun, resp?.runsEnabled === true) : null;
   // The results the workflow is for, first: a run that never logged its end is over once it has been quiet a long time.
   const ended = T.events.some((e) => e.type === "workflow.end") || stale || (!running && quietMs > 15 * 60_000);
   const outputs = wfStart ? finalOutputsCard(pg, T, workflowOutputs(T, wfStart, ended)) : null;
@@ -1964,7 +1965,7 @@ function stopRunButton(pg, traceId, stopping) {
 }
 
 /** A workflow run that failed or was stopped part-way: finished steps are saved, so offer to run only the rest. */
-function workflowResumeCallout(workflow, task, failedSteps, stopped = false) {
+function workflowResumeCallout(workflow, task, failedSteps, stopped = false, canRun = true) {
   if (stopped) {
     return h(
       "div",
@@ -1975,7 +1976,7 @@ function workflowResumeCallout(workflow, task, failedSteps, stopped = false) {
         null,
         h("strong", null, "Run stopped"),
         h("p", null, "Steps that finished are saved and reused: a resumed run does only what did not finish, and does not pay for the rest again."),
-        resumeAction(workflow, task),
+        resumeAction(workflow, task, undefined, canRun),
       ),
     );
   }
@@ -1995,14 +1996,14 @@ function workflowResumeCallout(workflow, task, failedSteps, stopped = false) {
         transient ? "Running it again usually works. " : "",
         "Steps that finished are saved and reused: a resumed run does only what did not finish, and does not pay for the rest again.",
       ),
-      resumeAction(workflow, task),
+      resumeAction(workflow, task, undefined, canRun),
     ),
   );
 }
 
 /** "Retry unfinished steps" for a saved workflow run (with --allow-runs), or the CLI command that does the same. */
-function resumeAction(workflow, task, label = "Retry unfinished steps") {
-  if (!forgeToken()) {
+function resumeAction(workflow, task, label = "Retry unfinished steps", canRun = true) {
+  if (!canRun || !forgeToken()) {
     return h("p", { class: "muted small" }, "From a terminal, with the same task: ", h("code", null, `forge workflow run ${workflow} "…" --resume`), " (or start the dashboard with ", h("code", null, "--allow-runs"), ").");
   }
   const btn = h("button", { class: "btn btn-primary", type: "button" }, label);
@@ -2780,6 +2781,7 @@ function runSection(pg, T, run, depth) {
       parent ? h("span", { class: "small muted" }, "delegated by ", runLink(pg, parent.runId, parent.agent)) : null,
       kids.length ? h("span", { class: "small muted sp" }, "sub-agents: ", kids.map((k, i) => [i ? ", " : "", runLink(pg, k.runId, k.agent)])) : null,
     ),
+    depth === 0 ? rerunControl(pg, T, run) : null,
     h(
       "div",
       { class: "stats stats-sm" },
@@ -2795,6 +2797,74 @@ function runSection(pg, T, run, depth) {
     run.output ? keptDetails(pg, `out:${run.runId}`, `Output (${fmtInt(String(run.output).length)} chars)`, h("pre", { class: "code" }, run.output), "output") : null,
     items.length ? eventList(pg, T, items) : h("p", { class: "muted small" }, T.synthetic.has(run.runId) ? "Waiting for events…" : "No events recorded for this run."),
   );
+}
+
+/** "re-run of <trace> · steps" on a run that re-ran steps of an earlier one, with the notes it added. */
+function rerunTag(wfStart) {
+  const r = wfStart?.rerunOf;
+  if (!r || typeof r.traceId !== "string") return null;
+  const steps = Array.isArray(r.steps) ? r.steps.filter((s) => typeof s === "string") : [];
+  const notes = wfStart.notes && typeof wfStart.notes === "object" ? Object.entries(wfStart.notes).filter(([, v]) => typeof v === "string") : [];
+  return h(
+    "span",
+    { class: "tag", title: `Steps ${steps.join(", ")} (and the steps after them) ran again; the others were reused from that run${notes.length ? `\n${notes.map(([k, v]) => `Note for ${k}: ${v}`).join("\n")}` : ""}` },
+    "re-run of ",
+    h("a", { href: traceHref(r.traceId) }, shortId(r.traceId)),
+    steps.length ? ` · ${steps.join(", ")}` : "",
+    notes.length ? ` · ${plural(notes.length, "note")}` : "",
+  );
+}
+
+/**
+ * On a finished workflow run, under each step's header: run that step again — and the steps after it,
+ * whose inputs change — reusing every other step's result; with a note for its prompt if wanted.
+ */
+function rerunControl(pg, T, run) {
+  const wfStart = T.events.find((e) => e.type === "workflow.start");
+  const step = T.events.find((e) => e.type === "workflow.node" && e.nodeRunId === run.runId && typeof e.node === "string")?.node;
+  if (!wfStart || typeof wfStart.workflow !== "string" || !step || !T.events.some((e) => e.type === "workflow.end")) return null;
+  const key = `rerun:${run.runId}`;
+  const label = `Run ${step} again…`;
+  if (pg.data?.runsEnabled !== true || !forgeToken()) {
+    const cmd = `forge workflow run ${wfStart.workflow} --trace ${T.traceId} --rerun ${step}`;
+    return keptDetails(pg, key, label, h("p", { class: "muted small" }, "From a terminal: ", h("code", null, cmd), " (or start the dashboard with ", h("code", null, "--allow-runs"), ")."), "rerun");
+  }
+  pg.state.rerunNotes ??= new Map();
+  const id = `rerun-note-${run.runId}`;
+  const note = h("textarea", { class: "input rerun-note", id, rows: 2, maxlength: 2000, placeholder: `Optional: what to do differently, added to ${step}'s prompt for this run` });
+  note.value = pg.state.rerunNotes.get(run.runId) ?? "";
+  note.addEventListener("input", () => pg.state.rerunNotes.set(run.runId, note.value));
+  const btn = h("button", { class: "btn btn-primary", type: "submit" }, `Run ${step} again`);
+  const msg = formMsg(`${id}-msg`);
+  const form = h(
+    "form",
+    { class: "rerun-form", novalidate: true, "aria-label": `Run ${step} again` },
+    h("p", { class: "muted small" }, `Runs ${step} and the steps that depend on it again; every other step's result (text and images) is reused from this run, so it is not paid for again.`),
+    h("label", { class: "small", for: id }, `Note for ${step} (optional)`),
+    note,
+    h("div", { class: "flow-run" }, btn, msg.el),
+  );
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = "Starting…";
+    msg.clear();
+    try {
+      const text = note.value.trim();
+      const res = await postJson(`/api/workflows/${encodeURIComponent(wfStart.workflow)}/runs`, { rerun: { trace: T.traceId, steps: [step] }, ...(text ? { notes: { [step]: text } } : {}) });
+      if (!res || typeof res.traceId !== "string" || !res.traceId) throw new Error("The server did not return a trace id");
+      pg.state.rerunNotes.delete(run.runId);
+      launched.set(res.traceId, { task: typeof wfStart.task === "string" ? wfStart.task : "", workflow: wfStart.workflow });
+      location.hash = traceHref(res.traceId);
+    } catch (err) {
+      msg.error(startErrorText(err));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = `Run ${step} again`;
+    }
+  });
+  return keptDetails(pg, key, label, form, "rerun");
 }
 
 function eventList(pg, T, items) {
@@ -3633,7 +3703,7 @@ function flowItem(w, enabled, ctx = {}) {
         ),
       ),
     ),
-    unfinishedRuns(w),
+    unfinishedRuns(w, enabled),
     enabled ? workflowRunForm(w, ctx) : null,
   );
 }
@@ -3649,7 +3719,7 @@ const STEP_STATE = {
 };
 
 /** Runs of this workflow that stopped part-way (their checkpoints), each with what finished and a resume action. */
-function unfinishedRuns(w) {
+function unfinishedRuns(w, canRun = true) {
   const runs = (Array.isArray(w.unfinished) ? w.unfinished : []).filter((u) => u && typeof u.task === "string" && Array.isArray(u.nodes));
   if (!runs.length) return null;
   const item = (u) => {
@@ -3665,7 +3735,7 @@ function unfinishedRuns(w) {
       { class: "flow-unfinished-item" },
       h("div", { class: "flow-unfinished-head" }, h("span", { class: "flow-unfinished-task", title: u.task }, truncate(u.task, 140)), h("span", { class: "muted small" }, fmtAgo(u.savedAt))),
       h("div", { class: "flow-unfinished-steps" }, steps),
-      resumeAction(w.name, u.task, `Retry ${plural(todo, "unfinished step")}`),
+      resumeAction(w.name, u.task, `Retry ${plural(todo, "unfinished step")}`, canRun),
     );
   };
   return h(

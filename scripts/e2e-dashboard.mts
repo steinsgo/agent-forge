@@ -190,6 +190,27 @@ if (promoted && partial) {
   const tags = await ms.evaluate(() => [...document.querySelectorAll(".run-sec-head")].map((el) => el.textContent ?? ""));
   if (!tags.some((t) => t.includes("researcher") && t.includes("effort max") && t.includes("effort set for this run"))) problems.push(`model settings: the trace does not tag the researcher's effort as set for this run (${JSON.stringify(tags)})`);
   await ms.screenshot({ path: join(shots, "trace-settings-desktop.png") });
+
+  // Run a step again (ROADMAP 149): on the finished promotion run, "Run review again…" with a note starts
+  // a new run that re-runs only the review and says what it re-ran.
+  if (promoted) {
+    await ms.goto(`${runDash.url}/#/trace/${promoted.traceId}`, { waitUntil: "networkidle" });
+    await ms.waitForTimeout(400);
+    const control = ms.locator("details.rerun").filter({ hasText: "Run review again…" });
+    if ((await control.count()) !== 1) problems.push(`run again: the review step has ${await control.count()} "Run review again…" controls`);
+    else {
+      await control.locator("summary").click();
+      await control.locator("textarea").fill("shorter, warmer");
+      await control.locator("button[type=submit]").click();
+      await ms.waitForURL((u: URL) => /#\/trace\//.test(u.hash) && !u.hash.includes(promoted.traceId));
+      await ms.waitForTimeout(1500);
+      const head = (await ms.locator(".trace-chips").first().textContent()) ?? "";
+      const review = await ms.evaluate(() => [...document.querySelectorAll(".fo-item")].map((i) => i.textContent ?? "").find((t) => t.includes("Final post")) ?? "");
+      if (!head.includes("re-run of") || !head.includes("· review") || !head.includes("1 note")) problems.push(`run again: the new trace does not say it re-ran review (${JSON.stringify(head)})`);
+      if (!review.includes("Note for this run: shorter, warmer")) problems.push("run again: the review did not get its note");
+      await ms.screenshot({ path: join(shots, "trace-rerun-desktop.png") });
+    }
+  }
   await ms.close();
   await runDash.close();
 }
@@ -236,4 +257,4 @@ try {
 
 await browser.close();
 await dash.close();
-console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, final outputs (copy, PNG/SVG download, partial, Runs shortcut) work, model settings work, live refresh works, config problems shown");
+console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, final outputs (copy, PNG/SVG download, partial, Runs shortcut) work, model settings and step re-runs work, live refresh works, config problems shown");

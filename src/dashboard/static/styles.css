@@ -1099,6 +1099,38 @@ table.data {
   display: none;
 }
 
+/* run a workflow step again (trace page, under the step's header) */
+details.rerun {
+  margin: 4px 0 10px;
+}
+
+details.rerun > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--link);
+  width: max-content;
+}
+
+.rerun-form {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  max-width: 640px;
+}
+
+.rerun-form p {
+  margin: 0;
+}
+
+.rerun-note {
+  width: 100%;
+  height: auto;
+  min-height: 52px;
+  resize: vertical;
+  font: inherit;
+  padding: 6px 8px;
+}
+
 /* a workflow run with final outputs: its own row, its steps under it */
 .runs-table tr.wf-row {
   background: var(--surface-2);

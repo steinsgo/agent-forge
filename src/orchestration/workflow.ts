@@ -159,6 +159,10 @@ export interface WorkflowRunOptions {
   artifacts?: ArtifactStore;
   /** The model settings each agent node runs with (see node-settings.ts): recorded on `workflow.start`. */
   nodeSettings?: Record<string, ResolvedNodeSettings>;
+  /** A note added to an agent step's prompt for this run only ("Note for this run: …"), by node id. */
+  notes?: Record<string, string>;
+  /** Recorded on `workflow.start` when this run re-runs steps of an earlier one (see rerun.ts). */
+  rerunOf?: { traceId: string; steps: string[] };
 }
 
 /** Storage for node results so an interrupted or failed workflow can resume. */
@@ -219,6 +223,8 @@ export class Workflow {
       nodes: [...this.nodes.keys()],
       ...(this.outputs.length ? { outputs: structuredClone(this.outputs) } : {}),
       ...(opts.nodeSettings && Object.keys(opts.nodeSettings).length ? { settings: structuredClone(opts.nodeSettings) } : {}),
+      ...(opts.rerunOf ? { rerunOf: { traceId: opts.rerunOf.traceId, steps: [...opts.rerunOf.steps] } } : {}),
+      ...(opts.notes && Object.keys(opts.notes).length ? { notes: { ...opts.notes } } : {}),
     });
     const started = Date.now();
     return this.execute(runtime, task, traceId, events, opts).then(
@@ -245,11 +251,12 @@ export class Workflow {
     // Null-prototype maps: node ids such as "constructor" must not read inherited properties.
     const results: Record<string, NodeResult> = Object.create(null) as Record<string, NodeResult>;
     const pending = new Set(this.nodes.keys());
-    // Nodes whose output a declared output shows (the node itself or a stand-in): their events carry it.
+    // Nodes whose output a declared output shows (the node itself or a stand-in) carry it in their events, and
+    // so do restored nodes: their runs are in an earlier trace, and a later re-run reads their outputs from this one.
     const shown = new Set(this.outputs.flatMap((o) => [o.node, ...o.fallback]));
     const emit = (node: string, status: "start" | "ok" | "error" | "skipped", extra: { detail?: string; errorCode?: string; nodeRunId?: string; result?: NodeResult } = {}) => {
       const r = extra.result;
-      const output = r && shown.has(node) ? r.output : undefined;
+      const output = r && (shown.has(node) || r.restored) ? r.output : undefined;
       events.emit({
         type: "workflow.node",
         workflow: this.name,
@@ -363,7 +370,9 @@ export class Workflow {
             };
           } else {
             const agent = node.agent as AgentSpec;
-            const prompt = node.prompt ? node.prompt(inputs, task) : defaultPrompt(task, inputs);
+            const base = node.prompt ? node.prompt(inputs, task) : defaultPrompt(task, inputs);
+            const note = opts.notes && Object.hasOwn(opts.notes, id) ? opts.notes[id] : undefined;
+            const prompt = note ? `${base}\n\nNote for this run: ${note}` : base;
             const r = await runtime.run(agent, prompt, { traceId, ...(opts.signal ? { signal: opts.signal } : {}) });
             lastRunId = r.runId;
             if (r.status !== "ok") throw new NodeRunError(`${agent.name} ended with ${r.status}${r.error ? `: ${r.error}` : ""}`, r.errorCode ?? (r.status === "error" ? undefined : r.status));

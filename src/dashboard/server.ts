@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { lstat, open, readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,8 @@ import { fileArtifactStore, parseArtifactPath, readArtifact } from "../orchestra
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
 import { applyNodeSettings, checkNodeSettings, modelSuggestions, parseNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
+import { parseStepNotes, recordedWorkflowRun, rerunCheckpoint, stepsToRerun, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { isRecord } from "../mcp/jsonrpc.js";
 import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
 import { listTraces, listRuns, readTrace, traceFile } from "../tracing/recorder.js";
@@ -27,6 +29,7 @@ import { readProjectInstructions } from "../agents/project-instructions.js";
 import { hashPath, readPluginLock } from "../plugins/install.js";
 import { openWorkspaceSkills, SkillRegistry, skillLoadErrorText, skillTokenReport, validateSkill } from "../skills/index.js";
 import { describeFileError, relativeToWorkspace, shortWorkspacePath, workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
+import { readFirstLine } from "../storage/jsonl.js";
 import type {
   BudgetRow,
   BudgetsResponse,
@@ -117,32 +120,6 @@ interface RunningEval {
 /** Saved eval runs listed per request (newest first); `totalRuns` says how many there are. */
 const EVAL_RUNS_SHOWN = 200;
 
-/**
- * A file's first line, read in chunks: undefined while it has no newline yet, null when it runs past
- * `max` bytes (a first line that long is not one the dashboard reads).
- */
-async function firstLine(file: string, max = 1024 * 1024): Promise<string | null | undefined> {
-  const fh = await open(file, "r");
-  try {
-    const chunks: Buffer[] = [];
-    const buf = Buffer.alloc(64 * 1024);
-    for (let at = 0; at < max; ) {
-      const { bytesRead } = await fh.read(buf, 0, buf.length, at);
-      if (!bytesRead) return undefined;
-      const nl = buf.subarray(0, bytesRead).indexOf(0x0a);
-      if (nl >= 0) {
-        chunks.push(Buffer.from(buf.subarray(0, nl)));
-        return Buffer.concat(chunks).toString("utf8");
-      }
-      chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
-      at += bytesRead;
-    }
-    return null;
-  } finally {
-    await fh.close();
-  }
-}
-
 /** Build the JSON API handlers for a workspace (exported for tests). */
 export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions = {}) {
   /**
@@ -155,7 +132,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
     if (known !== undefined) return known;
     let line: string | null | undefined;
     try {
-      line = await firstLine(traceFile(paths, traceId));
+      line = await readFirstLine(traceFile(paths, traceId));
     } catch {
       return null; // no such trace (pruned) or a bad id: nothing to link to
     }
@@ -540,11 +517,30 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
           let started = false;
           try {
             const body = await readJsonBody(req);
-            const task = typeof body["task"] === "string" ? body["task"].trim() : "";
-            if (!task || task.length > 20_000) throw new ValidationError("task must be a non-empty string (≤ 20000 chars)");
             const { workflows } = await loadWorkflowFiles(join(paths.forgeDir, "workflows"));
             const def = workflows.find((w) => w.name === wf[1]);
             if (!def) return sendJson(res, 404, { error: `unknown workflow ${wf[1]}` });
+            // "rerun": { "trace", "steps" } runs those steps of a finished run again (and the steps after them);
+            // every other step's result comes from that run's trace, and so does the task.
+            let recorded: RecordedWorkflowRun | undefined;
+            let again: string[] = [];
+            let rerunOf: { traceId: string; steps: string[] } | undefined;
+            if (body["rerun"] !== undefined) {
+              const r = body["rerun"];
+              const steps = isRecord(r) && Array.isArray(r["steps"]) && r["steps"].every((s) => typeof s === "string") ? (r["steps"] as string[]) : undefined;
+              const from = isRecord(r) && typeof r["trace"] === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(r["trace"]) ? r["trace"] : undefined;
+              if (!steps || !from) throw new ValidationError('rerun must be { "trace": "<trace id>", "steps": ["<step>", …] }');
+              if (body["resume"] === true) throw new ValidationError("rerun and resume exclude each other");
+              if (stoppable.has(from)) return sendJson(res, 409, { error: "that run is still going: stop it or wait for it to finish" });
+              again = stepsToRerun(def.nodes, steps);
+              recorded = recordedWorkflowRun(await readTrace(paths, from));
+              if (!recorded || recorded.workflow !== def.name) throw new ValidationError(`trace ${from} is not a run of workflow ${def.name}`);
+              if (!recorded.ended) throw new ValidationError("that run has not finished: Retry unfinished steps goes on from its saved progress");
+              rerunOf = { traceId: from, steps };
+            }
+            const task = recorded ? recorded.task : typeof body["task"] === "string" ? body["task"].trim() : "";
+            if (!task || task.length > 20_000) throw new ValidationError("task must be a non-empty string (≤ 20000 chars)");
+            const notes = parseStepNotes(body["notes"], recorded ? again : def.nodes.map((n) => n.id), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
             // Model and effort per node for this run only ("settings": { "<node>": { "model", "effort" } }).
             const overrides = parseNodeSettings(body["settings"], def.name, def.nodes);
             await dashboardBudget(); // budgets.json as it is now
@@ -561,7 +557,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
             if (resume && !(await prior.load())) throw new ValidationError(`no saved progress for workflow ${def.name} and this task: run it without resume`);
             // A resume goes on with the settings the run started with, so an agent file edited since cannot
             // quietly change the steps still to run; settings given now apply on top.
-            const settings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), overrides, resume ? await prior.loadSettings() : undefined);
+            const settings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), overrides, recorded ? recorded.settings : resume ? await prior.loadSettings() : undefined);
             const problems = checkNodeSettings(settings, (m) => forge.describeModel(m));
             if (problems.length) throw new ValidationError(`model settings: ${problems.join("; ")}`);
             const workflow = buildWorkflow(def, (name, nodeId) => applyNodeSettings(forge.agent(name), settings[nodeId]));
@@ -574,7 +570,17 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
               try {
                 const artifacts = fileArtifactStore({ root: paths.root, forgeDir: paths.forgeDir });
                 // A stopped run keeps its checkpoint: "Retry unfinished steps" goes on from it.
-                const r = await workflow.run(forge.runtime, task, { traceId, signal, checkpoint, artifacts, nodeSettings: settings, ...(def.concurrency ? { concurrency: def.concurrency } : {}) });
+                const r = await workflow.run(forge.runtime, task, {
+                  traceId,
+                  signal,
+                  // A re-run starts from the recorded steps that stay, and saves its progress like any run.
+                  checkpoint: recorded ? rerunCheckpoint(recorded, again, checkpoint) : checkpoint,
+                  artifacts,
+                  nodeSettings: settings,
+                  ...(def.concurrency ? { concurrency: def.concurrency } : {}),
+                  ...(Object.keys(notes).length ? { notes } : {}),
+                  ...(rerunOf ? { rerunOf } : {}),
+                });
                 if (r.status === "ok") await checkpoint.clear();
               } finally {
                 runningCheckpoints.delete(checkpoint.file);
@@ -582,7 +588,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
               }
             });
             started = true;
-            return sendJson(res, 202, { traceId, status: "started", ...(resume ? { resumed: true } : {}), settings });
+            return sendJson(res, 202, { traceId, status: "started", ...(resume ? { resumed: true } : {}), ...(rerunOf ? { rerun: again } : {}), settings });
           } finally {
             if (!started) active--;
           }
@@ -775,7 +781,7 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
         if (!/^[A-Za-z0-9_.-]+$/.test(id)) return sendJson(res, 400, { error: "invalid trace id" });
         // A run this dashboard started and is still going can be stopped from its trace page.
         const run = runsEnabled ? stoppable.get(id) : undefined;
-        return sendJson(res, 200, { ...(await api.trace(id)), ...(run ? (run.stopping ? { stopping: true } : { stoppable: true }) : {}) });
+        return sendJson(res, 200, { ...(await api.trace(id)), ...(run ? (run.stopping ? { stopping: true } : { stoppable: true }) : {}), runsEnabled });
       }
       if (p === "/api/evals") {
         const suite = url.searchParams.get("suite") || undefined;

@@ -23,6 +23,32 @@ export function appendJsonlSync(file: string, records: unknown | unknown[]): voi
   appendFileSync(file, lead + list.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
 }
 
+/**
+ * A file's first line, read in chunks: undefined while it has no newline yet (still being written),
+ * null when it runs past `max` bytes.
+ */
+export async function readFirstLine(file: string, max = 1024 * 1024): Promise<string | null | undefined> {
+  const fh = await open(file, "r");
+  try {
+    const chunks: Buffer[] = [];
+    const buf = Buffer.alloc(64 * 1024);
+    for (let at = 0; at < max; ) {
+      const { bytesRead } = await fh.read(buf, 0, buf.length, at);
+      if (!bytesRead) return undefined;
+      const nl = buf.subarray(0, bytesRead).indexOf(0x0a);
+      if (nl >= 0) {
+        chunks.push(Buffer.from(buf.subarray(0, nl)));
+        return Buffer.concat(chunks).toString("utf8");
+      }
+      chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+      at += bytesRead;
+    }
+    return null;
+  } finally {
+    await fh.close();
+  }
+}
+
 /** True when the file exists, is non-empty and its last byte is not a newline (a torn write). */
 async function endsMidLine(file: string): Promise<boolean> {
   let fh;

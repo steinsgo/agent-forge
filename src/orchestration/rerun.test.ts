@@ -1,0 +1,221 @@
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Io } from "../cli/format.js";
+import { main } from "../cli/main.js";
+import type { EventOf, ForgeEvent } from "../core/events.js";
+import type { StartRunResponse, TraceResponse } from "../dashboard/api-types.js";
+import { startDashboard, type DashboardHandle } from "../dashboard/server.js";
+import { ScriptedProvider } from "../providers/scripted.js";
+import { workspacePaths } from "../storage/workspace.js";
+import { readTrace } from "../tracing/recorder.js";
+import { parseStepNotes, recordedWorkflowRun, stepsToRerun } from "./rerun.js";
+
+// Running steps of a finished workflow run again (ROADMAP 149): the chosen steps and the ones after
+// them run; every other step's result — its text and its images — comes from the run's trace.
+
+const PROMOTE = `name: promote
+nodes:
+  - { id: draft, agent: assistant, prompt: "Write a post about: {{task}}" }
+  - { id: review, agent: assistant, deps: [draft], prompt: "Edit: {{draft}}" }
+  - { id: hashtags, agent: assistant, deps: [draft], prompt: "Hashtags for: {{draft}}" }
+  - id: cover
+    deps: [draft]
+    render: { template: cover, fields: { title: "{{task}}", kicker: Launch } }
+outputs:
+  - { node: review, label: Final post }
+  - { node: cover, type: image, label: Cover }
+`;
+
+let dir: string;
+let dash: DashboardHandle | undefined;
+beforeEach(async () => {
+  dir = await realpath(await mkdtemp(join(tmpdir(), "forge-rerun-")));
+  await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+  await writeFile(join(dir, ".forge", "workflows", "promote.yaml"), PROMOTE);
+});
+afterEach(async () => {
+  await dash?.close();
+  dash = undefined;
+  await rm(dir, { recursive: true, force: true });
+});
+function testIo(): Io & { stdout: string[]; stderr: string[] } {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  return { out: (s) => stdout.push(s), err: (s) => stderr.push(s), cwd: dir, env: {}, color: false, stdout, stderr };
+}
+interface RunJson {
+  status: string;
+  output: string;
+  traceId: string;
+  modelCalls: number;
+  nodes: Record<string, { status: string; restored?: boolean; artifacts?: { path: string }[] }>;
+}
+const run = async (...args: string[]): Promise<RunJson> => {
+  const io = testIo();
+  const code = await main(["workflow", "run", "promote", ...args, "--provider", "echo", "--json"], io);
+  if (code !== 0) throw new Error(io.stderr.join("\n"));
+  return JSON.parse(io.stdout.join("\n")) as RunJson;
+};
+const fails = async (...args: string[]): Promise<string> => {
+  const io = testIo();
+  expect(await main(["workflow", "run", "promote", ...args, "--provider", "echo"], io)).toBe(1);
+  return io.stderr.join("\n");
+};
+const start = (events: ForgeEvent[]) => events.find((e): e is EventOf<"workflow.start"> => e.type === "workflow.start");
+
+describe("forge workflow run --rerun", () => {
+  it("runs the step and the ones after it; the rest, images included, comes from the last run", async () => {
+    const first = await run("Spring launch");
+    expect(first.modelCalls).toBe(3);
+    const again = await run("Spring launch", "--rerun", "review", "--note", "review=shorter please");
+    expect(again.modelCalls).toBe(1);
+    expect(Object.entries(again.nodes).map(([id, n]) => [id, n.status, n.restored === true])).toEqual([
+      ["draft", "ok", true],
+      ["hashtags", "ok", true],
+      ["cover", "ok", true],
+      ["review", "ok", false],
+    ]);
+    expect(again.output).toBe("echo: Edit: echo: Write a post about: Spring launch\n\nNote for this run: shorter please");
+    // The cover was copied into the new trace, so pruning the first run does not take it away.
+    expect(again.nodes["cover"]?.artifacts?.[0]?.path).toBe(`${again.traceId}/cover.svg`);
+    expect(await readdir(join(dir, ".forge", "artifacts", again.traceId))).toEqual(["cover.svg"]);
+    const events = await readTrace(workspacePaths(dir), again.traceId);
+    expect(start(events)).toMatchObject({ rerunOf: { traceId: first.traceId, steps: ["review"] }, notes: { review: "shorter please" } });
+
+    // A re-run of the re-run: its restored steps carry their outputs, so nothing runs that need not.
+    const third = await run("Spring launch", "--rerun", "hashtags");
+    expect(third.modelCalls).toBe(1);
+    expect(third.output).toContain("Note for this run: shorter please"); // review was reused, note and all
+    // A step's dependents run again with it.
+    const fromDraft = await run("Spring launch", "--rerun", "draft");
+    expect(fromDraft.modelCalls).toBe(3);
+    expect(Object.values(fromDraft.nodes).every((n) => !n.restored)).toBe(true);
+  });
+
+  it("--trace picks the run (the task may be left out); mistakes are explained", async () => {
+    const first = await run("Spring launch");
+    await run("Spring launch", "--rerun", "review");
+    const picked = await run("--rerun", "hashtags", "--trace", first.traceId);
+    expect(picked.modelCalls).toBe(1);
+    expect(start(await readTrace(workspacePaths(dir), picked.traceId))?.rerunOf).toEqual({ traceId: first.traceId, steps: ["hashtags"] });
+
+    expect(await fails("Spring launch", "--rerun", "nope")).toContain('no step "nope" in this workflow (its steps: draft, review, hashtags, cover)');
+    expect(await fails("Other task", "--rerun", "review")).toContain("no recorded run of promote with this task (run it first, or pick one with --trace <id>)");
+    expect(await fails("Other task", "--rerun", "review", "--trace", first.traceId)).toContain("ran another task: leave the task out to use its own");
+    expect(await fails("Spring launch", "--rerun", "review", "--resume")).toContain("--rerun and --resume exclude each other");
+    expect(await fails("Spring launch", "--rerun", "review", "--note", "cover=darker")).toContain("cover is not an agent step of this workflow: it has no prompt to add a note to");
+    expect(await fails("Spring launch", "--rerun", "review", "--note", "hashtags=more")).toContain("hashtags does not run again in this re-run");
+    expect(await fails("Spring launch", "--trace", first.traceId)).toContain("--trace picks the run --rerun starts from");
+  });
+
+  it("a note works on a plain run too; an unfinished run and steps the trace has no output for are handled", async () => {
+    const noted = await run("Spring launch", "--note", "draft=mention the date");
+    expect(noted.output).toContain("Note for this run: mention the date");
+
+    // A trace without workflow.end: still going, or its process died — that is what --resume is for.
+    const file = join(dir, ".forge", "traces", `${noted.traceId}.jsonl`);
+    const lines = (await readFile(file, "utf8")).trimEnd().split("\n");
+    await writeFile(file, `${lines.filter((l) => !l.includes('"workflow.end"')).join("\n")}\n`);
+    expect(await fails("Spring launch", "--rerun", "review", "--trace", noted.traceId)).toContain("has not finished");
+
+    // An older trace whose step events carry no output, and whose runs are not in it: those steps run again.
+    const plain = await run("Autumn launch");
+    const old = join(dir, ".forge", "traces", `${plain.traceId}.jsonl`);
+    const stripped = (await readFile(old, "utf8"))
+      .trimEnd()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((e) => e["type"] !== "run.end")
+      .map((e) => (e["type"] === "workflow.node" ? { ...e, output: undefined } : e));
+    await writeFile(old, `${stripped.map((e) => JSON.stringify(e)).join("\n")}\n`);
+    const recorded = recordedWorkflowRun(await readTrace(workspacePaths(dir), plain.traceId));
+    expect(Object.keys(recorded?.nodes ?? {})).toEqual([]);
+    expect((await run("--rerun", "hashtags", "--trace", plain.traceId)).modelCalls).toBe(3);
+  });
+});
+
+describe("re-run helpers", () => {
+  it("adds the steps after the chosen ones, in the workflow's order", () => {
+    const nodes = [{ id: "a" }, { id: "b", deps: ["a"] }, { id: "c", deps: ["a"] }, { id: "d", deps: ["b"] }, { id: "e", deps: ["d", "c"] }];
+    expect(stepsToRerun(nodes, ["b"])).toEqual(["b", "d", "e"]);
+    expect(stepsToRerun(nodes, ["c", "a"])).toEqual(["a", "b", "c", "d", "e"]);
+    expect(() => stepsToRerun(nodes, [])).toThrow(/at least one step/);
+  });
+
+  it("notes are plain text for agent steps that run", () => {
+    const agents = new Set(["a", "b"]);
+    expect(parseStepNotes({ a: "  shorter  ", b: " " }, ["a", "b"], agents)).toEqual({ a: "shorter" });
+    expect(() => parseStepNotes({ a: 3 }, ["a"], agents)).toThrow(/must be text/);
+    expect(() => parseStepNotes({ a: "x".repeat(2001) }, ["a"], agents)).toThrow(/longer than 2000/);
+    expect(() => parseStepNotes({ z: "x" }, ["a"], agents)).toThrow("z is not an agent step of this workflow");
+    expect(() => parseStepNotes(["a"], ["a"], agents)).toThrow(/must be an object/);
+  });
+});
+
+describe("re-running a step from the dashboard", () => {
+  it("POST …/runs with rerun runs that step again from the trace, with its note", async () => {
+    await mkdir(join(dir, ".forge", "agents"), { recursive: true });
+    for (const name of ["writer", "editor", "tagger"]) {
+      await writeFile(join(dir, ".forge", "agents", `${name}.md`), `---\nname: ${name}\ntools: []\nskills: false\nmemory: false\n---\n[${name}] Do your part.\n`);
+    }
+    await writeFile(
+      join(dir, ".forge", "workflows", "post.yaml"),
+      "name: post\nnodes:\n  - { id: draft, agent: writer }\n  - { id: review, agent: editor, deps: [draft] }\n  - { id: tags, agent: tagger, deps: [draft] }\noutputs:\n  - review\n",
+    );
+    const calls: string[] = [];
+    const provider = new ScriptedProvider(async (req) => {
+      const agent = /^\[(\w+)\]/.exec(req.system[0]?.text ?? "")?.[1] ?? "?";
+      calls.push(agent);
+      const last = req.messages.at(-1);
+      const text = typeof last?.content === "string" ? last.content : JSON.stringify(last?.content);
+      return `${agent}: ${text.includes("Note for this run: warmer") ? "warmer version" : "first version"}`;
+    });
+    dash = await startDashboard({ root: dir, port: 0, userSkills: false, runs: { provider } } as never);
+    const headers = { "content-type": "application/json", "x-forge-token": dash.token };
+    const post = (body: unknown) => fetch(`${dash!.url}/api/workflows/post/runs`, { method: "POST", headers, body: JSON.stringify(body) });
+    const finished = async (traceId: string) => {
+      for (let i = 0; i < 300; i++) {
+        const t = (await (await fetch(`${dash!.url}/api/traces/${traceId}`)).json()) as TraceResponse;
+        if (t.events.some((e) => e.type === "workflow.end") && !t.stoppable) return t;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      throw new Error("the run did not finish");
+    };
+
+    const first = (await (await post({ task: "Launch day" })).json()) as StartRunResponse;
+    await finished(first.traceId);
+    expect(calls.sort()).toEqual(["editor", "tagger", "writer"]);
+    calls.length = 0;
+
+    const res = await post({ rerun: { trace: first.traceId, steps: ["review"] }, notes: { review: "warmer" } });
+    expect(res.status).toBe(202);
+    const again = (await res.json()) as StartRunResponse;
+    expect(again.rerun).toEqual(["review"]);
+    const t = await finished(again.traceId);
+    expect(calls).toEqual(["editor"]);
+    expect(t.events.find((e) => e.type === "workflow.start")).toMatchObject({ task: "Launch day", rerunOf: { traceId: first.traceId, steps: ["review"] }, notes: { review: "warmer" } });
+    expect(t.events.find((e) => e.type === "workflow.node" && e.node === "review" && e.status === "ok")).toMatchObject({ output: "editor: warmer version" });
+    // The page offers "Run … again" only where the dashboard can start runs; a read-only one shows the command.
+    expect(t.runsEnabled).toBe(true);
+    const readOnly = await startDashboard({ root: dir, port: 0 });
+    try {
+      expect(((await (await fetch(`${readOnly.url}/api/traces/${again.traceId}`)).json()) as TraceResponse).runsEnabled).toBe(false);
+    } finally {
+      await readOnly.close();
+    }
+
+    const bad = async (body: unknown) => {
+      const r = await post(body);
+      return { status: r.status, error: ((await r.json()) as { error: string }).error };
+    };
+    expect(await bad({ rerun: { trace: first.traceId, steps: ["nope"] } })).toEqual({ status: 400, error: 'no step "nope" in this workflow (its steps: draft, review, tags)' });
+    expect(await bad({ rerun: { trace: first.traceId, steps: ["review"] }, notes: { tags: "x" } })).toEqual({ status: 400, error: "tags does not run again in this re-run: a note for it would not be read" });
+    expect(await bad({ rerun: { trace: "../../etc/passwd", steps: ["review"] } })).toEqual({ status: 400, error: 'rerun must be { "trace": "<trace id>", "steps": ["<step>", …] }' });
+    expect(await bad({ rerun: { trace: "trace_missing", steps: ["review"] } })).toEqual({ status: 400, error: "trace trace_missing is not a run of workflow post" });
+    expect(await bad({ rerun: { trace: first.traceId, steps: ["review"] }, resume: true })).toEqual({ status: 400, error: "rerun and resume exclude each other" });
+    // Without the control token, nothing runs.
+    expect((await fetch(`${dash.url}/api/workflows/post/runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ rerun: { trace: first.traceId, steps: ["review"] } }) })).status).toBe(403);
+  });
+});

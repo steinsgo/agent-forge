@@ -107,6 +107,10 @@ export type ForgeEventBody =
        * `saved` marks settings a resumed run took from its saved progress. Absent in older traces.
        */
       settings?: Record<string, { model: string; effort?: Effort; overridden?: ("model" | "effort")[]; saved?: true }>;
+      /** A re-run of steps of an earlier run: that run's trace and the steps asked for (the ones after them ran again too). */
+      rerunOf?: { traceId: string; steps: string[] };
+      /** Notes added to steps' prompts for this run only. */
+      notes?: Record<string, string>;
     }
   | {
       type: "workflow.node";

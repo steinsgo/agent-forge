@@ -2,7 +2,7 @@ import { readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { EventBus, ForgeEvent, RunStatus } from "../core/events.js";
 import type { Usage } from "../core/types.js";
-import { appendJsonlSync, readJsonl } from "../storage/jsonl.js";
+import { appendJsonlSync, readFirstLine, readJsonl } from "../storage/jsonl.js";
 import type { WorkspacePaths } from "../storage/workspace.js";
 
 /** One line in `.forge/runs.jsonl`, written when a run ends. */
@@ -113,6 +113,24 @@ export async function listRuns(paths: WorkspacePaths, opts: { limit?: number; ro
   let runs = (await readJsonl<RunSummary>(paths.runsFile)).reverse();
   if (opts.rootOnly) runs = runs.filter((r) => !r.parentRunId);
   return opts.limit !== undefined ? runs.slice(0, opts.limit) : runs;
+}
+
+/**
+ * The newest trace of a run of `workflow` with exactly `task` (a workflow run's trace starts with its
+ * `workflow.start`); only the `limit` most recently written traces are looked at.
+ */
+export async function findWorkflowTrace(paths: WorkspacePaths, workflow: string, task: string, limit = 500): Promise<string | undefined> {
+  for (const t of (await listTraces(paths)).slice(0, limit)) {
+    const line = await readFirstLine(traceFile(paths, t.traceId)).catch(() => undefined);
+    if (!line) continue;
+    try {
+      const e = JSON.parse(line) as { type?: unknown; workflow?: unknown; task?: unknown };
+      if (e.type === "workflow.start" && e.workflow === workflow && e.task === task) return t.traceId;
+    } catch {
+      // not an event: not this run
+    }
+  }
+  return undefined;
 }
 
 export interface TraceInfo {

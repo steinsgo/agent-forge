@@ -93,6 +93,31 @@ usual checkpoint rules. API: `POST /api/traces/<trace id>/stop` (control token
 required) answers 202 `stopping`, then 200 `stopping` or `not running` — asking
 twice is harmless. Runs started from a terminal are stopped there (Ctrl-C).
 
+**Running a step again.** A finished run whose cover or edit you want redone does
+not have to start over. On its trace page, each step's header has **Run <step>
+again…** with an optional note ("a darker background", "shorter"); it starts a
+new run in which that step and the steps that depend on it run again, while
+every other step's result — its text and its images — is taken from this run's
+trace, without a model call. The note is added to that step's prompt for this
+run only (`Note for this run: …`). The new trace says what it is a re-run of,
+which steps were asked for and how many notes it carries; a re-run can itself be
+re-run. From a terminal:
+
+```bash
+forge workflow run promote "Spring launch" --rerun cover-spec --note cover-spec='a darker background'
+forge workflow run promote --trace trace_… --rerun review     # a specific run; its task is used
+```
+
+`--rerun` takes the newest finished run of that workflow and task (`--trace`
+picks one); it refuses a run that has not finished (that is what `--resume` is
+for). `--note step=text` also works on a plain run. A re-run keeps the model
+settings its run started with (set others with `--node-model` /
+`--node-effort`), saves its progress like any run, and copies the reused images
+into its own trace. A step whose output an older trace does not have runs again.
+API: `POST /api/workflows/<name>/runs` with `{"rerun": {"trace": "<id>",
+"steps": ["review"]}, "notes": {"review": "…"}}` (the task comes from the trace).
+A read-only dashboard shows the command instead of the button.
+
 A step that failed with a **temporary error on the model API's side** is marked
 so (`errorCode: "backend_transient"` in the node result, "temporary API error"
 in the dashboard). Agent CLIs report these: Claude Code's `API Error: The

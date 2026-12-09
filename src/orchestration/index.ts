@@ -6,3 +6,4 @@ export * from "./checkpoint.js";
 export * from "./artifacts.js";
 export * from "./cover.js";
 export * from "./node-settings.js";
+export * from "./rerun.js";
