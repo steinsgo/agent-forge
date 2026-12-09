@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describeFileError } from "../storage/workspace.js";
 import { ValidationError } from "../core/errors.js";
+import { newId } from "../core/ids.js";
 import { Forge, type ForgeOptions } from "../forge.js";
 import { fileArtifactStore } from "../orchestration/artifacts.js";
 import { checkpointPath, fileCheckpoint, listCheckpoints } from "../orchestration/checkpoint.js";
@@ -131,7 +132,7 @@ export const workflowCommand: Command = {
       if (args.values["trace"] !== undefined && !rerunning) throw new ValidationError("--trace picks the run --rerun or --edit starts from");
       if (rerunning && args.values["resume"]) throw new ValidationError("--rerun / --edit and --resume exclude each other: --resume finishes a run that stopped, --rerun and --edit start from a finished one");
       if (givenPairs.length && (rerunning || args.values["resume"])) throw new ValidationError("--given is for a new run (in a re-run, --edit gives a step your text)");
-      const given = parseGiven(givenPairs.length ? Object.fromEntries(givenPairs) : undefined, def.nodes);
+      let given = parseGiven(givenPairs.length ? Object.fromEntries(givenPairs) : undefined, def.nodes);
       let task = taskParts.join(" ").trim();
       let recorded: RecordedWorkflowRun | undefined;
       let rerunTrace: string | undefined;
@@ -149,9 +150,11 @@ export const workflowCommand: Command = {
         if (!recorded.ended) throw new ValidationError(`the run in trace ${rerunTrace} has not finished (or its process stopped without a word): --resume goes on from its saved progress`);
         checkEditsRestorable(edits, def.nodes, recorded);
         task = recorded.task;
-        // Another run of this task stopped part-way: re-running would replace its saved progress.
-        const saved = await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).load();
-        if (saved && Object.values(saved).some((n) => n.status !== "ok")) {
+        // Another run of this task stopped part-way: re-running would replace its saved progress. The run being
+        // re-run may own that progress itself (a failed run whose text is fixed by hand): it is replaced then.
+        const cp = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task });
+        const saved = await cp.load();
+        if (saved && Object.values(saved).some((n) => n.status !== "ok") && (await cp.loadTraceId()) !== rerunTrace) {
           throw new ValidationError(`a run of ${def.name} with this task stopped part-way and its progress is saved: finish it first (--resume), then re-run steps`);
         }
       }
@@ -164,6 +167,8 @@ export const workflowCommand: Command = {
       const agentSteps = new Set(def.nodes.filter((n) => n.agent).map((n) => n.id));
       // A resume adds again the notes its run started with (they are saved with its progress).
       const savedNotes = args.values["resume"] && task ? await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).loadNotes() : undefined;
+      // …and the text it was given for steps (those steps still do not run).
+      if (args.values["resume"] && task) given = (await fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task }).loadGiven()) ?? given;
       const notes = savedNotes ?? parseStepNotes(Object.fromEntries(notePairs), recorded ? again : def.nodes.map((n) => n.id).filter((id) => given[id] === undefined), agentSteps);
       const checkpointFile = action === "run" && task ? checkpointPath(paths.forgeDir, def.name, task) : undefined;
       // A resume goes on with the settings the run started with (an agent file edited since does not change them).
@@ -194,7 +199,9 @@ export const workflowCommand: Command = {
       if (!task) throw new ValidationError('workflow run needs a task, e.g. forge workflow run report "Q3 churn"');
       const concurrency = Number(args.values["concurrency"] ?? def.concurrency ?? 4);
       if (!Number.isInteger(concurrency) || concurrency < 1) throw new ValidationError("--concurrency must be a positive integer");
-      const saving = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task, settings, ...(Object.keys(notes).length ? { notes } : {}) });
+      // The run's trace is chosen now: it is saved with the progress (a later --edit of this run may replace it).
+      const traceId = newId("trace");
+      const saving = fileCheckpoint(checkpointPath(paths.forgeDir, def.name, task), { workflow: def.name, task, settings, traceId, ...(Object.keys(notes).length ? { notes } : {}), ...(Object.keys(given).length ? { given } : {}) });
       if (!args.values["resume"]) await saving.clear();
       // A re-run starts from the recorded steps that stay; it saves its own progress like any run.
       const checkpoint = recorded ? rerunCheckpoint(recorded, again, saving, edits) : saving;
@@ -208,6 +215,7 @@ export const workflowCommand: Command = {
       const changed = Object.entries(settings).filter(([, s]) => s.overridden?.length);
       if (changed.length) io.err(`for this run: ${changed.map(([id, s]) => `${id} → ${describeSettings(s)}`).join(", ")}`);
       const r = await wf.run(forge.runtime, task, {
+        traceId,
         concurrency,
         checkpoint,
         nodeSettings: settings,

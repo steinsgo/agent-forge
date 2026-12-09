@@ -12,6 +12,10 @@ export interface FileCheckpoint extends WorkflowCheckpoint {
   loadSettings(): Promise<Record<string, unknown> | undefined>;
   /** Notes the saved run added to steps' prompts: a resume goes on with them. */
   loadNotes(): Promise<Record<string, string> | undefined>;
+  /** Text the saved run was given for steps (they did not run): a resume gives it again. */
+  loadGiven(): Promise<Record<string, string> | undefined>;
+  /** The trace of the run whose progress this is (absent in checkpoints written before it was kept). */
+  loadTraceId(): Promise<string | undefined>;
 }
 
 interface CheckpointDoc {
@@ -23,13 +27,20 @@ interface CheckpointDoc {
   settings?: Record<string, ResolvedNodeSettings>;
   /** Notes added to steps' prompts for this run: a resume adds them again. */
   notes?: Record<string, string>;
+  /** Text given for steps of this run (they do not run): a resume gives it again. */
+  given?: Record<string, string>;
+  /** The trace of the run that saved this progress. */
+  traceId?: string;
 }
 
 /**
  * JSON checkpoint for one (workflow, task) pair. A file written for a different
  * workflow or task is ignored on load, so a resume never mixes up jobs.
  */
-export function fileCheckpoint(file: string, meta: { workflow: string; task: string; settings?: Record<string, ResolvedNodeSettings>; notes?: Record<string, string> }): FileCheckpoint {
+export function fileCheckpoint(
+  file: string,
+  meta: { workflow: string; task: string; settings?: Record<string, ResolvedNodeSettings>; notes?: Record<string, string>; given?: Record<string, string>; traceId?: string },
+): FileCheckpoint {
   const read = async (): Promise<CheckpointDoc | undefined> => {
     try {
       const doc = JSON.parse(await readFile(file, "utf8")) as CheckpointDoc;
@@ -53,10 +64,29 @@ export function fileCheckpoint(file: string, meta: { workflow: string; task: str
       const out = Object.fromEntries(Object.entries(notes).filter(([, v]) => typeof v === "string" && v.length <= 2000));
       return Object.keys(out).length ? out : undefined;
     },
+    async loadGiven() {
+      const given = (await read())?.given;
+      if (!given || typeof given !== "object" || Array.isArray(given)) return undefined;
+      const out: Record<string, string> = Object.create(null) as Record<string, string>;
+      for (const [k, v] of Object.entries(given)) if (typeof v === "string" && v.trim() && v.length <= 100_000) out[k] = v;
+      return Object.keys(out).length ? out : undefined;
+    },
+    async loadTraceId() {
+      const id = (await read())?.traceId;
+      return typeof id === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(id) ? id : undefined;
+    },
     async save(nodes) {
       await mkdir(dirname(file), { recursive: true });
-      const { settings, notes, ...rest } = meta;
-      const doc: CheckpointDoc = { ...rest, savedAt: new Date().toISOString(), nodes, ...(settings ? { settings } : {}), ...(notes && Object.keys(notes).length ? { notes } : {}) };
+      const { settings, notes, given, traceId, ...rest } = meta;
+      const doc: CheckpointDoc = {
+        ...rest,
+        savedAt: new Date().toISOString(),
+        nodes,
+        ...(settings ? { settings } : {}),
+        ...(notes && Object.keys(notes).length ? { notes } : {}),
+        ...(given && Object.keys(given).length ? { given } : {}),
+        ...(traceId ? { traceId } : {}),
+      };
       await writeFileAtomic(file, JSON.stringify(doc, null, 2));
     },
     async clear() {

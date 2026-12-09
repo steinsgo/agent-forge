@@ -98,9 +98,12 @@ rewritten, edit it instead of asking a model again: `forge workflow run promote
 "Spring launch" --edit review=@post.md` (or `review=inline text`; `--trace <id>`
 picks the run) starts a new run in which `review` keeps your text, the steps
 after it run again — a cover or cards drawn from your text — and every other
-result is reused. Only agent steps' text can be edited; a step that comes after
-one you edit cannot be edited in the same run, and editing a step while a step
-before it runs again (`--rerun`) is refused (the edit would be thrown away). On
+result is reused. Only agent steps' text can be edited; several steps can be
+edited at once (each keeps its text, also one after another edited step), but
+editing a step while a step before it runs again (`--rerun`), or while a step
+before it did not finish in that run, is refused (the edit would be thrown
+away). A failed run can be fixed this way too: an edit or re-run from the run
+whose progress is saved replaces that progress. On
 the dashboard, each text output an agent step made has **Edit <step>'s text…**
 on a finished run's Final outputs card (with `--allow-runs`; a read-only
 dashboard shows the command); `forge mcp serve` takes `edits: { step: text }` in
@@ -112,8 +115,10 @@ the run instead of having a step write it: `forge workflow run promote "Spring
 launch" --given draft=@my-draft.md` (inline text too). That agent step does not
 run — its output is your text ("given by hand" in the trace) — and the steps
 after it work from it: the editor edits your draft, the cover and cards are
-drawn from it. Any agent step can be given (only for a new run; a re-run takes
-`--edit`). The dashboard's run form has **Start from your own text** (pick the
+drawn from it — whatever the steps before it do (it is not skipped when one of
+them fails, nor by its `when`). Any agent step can be given (only for a new run;
+a re-run takes `--edit`); the text is saved with the run's progress, so
+`--resume` and the dashboard's Retry give it again. The dashboard's run form has **Start from your own text** (pick the
 step, paste the text), and `forge mcp serve` takes `given: { step: text }`.
 
 **Running a step again.** A finished run whose cover or edit you want redone does

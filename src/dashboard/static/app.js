@@ -1247,6 +1247,7 @@ function finishedNotice(msg) {
   noticed.add(traceId);
   if (page?.traceId === traceId) return; // that page shows it already
   const ok = msg.status === "ok";
+  const stopped = msg.status === "stopped" || msg.status === "aborted";
   const name = isWorkflow ? l.workflow : l.agent ?? "agent";
   const href = isWorkflow ? outputsHref(traceId) : traceHref(traceId);
   let box = document.querySelector(".notices");
@@ -1257,9 +1258,10 @@ function finishedNotice(msg) {
   const close = h("button", { class: "notice-close", type: "button", "aria-label": "Dismiss" }, "×");
   const item = h(
     "div",
-    { class: ["notice", ok ? "tone-good" : "tone-critical"] },
-    h("span", { class: "chip-dot", "aria-hidden": "true" }, icon(ok ? "check" : "cross")),
-    h("span", { class: "notice-text" }, h("strong", null, name), ok ? " finished" : msg.status === "stopped" ? " stopped" : " ended with an error", l.task ? h("span", { class: "muted" }, ` · ${truncate(l.task, 60)}`) : null),
+    { class: ["notice", ok ? "tone-good" : stopped ? "tone-neutral" : "tone-critical"] },
+    h("span", { class: "chip-dot", "aria-hidden": "true" }, icon(ok ? "check" : stopped ? "pause" : "cross")),
+    // A workflow that was stopped ends "stopped"; an agent run, "aborted".
+    h("span", { class: "notice-text" }, h("strong", null, name), ok ? " finished" : msg.status === "stopped" || msg.status === "aborted" ? " stopped" : " ended with an error", l.task ? h("span", { class: "muted" }, ` · ${truncate(l.task, 60)}`) : null),
     // A workflow's link lands on its Final outputs card when it declares outputs (on the trace otherwise).
     h("a", { href, onclick: () => item.remove() }, "Open →"),
     close,

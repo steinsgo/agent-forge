@@ -192,12 +192,15 @@ describe("re-runs after the review (R17)", () => {
     expect(start(await readTrace(workspacePaths(dir), picked.traceId))?.rerunOf?.traceId).toBe(third.traceId);
   });
 
-  it("does not replace the saved progress of a run of the task that stopped part-way", async () => {
-    // The promo template's cover step fails offline: that run ends, and its progress is saved for a resume.
+  it("does not replace the saved progress of another run of the task that stopped part-way", async () => {
+    const earlier = await run("Spring launch");
+    // The promo template's cover step fails offline: that later run ends, and its progress is saved for a resume.
     const io = testIo();
     expect(await main(["init", "--template", "promo", "--force"], io)).toBe(0);
     expect(await main(["workflow", "run", "promote", "Spring launch", "--provider", "echo"], testIo())).toBe(1);
-    expect(await fails("Spring launch", "--rerun", "review")).toContain("a run of promote with this task stopped part-way and its progress is saved: finish it first (--resume), then re-run steps");
+    expect(await fails("--trace", earlier.traceId, "--rerun", "review")).toContain("a run of promote with this task stopped part-way and its progress is saved: finish it first (--resume), then re-run steps");
+    // From the run that owns that progress, a re-run replaces it (R20): the refusal is not given.
+    expect(await fails("Spring launch", "--rerun", "review")).not.toContain("stopped part-way");
   });
 });
 
@@ -493,5 +496,82 @@ describe("a new run from your own text (ROADMAP 168)", () => {
     } finally {
       await forge.close();
     }
+  });
+});
+
+describe("hand-written text after the review (R20)", () => {
+  const finishedIn = async (traceId: string) => {
+    for (let i = 0; i < 300; i++) {
+      const t = (await (await fetch(`${dash!.url}/api/traces/${traceId}`)).json()) as TraceResponse;
+      if (t.events.some((e) => e.type === "workflow.end") && !t.stoppable) return t;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error("the run did not finish");
+  };
+
+  it("given text survives a failed step and the dashboard's Retry (it used to be replaced by the model's)", async () => {
+    let calls = 0;
+    const provider = new ScriptedProvider(() => {
+      calls++;
+      if (calls === 1) throw new Error("the model is overloaded");
+      return "the model's answer";
+    });
+    dash = await startDashboard({ root: dir, port: 0, userSkills: false, runs: { provider } } as never);
+    const headers = { "content-type": "application/json", "x-forge-token": dash.token };
+    const post = async (body: unknown) => (await (await fetch(`${dash!.url}/api/workflows/promote/runs`, { method: "POST", headers, body: JSON.stringify(body) })).json()) as StartRunResponse & { error?: string };
+    const first = await finishedIn((await post({ task: "Launch day", given: { review: "MY FINAL POST" } })).traceId);
+    // The draft failed; the given review does not depend on it: it is the final post already.
+    expect(first.events.find((e) => e.type === "workflow.node" && e.node === "review" && e.status === "ok")).toMatchObject({ detail: "given by hand", output: "MY FINAL POST" });
+    const retry = await finishedIn((await post({ task: "Launch day", resume: true })).traceId);
+    expect((retry.events.find((e) => e.type === "workflow.start") as EventOf<"workflow.start">).given).toEqual(["review"]);
+    const review = retry.events.filter((e) => e.type === "workflow.node" && e.node === "review" && e.status === "ok").at(-1);
+    expect(review).toMatchObject({ output: "MY FINAL POST" });
+    expect(retry.runs.map((r) => r.task).some((t) => t.startsWith("Edit:"))).toBe(false); // the review never ran
+  });
+
+  it("given text is applied even when the step's condition is false", async () => {
+    await writeFile(join(dir, ".forge", "workflows", "gate.yaml"), 'name: gate\nnodes:\n  - { id: check, agent: assistant }\n  - { id: write, agent: assistant, deps: [check], when: { node: check, contains: "NEVER" } }\noutputs: [write]\n');
+    const io = testIo();
+    expect(await main(["workflow", "run", "gate", "x", "--given", "write=Written by hand", "--provider", "echo", "--json"], io)).toBe(0);
+    expect((JSON.parse(io.stdout.join("\n")) as RunJson).output).toBe("Written by hand");
+  });
+
+  it("a check that fails before the run starts saves its progress, so --resume reuses what a re-run restored", async () => {
+    await mkdir(join(dir, "assets"), { recursive: true });
+    await writeFile(join(dir, "assets", "logo.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
+    await writeFile(join(dir, ".forge", "workflows", "logo.yaml"), 'name: logo\nnodes:\n  - { id: draft, agent: assistant }\n  - { id: review, agent: assistant, deps: [draft] }\n  - id: cards\n    deps: [review]\n    render: { template: cards, from: review, fields: { logo: assets/logo.svg } }\noutputs: [review, { node: cards, type: image }]\n');
+    const go = async (...args: string[]) => {
+      const io = testIo();
+      const code = await main(["workflow", "run", "logo", ...args, "--provider", "echo", "--json"], io);
+      return { code, out: io.stdout.length ? (JSON.parse(io.stdout.join("\n")) as RunJson) : undefined, err: io.stderr.join("\n") };
+    };
+    expect((await go("Spring")).code).toBe(0);
+    await rm(join(dir, "assets", "logo.svg"));
+    const edited = await go("Spring", "--edit", "review=- my point\n- another");
+    expect(edited.code).toBe(1);
+    expect(edited.out?.modelCalls).toBe(0);
+    expect(edited.err).toContain("progress saved — rerun with --resume to skip the 2 finished node(s)");
+    await writeFile(join(dir, "assets", "logo.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>');
+    const resumed = await go("Spring", "--resume");
+    expect(resumed.code).toBe(0);
+    expect(resumed.out?.modelCalls).toBe(0); // draft restored, review keeps the edit, cards drawn
+    expect(resumed.out?.output).toBe("- my point\n- another");
+  });
+
+  it("a failed run can be fixed by an edit from that run (its saved progress is replaced), and the edit stays marked later", async () => {
+    await writeFile(join(dir, ".forge", "workflows", "spec.yaml"), "name: spec\nnodes:\n  - { id: spec, agent: assistant }\n  - { id: cover, deps: [spec], render: { template: cover, from: spec } }\n  - { id: tags, agent: assistant }\noutputs: [{ node: cover, type: image }]\n");
+    const failed = testIo();
+    expect(await main(["workflow", "run", "spec", "Spring", "--provider", "echo", "--json"], failed)).toBe(1); // the echo is no cover JSON
+    const failedTrace = (JSON.parse(failed.stdout.join("\n")) as RunJson).traceId;
+    const fixed = testIo();
+    expect(await main(["workflow", "run", "spec", "--trace", failedTrace, "--edit", 'spec={"title": "Spring"}', "--provider", "echo", "--json"], fixed)).toBe(0);
+    const fixedRun = JSON.parse(fixed.stdout.join("\n")) as RunJson;
+    expect(fixedRun.status).toBe("ok");
+    expect(await readdir(join(dir, ".forge", "checkpoints")).catch(() => [])).toEqual([]);
+    // A re-run of another step keeps the edited text marked as written by hand.
+    const later = testIo();
+    expect(await main(["workflow", "run", "spec", "--trace", fixedRun.traceId, "--rerun", "tags", "--provider", "echo", "--json"], later)).toBe(0);
+    const events = await readTrace(workspacePaths(dir), (JSON.parse(later.stdout.join("\n")) as RunJson).traceId);
+    expect(events.find((e) => e.type === "workflow.node" && e.node === "spec")).toMatchObject({ status: "ok", detail: "edited by hand" });
   });
 });

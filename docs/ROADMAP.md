@@ -859,6 +859,18 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       outputs (a workflow) or its trace; it goes after 20 s or on ×. Edits and given text: "Edit…" is offered on
       text given by hand too, and an edit whose earlier steps did not finish in that run is refused (that step
       would run again and the edit would be lost). Checked in the Chromium e2e with a slow scripted provider.
+- [x] 170. Fix the twentieth review (an independent read of 165–169: 7 findings, each reproduced with a script).
+      High: text given by hand was replaced by the model's on Retry / `--resume` (it was not saved with the
+      progress, and a step whose input failed was skipped before its text applied) and dropped by a `when` —
+      now saved in the checkpoint and given again on a resume, applied whatever the step's inputs or condition
+      do. Medium: a pre-run check that failed after a re-run restored steps advised `--resume` with nothing
+      saved, and the dashboard's Retry then failed — that progress is now saved; "Edit…" on a failed run was
+      always refused (another run's progress) — the checkpoint now names its run's trace, and an edit or re-run
+      from that very run replaces its progress. Low: text written by hand lost its marker (and its Edit control)
+      in later re-runs, and a resumed given step was labelled "edited" (`NodeResult.byHand: "edited" | "given"`,
+      kept in recorded runs); `forge mcp serve`'s "ran again" left out steps that had not finished before; the
+      docs said edited steps could not follow one another (they can); a stopped agent run's notice said "error".
+      Nothing found for `__proto__`-style ids, size limits, `workflowFileProblems` paths or the notice's targeting.
 
 ## Later / ideas
 

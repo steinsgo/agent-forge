@@ -48,6 +48,8 @@ export function recordedWorkflowRun(events: readonly ForgeEvent[]): RecordedWork
       ...(e.nodeRunId ? { runId: e.nodeRunId } : {}),
       ...(e.artifacts?.length ? { artifacts: e.artifacts } : {}),
       ...(e.unattached?.length ? { unattached: e.unattached } : {}),
+      // Text written by hand stays marked as such when a later re-run reuses it.
+      ...(e.detail === "edited by hand" ? { byHand: "edited" as const } : e.detail === "given by hand" ? { byHand: "given" as const } : {}),
     };
   }
   return {
@@ -143,7 +145,7 @@ export function rerunCheckpoint(recorded: RecordedWorkflowRun, again: readonly s
   // An edited step is restored with the text written for it, as if it had answered that.
   for (const [id, text] of Object.entries(edits)) {
     const prev = recorded.nodes[id];
-    kept[id] = { status: "ok", output: text, edited: true, attempts: 0, durationMs: 0, ...(prev?.artifacts?.length ? { artifacts: prev.artifacts } : {}) };
+    kept[id] = { status: "ok", output: text, byHand: "edited", attempts: 0, durationMs: 0, ...(prev?.artifacts?.length ? { artifacts: prev.artifacts } : {}) };
   }
   return { load: async () => structuredClone(kept), save: (nodes) => saveTo.save(nodes) };
 }

@@ -127,8 +127,8 @@ export interface NodeResult {
   status: NodeStatus;
   /** True when the result came from a checkpoint instead of a fresh run. */
   restored?: boolean;
-  /** The output was written by hand for this run (a re-run with an edit), not by the step. */
-  edited?: boolean;
+  /** The output was written by hand, not by the step: edited in a re-run, or given for a new run. */
+  byHand?: "edited" | "given";
   output?: string;
   error?: string;
   /** With "error": the error's code; `backend_transient` means running the node again usually works. */
@@ -177,7 +177,8 @@ export interface WorkflowRunOptions {
   rerunOf?: { traceId: string; steps: string[]; edited?: string[] };
   /**
    * Agent steps whose text is given for this run (a writer's own draft): when its turn comes, such a step
-   * does not run — its output is this text (`edited`, "given by hand"). Recorded on `workflow.start`.
+   * does not run — its output is this text (`byHand: "given"`), whatever its inputs did. Recorded on
+   * `workflow.start` and saved with the run's progress, so a resume gives it again.
    */
   given?: Record<string, string>;
 }
@@ -275,9 +276,9 @@ export class Workflow {
     const shown = new Set(this.outputs.flatMap((o) => [o.node, ...o.fallback]));
     const emit = (node: string, status: "start" | "ok" | "error" | "skipped", extra: { detail?: string; errorCode?: string; nodeRunId?: string; result?: NodeResult } = {}) => {
       const r = extra.result;
-      const output = r && (shown.has(node) || r.restored || r.edited || this.nodes.get(node)?.fn !== undefined) ? r.output : undefined;
+      const output = r && (shown.has(node) || r.restored || r.byHand || this.nodes.get(node)?.fn !== undefined) ? r.output : undefined;
       // Restored and hand-written outputs are kept whole: a later re-run reads them from this trace.
-      const cap = r?.restored || r?.edited ? Number.POSITIVE_INFINITY : EVENT_OUTPUT_MAX;
+      const cap = r?.restored || r?.byHand ? Number.POSITIVE_INFINITY : EVENT_OUTPUT_MAX;
       events.emit({
         type: "workflow.node",
         workflow: this.name,
@@ -307,11 +308,30 @@ export class Workflow {
         }
         results[id] = { ...prev, ...(artifacts ? { artifacts } : {}), restored: true };
         pending.delete(id);
-        emit(id, "ok", { detail: prev.edited ? "edited by hand" : "restored from checkpoint", ...(prev.runId ? { nodeRunId: prev.runId } : {}), result: results[id] });
+        emit(id, "ok", { detail: prev.byHand ? `${prev.byHand} by hand` : "restored from checkpoint", ...(prev.runId ? { nodeRunId: prev.runId } : {}), result: results[id] });
       }
     }
+    let saving: Promise<void> = Promise.resolve();
+    let checkpointError: string | undefined;
+    const persist = () => {
+      if (!opts.checkpoint) return;
+      const snapshot = structuredClone(results);
+      const cp = opts.checkpoint;
+      saving = saving
+        .then(() => cp.save(snapshot))
+        .then(
+          () => {
+            checkpointError = undefined;
+          },
+          (err: unknown) => {
+            checkpointError = errorMessage(err);
+            events.emit({ type: "log", level: "warn", message: `workflow ${this.name}: checkpoint save failed: ${checkpointError}` });
+          },
+        );
+    };
     // What would fail later is said now, before any step spends anything: the run ends here, every step to
-    // run marked (the failing ones with the reason, the others not started). No progress is saved.
+    // run marked (the failing ones with the reason, the others not started). The progress is saved like any
+    // failed run's, so a resume (once the cause is fixed) reuses what was restored.
     const problems: [string, string][] = [];
     const store = opts.artifacts;
     for (const id of pending) {
@@ -334,25 +354,8 @@ export class Workflow {
         emit(id, problem ? "error" : "skipped", { detail: results[id]?.error as string });
       }
       pending.clear();
+      persist();
     }
-    let saving: Promise<void> = Promise.resolve();
-    let checkpointError: string | undefined;
-    const persist = () => {
-      if (!opts.checkpoint) return;
-      const snapshot = structuredClone(results);
-      const cp = opts.checkpoint;
-      saving = saving
-        .then(() => cp.save(snapshot))
-        .then(
-          () => {
-            checkpointError = undefined;
-          },
-          (err: unknown) => {
-            checkpointError = errorMessage(err);
-            events.emit({ type: "log", level: "warn", message: `workflow ${this.name}: checkpoint save failed: ${checkpointError}` });
-          },
-        );
-    };
     const running = new Map<string, Promise<void>>();
     const limit = Math.max(1, opts.concurrency ?? 4);
     const continueOnError = opts.continueOnError ?? true;
@@ -373,6 +376,12 @@ export class Workflow {
       const started = Date.now();
       const inputs: NodeInputs = Object.create(null) as NodeInputs;
       for (const d of deps) inputs[d] = results[d]?.output ?? "";
+      // Given text: the step does not run, its output is what was given for it — whatever its inputs did.
+      if (opts.given && Object.hasOwn(opts.given, id)) {
+        results[id] = { status: "ok", output: opts.given[id] as string, byHand: "given", attempts: 0, durationMs: 0 };
+        emit(id, "ok", { detail: "given by hand", result: results[id] });
+        return;
+      }
       if (deps.some((d) => results[d]?.status !== "ok") || (failed && !continueOnError)) {
         results[id] = { status: "skipped", attempts: 0, durationMs: 0, error: "dependency did not succeed" };
         emit(id, "skipped", { detail: "dependency did not succeed" });
@@ -381,12 +390,6 @@ export class Workflow {
       if (node.when && !node.when(inputs)) {
         results[id] = { status: "skipped", attempts: 0, durationMs: 0 };
         emit(id, "skipped", { detail: "condition false" });
-        return;
-      }
-      // Given text: the step does not run, its output is what was given for it.
-      if (opts.given && Object.hasOwn(opts.given, id)) {
-        results[id] = { status: "ok", output: opts.given[id] as string, edited: true, attempts: 0, durationMs: 0 };
-        emit(id, "ok", { detail: "given by hand", result: results[id] });
         return;
       }
       emit(id, "start");

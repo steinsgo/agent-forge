@@ -317,7 +317,9 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
         const reused = Object.entries(r.nodes).filter(([, n]) => n.restored).map(([id]) => id);
         const editedNow = Object.keys(edits);
         const reusedOnly = reused.filter((id) => !editedNow.includes(id));
-        const rerunLine = rerunOf ? `\nran again: ${again.join(", ") || "(nothing)"}${editedNow.length ? `; edited: ${editedNow.join(", ")}` : ""}${reusedOnly.length ? `; reused from trace ${rerunOf.traceId}: ${reusedOnly.join(", ")}` : ""}` : "";
+        // What ran is read from the result: a step that had not finished in the recorded run runs too.
+        const ranNow = Object.entries(r.nodes).filter(([, n]) => !n.restored && !n.byHand && n.attempts > 0).map(([id]) => id);
+        const rerunLine = rerunOf ? `\nran again: ${ranNow.join(", ") || "(nothing)"}${editedNow.length ? `; edited: ${editedNow.join(", ")}` : ""}${reusedOnly.length ? `; reused from trace ${rerunOf.traceId}: ${reusedOnly.join(", ")}` : ""}` : "";
         return { content: `${body}\n\nnodes: ${nodes}${rerunLine}\n${tail}`, isError: r.status !== "ok" };
       } finally {
         clearTimeout(timer);
