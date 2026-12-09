@@ -854,6 +854,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       are refused (the note refusal now reads "does not run in this run (reused, edited or given)"). Tests: the
       CLI (2 model calls instead of 3; a later `--rerun` reuses the given draft; the refusals), the dashboard
       endpoint, the MCP tool; the Chromium e2e gives the promote workflow's draft in the run form.
+- [x] 169. Dashboard: a run started from this tab that finishes while another page is open shows a notice (bottom
+      right: "<workflow> finished · <task> · Open →", or "ended with an error" / "stopped"), linking to its Final
+      outputs (a workflow) or its trace; it goes after 20 s or on ×. Edits and given text: "Edit…" is offered on
+      text given by hand too, and an edit whose earlier steps did not finish in that run is refused (that step
+      would run again and the edit would be lost). Checked in the Chromium e2e with a slow scripted provider.
 
 ## Later / ideas
 

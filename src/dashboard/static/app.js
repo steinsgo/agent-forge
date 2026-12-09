@@ -1232,6 +1232,42 @@ const CONTEXT_PRESETS = [
 
 /** Runs started from this tab (traceId → what was asked), so their trace page can say "starting". */
 const launched = new Map();
+const noticed = new Set();
+
+/**
+ * A run started from this tab finished while another page is open: a notice says so, with a link to its
+ * final outputs (a workflow) or its trace. A workflow ends with workflow.end; an agent run with its root run.end.
+ */
+function finishedNotice(msg) {
+  const traceId = typeof msg.traceId === "string" ? msg.traceId : "";
+  const l = traceId ? launched.get(traceId) : undefined;
+  if (!l || noticed.has(traceId)) return;
+  const isWorkflow = typeof l.workflow === "string";
+  if (isWorkflow ? msg.type !== "workflow.end" : msg.type !== "run.end" || msg.parentRunId) return;
+  noticed.add(traceId);
+  if (page?.traceId === traceId) return; // that page shows it already
+  const ok = msg.status === "ok";
+  const name = isWorkflow ? l.workflow : l.agent ?? "agent";
+  const href = isWorkflow ? outputsHref(traceId) : traceHref(traceId);
+  let box = document.querySelector(".notices");
+  if (!box) {
+    box = h("div", { class: "notices", role: "status", "aria-live": "polite" });
+    document.body.append(box);
+  }
+  const close = h("button", { class: "notice-close", type: "button", "aria-label": "Dismiss" }, "×");
+  const item = h(
+    "div",
+    { class: ["notice", ok ? "tone-good" : "tone-critical"] },
+    h("span", { class: "chip-dot", "aria-hidden": "true" }, icon(ok ? "check" : "cross")),
+    h("span", { class: "notice-text" }, h("strong", null, name), ok ? " finished" : msg.status === "stopped" ? " stopped" : " ended with an error", l.task ? h("span", { class: "muted" }, ` · ${truncate(l.task, 60)}`) : null),
+    // A workflow's link lands on its Final outputs card when it declares outputs (on the trace otherwise).
+    h("a", { href, onclick: () => item.remove() }, "Open →"),
+    close,
+  );
+  close.addEventListener("click", () => item.remove());
+  box.append(item);
+  setTimeout(() => item.remove(), 20_000);
+}
 
 function readOnlyNote() {
   return h("p", { class: "ro-note muted small" }, "Read-only dashboard — start with ", h("code", null, "forge dashboard --allow-runs"), " to launch runs here.");
@@ -5205,6 +5241,7 @@ const live = {
       return;
     }
     if (!msg || typeof msg.type !== "string") return;
+    finishedNotice(msg);
     const watched = msg.type === "refresh" || msg.type === "run.end" || msg.type === "model.response";
     const sameTrace = page?.traceId && msg.traceId === page.traceId;
     if (watched || sameTrace) this.scheduleRefresh();

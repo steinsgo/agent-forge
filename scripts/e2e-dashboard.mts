@@ -3,7 +3,7 @@
 import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { startDashboard, listEvalRuns, listRuns, workspacePaths } from "../src/index.ts";
+import { startDashboard, listEvalRuns, listRuns, ScriptedProvider, workspacePaths } from "../src/index.ts";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -351,6 +351,31 @@ if (promoted && partial) {
   await runDash.close();
 }
 
+// A run started here that finishes while another page is open (ROADMAP 169): a notice with a link to its
+// final outputs. A slow scripted provider gives the time to move to another page first.
+{
+  const slow = new ScriptedProvider(async () => {
+    await new Promise((r) => setTimeout(r, 900));
+    return "a slow answer";
+  });
+  const nd = await startDashboard({ root: ws, port: 0, pollMs: 200, runs: { provider: slow } });
+  const np = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  np.on("pageerror", (err: Error) => problems.push(`[notice] pageerror: ${err.message}`));
+  await np.goto(`${nd.url}/#/agents`, { waitUntil: "networkidle" });
+  await np.fill("#wf-task-report", "notice check");
+  await np.locator("form[aria-label='Run workflow report'] button[type=submit]").click();
+  await np.waitForURL(/#\/trace\//);
+  await np.evaluate(() => {
+    location.hash = "#/budgets";
+  });
+  const notice = await np.waitForSelector(".notice", { timeout: 15_000 }).catch(() => null);
+  const got = notice ? await notice.evaluate((n) => ({ text: n.textContent ?? "", href: n.querySelector("a")?.getAttribute("href") ?? "" })) : null;
+  if (!got || !got.text.includes("report finished") || !got.text.includes("Open →") || !/^#\/trace\/[^?]+\?section=outputs$/.test(got.href)) problems.push(`notice: ${JSON.stringify(got)}`);
+  await np.screenshot({ path: join(shots, "notice-desktop.png") });
+  await np.close();
+  await nd.close();
+}
+
 // Live refresh: append a run while the page is open and check that the runs list updates.
 // A marker of its own, so the script can run again on the same workspace.
 const marker = `live-refresh-check-${Date.now().toString(36)}`;
@@ -393,4 +418,4 @@ try {
 
 await browser.close();
 await dash.close();
-console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, final outputs (copy, PNG/SVG download, download all, partial, Runs shortcut) work, model settings and step re-runs work, covers & cards page draws and downloads, live refresh works, config problems shown");
+console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, final outputs (copy, PNG/SVG download, download all, partial, Runs shortcut) work, model settings and step re-runs work, covers & cards page draws and downloads, a finished run is noticed on another page, live refresh works, config problems shown");
