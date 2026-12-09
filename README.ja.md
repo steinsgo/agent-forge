@@ -76,7 +76,7 @@ forge runs && forge trace latest              # 何が起きて、いくらか�
 | `forge init [--template team\|cross-vendor]` | `.forge/` を作成（エージェント、予算、ランタイムデータ用の gitignore） |
 | `forge run "<タスク>"` | エージェントを実行（`--agent`、`--model`、`--context off\|light\|balanced\|aggressive\|server`、`--budget-usd`、`--timeout`、`--cache-ttl 1h`、`--allow-write`、`--allow-exec`、`--yes`、`--json`。`--provider anthropic\|openai\|echo\|claude-code\|codex\|gemini`、エージェント CLI には `--access read-only\|workspace-write\|full`） |
 | `forge chat` | ひとつのトレースで対話を続けるセッション（`/new`、`/cost`、`/exit`） |
-| `forge workflow list\|show\|run` | 宣言的な YAML ワークフロー（失敗後は `--resume` で再開、`--rerun <step>` で完了した実行の一ステップだけやり直し、残りは再利用。`--edit review=@post.md` で本文を手直しして後続だけやり直し、`--given draft=@mine.md` で自分の原稿から開始） |
+| `forge workflow list\|show\|run` | 宣言的な YAML ワークフロー（失敗後は `--resume` で再開、`--rerun <step>` で完了した実行の一ステップだけやり直し、残りは再利用。`--edit review=@post.md` で本文を手直しして後続だけやり直し、`--given draft=@mine.md` で自分の原稿から開始、`--tasks week.txt` で一行ごとに一回ずつ実行） |
 | `forge eval list\|run\|history\|show\|compare\|add` | `.forge/evals/*.yaml` の評価スイート：ケースごとの合格率・コスト・トークンと、実行間の比較。`--model a,b --context x,y --skills on,off` で並べて比較（`--repeat`、`--max-cost`、`--label`。CI 向けに `--junit`、`--baseline` と `--max-cost-increase` / `--max-token-increase` のゲート）。`add --from-trace latest` で実際の実行をケースに変換 |
 | `forge new agent\|workflow\|eval\|skill\|plugin <名前>` | コメント付きで、そのまま読み込める雛形。`plugin` は共有できる Claude Code 形式のプラグインフォルダーを作成 |
 | `forge agents [import <ディレクトリ>\|export]` | `.forge/agents/*.md` のエージェント定義。`import .claude/agents` で Claude Code のサブエージェントを変換し、`export` でサブエージェントとして書き戻す |

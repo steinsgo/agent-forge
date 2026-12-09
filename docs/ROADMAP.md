@@ -960,6 +960,12 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       the page's command broke on values starting with "-" (`--flag=value`); notes-only progress was advertised
       for `--resume` but not kept from a re-run; a bold title's colon now follows the explanation's first letter;
       the compare page split an output whose stand-in was of another kind into two rows; docs said "cut-off".
+- [x] 180. `forge workflow run <name> --tasks <file>`: a week of posts in one command. Each line (blank and `#`
+      lines skipped, at most 100) is a plain run of its own — its own trace and progress, through the same code as a
+      single run, the command's other flags (`--provider`, `--note`, `--node-model` …) applied to each; a line per
+      run as it ends, then a table (task, status, cost — simulated marked — and trace), `--json` for scripts, exit 1
+      when any run did not end ok; one run's failure does not stop the others. `--resume` / `--rerun` / `--edit` /
+      `--given` / a task on the command line are refused with it. Tests: two runs with a note each, the errors.
 
 ## Later / ideas
 

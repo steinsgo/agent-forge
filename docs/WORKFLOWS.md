@@ -67,7 +67,16 @@ nodes:
 forge workflow list
 forge workflow show report        # execution steps (parallel layers)
 forge workflow run report "Q3 churn drivers"
+forge workflow run promote --tasks week.txt   # one run per line: a week of posts
 ```
+
+`--tasks <file>` runs the workflow on each line of a file (blank lines and
+lines starting with `#` are skipped; at most 100), one run after another, each
+a plain run with its own trace and progress; the command's other flags
+(`--provider`, `--note`, `--node-model` …) apply to every run. A line per run
+as it ends, then a table of tasks, status, cost and trace (`--json` for
+scripts); exit 1 when any run did not end ok. `--resume`, `--rerun`, `--edit`
+and `--given` are for one run.
 
 Progress is checkpointed after every node (`.forge/checkpoints/`, one file per
 workflow and task). If a run fails, `forge workflow run report "Q3 churn

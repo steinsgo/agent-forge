@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describeFileError } from "../storage/workspace.js";
-import { ValidationError } from "../core/errors.js";
+import { errorMessage, ValidationError } from "../core/errors.js";
 import { newId } from "../core/ids.js";
 import { Forge, type ForgeOptions } from "../forge.js";
 import { fileArtifactStore } from "../orchestration/artifacts.js";
@@ -13,14 +13,15 @@ import { checkEditsRestorable, EDIT_MAX, givenAgain, givenStillFits, latestFinis
 import { readTrace } from "../tracing/recorder.js";
 import { printOutputs } from "./trace-outputs.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
-import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings } from "./session.js";
+import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings, terminalSafe } from "./session.js";
 import { formatUsd } from "../pricing/models.js";
 import { initTeamHint, printJson, resolvePaths, type Command } from "./commands.js";
-import { formatDuration, simulatedNote, style, table, truncate } from "./format.js";
+import { formatDuration, simulatedNote, style, table, truncate, type Io } from "./format.js";
+import type { CommandArgs } from "./commands.js";
 
 export const workflowCommand: Command = {
   usage:
-    'workflow [list|show <name>|run <name> "<task>"] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume | --rerun <step> | --edit <step>=@<file> [--trace <id>]] [--given <step>=@<file>] [--note <step>=<text>] [--node-model <node>=<model>] [--node-effort <node>=<level>] [--yes]',
+    'workflow [list|show <name>|run <name> "<task>" | run <name> --tasks <file>] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume | --rerun <step> | --edit <step>=@<file> [--trace <id>]] [--given <step>=@<file>] [--note <step>=<text>] [--node-model <node>=<model>] [--node-effort <node>=<level>] [--yes]',
   summary: "Run declarative multi-agent workflows from .forge/workflows/*.yaml",
   help:
     "Nodes reference agents from .forge/agents (or the built-in assistant). Prompts may use {{task}} and {{<node id>}}.\n" +
@@ -37,7 +38,9 @@ export const workflowCommand: Command = {
     "--edit review=@post.md gives an agent step of that finished run your own text instead (`step=text` inline, or\n" +
     "@file): it keeps that text, the steps after it run again (a cover or cards re-rendered from it), the rest is reused.\n" +
     "--given draft=@my-draft.md starts a new run with your own text for that agent step: it does not run, the rest\n" +
-    "works from your text (the editor edits it, the cover and cards are drawn from it).",
+    "works from your text (the editor edits it, the cover and cards are drawn from it).\n" +
+    "--tasks week.txt runs the workflow on each line of the file (# comments and blank lines skipped), one run after\n" +
+    "another, each with its own trace; the other flags apply to every run; a summary at the end, exit 1 if any failed.",
   options: {
     ...providerOptions,
     concurrency: { type: "string" },
@@ -48,6 +51,7 @@ export const workflowCommand: Command = {
     edit: { type: "string", multiple: true },
     given: { type: "string", multiple: true },
     yes: { type: "boolean", short: "y" },
+    tasks: { type: "string" },
     "node-model": { type: "string", multiple: true },
     "node-effort": { type: "string", multiple: true },
   },
@@ -84,6 +88,8 @@ export const workflowCommand: Command = {
 
     const def = workflows.find((w) => w.name === name);
     if (!def) throw new ValidationError(`unknown workflow "${name ?? ""}"`);
+    // --tasks <file>: the workflow on each task of a file, each a run of its own.
+    if (action === "run" && args.values["tasks"] !== undefined) return runTaskList(args, io, def.name, taskParts);
     const opts: ForgeOptions = { root: paths.root, ...parseProviderFlags(args.values, io.env), cliEnv: io.env };
     // Workflows run unattended: side-effecting tools need --yes, otherwise they are denied.
     if (args.values["yes"]) opts.approve = cliApprover({ yes: true, err: io.err });
@@ -275,3 +281,57 @@ function describeSettings(s: ResolvedNodeSettings | undefined): string {
  * Declared outputs: text on stdout (a partial stand-in too, so nothing that was made is lost),
  * and on stderr where each image is and which outputs are partial or missing.
  */
+
+/** Most tasks one `--tasks` file may hold (each is a run: a model call per agent step). */
+const TASKS_MAX = 100;
+
+/**
+ * `forge workflow run <name> --tasks <file>`: the workflow on each task of a file (one per line; blank lines
+ * and lines starting with # are skipped), one run after another — each a plain run with its own trace and
+ * progress, the command's other flags applied to every one. A line per run as it ends, then a summary; exit 1
+ * when any run did not end ok.
+ */
+async function runTaskList(args: CommandArgs, io: Io, workflow: string, taskParts: readonly string[]): Promise<number> {
+  const file = args.values["tasks"];
+  if (typeof file !== "string" || !file.trim()) throw new ValidationError("--tasks needs a file: one task per line");
+  if (taskParts.length) throw new ValidationError("give the tasks in the --tasks file or one task on the command line, not both");
+  for (const flag of ["resume", "rerun", "edit", "given", "trace"]) {
+    const v = args.values[flag];
+    if (v !== undefined && v !== false) throw new ValidationError(`--tasks starts new runs: --${flag} is for one run`);
+  }
+  const path = resolve(io.cwd, file);
+  const st = await stat(path).catch(() => undefined);
+  if (!st?.isFile()) throw new ValidationError(`--tasks: no such file: ${file}`);
+  if (st.size > 1_000_000) throw new ValidationError(`--tasks: ${file} is over 1 MB`);
+  const tasks = (await readFile(path, "utf8"))
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
+  if (!tasks.length) throw new ValidationError(`--tasks: ${file} has no tasks (one per line; # starts a comment)`);
+  if (tasks.length > TASKS_MAX) throw new ValidationError(`--tasks: at most ${TASKS_MAX} tasks in one command (${file} has ${tasks.length})`);
+  const results: { task: string; status: string; traceId?: string; costUsd: number; simulated?: boolean; error?: string }[] = [];
+  for (const [i, task] of tasks.entries()) {
+    io.err(style(io, "gray", `[${i + 1}/${tasks.length}] ${terminalSafe(truncate(task, 90))}`));
+    const out: string[] = [];
+    const sub: Io = { ...io, out: (s) => out.push(s) };
+    try {
+      const code = await workflowCommand.run({ values: { ...args.values, tasks: undefined, json: true }, positionals: ["run", workflow, task] }, sub);
+      const r = JSON.parse(out.join("\n")) as { status?: string; traceId?: string; costUsd?: number; modelCalls?: number; simulatedCalls?: number };
+      const status = r.status ?? (code === 0 ? "ok" : "error");
+      results.push({ task, status, ...(r.traceId ? { traceId: r.traceId } : {}), costUsd: r.costUsd ?? 0, ...(r.simulatedCalls ? { simulated: true } : {}) });
+      io.err(`  ${status === "ok" ? style(io, "green", "ok") : style(io, "red", status)} · ${formatUsd(r.costUsd ?? 0)}${r.simulatedCalls ? " simulated" : ""} · trace ${r.traceId ?? "?"}`);
+    } catch (err) {
+      // One task's failure (a budget, a check before the run) does not stop the others.
+      results.push({ task, status: "error", costUsd: 0, error: errorMessage(err) });
+      io.err(`  ${style(io, "red", "error")}: ${errorMessage(err)}`);
+    }
+  }
+  const ok = results.filter((r) => r.status === "ok").length;
+  const total = results.reduce((sum, r) => sum + r.costUsd, 0);
+  if (args.values["json"]) printJson(io, results);
+  else {
+    io.out(table(["task", "status", "cost", "trace"], results.map((r) => [terminalSafe(truncate(r.task, 60)), r.status, `${formatUsd(r.costUsd)}${r.simulated ? " sim" : ""}`, r.traceId ?? (r.error ? truncate(r.error, 60) : "")])));
+    io.out(`${ok}/${results.length} ok · ${formatUsd(total)}${results.some((r) => r.simulated) ? " (simulated by an offline provider: not spent)" : ""} · outputs: forge trace <trace> --outputs`);
+  }
+  return ok === results.length ? 0 : 1;
+}
