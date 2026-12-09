@@ -57,6 +57,8 @@ export interface RunFinalOutputs {
   task: string;
   /** How many outputs the workflow declares. */
   count: number;
+  /** How the workflow run ended (a render or attach step can fail while every agent run is ok); absent while it goes on. */
+  status?: "ok" | "error" | "stopped";
 }
 
 export interface BudgetRow {

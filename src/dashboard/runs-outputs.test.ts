@@ -57,7 +57,7 @@ describe("GET /api/runs: final outputs of workflow runs", () => {
     const promote = rows.filter((r) => r.task.startsWith("Write a post") || r.task.startsWith("Edit:"));
     expect(promote).toHaveLength(2);
     expect(new Set(promote.map((r) => r.traceId)).size).toBe(1);
-    for (const r of promote) expect(r.finalOutputs).toEqual({ workflow: "promote", task: "Spring launch", count: 2 });
+    for (const r of promote) expect(r.finalOutputs).toEqual({ workflow: "promote", task: "Spring launch", count: 2, status: "ok" });
     // A workflow without declared outputs (as every trace recorded before they existed) and an agent run: unchanged.
     const others = rows.filter((r) => !promote.includes(r));
     expect(others.map((r) => r.task).sort()).toEqual(["Answer: Something else", "Just an agent run"]);
@@ -73,6 +73,18 @@ describe("GET /api/runs: final outputs of workflow runs", () => {
       ["assistant", "promote"],
       ["assistant", "promote"],
     ]);
+  });
+
+  it("says how the workflow run ended: a render step can fail while every agent run is ok", async () => {
+    await forge("workflow", "run", "promote", "Spring launch");
+    const io: Io = { out: () => {}, err: () => {}, cwd: dir, env: {}, color: false };
+    expect(await main(["init", "--template", "promo", "--force"], io)).toBe(0);
+    expect(await main(["workflow", "run", "promote", "Autumn", "--provider", "echo"], io)).toBe(1); // its cover step fails offline
+    const rows = await createDashboardApi(workspacePaths(dir)).runs(200);
+    const byTask = (t: string) => rows.filter((r) => r.finalOutputs?.task === t);
+    expect(byTask("Autumn").length).toBeGreaterThan(0);
+    expect(byTask("Autumn").every((r) => r.status === "ok" && r.finalOutputs?.status === "error")).toBe(true);
+    expect(byTask("Spring launch").every((r) => r.finalOutputs?.status === "ok")).toBe(true);
   });
 
   it("comes over HTTP the same way, read-only included", async () => {

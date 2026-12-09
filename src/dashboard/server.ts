@@ -29,7 +29,7 @@ import { readProjectInstructions } from "../agents/project-instructions.js";
 import { hashPath, readPluginLock } from "../plugins/install.js";
 import { openWorkspaceSkills, SkillRegistry, skillLoadErrorText, skillTokenReport, validateSkill } from "../skills/index.js";
 import { describeFileError, relativeToWorkspace, shortWorkspacePath, workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
-import { readFirstLine } from "../storage/jsonl.js";
+import { readFirstLine, readTail } from "../storage/jsonl.js";
 import type {
   BudgetRow,
   BudgetsResponse,
@@ -151,6 +151,36 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
     traceOutputs.set(traceId, found);
     return found;
   };
+  /**
+   * How a workflow run ended (`workflow.end` near the end of its trace): ok, error, stopped; undefined while
+   * it goes on. Kept once known — an ended trace gets no new end.
+   */
+  const traceEnds = new Map<string, "ok" | "error" | "stopped">();
+  const workflowEndOf = async (traceId: string): Promise<"ok" | "error" | "stopped" | undefined> => {
+    const known = traceEnds.get(traceId);
+    if (known) return known;
+    const tail = await readTail(traceFile(paths, traceId)).catch(() => "");
+    const line = tail.split("\n").reverse().find((l) => l.includes('"workflow.end"'));
+    let status: "ok" | "error" | "stopped" | undefined;
+    try {
+      const e = line ? (JSON.parse(line) as { type?: unknown; status?: unknown }) : undefined;
+      if (e?.type === "workflow.end" && (e.status === "ok" || e.status === "error" || e.status === "stopped")) status = e.status;
+    } catch {
+      // a torn last line: look again next time
+    }
+    if (status) {
+      if (traceEnds.size >= 2000) traceEnds.delete(traceEnds.keys().next().value as string);
+      traceEnds.set(traceId, status);
+    }
+    return status;
+  };
+  /** finalOutputs for a run row: the workflow, its task, how many outputs, and how the run ended once it has. */
+  const runFinalOutputs = async (traceId: string): Promise<RunFinalOutputs | null> => {
+    const fo = await finalOutputsOf(traceId);
+    if (!fo) return null;
+    const status = await workflowEndOf(traceId);
+    return status ? { ...fo, status } : fo;
+  };
   // Parsed once, then only what was appended: the overview re-renders on every new ledger line.
   const ledger = new LedgerSnapshot(paths.ledgerFile);
   // A fresh store per request: other processes append to the memory log while
@@ -227,7 +257,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
         // Enough of them for ten entries once a workflow run's steps are shown as one (they carry finalOutputs).
         recentRuns: await Promise.all(
           (runs.filter((r) => !r.parentRunId && r.agent !== JUDGE_AGENT).slice(0, 40) as RunRow[]).map(async (r) => {
-            const fo = await finalOutputsOf(r.traceId);
+            const fo = await runFinalOutputs(r.traceId);
             return fo ? { ...r, finalOutputs: fo } : r;
           }),
         ),
@@ -265,7 +295,7 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
     async runs(limit: number): Promise<RunRow[]> {
       const runs = (await listRuns(paths, { limit })) as RunRow[];
       // Workflow runs that declare final outputs: the Runs list groups their steps and links to that card.
-      const outputs = new Map(await Promise.all([...new Set(runs.map((r) => r.traceId))].map(async (id) => [id, await finalOutputsOf(id)] as const)));
+      const outputs = new Map(await Promise.all([...new Set(runs.map((r) => r.traceId))].map(async (id) => [id, await runFinalOutputs(id)] as const)));
       return runs.map((r) => {
         const fo = outputs.get(r.traceId);
         return fo ? { ...r, finalOutputs: fo } : r;

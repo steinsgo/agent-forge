@@ -49,6 +49,25 @@ export async function readFirstLine(file: string, max = 1024 * 1024): Promise<st
   }
 }
 
+/** The last `bytes` of a file as text (from the first full line within them), "" when it is empty or missing. */
+export async function readTail(file: string, bytes = 64 * 1024): Promise<string> {
+  let fh;
+  try {
+    fh = await open(file, "r");
+    const { size } = await fh.stat();
+    const start = Math.max(0, size - bytes);
+    const buf = Buffer.alloc(size - start);
+    await fh.read(buf, 0, buf.length, start);
+    const text = buf.toString("utf8");
+    return start === 0 ? text : text.slice(text.indexOf("\n") + 1);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw err;
+  } finally {
+    await fh?.close();
+  }
+}
+
 /** True when the file exists, is non-empty and its last byte is not a newline (a torn write). */
 async function endsMidLine(file: string): Promise<boolean> {
   let fh;

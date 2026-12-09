@@ -1162,7 +1162,7 @@ function recentWorkflowItem(g) {
   const starts = g.runs.map((r) => parseTs(r.startedAt)).filter(Boolean);
   const ends = g.runs.map((r) => parseTs(r.endedAt)).filter(Boolean);
   const startedAt = starts.length ? new Date(Math.min(...starts)).toISOString() : undefined;
-  const worst = [...g.runs].reverse().find((r) => r.status !== "ok");
+  const st = workflowStatus(g, [...g.runs].reverse());
   return h(
     "li",
     null,
@@ -1174,7 +1174,7 @@ function recentWorkflowItem(g) {
       h(
         "span",
         { class: "ri-meta" },
-        chip(statusInfo(worst?.status ?? "ok")),
+        chip(statusInfo(st.status), st.title),
         h("span", null, h("span", { class: "ri-fo" }, `Final outputs (${g.outputs.count}) →`), ` · ${plural(g.runs.length, "step")} · ${fmtTok(promptTokens(u) + u.outputTokens)} tokens${starts.length && ends.length ? ` · ${fmtDur(Math.max(0, Math.max(...ends) - Math.min(...starts)))}` : ""}`),
       ),
       startedAt ? h("span", { class: "ri-ago", title: fmtFull(startedAt) }, fmtAgo(startedAt)) : null,
@@ -1610,7 +1610,15 @@ function renderRuns(data, st, ui) {
 function finalOutputsOf(run) {
   const fo = run?.finalOutputs;
   if (!fo || typeof fo !== "object" || typeof fo.workflow !== "string" || !fo.workflow || !(num(fo.count) > 0)) return null;
-  return { workflow: fo.workflow, task: typeof fo.task === "string" ? fo.task : "", count: num(fo.count) };
+  return { workflow: fo.workflow, task: typeof fo.task === "string" ? fo.task : "", count: num(fo.count), ...(["ok", "error", "stopped"].includes(fo.status) ? { status: fo.status } : {}) };
+}
+
+/** A workflow run's status: how it ended when known (a render step can fail while every agent run is ok), else from its steps' runs. */
+function workflowStatus(g, rootsInOrder) {
+  const worst = rootsInOrder.find((r) => r.status !== "ok");
+  if (g.outputs.status === "error") return { status: "error", title: worst ? `${worst.agent}: ${worst.error ?? statusInfo(worst.status).label}` : "A step failed (see the trace)" };
+  if (g.outputs.status === "stopped") return { status: "stopped", title: "Stopped from the dashboard" };
+  return { status: worst?.status ?? "ok", title: worst ? `${worst.agent}: ${worst.error ?? statusInfo(worst.status).label}` : undefined };
 }
 
 /** Where the Runs list's Final outputs links land: the card at the top of the trace, focused. */
@@ -1628,14 +1636,14 @@ function workflowRow(g, dim) {
   const startedAt = starts.length ? new Date(Math.min(...starts)).toISOString() : undefined;
   const durationMs = starts.length && ends.length ? Math.max(0, Math.max(...ends) - Math.min(...starts)) : undefined;
   const models = [...new Set(g.runs.map((r) => r.model).filter(Boolean))];
-  // Like the trace page: the first step that did not end ok speaks for the run.
-  const worst = g.roots.map((n) => n.run).find((r) => r.status !== "ok");
+  // How the run ended; while it goes on, the first step that did not end ok speaks for it (as on the trace page).
+  const st = workflowStatus(g, g.roots.map((n) => n.run));
   const steps = plural(g.roots.length, "step");
   const modelText = models.length === 1 ? models[0] : models.length ? `${models.length} models` : "";
   const tr = h(
     "tr",
     { class: ["clickable", "wf-row", dim && "dim"], dataset: { depth: 0 } },
-    h("td", { class: "c-status" }, chip(statusInfo(worst?.status ?? "ok"), worst ? `${worst.agent}: ${worst.error ?? statusInfo(worst.status).label}` : undefined)),
+    h("td", { class: "c-status" }, chip(statusInfo(st.status), st.title)),
     h(
       "td",
       { class: "c-agent" },
@@ -1953,7 +1961,14 @@ function renderTrace(pg, resp) {
     h(
       "div",
       { class: "trace-chips" },
-      stoppedRun ? chip(statusInfo("stopped"), "Stopped from the dashboard: steps not started did not run") : worst ? chip(statusInfo(worst.status), worst.error) : null,
+      stoppedRun
+        ? chip(statusInfo("stopped"), "Stopped from the dashboard: steps not started did not run")
+        : wfEnd?.status === "error" && worst?.status === "ok"
+          ? // Every agent run was ok, but a step without one (render, attach) failed: the run did not.
+            chip(statusInfo("error"), T.events.filter((e) => e.type === "workflow.node" && e.status === "error").map((e) => `${e.node}: ${e.detail ?? "failed"}`).join("; ") || "A step failed")
+          : worst
+            ? chip(statusInfo(worst.status), worst.error)
+            : null,
       workflow ? h("span", { class: "tag mono", title: "Started by a workflow" }, `workflow: ${workflow}`) : null,
       rerunTag(wfStart),
       h("span", { class: "muted" }, `${rootAgents.join(", ")}${childAgents.length ? ` → ${childAgents.join(", ")}` : ""}`),
