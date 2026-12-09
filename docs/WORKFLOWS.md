@@ -461,6 +461,10 @@ as PNG or SVG, and several cards as one .zip (SVG + PNG of each). Nothing is
 saved and no model is called, so it works on a read-only dashboard too; what was
 typed stays in that browser (local storage) for the next visit. A text output on
 a run's Final outputs card has **Make cards**: it opens this page with that text.
+**Use this look in a workflow or a terminal** shows the look as a render step to
+paste under `nodes:` (size, kicker, footer, theme, brand colour, logo; a cover's
+title and subtitle are left to the step it draws from) and as a `forge render`
+command, each with a Copy button.
 
 ### Where the files are
 

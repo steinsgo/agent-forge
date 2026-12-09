@@ -885,6 +885,13 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       earlier drawing's extra cards beside the new ones and the check without it missed a broken link (both
       now handled); a bold "**标题：**" joined its explanation with a Latin colon; JSON cards past the 18th were
       counted as one point each; leaving the page still made the drawing it was waiting for.
+- [x] 172. Covers & cards page: a look tuned there carries over without retyping it. "Use this look in a
+      workflow or a terminal" shows, in step with the form, a render step for a workflow file (size, kicker,
+      footer, theme, brand colour, logo — JSON-quoted, so any text is valid YAML; a cover's title and subtitle
+      are left to the step it draws from; cards opened with Make cards draw from that run's step) and the same
+      look as a `forge render` command (POSIX shell quoting), each with a Copy button. E2E: the step parses with
+      the workflow parser and keeps every field (a kicker with quotes and an apostrophe included), and the
+      command, run by bash in a temp folder, draws the same two cards.
 
 ## Later / ideas
 

@@ -4875,6 +4875,44 @@ function studioSaved() {
   }
 }
 
+/**
+ * The page's look as a render step for a workflow file (indented as under `nodes:`). A cover's title and
+ * subtitle come from the step it draws from, so they are left out; text fields are JSON-quoted (valid YAML).
+ */
+function studioStep(v, o) {
+  const q = (s) => JSON.stringify(s);
+  const name = (s) => (/^[A-Za-z0-9_-]+$/.test(s) ? s : q(s));
+  const from = name(o.from);
+  const fields = [];
+  if (v.template === "cover") fields.push(`        # title, subtitle: from ${o.from}'s JSON answer (set them here to fix them)`);
+  else if (v.title.trim()) fields.push(`        title: ${q(v.title.trim())}`);
+  if (v.kicker.trim()) fields.push(`        kicker: ${q(v.kicker.trim())}`);
+  if (v.footer.trim()) fields.push(`        footer: ${q(v.footer.trim())}`);
+  fields.push(`        theme: ${v.theme}`);
+  if (v.brand) fields.push(`        accent: ${q(v.accent.toUpperCase())}`);
+  if (v.logo) fields.push(`        logo: ${q(o.logoName || "logo.png")}   # the file's path in the workspace`);
+  return [`  - id: ${v.template === "cover" ? "cover" : "cards"}`, `    deps: [${from}]`, "    render:", `      template: ${v.template}`, `      from: ${from}`, `      size: ${v.size}`, "      fields:", ...fields].join("\n");
+}
+
+/** The same look as a `forge render` command line (POSIX shell quoting; the text in a file). */
+function studioCommand(v, o) {
+  const sh = (s) => (/^[A-Za-z0-9_.,:/@+=-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
+  const args = ["forge", "render", v.template];
+  if (v.template === "cards") args.push("--text", "post.md");
+  const add = (flag, value) => {
+    if (value.trim()) args.push(`--${flag}`, sh(value.trim()));
+  };
+  add("title", v.title);
+  if (v.template === "cover") add("subtitle", v.subtitle);
+  add("kicker", v.kicker);
+  add("footer", v.footer);
+  args.push("--theme", v.theme);
+  if (v.brand) args.push("--accent", sh(v.accent.toUpperCase()));
+  args.push("--size", v.size);
+  if (v.logo) args.push("--logo", sh(o.logoName || "logo.png"));
+  return args.join(" ");
+}
+
 function studio(pg) {
   const st = studioSaved();
   pg.studio = { urls: [], abort: null, seq: 0, timer: 0, dead: false };
@@ -4906,7 +4944,28 @@ function studio(pg) {
   const images = h("div", { class: "fo-images studio-images" });
   const zipBtn = h("button", { class: "btn", type: "button", hidden: true }, "Download all (.zip)");
   const textField = field("text", "Post text — bullet lines or paragraphs", text, "Headings, code, **marks** and hashtag lines are left out; up to 5 points a card, 18 cards.");
-  const usage = h("p", { class: "muted small" });
+  // The look as a workflow step and as a terminal command, kept in step with the form.
+  const stepCode = h("pre", { class: "code studio-code", id: ids("step") });
+  const commandCode = h("pre", { class: "code studio-code", id: ids("command") });
+  const usage = h(
+    "details",
+    { class: "studio-use" },
+    h("summary", null, "Use this look in a workflow or a terminal"),
+    h("p", { class: "muted small" }, "A render step for ", h("code", null, ".forge/workflows/<name>.yaml"), ", under ", h("code", null, "nodes:"), " — ", h("code", null, "from"), " is the step whose text or JSON it draws (see docs/WORKFLOWS.md, render steps):"),
+    stepCode,
+    h("div", { class: "fo-actions" }, copyButton(() => stepCode.textContent ?? "", "Copy step")),
+    h("p", { class: "muted small" }, "From a terminal, with the post's text in a file:"),
+    commandCode,
+    h("div", { class: "fo-actions" }, copyButton(() => commandCode.textContent ?? "", "Copy command")),
+  );
+  let logoName = "";
+  const showUse = () => {
+    const v = values();
+    // Cards from the run's step "Make cards" came from; a cover from a step answering {"title": …}.
+    const from = v.template === "cover" ? "cover-spec" : pg.from?.node || "post";
+    stepCode.textContent = studioStep(v, { from, logoName });
+    commandCode.textContent = studioCommand(v, { logoName });
+  };
   const subtitleField = field("subtitle", "Subtitle", subtitle);
   const titleField = field("title", "Title", title);
 
@@ -4930,20 +4989,13 @@ function studio(pg) {
     textField.hidden = t !== "cards";
     subtitleField.hidden = t !== "cover";
     title.placeholder = t === "cover" ? "The big line" : "Every card's title (optional)";
-    usage.replaceChildren(
-      "In a workflow: ",
-      h("code", null, `render: { template: ${t}, from: <step> }`),
-      " with these as ",
-      h("code", null, "fields"),
-      " — see docs/WORKFLOWS.md. From a terminal: ",
-      h("code", null, t === "cover" ? 'forge render cover --title "…"' : "forge render cards --text post.md"),
-      ".",
-    );
+    showUse();
   };
   showTemplate(st.template);
 
   const draw = async () => {
     if (pg.studio.dead) return;
+    showUse();
     const v = values();
     try {
       localStorage.setItem(STUDIO_KEY, JSON.stringify(prefilled !== null && v.text === prefilled ? { ...v, text: st.text } : v));
@@ -5021,6 +5073,7 @@ function studio(pg) {
     }
   };
   const later = () => {
+    showUse();
     clearTimeout(pg.studio.timer);
     pg.studio.timer = setTimeout(draw, 250);
   };
@@ -5042,6 +5095,7 @@ function studio(pg) {
     const reader = new FileReader();
     reader.onload = () => {
       logoUri = typeof reader.result === "string" ? reader.result : "";
+      logoName = file.name;
       logoClear.hidden = !logoUri;
       draw();
     };
@@ -5050,6 +5104,7 @@ function studio(pg) {
   });
   logoClear.addEventListener("click", () => {
     logoUri = "";
+    logoName = "";
     logoInput.value = "";
     logoClear.hidden = true;
     draw();

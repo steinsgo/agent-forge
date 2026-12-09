@@ -3389,6 +3389,28 @@ kbd {
   margin: 4px 0 0;
 }
 
+/* A grid item: without this, the snippet's longest line would widen the form column under the preview. */
+details.studio-use {
+  min-width: 0;
+}
+
+details.studio-use > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--link);
+  width: max-content;
+  max-width: 100%;
+}
+
+details.studio-use > p {
+  margin: 8px 0 0;
+}
+
+pre.studio-code {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
 .studio-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

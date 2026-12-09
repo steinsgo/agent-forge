@@ -3,7 +3,7 @@
 import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { startDashboard, listEvalRuns, listRuns, ScriptedProvider, workspacePaths } from "../src/index.ts";
+import { startDashboard, listEvalRuns, listRuns, parseWorkflowFile, ScriptedProvider, workspacePaths } from "../src/index.ts";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -188,6 +188,38 @@ if (promoted && partial) {
   await st.waitForTimeout(800);
   const logos = await st.evaluate(async () => Promise.all([...document.querySelectorAll(".studio-images img")].map(async (i) => (await (await fetch((i as HTMLImageElement).src)).text()).includes('<image href="data:image/svg+xml;base64,'))));
   if (JSON.stringify(logos) !== JSON.stringify([true, true])) problems.push(`covers & cards: logo ${JSON.stringify(logos)}`);
+  // The look as a workflow step and a terminal command (ROADMAP 172): the step parses as a workflow's and
+  // keeps the fields; the command, run by a shell, draws the same cards.
+  await st.fill("#studio-kicker", "It's \"new\" · 2026");
+  await st.check("#studio-brand");
+  await st.getByText("Use this look in a workflow or a terminal").click();
+  const use = await st.evaluate(() => ({ step: document.querySelector("#studio-step")?.textContent ?? "", command: document.querySelector("#studio-command")?.textContent ?? "" }));
+  try {
+    const def = parseWorkflowFile(`name: look\nnodes:\n  - id: post\n    agent: assistant\n    prompt: "{{task}}"\n${use.step}\n`);
+    const node = def.nodes.find((n) => n.id === "cards");
+    const want = { template: "cards", from: "post", fields: { title: "八个要点", kicker: 'It\'s "new" · 2026', footer: "github.com/steinsgo/agent-forge", theme: "warm", accent: "#FF2442", logo: "logo.svg" }, size: { width: 1080, height: 1440 } };
+    if (JSON.stringify(node?.render) !== JSON.stringify(want)) problems.push(`covers & cards: the step reads back as ${JSON.stringify(node?.render)}`);
+  } catch (err) {
+    problems.push(`covers & cards: the step does not parse (${String(err)}): ${use.step}`);
+  }
+  {
+    const { mkdtemp, writeFile: write, readdir: list } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const cwd = await mkdtemp(join(tmpdir(), "forge-e2e-look-"));
+    await write(join(cwd, "post.md"), Array.from({ length: 8 }, (_, i) => `- 第 ${i + 1} 点：一句要点`).join("\n"));
+    await write(join(cwd, "logo.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#f24"/></svg>');
+    const cli = `npx tsx ${join(process.cwd(), "src/cli/main.ts")}`;
+    try {
+      execFileSync("bash", ["-c", use.command.replace(/^forge /, `${cli} `)], { cwd, stdio: "pipe" });
+      const made = (await list(cwd)).filter((n) => n.startsWith("cards-")).sort();
+      if (JSON.stringify(made) !== JSON.stringify(["cards-1.svg", "cards-2.svg"])) problems.push(`covers & cards: the command made ${JSON.stringify(made)}: ${use.command}`);
+    } catch (err) {
+      problems.push(`covers & cards: the command failed (${String((err as { stderr?: Buffer }).stderr ?? err)}): ${use.command}`);
+    }
+  }
+  await st.screenshot({ path: join(shots, "render-use-desktop.png"), fullPage: true });
+  await st.uncheck("#studio-brand");
+  await st.fill("#studio-kicker", "");
   // A cover in a brand colour, then an empty title: said on the page, no failing request.
   await st.getByRole("button", { name: "Cover", exact: true }).click();
   await st.fill("#studio-title", "春季新品上线");
