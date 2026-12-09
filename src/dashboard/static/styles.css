@@ -1099,6 +1099,51 @@ table.data {
   display: none;
 }
 
+/* a workflow run with final outputs: its own row, its steps under it */
+.runs-table tr.wf-row {
+  background: var(--surface-2);
+}
+
+.wf-task {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wf-task .clip {
+  flex: 1;
+  min-width: 0;
+}
+
+.fo-link {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.fo-link:hover {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  text-decoration: none;
+}
+
+.fo-count {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
 .tree {
   display: inline-block;
   color: var(--ink-2);
@@ -1654,7 +1699,8 @@ table.data {
   font-size: 13px;
 }
 
-.run-sec {
+.run-sec,
+.fo {
   scroll-margin-top: 76px;
 }
 
@@ -1667,7 +1713,8 @@ table.data {
   border-left: 3px solid var(--axis);
 }
 
-.run-sec.flash {
+.run-sec.flash,
+.fo.flash {
   animation: flash 1.4s ease-out;
 }
 

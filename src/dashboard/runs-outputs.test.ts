@@ -1,0 +1,95 @@
+import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Io } from "../cli/format.js";
+import { main } from "../cli/main.js";
+import { workspacePaths } from "../storage/workspace.js";
+import type { RunRow } from "./api-types.js";
+import { createDashboardApi, startDashboard, type DashboardHandle } from "./server.js";
+
+// Issue #7: the Runs list links to a workflow run's Final outputs. GET /api/runs marks every run of a
+// workflow trace that declares outputs (from its workflow.start), and nothing else.
+
+const PROMOTE = `name: promote
+nodes:
+  - { id: draft, agent: assistant, prompt: "Write a post about: {{task}}" }
+  - { id: review, agent: assistant, deps: [draft], prompt: "Edit: {{draft}}" }
+outputs:
+  - { node: review, label: Final post }
+  - { node: draft, label: Draft }
+`;
+const PLAIN = `name: plain
+nodes:
+  - { id: only, agent: assistant, prompt: "Answer: {{task}}" }
+`;
+
+let dir: string;
+let dash: DashboardHandle | undefined;
+beforeEach(async () => {
+  dir = await realpath(await mkdtemp(join(tmpdir(), "forge-runs-outputs-")));
+  await mkdir(join(dir, ".forge", "workflows"), { recursive: true });
+  await writeFile(join(dir, ".forge", "workflows", "promote.yaml"), PROMOTE);
+  await writeFile(join(dir, ".forge", "workflows", "plain.yaml"), PLAIN);
+});
+afterEach(async () => {
+  await dash?.close();
+  dash = undefined;
+  await rm(dir, { recursive: true, force: true });
+});
+const io = (): Io => ({ out: () => {}, err: () => {}, cwd: dir, env: {}, color: false });
+const forge = async (...args: string[]) => expect(await main([...args, "--provider", "echo"], io())).toBe(0);
+
+/** A run row as runs.jsonl keeps it, for traces written by hand. */
+function runRow(traceId: string, runId: string): string {
+  const at = new Date().toISOString();
+  const usage = { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  return `${JSON.stringify({ runId, traceId, agent: "assistant", task: "t", model: "echo", status: "ok", usage, costUsd: 0, turns: 1, durationMs: 1, startedAt: at, endedAt: at })}\n`;
+}
+
+describe("GET /api/runs: final outputs of workflow runs", () => {
+  it("marks every run of a workflow that declares outputs, and only those", async () => {
+    await forge("workflow", "run", "promote", "Spring launch");
+    await forge("workflow", "run", "plain", "Something else");
+    await forge("run", "Just an agent run", "--json");
+    const rows = await createDashboardApi(workspacePaths(dir)).runs(200);
+    expect(rows).toHaveLength(4);
+    const promote = rows.filter((r) => r.task.startsWith("Write a post") || r.task.startsWith("Edit:"));
+    expect(promote).toHaveLength(2);
+    expect(new Set(promote.map((r) => r.traceId)).size).toBe(1);
+    for (const r of promote) expect(r.finalOutputs).toEqual({ workflow: "promote", task: "Spring launch", count: 2 });
+    // A workflow without declared outputs (as every trace recorded before they existed) and an agent run: unchanged.
+    const others = rows.filter((r) => !promote.includes(r));
+    expect(others.map((r) => r.task).sort()).toEqual(["Answer: Something else", "Just an agent run"]);
+    for (const r of others) expect(r).not.toHaveProperty("finalOutputs");
+  });
+
+  it("comes over HTTP the same way, read-only included", async () => {
+    await forge("workflow", "run", "promote", "Spring launch");
+    dash = await startDashboard({ root: dir, port: 0 });
+    const res = await fetch(`${dash.url}/api/runs?limit=200`);
+    expect(res.status).toBe(200);
+    const rows = (await res.json()) as RunRow[];
+    expect(rows.map((r) => r.finalOutputs?.workflow)).toEqual(["promote", "promote"]);
+  });
+
+  it("waits for a first line still being written, and skips pruned or unreadable traces", async () => {
+    const paths = workspacePaths(dir);
+    await mkdir(paths.tracesDir, { recursive: true });
+    const start = { type: "workflow.start", workflow: "w", task: "x".repeat(600), nodes: ["a"], outputs: [{ node: "a", type: "text", fallback: [] }] };
+    await writeFile(join(paths.tracesDir, "trace_writing.jsonl"), JSON.stringify(start));
+    await writeFile(join(paths.tracesDir, "trace_garbage.jsonl"), "not json\n");
+    await writeFile(join(paths.tracesDir, "trace_agent.jsonl"), `${JSON.stringify({ type: "run.start", task: "t" })}\n`);
+    await writeFile(paths.runsFile, ["trace_writing", "trace_garbage", "trace_agent", "trace_pruned", "../escape"].map((t, i) => runRow(t, `run_${i}`)).join(""));
+    const api = createDashboardApi(paths);
+    const marked = async () => (await api.runs(200)).filter((r) => r.finalOutputs).map((r) => r.traceId);
+    expect(await marked()).toEqual([]);
+    // Once the line is complete it is read (not remembered as "no outputs").
+    await appendFile(join(paths.tracesDir, "trace_writing.jsonl"), "\n");
+    const rows = await api.runs(200);
+    const fo = rows.find((r) => r.traceId === "trace_writing")?.finalOutputs;
+    expect(fo).toMatchObject({ workflow: "w", count: 1 });
+    expect(fo?.task).toBe(`${"x".repeat(500)}…`);
+    expect(await marked()).toEqual(["trace_writing"]);
+  });
+});

@@ -209,6 +209,14 @@ outputs:
   **Pending**.
 - A trace without declared outputs (older traces, workflows without `outputs:`)
   looks as before.
+- **From the Runs list.** A run of a workflow that declares outputs has a row of
+  its own — the workflow's name and task, its steps' totals, the status of the
+  first step that did not end ok — with its steps nested under it in the order
+  they ran. The row's **Final outputs** link opens the trace on this card and
+  moves focus to it (read-only dashboards and the keyboard included; the link is
+  `#/trace/<id>?section=outputs`). Each step keeps its own link to its run
+  section. Filtering by the workflow's name or task lists its steps too; agent
+  runs and traces recorded before outputs existed keep their rows.
 
 `forge workflow run` prints the text outputs on stdout (partial stand-ins too,
 each flagged on stderr: `Final post (review): partial — review failed: …`) and

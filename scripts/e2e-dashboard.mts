@@ -123,6 +123,44 @@ if (promoted && partial) {
   await ctx.close();
 }
 
+// Runs → Final outputs (issue #7): a workflow run that declares outputs has one row of its own, its
+// steps under it, and that row's link opens the trace on the Final outputs card, focused; by keyboard
+// too, and the partial run the same way. Agent runs keep their own links.
+if (promoted && partial) {
+  const rl = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  rl.on("pageerror", (err: Error) => problems.push(`[runs → outputs] pageerror: ${err.message}`));
+  const link = (traceId: string) => rl.locator(`a.fo-link[href="#/trace/${traceId}?section=outputs"]`);
+  const landed = () =>
+    rl.evaluate(() => {
+      const card = document.querySelector(".fo")?.getBoundingClientRect();
+      return { hash: location.hash, focus: document.activeElement?.id ?? "", top: card ? Math.round(card.top) : null, partial: document.querySelectorAll(".fo-partial").length };
+    });
+  await rl.goto(`${dash.url}/#/runs`, { waitUntil: "networkidle" });
+  await rl.waitForTimeout(300);
+  const rows = await rl.evaluate((traceId) => {
+    const row = document.querySelector(`a.fo-link[href="#/trace/${traceId}?section=outputs"]`)?.closest("tr");
+    const steps: string[] = [];
+    for (let tr = row?.nextElementSibling; tr && tr.getAttribute("data-depth") !== "0"; tr = tr.nextElementSibling) steps.push(tr.querySelector(".c-agent a")?.textContent ?? "");
+    return { links: document.querySelectorAll("a.fo-link").length, steps, name: row?.querySelector(".c-agent")?.textContent ?? "" };
+  }, promoted.traceId);
+  if ((await link(promoted.traceId).count()) !== 1 || (await link(partial.traceId).count()) !== 1) problems.push("runs → outputs: a promotion run does not have exactly one Final outputs link");
+  if (rows.name !== "workflow promote" || rows.steps[0] !== "copywriter" || [...rows.steps].sort().join(",") !== "copywriter,designer,editor") problems.push(`runs → outputs: the run's steps are not grouped under it in the order they ran (${JSON.stringify(rows)})`);
+  if (delegated && (await rl.locator(`tr:not(.wf-row) a[href="#/trace/${delegated.traceId}?run=${delegated.runId}"]`).count()) !== 1) problems.push("runs → outputs: an agent run lost its own link");
+  await rl.screenshot({ path: join(shots, "runs-outputs-desktop.png") });
+  await link(promoted.traceId).click();
+  await rl.waitForTimeout(600);
+  const byMouse = await landed();
+  if (!byMouse.hash.endsWith("?section=outputs") || byMouse.focus !== "fo-title" || byMouse.top === null || byMouse.top < 40 || byMouse.top > 120 || byMouse.partial !== 0) problems.push(`runs → outputs: the link does not land on the focused card (${JSON.stringify(byMouse)})`);
+  await rl.goto(`${dash.url}/#/runs`, { waitUntil: "networkidle" });
+  await rl.waitForTimeout(300);
+  await link(partial.traceId).focus();
+  await rl.keyboard.press("Enter");
+  await rl.waitForTimeout(600);
+  const byKeyboard = await landed();
+  if (byKeyboard.focus !== "fo-title" || byKeyboard.partial !== 1) problems.push(`runs → outputs: by keyboard, the partial run's card is not focused (${JSON.stringify(byKeyboard)})`);
+  await rl.close();
+}
+
 // Model settings for one run (issue #3): with runs on, each agent step of a workflow shows its agent's
 // model and effort and where the model goes; a step set for this run is tagged so in its trace.
 {
@@ -198,4 +236,4 @@ try {
 
 await browser.close();
 await dash.close();
-console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, final outputs (copy, PNG/SVG download, partial) work, model settings work, live refresh works, config problems shown");
+console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, final outputs (copy, PNG/SVG download, partial, Runs shortcut) work, model settings work, live refresh works, config problems shown");

@@ -43,6 +43,20 @@ export interface RunRow {
   durationMs: number;
   startedAt: string;
   endedAt: string;
+  /**
+   * GET /api/runs: set on every run of a workflow trace that declares final outputs (read from its
+   * `workflow.start`), so the Runs list groups the run's steps and links to its Final outputs card
+   * (`#/trace/<id>?section=outputs`). Absent for agent runs and traces recorded before outputs existed.
+   */
+  finalOutputs?: RunFinalOutputs;
+}
+
+export interface RunFinalOutputs {
+  workflow: string;
+  /** The task the workflow ran with (cut at 500 characters). */
+  task: string;
+  /** How many outputs the workflow declares. */
+  count: number;
 }
 
 export interface BudgetRow {

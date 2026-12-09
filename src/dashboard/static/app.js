@@ -1493,21 +1493,51 @@ function renderRuns(data, st, ui) {
     return h("section", { class: "card" }, emptyState("No runs yet", "Runs show up here as soon as an agent finishes. Try", 'forge run "…"'));
   }
   const q = st.q.toLowerCase();
-  const matches = (r) =>
+  const hit = (values) => values.some((v) => String(v ?? "").toLowerCase().includes(q));
+  // `named`: the filter text names the workflow run this run is a step of, which counts for its steps too.
+  const matches = (r, named) =>
     (!st.agent || r.agent === st.agent) &&
     (!st.status || r.status === st.status) &&
-    (!q || [r.task, r.agent, r.model, r.status, statusInfo(r.status).label, r.runId, r.traceId, r.error].some((v) => String(v ?? "").toLowerCase().includes(q)));
+    (!q || named || hit([r.task, r.agent, r.model, r.status, statusInfo(r.status).label, r.runId, r.traceId, r.error]));
   const rows = [];
   let shown = 0;
-  const visit = (node, depth) => {
-    const self = matches(node.run);
+  const visit = (node, depth, named = false) => {
+    const self = matches(node.run, named);
     const kids = [];
-    for (const c of node.children) kids.push(...visit(c, depth + 1));
+    for (const c of node.children) kids.push(...visit(c, depth + 1, named));
     if (!self && !kids.length) return [];
     if (self) shown++;
     return [runRow(node.run, depth, !self), ...kids];
   };
-  for (const root of buildRunTree(runs, "desc")) rows.push(...visit(root, 0));
+  // A workflow run that declares final outputs gets a row of its own, its steps under it in the order
+  // they ran: the deliverables belong to the run, not to whichever step finished last.
+  const top = [];
+  const groups = new Map();
+  for (const root of buildRunTree(runs, "desc")) {
+    const fo = finalOutputsOf(root.run);
+    if (!fo) {
+      top.push(root);
+      continue;
+    }
+    let g = groups.get(root.run.traceId);
+    if (!g) {
+      g = { traceId: root.run.traceId, outputs: fo, roots: [], runs: runs.filter((r) => r.traceId === root.run.traceId) };
+      groups.set(g.traceId, g);
+      top.push(g);
+    }
+    g.roots.unshift(root);
+  }
+  for (const node of top) {
+    if (!node.outputs) {
+      rows.push(...visit(node, 0));
+      continue;
+    }
+    const named = Boolean(q) && hit(["workflow", node.outputs.workflow, node.outputs.task, node.traceId]);
+    const kids = node.roots.flatMap((r) => visit(r, 1, named));
+    // The workflow run is no agent and has no status of its own to filter by: only the text filter picks it.
+    const self = !st.agent && !st.status && (!q || named);
+    if (self || kids.length) rows.push(workflowRow(node, !self), ...kids);
+  }
   ui.count.textContent = shown === runs.length ? `${runs.length} runs` : `${shown} of ${runs.length} runs match`;
   if (!rows.length) {
     return h("section", { class: "card" }, emptyState("No runs match these filters", "Clear the filter box or pick another agent or status."));
@@ -1524,6 +1554,74 @@ function renderRuns(data, st, ui) {
     ),
   );
   return h("section", { class: "card" }, h("div", { class: "table-wrap" }, h("table", { class: "data runs-table" }, h("caption", { class: "sr-only" }, "Runs"), thead, h("tbody", null, rows))));
+}
+
+/** What GET /api/runs says about the final outputs of a run's workflow (absent for agent runs and older traces). */
+function finalOutputsOf(run) {
+  const fo = run?.finalOutputs;
+  if (!fo || typeof fo !== "object" || typeof fo.workflow !== "string" || !fo.workflow || !(num(fo.count) > 0)) return null;
+  return { workflow: fo.workflow, task: typeof fo.task === "string" ? fo.task : "", count: num(fo.count) };
+}
+
+/** Where the Runs list's Final outputs links land: the card at the top of the trace, focused. */
+const outputsHref = (traceId) => `#/trace/${encodeURIComponent(traceId ?? "")}?section=outputs`;
+
+/** The row of one workflow run: totals over its steps, and its Final outputs one click away. */
+function workflowRow(g, dim) {
+  const { workflow, task, count } = g.outputs;
+  const href = traceHref(g.traceId);
+  const u = g.runs.reduce((a, r) => addUsage(a, usageOf(r.usage)), usageOf());
+  const sum = (k) => g.runs.reduce((a, r) => a + num(r[k]), 0);
+  const turns = sum("turns");
+  const starts = g.runs.map((r) => parseTs(r.startedAt)).filter(Boolean);
+  const ends = g.runs.map((r) => parseTs(r.endedAt)).filter(Boolean);
+  const startedAt = starts.length ? new Date(Math.min(...starts)).toISOString() : undefined;
+  const durationMs = starts.length && ends.length ? Math.max(0, Math.max(...ends) - Math.min(...starts)) : undefined;
+  const models = [...new Set(g.runs.map((r) => r.model).filter(Boolean))];
+  // Like the trace page: the first step that did not end ok speaks for the run.
+  const worst = g.roots.map((n) => n.run).find((r) => r.status !== "ok");
+  const steps = plural(g.roots.length, "step");
+  const modelText = models.length === 1 ? models[0] : models.length ? `${models.length} models` : "";
+  const tr = h(
+    "tr",
+    { class: ["clickable", "wf-row", dim && "dim"], dataset: { depth: 0 } },
+    h("td", { class: "c-status" }, chip(statusInfo(worst?.status ?? "ok"), worst ? `${worst.agent}: ${worst.error ?? statusInfo(worst.status).label}` : undefined)),
+    h(
+      "td",
+      { class: "c-agent" },
+      h("span", { class: "tag" }, "workflow"),
+      " ",
+      h("a", { class: "strong", href, title: `Open trace ${g.traceId}` }, workflow),
+    ),
+    h(
+      "td",
+      { class: "c-task" },
+      h(
+        "div",
+        { class: "wf-task" },
+        h(
+          "a",
+          { class: "fo-link", href: outputsHref(g.traceId), "aria-label": `Final outputs (${count}) of the ${workflow} run`, title: `Open the final outputs of this ${workflow} run` },
+          "Final outputs",
+          h("span", { class: "fo-count", "aria-hidden": "true" }, String(count)),
+        ),
+        h("span", { class: "clip", title: task }, task),
+      ),
+    ),
+    h("td", { class: "c-model mono", title: models.join(", ") }, modelText),
+    h("td", { class: "c-tokens r", title: `${fmtInt(promptTokens(u))} in (${fmtInt(u.cacheReadTokens)} cache read) · ${fmtInt(u.outputTokens)} out` }, `${fmtTok(promptTokens(u))} / ${fmtTok(u.outputTokens)}`),
+    h("td", { class: "c-cost r" }, runCost({ costUsd: sum("costUsd"), simulatedCostUsd: sum("simulatedCostUsd"), simulatedCalls: sum("simulatedCalls"), turns })),
+    h("td", { class: "c-turns r" }, fmtInt(turns)),
+    h("td", { class: "c-dur r" }, durationMs === undefined ? "" : fmtDur(durationMs)),
+    h("td", { class: "c-started r", title: startedAt ? fmtFull(startedAt) : "" }, startedAt ? fmtAgo(startedAt) : ""),
+    h("td", { class: "c-meta" }, [steps, modelText, `${fmtTok(promptTokens(u) + u.outputTokens)} tok`, durationMs === undefined ? "" : fmtDur(durationMs), startedAt ? fmtAgo(startedAt) : ""].filter(Boolean).join(" · ")),
+  );
+  tr.addEventListener("click", (e) => {
+    if (e.target instanceof Element && e.target.closest("a, button, input, select, summary")) return;
+    if (window.getSelection()?.toString()) return;
+    location.hash = href;
+  });
+  return tr;
 }
 
 function runRow(run, depth, dim) {
@@ -1609,14 +1707,18 @@ function tracePage(route) {
     title: `Trace ${shortId(traceId)}`,
     traceId,
     focusRun: route.query.get("run") ?? "",
+    focusSection: route.query.get("section") ?? "",
     fetch: (signal) => getJson(`/api/traces/${encodeURIComponent(traceId)}`, signal),
     render: renderTrace,
     afterRender: (pg, first) => {
-      if (first && pg.focusRun) requestAnimationFrame(() => scrollToRun(pg, pg.focusRun, false));
+      if (!first) return;
+      if (pg.focusSection === "outputs") requestAnimationFrame(() => scrollToOutputs(pg, false));
+      else if (pg.focusRun) requestAnimationFrame(() => scrollToRun(pg, pg.focusRun, false));
     },
     update(pg, r) {
       const run = r.query.get("run");
-      if (run) scrollToRun(pg, run, true);
+      if (r.query.get("section") === "outputs") scrollToOutputs(pg, true);
+      else if (run) scrollToRun(pg, run, true);
       return true;
     },
     destroy: (pg) => clearInterval(pg.tick),
@@ -2198,6 +2300,19 @@ async function copyText(text) {
   }
   ta.remove();
   return ok;
+}
+
+/** `?section=outputs` (the Runs list's Final outputs links): the card in view, focus on its heading. */
+function scrollToOutputs(pg, smooth) {
+  const card = pg.content?.querySelector(".fo");
+  if (!card) return;
+  card.scrollIntoView({ behavior: smooth && !reducedMotion() ? "smooth" : "auto", block: "start" });
+  card.classList.remove("flash");
+  void card.offsetWidth;
+  card.classList.add("flash");
+  const title = card.querySelector("#fo-title");
+  title?.setAttribute("tabindex", "-1");
+  (title ?? card).focus({ preventScroll: true });
 }
 
 function scrollToRun(pg, runId, smooth) {

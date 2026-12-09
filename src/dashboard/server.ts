@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { lstat, readFile } from "node:fs/promises";
+import { lstat, open, readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,7 @@ import { applyNodeSettings, checkNodeSettings, modelSuggestions, parseNodeSettin
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { compareEvalRuns, JUDGE_AGENT, listEvalRuns, loadEvalSuites, pickBaseline, ranCaseIds, readEvalRun, runEvalSuite, saveEvalRun, settingsDiff, snapshotMemory } from "../evals/index.js";
 import type { EventBus, ForgeEvent } from "../core/events.js";
-import { listTraces, listRuns, readTrace } from "../tracing/recorder.js";
+import { listTraces, listRuns, readTrace, traceFile } from "../tracing/recorder.js";
 import { skillUsage } from "../tracing/skill-usage.js";
 import { FileMemoryStore, type MemoryStore } from "../memory/index.js";
 import { fileMcpTrustStore, isHttpServer, mcpConfigDigest, parseMcpConfigText } from "../mcp/index.js";
@@ -35,6 +35,7 @@ import type {
   IntegrationsResponse,
   MemoryResponse,
   OverviewResponse,
+  RunFinalOutputs,
   RunRow,
   SkillsResponse,
   TraceResponse,
@@ -116,8 +117,63 @@ interface RunningEval {
 /** Saved eval runs listed per request (newest first); `totalRuns` says how many there are. */
 const EVAL_RUNS_SHOWN = 200;
 
+/**
+ * A file's first line, read in chunks: undefined while it has no newline yet, null when it runs past
+ * `max` bytes (a first line that long is not one the dashboard reads).
+ */
+async function firstLine(file: string, max = 1024 * 1024): Promise<string | null | undefined> {
+  const fh = await open(file, "r");
+  try {
+    const chunks: Buffer[] = [];
+    const buf = Buffer.alloc(64 * 1024);
+    for (let at = 0; at < max; ) {
+      const { bytesRead } = await fh.read(buf, 0, buf.length, at);
+      if (!bytesRead) return undefined;
+      const nl = buf.subarray(0, bytesRead).indexOf(0x0a);
+      if (nl >= 0) {
+        chunks.push(Buffer.from(buf.subarray(0, nl)));
+        return Buffer.concat(chunks).toString("utf8");
+      }
+      chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+      at += bytesRead;
+    }
+    return null;
+  } finally {
+    await fh.close();
+  }
+}
+
 /** Build the JSON API handlers for a workspace (exported for tests). */
 export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions = {}) {
+  /**
+   * The final outputs a workflow trace declares, from its first event (a workflow run starts with
+   * `workflow.start`, and that line never changes): read once per trace. Null for other traces.
+   */
+  const traceOutputs = new Map<string, RunFinalOutputs | null>();
+  const finalOutputsOf = async (traceId: string): Promise<RunFinalOutputs | null> => {
+    const known = traceOutputs.get(traceId);
+    if (known !== undefined) return known;
+    let line: string | null | undefined;
+    try {
+      line = await firstLine(traceFile(paths, traceId));
+    } catch {
+      return null; // no such trace (pruned) or a bad id: nothing to link to
+    }
+    if (line === undefined) return null; // the first event is still being written: look again next time
+    let found: RunFinalOutputs | null = null;
+    try {
+      const e = JSON.parse(line ?? "") as { type?: unknown; workflow?: unknown; task?: unknown; outputs?: unknown };
+      if (e.type === "workflow.start" && typeof e.workflow === "string" && Array.isArray(e.outputs) && e.outputs.length) {
+        const task = typeof e.task === "string" ? e.task : "";
+        found = { workflow: e.workflow, task: task.length > 500 ? `${task.slice(0, 500)}…` : task, count: e.outputs.length };
+      }
+    } catch {
+      // not an event we can read (or a first line over the size cap): not a workflow run to group
+    }
+    if (traceOutputs.size >= 2000) traceOutputs.delete(traceOutputs.keys().next().value as string);
+    traceOutputs.set(traceId, found);
+    return found;
+  };
   // Parsed once, then only what was appended: the overview re-renders on every new ledger line.
   const ledger = new LedgerSnapshot(paths.ledgerFile);
   // A fresh store per request: other processes append to the memory log while
@@ -224,7 +280,13 @@ export function createDashboardApi(paths: WorkspacePaths, opts: DashboardOptions
       return { run, ...(prev ? { comparison: compareEvalRuns(prev, run) } : {}), ...(differ.length ? { settingsDiff: differ } : {}) };
     },
     async runs(limit: number): Promise<RunRow[]> {
-      return (await listRuns(paths, { limit })) as RunRow[];
+      const runs = (await listRuns(paths, { limit })) as RunRow[];
+      // Workflow runs that declare final outputs: the Runs list groups their steps and links to that card.
+      const outputs = new Map(await Promise.all([...new Set(runs.map((r) => r.traceId))].map(async (id) => [id, await finalOutputsOf(id)] as const)));
+      return runs.map((r) => {
+        const fo = outputs.get(r.traceId);
+        return fo ? { ...r, finalOutputs: fo } : r;
+      });
     },
     async trace(traceId: string): Promise<TraceResponse> {
       const events: ForgeEvent[] = await readTrace(paths, traceId);

@@ -666,6 +666,16 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       the trace shows "stopped" (header chip, step rows, "Run stopped" callout with the retry button) and
       stopped steps' stand-ins say "was stopped". Tests (two runs at once, stop one, repeat, retry; a single
       agent run; the engine between steps) fail on the old code; checked in Chromium.
+- [x] 148. Issue #7 (open Final outputs from the Runs list): `GET /api/runs` adds `finalOutputs`
+      `{ workflow, task, count }` to every run of a workflow trace that declares outputs, read from the trace's
+      first event (`workflow.start`; a line still being written is read again later, other traces are
+      remembered as having none). The Runs list gives such a run one row of its own (workflow name and task,
+      totals over its steps, the first step that did not end ok as its status) with its steps nested under it
+      in the order they ran, and a **Final outputs** link (`#/trace/<id>?section=outputs`) that scrolls the
+      trace to the card and focuses its heading. Steps keep their run links; agent runs and older traces are
+      unchanged; the text filter matching the workflow lists its steps too. API tests fail on the old code;
+      the Chromium e2e checks grouping, mouse and keyboard (complete and partial runs) and that agent runs
+      keep their links.
 
 ## Later / ideas
 
