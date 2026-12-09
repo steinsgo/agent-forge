@@ -80,7 +80,24 @@ and `--given` are for one run. `--save posts/` puts each run's outputs in a
 folder of its own (`01 <task>/`, laid out as **Download all** lays them out:
 `01 Final post.txt`, the images, `outputs.txt`); on a single run, `--save <dir>`
 writes its outputs into that folder. The folder must be new or empty
-(`--force` writes into it) — checked before anything runs.
+(`--force` writes into it) — checked before anything runs. `--png` adds a PNG
+next to each SVG, ready to post (see below).
+
+**PNG files from the command line.** `--png` (with `--save` on `forge workflow
+run` and `forge trace`, and on `forge render`) draws each SVG as a PNG at the
+image's size, as the dashboard's Download PNG does, with a Chrome, Chromium or
+Edge already on the computer: `FORGE_CHROME_BIN` (a path, or a name on PATH)
+picks one, `FORGE_CHROME_ARGS` adds flags; otherwise forge looks for
+`google-chrome`, `chromium`, `msedge` … on PATH and where macOS and Windows
+install them. The browser is found before anything runs (none: an error saying
+so). Each image is a headless run of its own with a throwaway profile; the SVG
+is shown through an `<img>`, so no script in it runs and nothing outside it
+loads; the browser's environment has no keys. Text is drawn with that
+computer's fonts — CJK text needs a CJK font installed. Run as root (a
+container), Chrome only starts without its sandbox, so forge passes
+`--no-sandbox` then. An image that cannot be drawn is said on stderr and in
+`outputs.txt`, and the rest is saved. Checked with Chrome for Testing 158 on
+Linux (a CJK cover and cards, a logo); macOS and Windows paths are not tested.
 
 Progress is checkpointed after every node (`.forge/checkpoints/`, one file per
 workflow and task). If a run fails, `forge workflow run report "Q3 churn
@@ -336,8 +353,8 @@ For a run that is over, `forge trace <id|latest> --outputs` prints them the
 same way (`latest`: the newest run that declares outputs; `--json` for the
 resolved list), and `--save <dir>` writes them into a folder laid out like the
 dashboard's Download all — `01 <label>.txt`, the images, `outputs.txt` — without
-overwriting anything unless `--force` (SVGs stay SVG there: the PNG drawing
-happens in the browser).
+overwriting anything unless `--force` (`--png` adds a PNG of each SVG, drawn by
+a local Chrome, Chromium or Edge: see "PNG files from the command line").
 
 An agent step's `file:` image is checked when the step ends: it must exist inside
 the workspace (no symlinks out, no secrets files), be the PNG or SVG its name
@@ -494,8 +511,10 @@ Files are written as `cover.svg` or `cards-1.svg`, `cards-2.svg`, … in `--out`
 (default: the current folder); an existing file is not replaced without
 `--force`, which also removes the `cards-N.svg` an earlier drawing with more
 cards left there. Flags win over a `--spec`'s fields; `--json` prints what was written.
-The files are SVG: open one in a browser to save a PNG, or run the workflow and
-use the dashboard's Download PNG / Download all.
+`--png` writes `cover.png` / `cards-1.png` … next to them, drawn by a local
+Chrome, Chromium or Edge (all drawn before anything is written, so a failure
+leaves the folder as it was); without it, a PNG an earlier `--png` drawing left
+next to a redrawn SVG is pointed out.
 
 The dashboard has the same as a page, **Covers & cards** (`#/render`, linked from
 the Workflows card on the Agents page): paste the post, pick the template, theme,

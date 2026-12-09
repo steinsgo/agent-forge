@@ -984,6 +984,17 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       (documented; `run_workflow` takes `trace`, the run to start from); the re-run form had no model
       suggestions on a trace page opened directly. Nits: `--compare latest` (the newest other run of that
       workflow), "No events" for a missing trace first, "1 line", an empty text has no lines.
+- [x] 182. `--png`: PNG files from the command line, ready to post. `forge workflow run … --save <dir> --png`
+      (a task list too), `forge trace <id> --save <dir> --png` and `forge render … --png` draw each SVG as a PNG
+      at its size, as the dashboard's Download PNG does, with a Chrome, Chromium or Edge already on the computer
+      (`FORGE_CHROME_BIN` / `FORGE_CHROME_ARGS`, else PATH and the usual macOS/Windows places), found before
+      anything runs. Each image is a headless run with a throwaway profile, the SVG shown through an `<img>`
+      (no script in it runs, nothing outside loads), no keys in the browser's environment, `--no-sandbox` only
+      as root; stopped with its helpers after 60 s. An image that cannot be drawn is a warning and a line in
+      outputs.txt; `forge render` draws all before writing any. Tests use a stand-in browser
+      (`__fixtures__/fake-chrome.mjs`): sizes, flags, no keys, failures, a hang, none found. Checked by hand
+      with Chrome for Testing 158 on Linux (a two-task list with a CJK cover and cards, a dark cover with a
+      logo); macOS and Windows places are not tested.
 
 ## Later / ideas
 

@@ -291,12 +291,13 @@ export function describeEvent(e: ForgeEvent): string {
 }
 
 export const traceCommand: Command = {
-  usage: "trace <traceId|latest> [--outputs [--save <dir> [--force]] | --compare <traceId|rerun|latest>]",
+  usage: "trace <traceId|latest> [--outputs [--save <dir> [--force] [--png]] | --compare <traceId|rerun|latest>]",
   summary: "Show the event timeline of a trace, or (--outputs) a workflow run's final outputs",
   help:
     "--outputs prints a workflow run's declared outputs as the run printed them: texts on stdout, images and\n" +
     "what is partial or missing on stderr (`latest`: the newest run that declares outputs). --save <dir> writes\n" +
-    "them into a folder instead (01 <label>.txt, the images, outputs.txt), as the dashboard's Download all does.\n" +
+    "them into a folder instead (01 <label>.txt, the images, outputs.txt), as the dashboard's Download all does;\n" +
+    "--png adds a PNG of each SVG, drawn by Chrome, Chromium or Edge (FORGE_CHROME_BIN picks one).\n" +
     "--compare <traceId> compares two runs of a workflow, as the dashboard's compare page does: how each ended,\n" +
     "its cost, steps whose model or effort differ, and each output (text as a line difference); `rerun`: the run\n" +
     "this one re-ran (forge trace latest --compare rerun, after forge workflow run --rerun); `latest`: the newest\n" +
@@ -305,6 +306,7 @@ export const traceCommand: Command = {
     outputs: { type: "boolean" },
     save: { type: "string" },
     force: { type: "boolean" },
+    png: { type: "boolean" },
     compare: { type: "string" },
   },
   async run(args, io) {
@@ -313,6 +315,7 @@ export const traceCommand: Command = {
     const compare = args.values["compare"];
     const wantOutputs = Boolean(args.values["outputs"]) || args.values["save"] !== undefined || compare !== undefined;
     if (args.values["force"] && args.values["save"] === undefined) throw new ValidationError("--force is for --save");
+    if (args.values["png"] && args.values["save"] === undefined) throw new ValidationError("--png goes with --save: a PNG next to each SVG saved");
     if (compare !== undefined && (typeof compare !== "string" || !compare.trim())) throw new ValidationError("--compare needs a trace id, or rerun (the run this one re-ran)");
     if (compare !== undefined && (args.values["outputs"] || args.values["save"] !== undefined)) throw new ValidationError("--compare is a view of its own: leave out --outputs / --save");
     if (id === "latest" && wantOutputs) {

@@ -9,3 +9,4 @@ export { COVER_FIELD_NAMES, COVER_SIZE_LIMITS, COVER_THEMES, coverFields, coverP
 export * from "./node-settings.js";
 export * from "./rerun.js";
 export * from "./compare.js";
+export { findBrowser, PNG_DRAW_TIMEOUT_MS, pngDrawer, requirePngDrawer, svgSize, type PngDrawer } from "./png.js";

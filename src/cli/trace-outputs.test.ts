@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Io } from "./format.js";
 import { main } from "./main.js";
 import { outputFileName } from "./trace-outputs.js";
+import { fakeChromeEnv, pngSize } from "../orchestration/__fixtures__/fake-chrome-env.js";
 
 // ROADMAP 152: a past workflow run's final outputs from the terminal — `forge trace <id> --outputs`
 // prints them as the run did, `--save <dir>` writes them as the dashboard's Download all lays them out.
@@ -40,6 +41,39 @@ const forge = async (args: string[], code = 0) => {
   expect(await main(args, io)).toBe(code);
   return io;
 };
+
+describe("--png with --save", () => {
+  const withEnv = async (args: string[], env: Record<string, string>, code = 0) => {
+    const io = { ...testIo(), env };
+    expect(await main(args, io)).toBe(code);
+    return io;
+  };
+  it("saves a PNG next to each SVG: forge trace --save, forge workflow run --save and --tasks", async () => {
+    const run = JSON.parse((await forge(["workflow", "run", "promote", "Spring launch", "--provider", "echo", "--json"])).stdout.join("\n")) as { traceId: string };
+    const saved = await withEnv(["trace", run.traceId, "--save", "packet", "--png"], fakeChromeEnv());
+    expect(saved.stdout).toEqual(["saved 4 files to packet: 01 Final post.txt, 02 cover.svg, 02 cover.png, outputs.txt"]);
+    expect(pngSize(await readFile(join(dir, "packet", "02 cover.png")))).toEqual([1080, 1440]);
+    expect(await readFile(join(dir, "packet", "outputs.txt"), "utf8")).toContain("02 Cover — final (from cover)\n   02 cover.svg, 02 cover.png");
+    // A PNG that cannot be drawn is said, and the rest is saved all the same.
+    const failed = await withEnv(["trace", run.traceId, "--save", "failed", "--png"], fakeChromeEnv({ FAKE_CHROME_MODE: "fail" }));
+    expect(failed.stderr).toEqual(["warning: 02 cover.svg: no PNG — the browser drew no PNG: fake chrome: cannot open display"]);
+    expect((await readdir(join(dir, "failed"))).sort()).toEqual(["01 Final post.txt", "02 cover.svg", "outputs.txt"]);
+    expect(await readFile(join(dir, "failed", "outputs.txt"), "utf8")).toContain("   02 cover.svg: no PNG — the browser drew no PNG");
+    // A run and a task list, the browser found before anything runs.
+    await withEnv(["workflow", "run", "promote", "Autumn", "--provider", "echo", "--save", "one", "--png"], fakeChromeEnv());
+    expect((await readdir(join(dir, "one"))).sort()).toEqual(["01 Final post.txt", "02 cover.png", "02 cover.svg", "outputs.txt"]);
+    await writeFile(join(dir, "week.txt"), "Monday\nTuesday\n");
+    await withEnv(["workflow", "run", "promote", "--tasks", "week.txt", "--provider", "echo", "--save", "week", "--png"], fakeChromeEnv());
+    expect((await readdir(join(dir, "week", "02 Tuesday"))).sort()).toEqual(["01 Final post.txt", "02 cover.png", "02 cover.svg", "outputs.txt"]);
+    if (process.platform === "linux") {
+      const none = await withEnv(["workflow", "run", "promote", "Winter", "--provider", "echo", "--save", "none", "--png"], { PATH: "" }, 1);
+      expect(none.stderr.join("\n")).toContain("--png draws with Chrome, Chromium or Edge, and none was found");
+      expect((await forge(["trace", "latest", "--outputs"])).stderr[0]).not.toContain("Winter"); // nothing ran
+    }
+    expect((await forge(["trace", run.traceId, "--outputs", "--png"], 1)).stderr[0]).toBe("forge trace: --png goes with --save: a PNG next to each SVG saved");
+    expect((await forge(["workflow", "run", "promote", "X", "--provider", "echo", "--png"], 1)).stderr[0]).toBe("forge workflow: --png goes with --save: a PNG next to each SVG saved");
+  });
+});
 
 describe("forge trace --outputs", () => {
   it("prints a past run's outputs as the run did, and saves them into a folder", async () => {

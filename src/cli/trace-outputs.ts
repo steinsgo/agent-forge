@@ -1,8 +1,9 @@
 import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { ValidationError } from "../core/errors.js";
+import { errorMessage, ValidationError } from "../core/errors.js";
 import type { ForgeEvent } from "../core/events.js";
 import { readArtifact } from "../orchestration/artifacts.js";
+import { requirePngDrawer, svgSize, type PngDrawer } from "../orchestration/png.js";
 import { recordedOutputs } from "../orchestration/rerun.js";
 import type { ResolvedOutput } from "../orchestration/workflow.js";
 import type { WorkspacePaths } from "../storage/workspace.js";
@@ -62,8 +63,17 @@ export async function replaceFile(path: string, data: Uint8Array | string): Prom
 /**
  * The outputs written into `dir` as the dashboard's Download all lays them out: `01 <label>.txt` for each
  * text, each image as it is, and outputs.txt saying what is what. Nothing is overwritten unless `force`.
+ * With `png`, each SVG gets a PNG next to it, drawn at its size; one that cannot be drawn is noted in
+ * outputs.txt and passed to `onProblem`, and the rest is saved all the same.
  */
-export async function saveOutputs(paths: WorkspacePaths, traceId: string, r: NonNullable<ReturnType<typeof recordedOutputs>>, dir: string, force: boolean): Promise<string[]> {
+export async function saveOutputs(
+  paths: WorkspacePaths,
+  traceId: string,
+  r: NonNullable<ReturnType<typeof recordedOutputs>>,
+  dir: string,
+  force: boolean,
+  opts: { png?: PngDrawer; onProblem?: (message: string) => void } = {},
+): Promise<string[]> {
   await mkdir(dir, { recursive: true });
   if (!force && (await readdir(dir)).length) throw new ValidationError(`${dir} is not empty (--force writes into it)`);
   const written: string[] = [];
@@ -87,13 +97,31 @@ export async function saveOutputs(paths: WorkspacePaths, traceId: string, r: Non
     if (o.status !== "missing" && o.type === "text") names.push(await put(`${no} ${outputFileName(title)}${o.status === "partial" ? " (partial)" : ""}.txt`, o.text ?? ""));
     for (const a of o.status !== "missing" ? (o.artifacts ?? []) : []) {
       const file = await readArtifact(paths.root, paths.forgeDir, a.path).catch(() => undefined);
-      if (!file) notes.push(`   ${a.path.split("/").pop()}: not on disk any more (forge prune removes the files of old traces)`);
-      else names.push(await put(`${no} ${outputFileName(a.path.split("/").pop() ?? "image")}`, file.data));
+      if (!file) {
+        notes.push(`   ${a.path.split("/").pop()}: not on disk any more (forge prune removes the files of old traces)`);
+        continue;
+      }
+      const name = await put(`${no} ${outputFileName(a.path.split("/").pop() ?? "image")}`, file.data);
+      names.push(name);
+      if (opts.png && a.mime === "image/svg+xml") {
+        try {
+          const size = svgSize(Buffer.from(file.data).toString("utf8"), a);
+          names.push(await put(`${name.replace(/\.svg$/i, "")}.png`, await opts.png.draw(file.data, size.width, size.height)));
+        } catch (err) {
+          notes.push(`   ${name}: no PNG — ${errorMessage(err)}`);
+          opts.onProblem?.(`${name}: no PNG — ${errorMessage(err)}`);
+        }
+      }
     }
     lines.push(`${no} ${title} — ${state}${names.length ? `\n   ${names.join(", ")}` : ""}`, ...notes);
     for (const u of o.unattached ?? []) lines.push(`   not attached: ${u.file} — ${u.reason}`);
   }
-  lines.push("", "SVG images are saved as SVG: the dashboard's Download all (.zip) adds a PNG of each.");
+  lines.push(
+    "",
+    opts.png
+      ? `Each SVG has a PNG next to it, drawn at the image's size with this computer's fonts by ${opts.png.browser}.`
+      : "SVG images are saved as SVG: --png adds a PNG of each (drawn by Chrome, Chromium or Edge), as the dashboard's Download all (.zip) does.",
+  );
   await put("outputs.txt", `${lines.join("\n")}\n`);
   return written;
 }
@@ -110,9 +138,11 @@ export async function traceOutputs(io: Io, paths: WorkspacePaths, traceId: strin
     return 1;
   }
   const save = args.values["save"] as string | undefined;
+  if (args.values["png"] && save === undefined) throw new ValidationError("--png goes with --save: a PNG next to each SVG saved");
   if (save !== undefined) {
     const dir = resolve(io.cwd, save);
-    const written = await saveOutputs(paths, traceId, r, dir, Boolean(args.values["force"]));
+    const png = args.values["png"] ? await requirePngDrawer(io.env) : undefined;
+    const written = await saveOutputs(paths, traceId, r, dir, Boolean(args.values["force"]), { ...(png ? { png } : {}), onProblem: (m) => io.err(`warning: ${terminalSafe(m)}`) });
     if (args.values["json"]) printJson(io, { traceId, dir, files: written });
     else io.out(`saved ${written.length} files to ${save}: ${written.map(terminalSafe).join(", ")}`);
     return 0;

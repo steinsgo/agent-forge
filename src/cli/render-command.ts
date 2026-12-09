@@ -4,6 +4,7 @@ import { ValidationError } from "../core/errors.js";
 import { CARDS_MAX, droppedNote, planCards } from "../orchestration/cards.js";
 import { coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFields, type CoverLogo } from "../orchestration/cover.js";
 import { coverLogo, LOGO_MAX_BYTES } from "../orchestration/logo.js";
+import { requirePngDrawer } from "../orchestration/png.js";
 import { printJson, type Command } from "./commands.js";
 import { replaceFile } from "./trace-outputs.js";
 
@@ -24,7 +25,7 @@ async function readInput(cwd: string, file: string, flag: string): Promise<strin
  * spends anything, or to make the images from text you already have. Writes SVG files; nothing else.
  */
 export const renderCommand: Command = {
-  usage: "render <cover|cards> [--text <file>] [--spec <file>] [--title <t>] [--logo <file>] [--out <dir>]",
+  usage: "render <cover|cards> [--text <file>] [--spec <file>] [--title <t>] [--logo <file>] [--out <dir>] [--png]",
   summary: "Draw a cover or numbered text cards as SVG from text or JSON (no workflow run, no model call)",
   help: [
     "cover: --title (or a JSON spec with \"title\"), and optionally --subtitle, --kicker, --footer.",
@@ -35,8 +36,9 @@ export const renderCommand: Command = {
     "       --spec <file> (a step's JSON answer: its fields apply under the flags).",
     "Files go to --out <dir> (default: the current folder) as cover.svg or cards-1.svg, cards-2.svg, …;",
     "an existing file is not replaced without --force (which also removes the cards-N.svg an earlier,",
-    "longer drawing left). Open them in a browser to save a PNG (or use the",
-    "dashboard's Download PNG on a workflow run's outputs). See docs/WORKFLOWS.md, render steps.",
+    "longer drawing left). --png writes a PNG of each too (cover.png, cards-1.png …), drawn at the image's",
+    "size by Chrome, Chromium or Edge with this computer's fonts (FORGE_CHROME_BIN picks one).",
+    "See docs/WORKFLOWS.md, render steps.",
   ].join("\n"),
   options: {
     text: { type: "string" },
@@ -51,6 +53,7 @@ export const renderCommand: Command = {
     logo: { type: "string" },
     out: { type: "string" },
     force: { type: "boolean" },
+    png: { type: "boolean" },
   },
   async run(args, io) {
     const template = args.positionals[0];
@@ -80,7 +83,7 @@ export const renderCommand: Command = {
     const spec = specText !== undefined ? jsonObjectIn(specText) : undefined;
     if (specText !== undefined && !spec) throw new ValidationError("--spec: the file holds no JSON object");
 
-    let files: { name: string; svg: string }[];
+    let files: { name: string; svg: string | Uint8Array }[];
     const notes: string[] = [];
     if (template === "cover") {
       if (text !== undefined) throw new ValidationError("--text is for cards: a cover takes --title (and --subtitle) or a --spec");
@@ -106,12 +109,21 @@ export const renderCommand: Command = {
       if (plan.dropped) notes.push(droppedNote(plan));
     }
 
+    // --png: each image drawn as PNG too — all drawn before anything is written, so a failure leaves the folder as it was.
+    if (v["png"]) {
+      const drawer = await requirePngDrawer(io.env);
+      const drawn: { name: string; svg: string | Uint8Array }[] = [];
+      for (const f of files) drawn.push({ name: f.name.replace(/\.svg$/, ".png"), svg: await drawer.draw(f.svg, size.width, size.height) });
+      files = [...files, ...drawn];
+    }
+    const images = files.filter((f) => f.name.endsWith(".svg")).length;
     const dir = resolve(io.cwd, typeof v["out"] === "string" ? v["out"] : ".");
     await mkdir(dir, { recursive: true });
     const force = Boolean(v["force"]);
     // The names a drawing of this template writes: an earlier drawing's cards past this one's count would
     // read as part of it. Checked with lstat: a link there, even a broken one, is taken too.
-    const names = template === "cover" ? ["cover.svg"] : Array.from({ length: CARDS_MAX }, (_, i) => `cards-${i + 1}.svg`);
+    const bases = template === "cover" ? ["cover"] : Array.from({ length: CARDS_MAX }, (_, i) => `cards-${i + 1}`);
+    const names = bases.flatMap((b) => [`${b}.svg`, ...(v["png"] ? [`${b}.png`] : [])]);
     const present: string[] = [];
     const folders: string[] = [];
     for (const name of names) {
@@ -130,12 +142,21 @@ export const renderCommand: Command = {
     const stale = present.filter((name) => !files.some((f) => f.name === name));
     for (const name of stale) await unlink(join(dir, name));
     if (stale.length) notes.push(`removed ${stale.join(", ")}: left from an earlier drawing with more cards`);
+    // Without --png, a PNG an earlier --png drawing left next to an SVG drawn now shows the old image.
+    if (!v["png"]) {
+      const old: string[] = [];
+      for (const f of files) {
+        const png = f.name.replace(/\.svg$/, ".png");
+        if (await lstat(join(dir, png)).then(() => true, () => false)) old.push(png);
+      }
+      if (old.length) notes.push(`${old.join(", ")} ${old.length === 1 ? "is" : "are"} from an earlier drawing, not this one (--png draws ${old.length === 1 ? "it" : "them"} again)`);
+    }
     const paths = files.map((f) => join(dir, f.name));
     if (v["json"]) {
       printJson(io, { template, size, files: paths, notes });
       return 0;
     }
-    io.out(`${template === "cover" ? "cover" : `${files.length} ${files.length === 1 ? "card" : "cards"}`} (${size.width}×${size.height}):`);
+    io.out(`${template === "cover" ? "cover" : `${images} ${images === 1 ? "card" : "cards"}`} (${size.width}×${size.height})${v["png"] ? ", SVG and PNG" : ""}:`);
     for (const p of paths) io.out(`  ${p}`);
     for (const n of notes) io.err(`note: ${n}`);
     return 0;

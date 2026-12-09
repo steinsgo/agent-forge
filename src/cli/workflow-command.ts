@@ -11,6 +11,7 @@ import type { ResolvedOutput } from "../orchestration/workflow.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { checkEditsRestorable, checkSettingsRun, EDIT_MAX, givenAgain, givenStillFits, latestFinishedRun, parseGiven, parseStepNotes, planEdits, progressWorthKeeping, recordedOutputs, recordedWorkflowRun, rerunCheckpoint, stepsReused, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { readTrace } from "../tracing/recorder.js";
+import { requirePngDrawer } from "../orchestration/png.js";
 import { outputFileName, printOutputs, saveOutputs } from "./trace-outputs.js";
 import { parseProviderFlags, providerOptions } from "./provider-flags.js";
 import { cliApprover, cliMcpTruster, printWarnings, printWorkspaceWarnings, terminalSafe } from "./session.js";
@@ -21,7 +22,7 @@ import type { CommandArgs } from "./commands.js";
 
 export const workflowCommand: Command = {
   usage:
-    'workflow [list|show <name>|run <name> "<task>" | run <name> --tasks <file>] [--save <dir> [--force]] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume | --rerun <step> | --edit <step>=@<file> [--trace <id>]] [--given <step>=@<file>] [--note <step>=<text>] [--node-model <node>=<model>] [--node-effort <node>=<level>] [--yes]',
+    'workflow [list|show <name>|run <name> "<task>" | run <name> --tasks <file>] [--save <dir> [--force] [--png]] [--provider anthropic|openai|echo|claude-code|codex|gemini] [--access mode] [--concurrency N] [--resume | --rerun <step> | --edit <step>=@<file> [--trace <id>]] [--given <step>=@<file>] [--note <step>=<text>] [--node-model <node>=<model>] [--node-effort <node>=<level>] [--yes]',
   summary: "Run declarative multi-agent workflows from .forge/workflows/*.yaml",
   help:
     "Nodes reference agents from .forge/agents (or the built-in assistant). Prompts may use {{task}} and {{<node id>}}.\n" +
@@ -42,7 +43,8 @@ export const workflowCommand: Command = {
     "--tasks week.txt runs the workflow on each line of the file (# comments and blank lines skipped), one run after\n" +
     "another, each with its own trace; the other flags apply to every run; a summary at the end, exit 1 if any failed.\n" +
     "--save <dir> writes the declared outputs into a new or empty folder (--force: into one with files), one\n" +
-    "subfolder per task with --tasks (01 <task>/), as forge trace --save does.",
+    "subfolder per task with --tasks (01 <task>/), as forge trace --save does; --png adds a PNG of each SVG, drawn\n" +
+    "at its size by Chrome, Chromium or Edge (found before anything runs; FORGE_CHROME_BIN picks one).",
   options: {
     ...providerOptions,
     concurrency: { type: "string" },
@@ -56,6 +58,7 @@ export const workflowCommand: Command = {
     tasks: { type: "string" },
     save: { type: "string" },
     force: { type: "boolean" },
+    png: { type: "boolean" },
     "node-model": { type: "string", multiple: true },
     "node-effort": { type: "string", multiple: true },
   },
@@ -94,6 +97,9 @@ export const workflowCommand: Command = {
     if (!def) throw new ValidationError(`unknown workflow "${name ?? ""}"`);
     // --save <dir>: the run's outputs into a folder, as forge trace --save writes them; checked before anything runs.
     const saveDir = action === "run" ? await saveTarget(args, io) : undefined;
+    // --png: a PNG next to each SVG saved — the browser that draws them found before anything runs too.
+    if (args.values["png"] && saveDir === undefined) throw new ValidationError("--png goes with --save: a PNG next to each SVG saved");
+    const png = saveDir !== undefined && args.values["png"] ? await requirePngDrawer(io.env) : undefined;
     // --tasks <file>: the workflow on each task of a file, each a run of its own.
     if (action === "run" && args.values["tasks"] !== undefined) return runTaskList(args, io, def.name, taskParts);
     const opts: ForgeOptions = { root: paths.root, ...parseProviderFlags(args.values, io.env), cliEnv: io.env };
@@ -277,7 +283,7 @@ export const workflowCommand: Command = {
       if (saveDir) {
         const rec = recordedOutputs(await readTrace(paths, r.traceId));
         if (rec) {
-          const written = await saveOutputs(paths, r.traceId, rec, saveDir, Boolean(args.values["force"]));
+          const written = await saveOutputs(paths, r.traceId, rec, saveDir, Boolean(args.values["force"]), { ...(png ? { png } : {}), onProblem: (m) => io.err(`warning: ${terminalSafe(m)}`) });
           io.err(`saved ${written.length} files to ${terminalSafe(String(args.values["save"]))}`);
         }
       }

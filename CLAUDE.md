@@ -57,7 +57,8 @@ src/
                  Workflow (DAG) + YAML workflows + checkpoints; declared final
                  outputs (resolveOutputs), render steps (cover.ts: SVG cover
                  template, brand accent; cards.ts: text → numbered SVG cards;
-                 logo.ts: a workspace logo, never from a model), preflight checks
+                 logo.ts: a workspace logo, never from a model; png.ts: SVG → PNG with a
+                 local headless Chrome/Chromium/Edge for --png, FORGE_CHROME_BIN/ARGS), preflight checks
                  before a run starts, artifacts.ts (images per trace in .forge/artifacts,
                  readWorkspaceImage), rerun.ts (re-run steps of a finished run), compare.ts (two runs side by side: line diff, outputs),
                  node-settings.ts (model/effort per node for one run, kept in

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Io } from "./format.js";
 import { main } from "./main.js";
+import { fakeChromeEnv, pngSize } from "../orchestration/__fixtures__/fake-chrome-env.js";
 
 // `forge render cover|cards`: the workflow render templates on their own, from flags, a text file or JSON.
 
@@ -25,6 +26,33 @@ const forge = async (args: string[], code = 0) => {
   return io;
 };
 const texts = (svg: string) => [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1] ?? "");
+
+describe("forge render --png", () => {
+  const withEnv = async (args: string[], env: Record<string, string>, code = 0) => {
+    const io = { ...testIo(), env };
+    expect(await main(args, io)).toBe(code);
+    return io;
+  };
+  it("writes a PNG of each image next to its SVG, at the image's size", async () => {
+    const io = await withEnv(["render", "cover", "--title", "Spring", "--size", "800x1000", "--png"], fakeChromeEnv());
+    expect(io.stdout).toEqual(["cover (800×1000), SVG and PNG:", `  ${join(dir, "cover.svg")}`, `  ${join(dir, "cover.png")}`]);
+    expect(pngSize(await readFile(join(dir, "cover.png")))).toEqual([800, 1000]);
+    await writeFile(join(dir, "post.md"), "- one\n- two\n- three\n- four\n- five\n- six\n- seven");
+    const cards = JSON.parse((await withEnv(["render", "cards", "--text", "post.md", "--png", "--json"], fakeChromeEnv())).stdout.join("\n")) as { files: string[] };
+    expect(cards.files.map((f) => f.slice(dir.length + 1))).toEqual(["cards-1.svg", "cards-2.svg", "cards-1.png", "cards-2.png"]);
+    // Drawn again without --png: the PNG left from before is not this drawing.
+    const again = await withEnv(["render", "cover", "--title", "Autumn", "--force"], fakeChromeEnv());
+    expect(again.stderr).toEqual(["note: cover.png is from an earlier drawing, not this one (--png draws it again)"]);
+    // A drawing that fails leaves the folder as it was; no browser at all is said before anything is drawn.
+    const failed = await withEnv(["render", "cover", "--title", "Winter", "--force", "--png"], fakeChromeEnv({ FAKE_CHROME_MODE: "fail" }), 1);
+    expect(failed.stderr.join("\n")).toContain("the browser drew no PNG");
+    expect(await readFile(join(dir, "cover.svg"), "utf8")).toContain("Autumn");
+    if (process.platform === "linux") {
+      const none = await withEnv(["render", "cover", "--title", "Winter", "--force", "--png"], { PATH: "" }, 1);
+      expect(none.stderr.join("\n")).toContain("--png draws with Chrome, Chromium or Edge, and none was found");
+    }
+  });
+});
 
 describe("forge render", () => {
   it("draws a cover from flags into the current folder", async () => {
