@@ -940,7 +940,8 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       model list as suggestions; placeholder: the one it ran with) and an effort for that step, for this run
       only — the server checks them as for any run (`settings`), and the new trace tags the step "set for this
       run". With the compare page this is issue #3's loop: re-run the review on another model, then compare.
-      E2E: a re-run with effort low is tagged so.
+      E2E: a re-run with effort low is tagged so. `forge mcp serve`'s `run_workflow` takes the same `settings`
+      (checked as for any run), so an MCP client can re-run a step on another model and call `compare_runs`.
 
 ## Later / ideas
 

@@ -162,6 +162,12 @@ describe("forge mcp serve: run_workflow with rerun_steps", () => {
       expect(c.outputs.find((o) => o.label === "Cover")).toMatchObject({ same: true, reused: "B reused A's" });
       expect(await served.call("compare_runs", { a: id(first.content) })).toEqual({ content: `Invalid input: trace ${id(first.content)} is not a re-run: give "b", the other run's trace id`, isError: true });
       expect((await served.call("compare_runs", { a: "../etc/passwd" })).isError).toBe(true);
+      // Another effort for one step, this run only: the trace records it, and compare_runs names it.
+      const tried = await served.call("run_workflow", { workflow: "promote", task: "Spring launch", rerun_steps: ["review"], settings: { review: { effort: "low" } } });
+      expect(tried.isError).toBe(false);
+      const triedCmp = JSON.parse((await served.call("compare_runs", { a: id(tried.content) })).content) as { settingsDiffer?: string[] };
+      expect(triedCmp.settingsDiffer?.some((d) => d.startsWith("review: ") && d.endsWith("· effort low"))).toBe(true);
+      expect((await served.call("run_workflow", { workflow: "promote", task: "Spring launch", settings: { cover: { model: "x" } } })).content).toContain("cover is not an agent step");
     } finally {
       await forge.close();
     }

@@ -27,7 +27,7 @@ workspace:
 |------|--------------|
 | `run_agent` | run one of the workspace's agents on a task (its own tools, skills, memory, model) and return the answer with a cost line |
 | `list_agents` | the agents it may run, with models, tools, skills and delegates |
-| `run_workflow` / `list_workflows` | run a multi-agent workflow from `.forge/workflows`; `rerun_steps` redoes only some steps of the last finished run of that task (the rest is reused), `notes` adds a note to a step's prompt for this run |
+| `run_workflow` / `list_workflows` | run a multi-agent workflow from `.forge/workflows`; `rerun_steps` redoes only some steps of the last finished run of that task (the rest is reused), `notes` adds a note to a step's prompt for this run, `settings` sets a step's model or effort for this run (`{"review": {"model": "…"}}`) |
 | `compare_runs` | two runs of a workflow side by side — a re-run and the run it re-ran by default: status, cost, steps whose model or effort differ, and each output's changed lines (with two lines of context) or whether its images are the same |
 | `search_memory` / `remember` | the workspace's long-term memory — the same memory forge agents recall, so what one client stores, every agent and client can find |
 | `list_skills` / `load_skill` / `read_skill_resource` | the workspace's skills library (progressive disclosure, same secret-file refusals as inside a run) |

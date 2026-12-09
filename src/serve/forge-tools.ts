@@ -8,7 +8,7 @@ import { renderSkillBody } from "../skills/disclosure.js";
 import { isMemoryKind, MEMORY_KINDS, type MemoryKind } from "../memory/types.js";
 import { artifactsDir, fileArtifactStore } from "../orchestration/artifacts.js";
 import { describeOutputs } from "../orchestration/workflow.js";
-import { applyNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
+import { applyNodeSettings, checkNodeSettings, parseNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { checkEditsRestorable, givenAgain, latestFinishedRun, parseGiven, parseStepNotes, planEdits, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
 import { compareRuns, diffHunks } from "../orchestration/compare.js";
@@ -168,6 +168,15 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
           additionalProperties: { type: "string" },
           description: "For a new run: your own text for agent steps, by step id (e.g. a draft you wrote). Those steps do not run; the steps after them work from your text.",
         },
+        settings: {
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            properties: { model: { type: "string" }, effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] } },
+            additionalProperties: false,
+          },
+          description: 'Model and/or effort for agent steps, this run only, by step id, e.g. {"review": {"model": "claude-sonnet-5-5"}} — with rerun_steps, try one step on another model; then compare_runs.',
+        },
         timeout_seconds: { type: "number", description: `Stop the workflow after this many seconds (default and maximum ${Math.round(runTimeoutMs / 1000)}).` },
       },
       required: ["workflow", "task"],
@@ -307,7 +316,10 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
       const notes = parseStepNotes(input["notes"], (recorded ? again : def.nodes.map((n) => n.id)).filter((id) => given[id] === undefined), new Set(def.nodes.filter((n) => n.agent).map((n) => n.id)));
       // Each step on its agent's model and effort — a re-run on the settings its run was recorded with —
       // applied to the steps that run and recorded in the trace, like dashboard and CLI runs.
-      const nodeSettings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), {}, recorded?.settings);
+      // `settings` override a step's model or effort for this run only, checked as for any run.
+      const nodeSettings = resolveNodeSettings(def.nodes, (a) => forge.agentSettings(a), parseNodeSettings(input["settings"], def.name, def.nodes), recorded?.settings);
+      const problems = checkNodeSettings(nodeSettings, (m) => forge.describeModel(m));
+      if (problems.length) throw new ValidationError(`settings: ${problems.join("; ")}`);
       const wf = buildWorkflow(def, (agentName, nodeId) => applyNodeSettings(forge.agent(agentName), nodeSettings[nodeId]));
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(new Error("timed out")), timeoutFor(input));
