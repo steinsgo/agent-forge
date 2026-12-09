@@ -36,6 +36,7 @@ const pages: [string, string][] = [
   ["budgets", "#/budgets"],
   ["evals", "#/evals"],
   ["integrations", "#/integrations"],
+  ["render", "#/render"],
   ...(latestEval ? ([["eval-run", `#/evals/${latestEval.suite}/${latestEval.id}`]] as [string, string][]) : []),
 ];
 if (!latestEval) problems.push("the workspace has no saved eval run to show");
@@ -144,6 +145,51 @@ if (promoted && partial) {
     const want = ["01 Final post.txt", "02 cover.svg", "02 cover.png", "03 cards-1.svg", "03 cards-1.png", "03 cards-2.svg", "03 cards-2.png", "04 screenshots-1-terminal.svg", "04 screenshots-1-terminal.png", "04 screenshots-2-logo.svg", "04 screenshots-2-logo.png", "outputs.txt"];
     if (got.bad !== null || JSON.stringify(got.names) !== JSON.stringify(want) || !got.list.includes("not attached: assets/diagram.png — no such file")) problems.push(`download all (launch): ${JSON.stringify(got)}`);
   }
+  await ctx.close();
+}
+
+// Covers & cards (ROADMAP 161): the render templates on pasted text, drawn by the server, downloaded by the browser.
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true });
+  const st = await ctx.newPage();
+  st.on("console", (msg: { type(): string; text(): string }) => {
+    if (msg.type() === "error") problems.push(`covers & cards: console error ${msg.text()}`);
+  });
+  await st.goto(`${dash.url}/#/render`, { waitUntil: "networkidle" });
+  await st.fill("#studio-text", Array.from({ length: 8 }, (_, i) => `- 第 ${i + 1} 点：一句要点`).join("\n"));
+  await st.fill("#studio-title", "八个要点");
+  await st.waitForFunction(() => document.querySelectorAll(".studio-images img").length === 2, null, { timeout: 5000 }).catch(() => undefined);
+  const cards = await st.evaluate(async () => {
+    const imgs = [...document.querySelectorAll(".studio-images img")] as HTMLImageElement[];
+    await Promise.all(imgs.map((i) => i.decode().catch(() => undefined)));
+    return imgs.map((i) => [i.naturalWidth, i.naturalHeight, i.alt]);
+  });
+  if (JSON.stringify(cards) !== JSON.stringify([[1080, 1440, "Card 1 preview"], [1080, 1440, "Card 2 preview"]])) problems.push(`covers & cards: cards ${JSON.stringify(cards)}`);
+  const [zip] = await Promise.all([st.waitForEvent("download"), st.getByRole("button", { name: "Download all (.zip)" }).click()]);
+  await zip.saveAs(join(shots, "studio.zip"));
+  const { execFileSync } = await import("node:child_process");
+  const names = JSON.parse(execFileSync("python3", ["-I", "-c", "import json,sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print(json.dumps(z.namelist()))", join(shots, "studio.zip")], { encoding: "utf8" })) as string[];
+  if (JSON.stringify(names) !== JSON.stringify(["cards-1.svg", "cards-1.png", "cards-2.svg", "cards-2.png"])) problems.push(`covers & cards: zip ${JSON.stringify(names)}`);
+  // A cover in a brand colour, then an empty title: said on the page, no failing request.
+  await st.getByRole("button", { name: "Cover", exact: true }).click();
+  await st.fill("#studio-title", "春季新品上线");
+  await st.check("#studio-brand");
+  await st.waitForTimeout(700);
+  const cover = await st.evaluate(() => ({ imgs: document.querySelectorAll(".studio-images img").length, zip: (document.querySelector(".studio-bar .btn") as HTMLElement | null)?.hidden }));
+  if (cover.imgs !== 1 || cover.zip !== true) problems.push(`covers & cards: cover ${JSON.stringify(cover)}`);
+  const [png] = await Promise.all([st.waitForEvent("download"), st.getByRole("button", { name: "Download cover.svg as PNG" }).click()]);
+  await png.saveAs(join(shots, "studio-cover.png"));
+  const head = execFileSync("python3", ["-I", "-c", "import sys;print(open(sys.argv[1],'rb').read(8).hex())", join(shots, "studio-cover.png")], { encoding: "utf8" }).trim();
+  if (head !== "89504e470d0a1a0a" || png.suggestedFilename() !== "cover.png") problems.push(`covers & cards: PNG ${head} ${png.suggestedFilename()}`);
+  let failed = 0;
+  st.on("response", (res: { status(): number }) => {
+    if (res.status() >= 400) failed++;
+  });
+  await st.fill("#studio-title", "");
+  await st.waitForTimeout(600);
+  const said = await st.evaluate(() => document.querySelector("#studio-msg")?.textContent ?? "");
+  if (!said.includes("The cover needs a title") || failed) problems.push(`covers & cards: empty title (${JSON.stringify(said)}, ${failed} failed requests)`);
+  await st.screenshot({ path: join(shots, "render-cover-desktop.png") });
   await ctx.close();
 }
 
@@ -296,4 +342,4 @@ try {
 
 await browser.close();
 await dash.close();
-console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, final outputs (copy, PNG/SVG download, download all, partial, Runs shortcut) work, model settings and step re-runs work, live refresh works, config problems shown");
+console.log(problems.length ? `PROBLEMS:\n${problems.join("\n")}` : "OK: no console errors, no HTTP errors, no overflow, final outputs (copy, PNG/SVG download, download all, partial, Runs shortcut) work, model settings and step re-runs work, covers & cards page draws and downloads, live refresh works, config problems shown");

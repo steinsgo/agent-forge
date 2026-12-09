@@ -3816,7 +3816,7 @@ function renderAgents(pg, d) {
 
   const flowsCard = card(
     "Workflows",
-    h("span", null, "Multi-agent DAGs from ", h("code", null, ".forge/workflows/*.yaml"), " · steps run once their dependencies finish"),
+    h("span", null, "Multi-agent DAGs from ", h("code", null, ".forge/workflows/*.yaml"), " · steps run once their dependencies finish · ", h("a", { href: "#/render" }, "Try the cover and card templates →")),
     workflows.length
       ? h("ul", { class: "flow-list" }, workflows.map((w) => flowItem(w, enabled, { pg, models: Array.isArray(W.models) ? W.models.filter((m) => typeof m === "string") : [] })))
       : emptyState("No workflows defined", "Add a YAML file (name, description, nodes with id, agent and deps) to .forge/workflows/.", "forge init --template team"),
@@ -4649,10 +4649,267 @@ function notFoundPage(route) {
 }
 
 // ===========================================================================
+// Page: Covers & cards — the workflow render templates on your own text
+// ===========================================================================
+
+const STUDIO_KEY = "agent-forge.render";
+const STUDIO_SIZES = [
+  ["1080x1440", "1080×1440 · 3:4 post"],
+  ["1080x1080", "1080×1080 · square"],
+  ["1080x1920", "1080×1920 · 9:16 story"],
+  ["1200x630", "1200×630 · link preview"],
+];
+const STUDIO_THEMES = ["warm", "cool", "mint", "dark", "mono"];
+const STUDIO_DEFAULTS = {
+  template: "cards",
+  text: "- Every agent's cost, at a glance\n- Budgets stop runaway runs\n- Re-run one failed step, reuse the rest\n- Covers and cards drawn without a model call\n- Runs locally: nothing is uploaded",
+  title: "What agent-forge does",
+  subtitle: "",
+  kicker: "Open source",
+  footer: "github.com/steinsgo/agent-forge",
+  theme: "warm",
+  brand: false,
+  accent: "#ff2442",
+  size: "1080x1440",
+};
+
+function studioPage() {
+  return createPage({
+    key: "render",
+    nav: "agents",
+    title: "Covers & cards",
+    // Nothing to refresh: the page draws what is typed into it.
+    liveRefresh: false,
+    fetch: async () => null,
+    controls: (pg) => studio(pg),
+    render: () => null,
+    destroy: (pg) => {
+      pg.studio?.abort?.abort();
+      for (const u of pg.studio?.urls ?? []) URL.revokeObjectURL(u);
+    },
+  });
+}
+
+function studioSaved() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STUDIO_KEY) ?? "null");
+    if (!raw || typeof raw !== "object") return { ...STUDIO_DEFAULTS };
+    const out = { ...STUDIO_DEFAULTS };
+    for (const k of Object.keys(STUDIO_DEFAULTS)) if (typeof raw[k] === typeof STUDIO_DEFAULTS[k]) out[k] = raw[k];
+    if (!["cover", "cards"].includes(out.template)) out.template = STUDIO_DEFAULTS.template;
+    return out;
+  } catch {
+    return { ...STUDIO_DEFAULTS };
+  }
+}
+
+function studio(pg) {
+  const st = studioSaved();
+  pg.studio = { urls: [], abort: null, seq: 0 };
+  const ids = (k) => `studio-${k}`;
+  const field = (k, label, control, hint) => h("div", { class: "field", "data-field": k }, h("label", { class: "field-label", for: ids(k) }, label), control, hint ? h("p", { class: "muted small studio-hint" }, hint) : null);
+  const input = (k, placeholder) => h("input", { class: "input", id: ids(k), name: k, value: st[k], placeholder, autocomplete: "off", spellcheck: "false" });
+
+  const segCover = h("button", { type: "button", "aria-pressed": String(st.template === "cover") }, "Cover");
+  const segCards = h("button", { type: "button", "aria-pressed": String(st.template === "cards") }, "Cards");
+  const seg = h("div", { class: "seg", role: "group", "aria-label": "Template" }, segCover, segCards);
+  const text = h("textarea", { class: "input textarea studio-text", id: ids("text"), name: "text", rows: 9, spellcheck: "false", placeholder: "- First point\n- Second point\n…" });
+  text.value = st.text;
+  const title = input("title", "Every card's title (a card can have its own in a step's JSON)");
+  const subtitle = input("subtitle", "Under the title");
+  const kicker = input("kicker", "In the pill: “New · 2 / 5”");
+  const footer = input("footer", "An account name or a link");
+  const theme = h("select", { class: "select", id: ids("theme"), name: "theme" }, STUDIO_THEMES.map((t) => h("option", { value: t, selected: t === st.theme }, t)));
+  const brand = h("input", { type: "checkbox", id: ids("brand"), checked: st.brand });
+  const accent = h("input", { type: "color", class: "studio-color", id: ids("accent"), value: /^#[0-9a-f]{6}$/i.test(st.accent) ? st.accent : STUDIO_DEFAULTS.accent, "aria-label": "Brand colour", disabled: !st.brand });
+  const size = h("select", { class: "select", id: ids("size"), name: "size" }, STUDIO_SIZES.map(([v, l]) => h("option", { value: v, selected: v === st.size }, l)));
+  const msg = formMsg("studio-msg");
+  const notes = h("div", { class: "studio-notes", "aria-live": "polite" });
+  const images = h("div", { class: "fo-images studio-images" });
+  const zipBtn = h("button", { class: "btn", type: "button", hidden: true }, "Download all (.zip)");
+  const textField = field("text", "Post text — bullet lines or paragraphs", text, "Headings, code, **marks** and hashtag lines are left out; up to 5 points a card, 18 cards.");
+  const usage = h("p", { class: "muted small" });
+  const subtitleField = field("subtitle", "Subtitle", subtitle);
+  const titleField = field("title", "Title", title);
+
+  let last = null; // { template, width, height, images: [{ name, svg, url }] }
+  const values = () => ({
+    template: segCover.getAttribute("aria-pressed") === "true" ? "cover" : "cards",
+    text: text.value,
+    title: title.value,
+    subtitle: subtitle.value,
+    kicker: kicker.value,
+    footer: footer.value,
+    theme: theme.value,
+    brand: brand.checked,
+    accent: accent.value,
+    size: size.value,
+  });
+  const showTemplate = (t) => {
+    segCover.setAttribute("aria-pressed", String(t === "cover"));
+    segCards.setAttribute("aria-pressed", String(t === "cards"));
+    textField.hidden = t !== "cards";
+    subtitleField.hidden = t !== "cover";
+    title.placeholder = t === "cover" ? "The big line" : "Every card's title (optional)";
+    usage.replaceChildren(
+      "In a workflow: ",
+      h("code", null, `render: { template: ${t}, from: <step> }`),
+      " with these as ",
+      h("code", null, "fields"),
+      " — see docs/WORKFLOWS.md. From a terminal: ",
+      h("code", null, t === "cover" ? 'forge render cover --title "…"' : "forge render cards --text post.md"),
+      ".",
+    );
+  };
+  showTemplate(st.template);
+
+  const draw = async () => {
+    const v = values();
+    try {
+      localStorage.setItem(STUDIO_KEY, JSON.stringify(v));
+    } catch {
+      /* private window: the page still works */
+    }
+    pg.studio.abort?.abort();
+    const ctrl = new AbortController();
+    pg.studio.abort = ctrl;
+    const seq = ++pg.studio.seq;
+    // Said here rather than by a request that fails.
+    const missing = v.template === "cover" ? (!v.title.trim() ? "The cover needs a title." : "") : !v.text.trim() ? "Paste the post's text: bullet lines or paragraphs." : "";
+    if (missing) {
+      msg.error(missing);
+      return;
+    }
+    const body = {
+      template: v.template,
+      size: v.size,
+      fields: { title: v.title, kicker: v.kicker, footer: v.footer, theme: v.theme, ...(v.template === "cover" ? { subtitle: v.subtitle } : {}), ...(v.brand ? { accent: v.accent } : {}) },
+      ...(v.template === "cards" ? { text: v.text } : {}),
+    };
+    images.classList.add("is-stale");
+    try {
+      const res = await fetch("/api/render", {
+        method: "POST",
+        cache: "no-store",
+        signal: ctrl.signal,
+        headers: { "content-type": "application/json", accept: "application/json", "x-forge-token": forgeToken() },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => null);
+      if (seq !== pg.studio.seq) return;
+      if (!res.ok) throw new Error(typeof data?.error === "string" ? data.error : `request failed (${res.status})`);
+      for (const u of pg.studio.urls) URL.revokeObjectURL(u);
+      pg.studio.urls = [];
+      const list = (Array.isArray(data?.images) ? data.images : []).filter((x) => typeof x?.svg === "string" && typeof x?.name === "string");
+      last = { template: data.template, width: num(data.width), height: num(data.height), images: list.map((x) => ({ name: x.name, svg: x.svg, url: "" })) };
+      images.replaceChildren(
+        ...last.images.map((x) => {
+          x.url = URL.createObjectURL(new Blob([x.svg], { type: "image/svg+xml" }));
+          pg.studio.urls.push(x.url);
+          const png = h("button", { class: "btn", type: "button", title: "Drawn by your browser at the image's size, with your system's fonts", "aria-label": `Download ${x.name} as PNG` }, "Download PNG");
+          png.addEventListener("click", async () => {
+            png.disabled = true;
+            msg.clear();
+            try {
+              await downloadPng(x.url, x.name.replace(/\.svg$/, ".png"), last.width, last.height);
+            } catch (err) {
+              msg.error(`Could not make a PNG: ${err?.message ?? err}`);
+            } finally {
+              png.disabled = false;
+            }
+          });
+          const svgBtn = h("button", { class: "btn", type: "button", "aria-label": `Download ${x.name} as SVG` }, "Download SVG");
+          svgBtn.addEventListener("click", () => saveBlob(new Blob([x.svg], { type: "image/svg+xml" }), x.name));
+          return h(
+            "figure",
+            { class: "fo-figure" },
+            h("img", { src: x.url, alt: `${last.template === "cover" ? "Cover" : `Card ${x.name.replace(/\D+/g, "")}`} preview`, width: last.width, height: last.height }),
+            h("figcaption", { class: "muted small" }, `${x.name} · ${last.width}×${last.height}`),
+            h("div", { class: "fo-actions fo-fig-actions" }, png, svgBtn),
+          );
+        }),
+      );
+      zipBtn.hidden = last.images.length < 2;
+      notes.replaceChildren(...(Array.isArray(data?.notes) ? data.notes : []).filter((n) => typeof n === "string").map((n) => h("p", { class: "fo-note" }, n)));
+      msg.clear();
+    } catch (err) {
+      if (err?.name === "AbortError" || seq !== pg.studio.seq) return;
+      msg.error(err?.message ?? String(err));
+    } finally {
+      if (seq === pg.studio.seq) images.classList.remove("is-stale");
+    }
+  };
+  let timer = 0;
+  const later = () => {
+    clearTimeout(timer);
+    timer = setTimeout(draw, 250);
+  };
+  for (const el of [text, title, subtitle, kicker, footer]) el.addEventListener("input", later);
+  for (const el of [theme, size, accent]) el.addEventListener("input", later);
+  for (const el of [theme, size]) el.addEventListener("change", later);
+  brand.addEventListener("change", () => {
+    accent.disabled = !brand.checked;
+    later();
+  });
+  for (const [btn, t] of [[segCover, "cover"], [segCards, "cards"]]) {
+    btn.addEventListener("click", () => {
+      showTemplate(t);
+      draw();
+    });
+  }
+  zipBtn.addEventListener("click", async () => {
+    if (!last || zipBtn.disabled) return;
+    zipBtn.disabled = true;
+    msg.clear();
+    try {
+      const enc = new TextEncoder();
+      const files = [];
+      for (const x of last.images) {
+        files.push({ name: x.name, data: enc.encode(x.svg) });
+        files.push({ name: x.name.replace(/\.svg$/, ".png"), data: new Uint8Array(await (await pngBlob(x.url, last.width, last.height)).arrayBuffer()) });
+      }
+      saveBlob(zipBlob(files), `${last.template}.zip`);
+    } catch (err) {
+      msg.error(`Could not make the .zip: ${err?.message ?? err}`);
+    } finally {
+      zipBtn.disabled = false;
+    }
+  });
+  queueMicrotask(draw);
+
+  const brandField = h(
+    "div",
+    { class: "field", "data-field": "accent" },
+    h("span", { class: "field-label" }, "Brand colour"),
+    h("div", { class: "studio-brand" }, h("label", { class: "studio-check", for: ids("brand") }, brand, " Use"), accent),
+  );
+  return h(
+    "div",
+    null,
+    pageHead("Covers & cards", "The render templates of workflow steps, on your own text — nothing is saved and no model is called"),
+    h(
+      "section",
+      { class: "card studio" },
+      h(
+        "div",
+        { class: "studio-form" },
+        h("div", { class: "studio-row" }, h("span", { class: "field-label" }, "Template"), seg),
+        textField,
+        titleField,
+        subtitleField,
+        h("div", { class: "studio-grid" }, field("kicker", "Kicker", kicker), field("footer", "Footer", footer), field("theme", "Theme", theme), brandField, field("size", "Size", size)),
+        usage,
+      ),
+      h("div", { class: "studio-preview" }, h("div", { class: "studio-bar" }, msg.el, zipBtn), notes, images),
+    ),
+  );
+}
+
+// ===========================================================================
 // Router
 // ===========================================================================
 
-const ROUTES = { "": overviewPage, runs: runsPage, trace: tracePage, agents: agentsPage, skills: skillsPage, memory: memoryPage, budgets: budgetsPage, evals: evalsPage, integrations: integrationsPage };
+const ROUTES = { "": overviewPage, runs: runsPage, trace: tracePage, agents: agentsPage, skills: skillsPage, memory: memoryPage, budgets: budgetsPage, evals: evalsPage, integrations: integrationsPage, render: studioPage };
 const main = document.getElementById("main");
 let page = null;
 

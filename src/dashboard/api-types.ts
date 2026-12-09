@@ -108,6 +108,9 @@ export type RunsResponse = RunRow[];
  * `stopping` again while it winds down, or `not running` (finished, or not started here): asking twice
  * is harmless. Needs the control token, like the other POST endpoints.
  */
+/** POST /api/render (the Covers & cards page): `{ template, fields, text?, size? }` drawn as SVG. */
+export type { RenderPreview as RenderPreviewResponse } from "./render-preview.js";
+
 export interface StopRunResponse {
   traceId: string;
   status: "stopping" | "not running";

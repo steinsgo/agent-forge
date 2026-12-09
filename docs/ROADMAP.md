@@ -790,6 +790,16 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       `--spec <file>` (its fields under the flags); SVGs into `--out` (default: the current folder), nothing
       replaced without `--force`; notes on stderr when a card was cut or points left out; `--json` lists the files.
       Tests: a cover from flags, cards from a text file and from JSON, no overwrite, every error message.
+- [x] 161. Dashboard page **Covers & cards** (`#/render`, linked from the Workflows card): paste a post, choose cover
+      or cards, title / subtitle / kicker / footer, theme, brand colour and size; the preview redraws as one types
+      (the server draws with the same templates: `POST /api/render`, no run and nothing written, so it needs no
+      `--allow-runs`, but the page's token and its own origin; fields ≤ 2,000 and text ≤ 100,000 characters).
+      Each image downloads as PNG (drawn by the browser) or SVG, several cards as a .zip with both; an empty
+      title or text is said on the page without a failing request; inputs are kept in the browser's local
+      storage. Also: packing stops measuring once 18 cards are full (a 20,000-line text took 3 s, now 0.1 s).
+      Tests: the endpoint (drawing, notes, every refusal, token/origin, read-only dashboard, nothing written)
+      and a Chromium e2e (two cards from pasted text, the .zip's entries, a brand-colour cover, its PNG, the
+      empty-title message with no failed request; no overflow on desktop and mobile).
 
 ## Later / ideas
 

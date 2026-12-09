@@ -30,6 +30,7 @@ import { hashPath, readPluginLock } from "../plugins/install.js";
 import { openWorkspaceSkills, SkillRegistry, skillLoadErrorText, skillTokenReport, validateSkill } from "../skills/index.js";
 import { describeFileError, relativeToWorkspace, shortWorkspacePath, workspacePaths, type WorkspacePaths } from "../storage/workspace.js";
 import { readFirstLine, readTail } from "../storage/jsonl.js";
+import { renderPreview } from "./render-preview.js";
 import type {
   BudgetRow,
   BudgetsResponse,
@@ -507,6 +508,14 @@ export async function startDashboard(opts: DashboardOptions = {}): Promise<Dashb
     if (!allowedHosts.has(hostHeader.toLowerCase())) return sendJson(res, 421, { error: "unexpected Host header" });
     if (req.method === "POST") {
       try {
+        if (p === "/api/render") {
+          // The Covers & cards page: a drawing, nothing saved, no run, so no --allow-runs needed; the token
+          // and same-origin checks still keep other sites from using it.
+          if (req.headers["x-forge-token"] !== token) return sendJson(res, 403, { error: "missing or invalid x-forge-token" });
+          const origin = req.headers.origin;
+          if (origin && origin !== `http://${hostHeader}`) return sendJson(res, 403, { error: "cross-origin request rejected" });
+          return sendJson(res, 200, renderPreview(await readJsonBody(req, 512 * 1024)));
+        }
         const stop = /^\/api\/traces\/([A-Za-z0-9_-][A-Za-z0-9_.-]{0,127})\/stop$/.exec(p);
         if (stop) {
           // Stop one run this dashboard started; the others and the dashboard go on. Asking twice is harmless.

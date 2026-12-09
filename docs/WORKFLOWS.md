@@ -410,6 +410,13 @@ Files are written as `cover.svg` or `cards-1.svg`, `cards-2.svg`, … in `--out`
 The files are SVG: open one in a browser to save a PNG, or run the workflow and
 use the dashboard's Download PNG / Download all.
 
+The dashboard has the same as a page, **Covers & cards** (`#/render`, linked from
+the Workflows card on the Agents page): paste the post, pick the template, theme,
+brand colour and size, and the preview redraws as you type; each image downloads
+as PNG or SVG, and several cards as one .zip (SVG + PNG of each). Nothing is
+saved and no model is called, so it works on a read-only dashboard too; what was
+typed stays in that browser (local storage) for the next visit.
+
 ### Where the files are
 
 Images live with their trace in `.forge/artifacts/<traceId>/` (render steps save

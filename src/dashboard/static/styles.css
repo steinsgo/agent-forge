@@ -3349,3 +3349,114 @@ kbd {
 .btn-stop:hover {
   background: color-mix(in srgb, var(--critical) 8%, var(--surface));
 }
+
+/* ---------------------------------------------------------------- covers & cards (render templates on your own text) */
+
+.studio {
+  display: grid;
+  grid-template-columns: minmax(0, 22rem) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.studio-form {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.studio-form .input,
+.studio-form .select {
+  width: 100%;
+}
+
+.studio-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.studio-row .field-label {
+  margin: 0;
+}
+
+.studio-text {
+  min-height: 11rem;
+  font-size: 13px;
+}
+
+.studio-hint {
+  margin: 4px 0 0;
+}
+
+.studio-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.studio-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+
+.studio-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.studio-color {
+  width: 44px;
+  height: 28px;
+  padding: 0 2px;
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.studio-color:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.studio-preview {
+  min-width: 0;
+}
+
+.studio-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+
+.studio-bar .btn {
+  margin-left: auto;
+}
+
+.studio-images {
+  margin-top: 6px;
+}
+
+.studio-images .fo-figure img {
+  max-height: 24rem;
+}
+
+.studio-images.is-stale {
+  opacity: 0.55;
+  transition: opacity 0.2s ease 0.18s;
+}
+
+@media (max-width: 860px) {
+  .studio {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
