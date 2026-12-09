@@ -375,9 +375,12 @@ pill (`kicker · 2 / 5`), the title, an accent bar and the points as a list, at 
 largest size (5.8% of the short side down to 3.4%) at which they all fit. The text
 is split into points — bullet and numbered lines (`-`, `*`, `•`, `1.`, `2)`, `①`,
 and the emoji posts use as bullets: `✅`, `👉`, `📌`, `1️⃣`…) when there are two
-or more, else paragraphs, and a single paragraph into sentences (a `.` inside
-`1.5` does not end one); headings, rules, code fences, `**emphasis**` marks and
-lines of hashtags only are dropped. Points are packed in order, at most five
+or more, each with the indented lines under it (a wrapped line, or the
+explanation under a `**bold title**` bullet: "Title: explanation"), else
+paragraphs, and a single paragraph into sentences (a `.` inside `1.5` does not
+end one); headings, rules, code fences, `**emphasis**` marks and lines of
+hashtags only are dropped, and so is text between the bullets that is not
+indented under one. Points are packed in order, at most five
 a card and spread evenly (six points make 3 + 3, not 5 + 1); a point too long
 for a card of its own is split at its sentences. At most 18 cards: what does not
 fit is left out, and the step's output says how many points were.
@@ -385,8 +388,11 @@ fit is left out, and the step's output says how many points were.
 A step can also choose the cards itself with JSON (whole answer, fenced or in
 prose): `{"title", "kicker", "footer", "theme", "accent", "cards": [{"title"?, "points":
 […]} or {"body": "…"}]}`, or one card's `{"points": […]}`. Those cards are kept
-as written; one whose points do not fit even at the smallest size is cut with
-`…` where the room ends, and the step's output names it (`cards 3 cut to fit`).
+as written, up to 12 points a card; one whose points do not fit even at the
+smallest size is cut with `…` where the room ends, and the step's output names it
+(`cards 3 cut to fit`) along with the points left out past 18 cards or 12 points.
+Cards are drawn one at a time, so stopping the run (or its timeout) ends the
+step between two cards.
 Fields from `fields:` win over the JSON's. An answer that is just a JSON object
 with none of `cards`, `points` or `body` (a cover spec, say) fails the step, as
 does text with no points. The same limits as the cover apply: widths are estimated, fonts are the

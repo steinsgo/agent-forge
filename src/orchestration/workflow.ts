@@ -50,6 +50,8 @@ export interface WorkflowFnContext {
   task: string;
   events: ContextEmitter;
   traceId: string;
+  /** The run's stop signal: a long node function checks it (and yields) between pieces of work. */
+  signal?: AbortSignal;
   /** Keeps files the node makes (images) with the trace; set when the run has an artifacts store. */
   artifacts?: {
     save(name: string, data: Uint8Array | string, meta?: { width?: number; height?: number }): Promise<ArtifactRef>;
@@ -359,6 +361,7 @@ export class Workflow {
               task,
               events,
               traceId,
+              ...(opts.signal ? { signal: opts.signal } : {}),
               ...(store ? { artifacts: { save: (name, data, meta) => store.save(traceId, name, data, meta), collect: (path, o) => store.collect(traceId, path, o) } } : {}),
             };
             const out = fnResult(id, await node.fn(inputs, ctx));

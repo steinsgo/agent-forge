@@ -2,8 +2,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { AgentSpec } from "../agents/agent.js";
-import { errorMessage, ValidationError } from "../core/errors.js";
-import { CARDS_FIELD_NAMES, CARDS_MAX, planCards, type CardsFieldName } from "./cards.js";
+import { errorMessage, ForgeError, ValidationError } from "../core/errors.js";
+import { CARDS_FIELD_NAMES, CARDS_MAX, JSON_POINTS_MAX, planCardContents, renderCardSvg, type CardsFieldName } from "./cards.js";
 import { COVER_FIELD_NAMES, coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFieldName, type CoverFields, type CoverSize } from "./cover.js";
 import type { ArtifactRef } from "./artifacts.js";
 import { Workflow, type NodeInputs, type UnattachedFile, type WorkflowNode, type WorkflowOutput } from "./workflow.js";
@@ -330,14 +330,21 @@ function renderNode(id: string, spec: RenderSpec): NonNullable<WorkflowNode["fn"
     const size = spec.size ?? DEFAULT_COVER_SIZE;
     if (spec.template === "cards") {
       const { body, ...rest } = templated;
-      const plan = planCards({ ...(spec.from !== undefined ? { from: { node: spec.from, text: inputs[spec.from] ?? "" } } : {}), ...(body !== undefined ? { body } : {}), fields: rest }, size);
+      const plan = planCardContents({ ...(spec.from !== undefined ? { from: { node: spec.from, text: inputs[spec.from] ?? "" } } : {}), ...(body !== undefined ? { body } : {}), fields: rest }, size);
       if (!ctx.artifacts) throw new ValidationError(`node ${id} renders images: run the workflow with an artifacts store (forge workflow run, the dashboard and forge mcp serve do)`);
       const artifacts: ArtifactRef[] = [];
-      for (const [i, card] of plan.cards.entries()) artifacts.push(await ctx.artifacts.save(`${id}-${i + 1}.svg`, card.svg, size));
-      const cut = plan.cards.flatMap((c, i) => (c.cut ? [i + 1] : []));
+      const cut: number[] = [];
+      for (const [i, card] of plan.cards.entries()) {
+        // One card at a time, giving the event loop a turn in between: a stop or a timeout lands here.
+        await new Promise((resolve) => setImmediate(resolve));
+        if (ctx.signal?.aborted) throw new ForgeError("aborted", `stopped after ${i} of ${plan.cards.length} cards`);
+        const drawn = renderCardSvg(card, { index: i + 1, count: plan.cards.length }, plan.fields, size);
+        if (drawn.cut) cut.push(i + 1);
+        artifacts.push(await ctx.artifacts.save(`${id}-${i + 1}.svg`, drawn.svg, size));
+      }
       const notes = [
         ...(cut.length ? [`${cut.length === 1 ? "card" : "cards"} ${cut.join(", ")} cut to fit ("…")`] : []),
-        ...(plan.dropped ? [`${plan.dropped} ${plan.dropped === 1 ? "point" : "points"} left out (at most ${CARDS_MAX} cards)`] : []),
+        ...(plan.dropped ? [`${plan.dropped} ${plan.dropped === 1 ? "point" : "points"} left out (at most ${CARDS_MAX} cards, ${JSON_POINTS_MAX} points on a card)`] : []),
       ];
       const count = `${artifacts.length} ${artifacts.length === 1 ? "card" : "cards"}`;
       return { output: `${count} (${size.width}×${size.height}${plan.fields.title ? `: ${plan.fields.title.replace(/\n/g, " ")}` : ""}): ${artifacts.map((a) => `.forge/artifacts/${a.path}`).join(", ")}${notes.length ? `; ${notes.join("; ")}` : ""}`, artifacts };

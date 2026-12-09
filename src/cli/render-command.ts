@@ -1,7 +1,7 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { ValidationError } from "../core/errors.js";
-import { planCards } from "../orchestration/cards.js";
+import { CARDS_MAX, JSON_POINTS_MAX, planCards } from "../orchestration/cards.js";
 import { coverFields, DEFAULT_COVER_SIZE, isCoverTheme, jsonObjectIn, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFields } from "../orchestration/cover.js";
 import { printJson, type Command } from "./commands.js";
 
@@ -90,7 +90,7 @@ export const renderCommand: Command = {
       files = plan.cards.map((c, i) => ({ name: `cards-${i + 1}.svg`, svg: c.svg }));
       const cut = plan.cards.flatMap((c, i) => (c.cut ? [i + 1] : []));
       if (cut.length) notes.push(`${cut.length === 1 ? "card" : "cards"} ${cut.join(", ")} cut to fit ("…"): fewer or shorter points per card would fit`);
-      if (plan.dropped) notes.push(`${plan.dropped} ${plan.dropped === 1 ? "point" : "points"} left out: at most 18 cards`);
+      if (plan.dropped) notes.push(`${plan.dropped} ${plan.dropped === 1 ? "point" : "points"} left out: at most ${CARDS_MAX} cards, ${JSON_POINTS_MAX} points on a card`);
     }
 
     const dir = resolve(io.cwd, typeof v["out"] === "string" ? v["out"] : ".");

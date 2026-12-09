@@ -6,7 +6,7 @@ import { AgentRuntime, defineAgent, type AgentSpec } from "../agents/index.js";
 import { EventBus } from "../core/events.js";
 import { ScriptedProvider } from "../providers/scripted.js";
 import { fileArtifactStore } from "./artifacts.js";
-import { CARDS_MAX, cardsFromJson, packCards, planCards, pointsFromText, renderCardSvg } from "./cards.js";
+import { CARDS_MAX, cardsFromJson, JSON_POINTS_MAX, packCards, planCards, pointsFromText, renderCardSvg } from "./cards.js";
 import { buildWorkflow, parseWorkflowFile } from "./workflow-file.js";
 
 // Text cards: the numbered images after the cover of an image-and-text post, made from a step's text.
@@ -33,6 +33,15 @@ describe("pointsFromText", () => {
     expect(pointsFromText(text)).toEqual(["Costs per agent, at a glance", "Budgets stop runaway runs", "Re-run one failed step", "Final outputs in one click", "Local only", "中文编号也算"]);
   });
 
+  it("keeps the indented lines under a bullet: a wrapped line, or the explanation under a bold title", () => {
+    const reasons = ["Three reasons to upgrade:", "", "1. **Faster builds**", "   Builds are now three times faster.", "2. **Smaller bundles**", "   Tree shaking removes dead code.", "", "Try it today."].join("\n");
+    expect(pointsFromText(reasons)).toEqual(["Faster builds: Builds are now three times faster.", "Smaller bundles: Tree shaking removes dead code."]);
+    expect(pointsFromText("- The first point is long enough that the writer\n  wrapped it onto a second line\n- The second point")).toEqual(["The first point is long enough that the writer wrapped it onto a second line", "The second point"]);
+    expect(pointsFromText("- **更快的构建**\n  构建速度提升三倍\n- 第二点很长，写到\n  第二行")).toEqual(["更快的构建：构建速度提升三倍", "第二点很长，写到第二行"]);
+    // A post's lines are statements of their own: a line that is not indented never joins the bullet above.
+    expect(pointsFromText("✅ 每个 agent 花了多少钱\n✅ 预算超了自动停\n本地运行，不上传任何数据。")).toEqual(["每个 agent 花了多少钱", "预算超了自动停"]);
+  });
+
   it("reads the emoji posts use as bullets, and skips hashtag lines and markers that are not bullets", () => {
     const post = ["🔥 跑 agent 最怕什么？", "", "✅每个 agent 花了多少，一眼看清", "✅ 设好预算，超了自动停", "1️⃣ 第一", "👉 多个 agent 协作", "", "#AI工具 #开发者 #开源"].join("\n");
     expect(pointsFromText(post)).toEqual(["每个 agent 花了多少，一眼看清", "设好预算，超了自动停", "第一", "多个 agent 协作"]);
@@ -54,18 +63,32 @@ describe("pointsFromText", () => {
 
 describe("cardsFromJson", () => {
   it("reads a cards list, a single card, and body text", () => {
-    expect(cardsFromJson({ cards: [{ title: "One", points: ["a", 2, "b"] }, { body: "- c\n- d" }, { title: "empty", points: [] }] })).toEqual([
-      { title: "One", points: ["a", "b"] },
-      { points: ["c", "d"] },
-    ]);
-    expect(cardsFromJson({ title: "Solo", points: ["x"] })).toEqual([{ title: "Solo", points: ["x"] }]);
+    expect(cardsFromJson({ cards: [{ title: "One", points: ["a", 2, "b"] }, { body: "- c\n- d" }, { title: "empty", points: [] }] })).toEqual({
+      cards: [{ title: "One", points: ["a", "b"] }, { points: ["c", "d"] }],
+      dropped: 0,
+    });
+    expect(cardsFromJson({ title: "Solo", points: ["x"] })).toEqual({ cards: [{ title: "Solo", points: ["x"] }], dropped: 0 });
     expect(cardsFromJson({ title: "no points" })).toBeUndefined();
     expect(cardsFromJson({ cards: "nope" })).toBeUndefined();
   });
 
-  it("keeps at most CARDS_MAX cards", () => {
-    const many = Array.from({ length: CARDS_MAX + 5 }, (_, i) => ({ points: [`p${i}`] }));
-    expect(cardsFromJson({ cards: many })).toHaveLength(CARDS_MAX);
+  it("keeps at most CARDS_MAX cards of JSON_POINTS_MAX points, and counts the points left out", () => {
+    const many = Array.from({ length: CARDS_MAX + 5 }, (_, i) => ({ points: [`p${i}`, `q${i}`] }));
+    expect(cardsFromJson({ cards: many })).toMatchObject({ dropped: 10 });
+    expect(cardsFromJson({ cards: many })?.cards).toHaveLength(CARDS_MAX);
+    const crowded = cardsFromJson({ points: Array.from({ length: 40 }, (_, i) => `point ${i}`) });
+    expect(crowded?.cards[0]?.points).toHaveLength(JSON_POINTS_MAX);
+    expect(crowded?.dropped).toBe(40 - JSON_POINTS_MAX);
+  });
+
+  it("draws a card crowded by a model in bounded time (it used to take a minute and block the process)", () => {
+    const sentence = "This is a fairly ordinary sentence about the launch of the product and why it matters to teams. ".repeat(3);
+    const started = performance.now();
+    const plan = planCards({ from: { node: "pick", text: JSON.stringify({ cards: [{ title: "Launch", points: Array.from({ length: 300 }, () => sentence) }] }) } });
+    expect(performance.now() - started).toBeLessThan(3000); // measured: ~0.3 s (59 s before)
+    expect(plan.cards).toHaveLength(1);
+    expect(plan.cards[0]?.cut).toBe(true);
+    expect(plan.dropped).toBe(300 - JSON_POINTS_MAX);
   });
 });
 
@@ -209,6 +232,24 @@ outputs:
     expect(r.nodes["cards"]?.output).toMatch(/^2 cards \(900×1200: Five tips\): \.forge\/artifacts\/[^ ]+\/cards-1\.svg, \.forge\/artifacts\/[^ ]+\/cards-2\.svg$/);
     const first = await readFile(join(dir, ".forge", "artifacts", images[0]?.path ?? ""), "utf8");
     expect(texts(first)).toEqual(["Guide · 1 / 2", "Five tips", "Tip number 1", "Tip number 2", "Tip number 3", "Tip number 4", "example.com"]);
+  });
+
+  it("stop between cards when the run is stopped, as an aborted step", async () => {
+    const ctrl = new AbortController();
+    const bus = new EventBus();
+    const runtime = new AgentRuntime({ provider: new ScriptedProvider(() => Array.from({ length: 30 }, (_, i) => `- Tip ${i + 1}`).join("\n")), bus });
+    const store = fileArtifactStore({ root: dir, forgeDir: join(dir, ".forge") });
+    let saved = 0;
+    const artifacts = { ...store, save: async (...a: Parameters<typeof store.save>) => {
+      saved++;
+      ctrl.abort(new Error("stopped from the dashboard"));
+      return store.save(...a);
+    } };
+    const agent = (name: string): AgentSpec => defineAgent({ name, instructions: `You are ${name}.` });
+    const r = await buildWorkflow(parseWorkflowFile(POST), agent).run(runtime, "Tips", { artifacts, signal: ctrl.signal });
+    expect(saved).toBe(1);
+    expect(r.nodes["cards"]).toMatchObject({ status: "error", errorCode: "aborted", error: "stopped after 1 of 6 cards" });
+    expect(r.stopped).toBe(true);
   });
 
   it("fail the step with the reason when the dependency wrote nothing usable", async () => {

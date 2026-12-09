@@ -34,6 +34,7 @@ const POINTS_PER_CARD = 5;
  * emoji posts use as bullets (`✅`, `👉`, `📌`, `1️⃣`…), which need no space.
  */
 const BULLET = /^\s*(?:[-*+•·](?=\s)|\d{1,2}[.)](?=\s)|\d{1,2}、|[①-⑳]|[（(]\d{1,2}[)）]|[▪▫◆◇■□●○★☆➤➜→►✓✔☑✅👉📌📍💡⭐✨🔹🔸]\uFE0F?|\d\uFE0F?\u20E3|🔟)\s*/u;
+const BULLET_RAW = BULLET;
 /** A line of hashtags only (`#AI工具 #开源`): no point of its own. */
 const HASHTAGS = /^\s*(?:#[^\s#]+\s*)+$/u;
 
@@ -47,12 +48,38 @@ export function pointsFromText(text: string): string[] {
     .replace(/\r\n?/g, "\n")
     .replace(/```[\s\S]*?```/g, "")
     .split("\n")
-    .map((l) => l.replace(/\*\*|__|`/g, "").trimEnd());
-  const content = lines.filter((l) => !/^\s*(#{1,6}\s|[-*_]{3,}\s*$)/.test(l) && !HASHTAGS.test(l));
-  const bullets = content.filter((l) => BULLET.test(l));
+    .map((l) => l.trimEnd());
+  const skip = (l: string) => /^\s*(#{1,6}\s|[-*_]{3,}\s*$)/.test(l) || HASHTAGS.test(l);
+  const plain = (l: string) => l.replace(/\*\*|__|`/g, "");
+  const bulletCount = lines.filter((l) => !skip(l) && BULLET.test(plain(l))).length;
   let points: string[];
-  if (bullets.length >= 2) points = bullets.map((l) => l.replace(BULLET, ""));
-  else {
+  if (bulletCount >= 2) {
+    // A bullet keeps the indented lines under it: its wrapped lines, or the explanation under a bold
+    // "**Title**" bullet ("Title: explanation"). Other text is left out, and so is a line that is not
+    // indented: in a post each line is its own statement ("✅ …" then a closing line).
+    points = [];
+    let cur: { text: string; title: boolean } | undefined;
+    for (const l of lines) {
+      if (!l.trim()) continue;
+      if (skip(l)) {
+        cur = undefined;
+        continue;
+      }
+      const p = plain(l);
+      if (BULLET.test(p)) {
+        const body = l.replace(/^\s*/, "").replace(BULLET_RAW, "");
+        cur = { text: p.replace(BULLET, ""), title: /^(\*\*|__)[^*_]+\1[:：]?\s*$/.test(body) };
+        points.push(cur.text);
+      } else if (cur && /^(\s{2,}|\t)/.test(l)) {
+        const more = p.trim();
+        const sep = cur.title ? (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(cur.text) ? "：" : ": ") : /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(cur.text) && /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(more) ? "" : " ";
+        cur.text = `${cur.text.replace(/[:：]\s*$/, "")}${sep}${more}`;
+        cur.title = false;
+        points[points.length - 1] = cur.text;
+      } else cur = undefined;
+    }
+  } else {
+    const content = lines.filter((l) => !skip(l)).map(plain);
     points = content.join("\n").split(/\n\s*\n/).map((p) => p.replace(/\s*\n\s*/g, " "));
     if (points.filter((p) => p.trim()).length === 1) points = sentences(points[0] ?? "");
   }
@@ -67,22 +94,41 @@ function sentences(text: string): string[] {
   return (text.match(/(?:[^。！？!?.]|\.(?=\S))+(?:[。！？!?]+|\.+(?=\s|$))?[”’」』）)"']*/g) ?? []).map((s) => s.trim()).filter(Boolean);
 }
 
-/** Cards a step wrote as JSON: `{"cards": [{title?, points | body}]}`, or one `{title?, points | body}`. */
-export function cardsFromJson(json: Record<string, unknown>): CardContent[] | undefined {
+/** At most this many points on one card a step wrote as JSON (more could not be read on it anyway). */
+export const JSON_POINTS_MAX = 12;
+
+/**
+ * Cards a step wrote as JSON: `{"cards": [{title?, points | body}]}`, or one `{title?, points | body}`.
+ * At most CARDS_MAX cards of JSON_POINTS_MAX points: `dropped` counts the points past them.
+ */
+export function cardsFromJson(json: Record<string, unknown>): { cards: CardContent[]; dropped: number } | undefined {
+  let dropped = 0;
   const one = (raw: unknown): CardContent | undefined => {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
     const r = raw as Record<string, unknown>;
-    const points = Array.isArray(r["points"])
+    const all = Array.isArray(r["points"])
       ? r["points"].filter((p): p is string => typeof p === "string").map((p) => cleanText(p, POINT_MAX)).filter(Boolean)
       : typeof r["body"] === "string"
         ? pointsFromText(r["body"])
         : [];
-    if (!points.length) return undefined;
+    if (!all.length) return undefined;
+    dropped += Math.max(0, all.length - JSON_POINTS_MAX);
     const title = typeof r["title"] === "string" ? cleanText(r["title"], 200) : "";
-    return { ...(title ? { title } : {}), points };
+    return { ...(title ? { title } : {}), points: all.slice(0, JSON_POINTS_MAX) };
   };
-  const list = Array.isArray(json["cards"]) ? json["cards"].map(one).filter((c): c is CardContent => c !== undefined) : [one(json)].filter((c): c is CardContent => c !== undefined);
-  return list.length ? list.slice(0, CARDS_MAX) : undefined;
+  const raw = Array.isArray(json["cards"]) ? json["cards"] : [json];
+  const cards: CardContent[] = [];
+  for (const item of raw) {
+    if (cards.length === CARDS_MAX) {
+      // Past the last card: only counted (each one's points, as they would have been read).
+      const r = item && typeof item === "object" && !Array.isArray(item) ? (item as Record<string, unknown>) : {};
+      dropped += Array.isArray(r["points"]) ? r["points"].filter((p) => typeof p === "string" && p.trim()).length : typeof r["body"] === "string" && r["body"].trim() ? 1 : 0;
+      continue;
+    }
+    const c = one(item);
+    if (c) cards.push(c);
+  }
+  return cards.length ? { cards, dropped } : undefined;
 }
 
 /** Card fields from untrusted values (a model's JSON, rendered templates): as for a cover, without the subtitle. */
@@ -91,41 +137,49 @@ export function cardsFields(raw: Record<string, unknown>): CardsFields {
   return { ...(title ? { title } : {}), ...(kicker ? { kicker } : {}), ...(footer ? { footer } : {}), ...(theme ? { theme } : {}), ...(accent ? { accent } : {}) };
 }
 
+export interface CardsPlan {
+  cards: CardContent[];
+  /** Points left out: past CARDS_MAX cards (or JSON_POINTS_MAX points on a JSON card). */
+  dropped: number;
+  fields: CardsFields;
+}
+
 export interface PlannedCards {
   cards: { svg: string; cut: boolean }[];
-  /** Points left out: more than CARDS_MAX cards' worth. */
+  /** Points left out: past CARDS_MAX cards (or JSON_POINTS_MAX points on a JSON card). */
   dropped: number;
   fields: CardsFields;
 }
 
 /**
- * The cards a render step makes. `body` (a rendered template) is the text when it has any; else `from`,
- * a dependency's output: its JSON's cards (`{"cards": [...]}`, or one card's `points` / `body`) when
- * it holds them, else its text. Text is split into points and packed into cards. Fields from the JSON
- * (title, kicker, footer, theme) apply under `fields`. Throws a ValidationError naming what is missing.
+ * What a render step puts on its cards. `body` (a rendered template) is the text when it has any; else
+ * `from`, a dependency's output: its JSON's cards (`{"cards": [...]}`, or one card's `points` / `body`)
+ * when it holds them, else its text. Text is split into points and packed into cards. Fields from the
+ * JSON (title, kicker, footer, theme, accent) apply under `fields`. Throws a ValidationError naming what
+ * is missing.
  */
-export function planCards(src: { from?: { node: string; text: string }; body?: string; fields?: Record<string, string> }, size: CoverSize = DEFAULT_COVER_SIZE): PlannedCards {
+export function planCardContents(src: { from?: { node: string; text: string }; body?: string; fields?: Record<string, string> }, size: CoverSize = DEFAULT_COVER_SIZE): CardsPlan {
   const body = src.body?.trim() ? src.body : undefined;
   const json = body === undefined && src.from ? jsonObjectIn(src.from.text) : undefined;
   const fields: CardsFields = { ...(json ? cardsFields(json) : {}), ...cardsFields(src.fields ?? {}) };
-  let content: CardContent[];
-  let dropped = 0;
   const fromJson = json ? cardsFromJson(json) : undefined;
-  if (fromJson) content = fromJson;
-  else {
-    let text: string;
-    if (body !== undefined) text = body;
-    else if (src.from) {
-      const whole = src.from.text.trim();
-      if (json && (whole.startsWith("{") || whole.startsWith("```"))) throw new ValidationError(`node ${src.from.node}'s output is a JSON object without "cards", "points" or "body": nothing to put on cards`);
-      text = src.from.text;
-    } else throw new ValidationError(`the cards have no text (fields.body is empty)`);
-    const points = pointsFromText(text);
-    if (!points.length) throw new ValidationError(src.from && body === undefined ? `node ${src.from.node}'s output has no text to put on cards` : `the cards have no text (fields.body is empty)`);
-    ({ cards: content, dropped } = packCards(points, fields, size));
-  }
-  const cards = content.map((card, i) => renderCardSvg(card, { index: i + 1, count: content.length }, fields, size));
-  return { cards, dropped, fields };
+  if (fromJson) return { ...fromJson, fields };
+  let text: string;
+  if (body !== undefined) text = body;
+  else if (src.from) {
+    const whole = src.from.text.trim();
+    if (json && (whole.startsWith("{") || whole.startsWith("```"))) throw new ValidationError(`node ${src.from.node}'s output is a JSON object without "cards", "points" or "body": nothing to put on cards`);
+    text = src.from.text;
+  } else throw new ValidationError(`the cards have no text (fields.body is empty)`);
+  const points = pointsFromText(text);
+  if (!points.length) throw new ValidationError(src.from && body === undefined ? `node ${src.from.node}'s output has no text to put on cards` : `the cards have no text (fields.body is empty)`);
+  return { ...packCards(points, fields, size), fields };
+}
+
+/** {@link planCardContents}, each card drawn ({@link renderCardSvg}). */
+export function planCards(src: { from?: { node: string; text: string }; body?: string; fields?: Record<string, string> }, size: CoverSize = DEFAULT_COVER_SIZE): PlannedCards {
+  const plan = planCardContents(src, size);
+  return { cards: plan.cards.map((card, i) => renderCardSvg(card, { index: i + 1, count: plan.cards.length }, plan.fields, size)), dropped: plan.dropped, fields: plan.fields };
 }
 
 // ---------------------------------------------------------------- layout
@@ -253,15 +307,25 @@ export function renderCardSvg(card: CardContent, page: { index: number; count: n
   // The points: the largest size at which all fit; else the smallest, cut where the room ends.
   const { max, min } = sizesOf(m);
   const room = area.bottom - area.top;
+  // Bisection over whole pixel sizes (a smaller size never takes more room): ~5 layouts, not ~25.
   let fs = min;
   let set = setPoints(card.points, m, min);
-  for (let s = max; s >= min; s -= 1) {
-    const tried = setPoints(card.points, m, s);
-    if (tried.height <= room) {
-      fs = s;
-      set = tried;
-      break;
+  const atMax = setPoints(card.points, m, max);
+  if (atMax.height <= room) {
+    fs = max;
+    set = atMax;
+  } else if (set.height <= room) {
+    let lo = min; // fits
+    let hi = max; // does not
+    while (hi - lo > 1) {
+      const mid = Math.floor((lo + hi) / 2);
+      const tried = setPoints(card.points, m, mid);
+      if (tried.height <= room) {
+        lo = mid;
+        set = tried;
+      } else hi = mid;
     }
+    fs = lo; // and `set` is its layout
   }
   // Line by line; when the room ends with lines still to come, the last one that fits ends in "…".
   const lh = fs * 1.45;

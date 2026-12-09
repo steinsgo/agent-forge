@@ -1,6 +1,6 @@
 import { ValidationError } from "../core/errors.js";
 import { isRecord } from "../mcp/jsonrpc.js";
-import { planCards } from "../orchestration/cards.js";
+import { CARDS_MAX, planCards } from "../orchestration/cards.js";
 import { coverFields, DEFAULT_COVER_SIZE, isCoverTheme, parseCoverSize, parseHexColor, renderCoverSvg, type CoverFields } from "../orchestration/cover.js";
 
 /** Longest text the preview takes (a long post is a few thousand characters). */
@@ -57,6 +57,6 @@ export function renderPreview(body: Record<string, unknown>): RenderPreview {
   const notes: string[] = [];
   const cut = plan.cards.flatMap((c, i) => (c.cut ? [i + 1] : []));
   if (cut.length) notes.push(`${cut.length === 1 ? "Card" : "Cards"} ${cut.join(", ")} cut to fit ("…"): shorter points would fit.`);
-  if (plan.dropped) notes.push(`${plan.dropped} ${plan.dropped === 1 ? "point" : "points"} left out: at most 18 cards.`);
+  if (plan.dropped) notes.push(`${plan.dropped} ${plan.dropped === 1 ? "point" : "points"} left out: at most ${CARDS_MAX} cards.`);
   return { ...base, images: plan.cards.map((c, i) => ({ name: `cards-${i + 1}.svg`, svg: c.svg })), notes };
 }
