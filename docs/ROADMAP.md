@@ -931,6 +931,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       by file, "the same images (B reused A's)" for a step the re-run took over; `--json` with the whole diff.
       `rerun` compares a re-run with the run it re-ran (`forge trace latest --compare rerun`). Tests: both
       texts rebuilt from the diff over 200 random line lists, hunks, the re-run case end to end, the errors.
+      The comparison itself lives in `src/orchestration/compare.ts` (`compareRuns`, exported), shared with a
+      new `forge mcp serve` tool, `compare_runs` (`a`, and `b` defaulting to the run `a` re-ran), which returns
+      each output's changed lines with their context instead of both texts; after a `--rerun` / `--edit` the
+      CLI names the command (`compare with the run it re-ran: forge trace <id> --compare rerun`), and a
+      re-run's trace header links to the compare page.
 
 ## Later / ideas
 

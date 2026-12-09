@@ -59,7 +59,7 @@ src/
                  template, brand accent; cards.ts: text → numbered SVG cards;
                  logo.ts: a workspace logo, never from a model), preflight checks
                  before a run starts, artifacts.ts (images per trace in .forge/artifacts,
-                 readWorkspaceImage), rerun.ts (re-run steps of a finished run),
+                 readWorkspaceImage), rerun.ts (re-run steps of a finished run), compare.ts (two runs side by side: line diff, outputs),
                  node-settings.ts (model/effort per node for one run, kept in
                  checkpoints; providers' describeModel says what each effort is sent as)
   mcp/           MCP clients: stdio (client.ts) and Streamable HTTP (http-client.ts),
@@ -72,7 +72,7 @@ src/
                  one model call), RouterProvider (route by `codex:model` ids),
                  access modes (user-granted ceiling), detectBackends
   serve/         forge as MCP tools (forgeMcpTools: run_agent, run_workflow, memory,
-                 skills, cost_report) for `forge mcp serve` (src/mcp/stdio-server.ts)
+                 skills, cost_report, compare_runs) for `forge mcp serve` (src/mcp/stdio-server.ts)
   plugins/       Claude Code plugins/marketplaces → forge files (read, subagent conversion,
                  install/remove with .forge/plugins.json lock); nothing from a plugin runs
   evals/         eval suites (.forge/evals/*.yaml): checks incl. LLM judge, runner

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Io } from "./format.js";
 import { main } from "./main.js";
-import { diffHunks, lineDiff, type DiffLine } from "./trace-compare.js";
+import { diffHunks, lineDiff, type DiffLine } from "../orchestration/compare.js";
 
 // forge trace <id> --compare <id|rerun>: two runs of a workflow side by side, in the terminal.
 

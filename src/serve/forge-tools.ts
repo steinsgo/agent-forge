@@ -11,7 +11,9 @@ import { describeOutputs } from "../orchestration/workflow.js";
 import { applyNodeSettings, resolveNodeSettings } from "../orchestration/node-settings.js";
 import { buildWorkflow, loadWorkflowFiles } from "../orchestration/workflow-file.js";
 import { checkEditsRestorable, givenAgain, latestFinishedRun, parseGiven, parseStepNotes, planEdits, rerunCheckpoint, type RecordedWorkflowRun } from "../orchestration/rerun.js";
+import { compareRuns, diffHunks } from "../orchestration/compare.js";
 import { formatUsd } from "../pricing/models.js";
+import { readTrace } from "../tracing/recorder.js";
 import { skillTools } from "../skills/tools.js";
 import { EventBus } from "../core/events.js";
 import { newId } from "../core/ids.js";
@@ -22,6 +24,7 @@ export const FORGE_MCP_TOOLS = [
   "list_agents",
   "run_workflow",
   "list_workflows",
+  "compare_runs",
   "search_memory",
   "remember",
   "list_skills",
@@ -172,6 +175,19 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
     },
   );
   add("list_workflows", "List this workspace's workflows and their steps.", { type: "object", properties: {}, additionalProperties: false });
+  add(
+    "compare_runs",
+    "Two runs of a workflow side by side — say, a re-run with another model or a note, and the run it re-ran: how each ended and what it cost, the steps whose model or effort differ, and each declared output (its changed text lines with two lines around them; images the same or not).",
+    {
+      type: "object",
+      properties: {
+        a: { type: "string", description: "A run's trace id (run_workflow returns it)." },
+        b: { type: "string", description: "The other run's trace id (default: the run `a` re-ran)." },
+      },
+      required: ["a"],
+      additionalProperties: false,
+    },
+  );
   add(
     "search_memory",
     "Search the workspace's long-term memory (facts, preferences, past episodes that forge agents and other clients stored) by keywords.",
@@ -326,6 +342,38 @@ export async function forgeMcpTools(forge: Forge, opts: ForgeMcpToolsOptions = {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
       }
+    },
+    compare_runs: async (input) => {
+      const traceOf = async (id: string) => {
+        if (!/^[A-Za-z0-9_.-]{1,128}$/.test(id)) throw new ValidationError(`"${id.slice(0, 40)}" is not a trace id`);
+        const events = await readTrace(forge.paths, id);
+        if (!events.length) throw new ValidationError(`no trace ${id} in this workspace`);
+        return events;
+      };
+      const a = (str(input, "a") as string).trim();
+      const eventsA = await traceOf(a);
+      const start = eventsA.find((e) => e.type === "workflow.start");
+      const b = str(input, "b", false)?.trim() || (start?.type === "workflow.start" ? start.rerunOf?.traceId : undefined);
+      if (!b) throw new ValidationError(`trace ${a} is not a re-run: give "b", the other run's trace id`);
+      if (b === a) throw new ValidationError('"b" must be another run than "a"');
+      const c = compareRuns({ traceId: a, events: eventsA }, { traceId: b, events: await traceOf(b) });
+      // For a model: the changed lines and their context, not both texts whole.
+      const side = (s: (typeof c.outputs)[number]["a"]) => (s ? { status: s.status, ...(s.reason ? { reason: s.reason } : {}), ...(s.images ? { images: s.images } : {}) } : null);
+      return json({
+        a: c.a,
+        b: c.b,
+        ...(c.settingsDiffer ? { settingsDiffer: c.settingsDiffer } : { settingsNotRecorded: true }),
+        outputs: c.outputs.map((o) => ({
+          label: o.label,
+          node: o.node,
+          type: o.type,
+          same: o.same,
+          ...(o.reused ? { reused: o.reused } : {}),
+          a: side(o.a),
+          b: side(o.b),
+          ...(o.diff ? { changes: diffHunks(o.diff).map((d) => (d ? `${d.op}${d.line}` : "…")) } : {}),
+        })),
+      });
     },
     list_workflows: async () => {
       const { workflows: current, errors } = await loadWorkflowFiles(workflowsDir);

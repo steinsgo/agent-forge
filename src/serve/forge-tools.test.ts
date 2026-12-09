@@ -36,7 +36,7 @@ describe("forge as MCP tools", () => {
     const f = await open();
     const served = await forgeMcpTools(f);
     expect(served.tools.map((t) => t.name)).toEqual([
-      "run_agent", "list_agents", "run_workflow", "list_workflows", "search_memory", "remember", "list_skills", "load_skill", "read_skill_resource", "cost_report",
+      "run_agent", "list_agents", "run_workflow", "list_workflows", "compare_runs", "search_memory", "remember", "list_skills", "load_skill", "read_skill_resource", "cost_report",
     ]);
     const runSpec = served.tools.find((t) => t.name === "run_agent");
     expect(runSpec?.description).toContain("helper — Answers questions about the project");

@@ -152,6 +152,16 @@ describe("forge mcp serve: run_workflow with rerun_steps", () => {
       expect(again.content).toContain("## Final post (review)\necho: Edit: echo: Write a post about: Spring launch\n\nNote for this run: shorter");
       expect(again.content).toMatch(/ran again: review; reused from trace trace_\w+: draft, hashtags, cover\n\[forge: ok · 1 model call ·/);
       expect(await served.call("run_workflow", { workflow: "promote", task: "Spring launch", rerun_steps: "review" })).toEqual({ content: 'Invalid input: "rerun_steps" must be a list of step ids', isError: true });
+      // compare_runs: the re-run against the run it re-ran — the changed lines, the reused cover.
+      const id = (text: string) => /trace (trace_\w+)\]$/.exec(text)?.[1] ?? "";
+      const cmp = await served.call("compare_runs", { a: id(again.content) });
+      expect(cmp.isError).toBe(false);
+      const c = JSON.parse(cmp.content) as { a: { traceId: string }; b: { traceId: string; rerunOf: string }; outputs: { label: string; same: boolean; reused?: string; changes?: string[] }[] };
+      expect([c.a.traceId, c.b.traceId, c.b.rerunOf]).toEqual([id(first.content), id(again.content), id(first.content)]);
+      expect(c.outputs.find((o) => o.label === "Final post")?.changes).toContain("+Note for this run: shorter");
+      expect(c.outputs.find((o) => o.label === "Cover")).toMatchObject({ same: true, reused: "B reused A's" });
+      expect(await served.call("compare_runs", { a: id(first.content) })).toEqual({ content: `Invalid input: trace ${id(first.content)} is not a re-run: give "b", the other run's trace id`, isError: true });
+      expect((await served.call("compare_runs", { a: "../etc/passwd" })).isError).toBe(true);
     } finally {
       await forge.close();
     }
