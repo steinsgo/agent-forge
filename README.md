@@ -40,7 +40,7 @@ a library, the `forge` CLI and a local dashboard. Two runtime dependencies.
 - 🪶 **Pay for less context.** Skills load on demand (one index line each), bulky tool output is trimmed or summarized at safe points, and prompts are laid out for caching. Offline benchmark: **−90%** tokens with a 100-skill catalog, **−72%** on a long file-reading session.
 - 🔭 **See every call.** Each model and tool call lands in a trace and a cost ledger. `forge trace`, `forge ledger` and the dashboard show where the tokens and dollars went; `forge export` sends OpenTelemetry spans to Jaeger, Tempo or Langfuse.
 - 💸 **Budgets that stop runs.** Limits per run, trace, agent or workspace, per day or month: a warning first, then a hard stop. Agent and workspace limits hold across several `forge` processes.
-- 🤝 **Many agents, one trace.** Supervisor and `delegate`, handoffs, pipelines, parallel fan-out, evaluator loops, and YAML workflows (DAGs) that resume after a failure and put their final outputs first: the text to copy, and cover images rendered without a model call.
+- 🤝 **Many agents, one trace.** Supervisor and `delegate`, handoffs, pipelines, parallel fan-out, evaluator loops, and YAML workflows (DAGs) that resume after a failure and put their final outputs first: the text to copy, and a cover and numbered text cards rendered without a model call (in your brand colour, if you like).
 - 🔀 **Any model, or any agent CLI.** Claude with an API key; any OpenAI-compatible API (OpenAI, Ollama, vLLM, LM Studio, OpenRouter); or Claude Code, Codex CLI and Gemini CLI with their own logins. One workflow can mix them.
 - 🧠 **Memory that recalls instead of replaying.** Scoped memories with BM25 recall (CJK-aware): **−99%** tokens against replaying the history in the benchmark.
 - ✅ **Evals you can gate on.** YAML suites with checks and an LLM judge; compare models, skills or context settings case by case; a GitHub Action fails a pull request when a case fails or the cost grows past a limit.
@@ -276,7 +276,7 @@ The full model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#safety-model).
 |-----|---------------|
 | [Architecture](docs/ARCHITECTURE.md) | modules, data flow, the safety model |
 | [Skills](docs/SKILLS.md) | progressive loading, writing and installing skills |
-| [Workflows](docs/WORKFLOWS.md) | YAML workflows, checkpoints, resume, final outputs, cover images |
+| [Workflows](docs/WORKFLOWS.md) | YAML workflows, checkpoints, resume, re-runs, final outputs, cover and card images |
 | [Evals](docs/EVALS.md) | suites, checks, the LLM judge, comparisons, CI |
 | [Providers](docs/PROVIDERS.md) | Anthropic, OpenAI-compatible and offline providers, prices |
 | [Backends](docs/BACKENDS.md) | Claude Code, Codex CLI and Gemini CLI as backends, access modes |
