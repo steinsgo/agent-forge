@@ -392,14 +392,20 @@ async function runTaskList(args: CommandArgs, io: Io, def: WorkflowFile, taskPar
   const ok = results.filter((r) => r.status === "ok" && !r.error).length;
   const total = results.reduce((sum, r) => sum + r.costUsd, 0);
   const totals = { costUsd: total, simulatedCostUsd: results.reduce((sum, r) => sum + (r.simulatedCostUsd ?? 0), 0), simulatedCalls: results.reduce((sum, r) => sum + (r.simulatedCalls ?? 0), 0), calls: results.reduce((sum, r) => sum + (r.modelCalls ?? 0), 0) };
-  // A task that did not end ok and kept its progress: the command that finishes it, not a new list run.
+  // A task that did not end ok and kept its progress: the command that finishes it, not a new list run — with
+  // the flags that are not saved with its progress (notes and model settings are).
   const unfinished: { task: string; command: string }[] = [];
+  const carried = [
+    ...(["provider", "access", "concurrency"] as const).flatMap((f) => (typeof args.values[f] === "string" ? [`--${f} ${shellQuote(args.values[f] as string)}`] : [])),
+    ...(args.values["yes"] ? ["--yes"] : []),
+    ...(save !== undefined && args.values["png"] ? ["--png"] : []),
+  ].join(" ");
   for (const [i, r] of results.entries()) {
     if (r.status === "ok") continue;
     const cp = fileCheckpoint(checkpointPath(resolvePaths(args, io).forgeDir, def.name, r.task), { workflow: def.name, task: r.task });
     if (!progressWorthKeeping(await cp.load(), await cp.loadGiven(), await cp.loadNotes())) continue;
     const folder = folders[i];
-    unfinished.push({ task: r.task, command: `forge workflow run ${def.name} ${shellQuote(r.task)} --resume${folder ? ` --save ${shellQuote(folder)} --force` : ""}` });
+    unfinished.push({ task: r.task, command: `forge workflow run ${def.name} ${shellQuote(r.task)} --resume${folder ? ` --save ${shellQuote(folder)} --force` : ""}${carried ? ` ${carried}` : ""}` });
   }
   if (args.values["json"]) printJson(io, results);
   else {

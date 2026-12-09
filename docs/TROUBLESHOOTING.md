@@ -192,3 +192,31 @@ Another process (often a dashboard you already started) has the port.
 **Run buttons are missing / `runs are disabled; start the dashboard with --allow-runs`**
 The dashboard is read-only unless started with `--allow-runs` (then each
 start needs the page's own token, and only same-origin requests are accepted).
+
+## Images and PNG files
+
+**`--png draws with Chrome, Chromium or Edge, and none was found: install one, or set FORGE_CHROME_BIN to its path`**
+`--png` (on `forge workflow run … --save`, `forge trace --save` and `forge
+render`) draws each SVG with a browser already on the computer. forge looks for
+`google-chrome`, `chromium`, `chrome`, `msedge` … on PATH and where macOS and
+Windows install them; `FORGE_CHROME_BIN=/path/to/chrome` (or a name on PATH)
+picks one, `FORGE_CHROME_ARGS` adds flags. `forge doctor` says which one it
+found. Nothing has run when this appears. Without a browser, the dashboard's
+**Download PNG** and **Download all** draw PNGs in your own browser instead.
+
+**`FORGE_CHROME_BIN: … is not a program forge can run`**
+The variable names a file that does not exist or cannot be executed (or a name
+not on PATH). Fix or unset it.
+
+**Chinese, Japanese or Korean text shows as boxes in a PNG**
+The browser draws with the computer's fonts. Install a CJK font (on Debian or
+Ubuntu, `fonts-noto-cjk`) and draw again. The SVG itself is fine: other
+computers draw it with their own fonts.
+
+**`warning: 02 cover.svg: no PNG — the browser drew no PNG: …`**
+The browser started but wrote no file; the end of its message follows. The SVG
+and the other outputs are saved all the same, and `outputs.txt` notes the PNG
+that is missing. In a container, a browser that cannot start usually lacks its
+system libraries. As root, forge adds `--no-sandbox` itself (Chrome does not
+start as root with its sandbox). `the browser took longer than 60 s` means it
+hung, and forge stopped it and the processes it started.

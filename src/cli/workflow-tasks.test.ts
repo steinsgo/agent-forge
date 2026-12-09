@@ -87,8 +87,8 @@ describe("forge workflow run --tasks", () => {
     expect(r.code).toBe(1);
     expect(r.err).not.toContain("rerun with --resume");
     expect(r.out).toContain("Progress saved — to finish those runs (only the steps that did not end ok run):");
-    expect(r.out).toContain("  forge workflow run spec Monday --resume --save 'out/01 Monday' --force");
-    expect(r.out).toContain("  forge workflow run spec 'Tuesday'\\''s post' --resume --save 'out/02 Tuesday's post' --force".replace("'out/02 Tuesday's post'", "'out/02 Tuesday'\\''s post'"));
+    expect(r.out).toContain("  forge workflow run spec Monday --resume --save 'out/01 Monday' --force --provider echo");
+    expect(r.out).toContain("  forge workflow run spec 'Tuesday'\\''s post' --resume --save 'out/02 Tuesday'\\''s post' --force --provider echo");
     // An earlier save's files go when --force writes there again; a file of your own stays.
     const folder = join(dir, "out", "01 Monday");
     await writeFile(join(folder, "01 Post (partial).txt"), "old stand-in");
