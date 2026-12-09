@@ -1134,6 +1134,19 @@ details.rerun > summary {
   margin: 0;
 }
 
+.rerun-settings {
+  display: flex;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.rerun-settings label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
 .rerun-note {
   width: 100%;
   height: auto;

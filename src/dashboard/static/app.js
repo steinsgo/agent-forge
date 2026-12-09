@@ -3178,6 +3178,23 @@ function rerunControl(pg, T, run) {
   const note = h("textarea", { class: "input rerun-note", id, rows: 2, maxlength: 2000, placeholder: `Optional: what to do differently, added to ${step}'s prompt for this run` });
   note.value = pg.state.rerunNotes.get(run.runId) ?? "";
   note.addEventListener("input", () => pg.state.rerunNotes.set(run.runId, note.value));
+  // Another model or effort for this step, this run only: try it, then compare the two runs.
+  const ran = wfStart.settings && typeof wfStart.settings === "object" ? wfStart.settings[step] : undefined;
+  const model = h("input", {
+    class: "input",
+    id: `${id}-model`,
+    type: "text",
+    list: "forge-model-list",
+    autocomplete: "off",
+    spellcheck: "false",
+    placeholder: typeof ran?.model === "string" ? `as before: ${ran.model}` : "as before",
+  });
+  const effort = h(
+    "select",
+    { class: "input", id: `${id}-effort` },
+    h("option", { value: "" }, typeof ran?.effort === "string" ? `as before: ${ran.effort}` : "as before"),
+    ["low", "medium", "high", "xhigh", "max"].map((l) => h("option", { value: l }, l)),
+  );
   const btn = h("button", { class: "btn btn-primary", type: "submit" }, `Run ${step} again`);
   const msg = formMsg(`${id}-msg`);
   const form = h(
@@ -3186,6 +3203,12 @@ function rerunControl(pg, T, run) {
     h("p", { class: "muted small" }, `Runs ${step} and the steps that depend on it again; every other step's result (text and images) is reused from this run, so it is not paid for again.`),
     h("label", { class: "small", for: id }, `Note for ${step} (optional)`),
     note,
+    h(
+      "div",
+      { class: "rerun-settings" },
+      h("label", { class: "small", for: `${id}-model` }, "Model (optional)", model),
+      h("label", { class: "small", for: `${id}-effort` }, "Effort", effort),
+    ),
     h("div", { class: "flow-run" }, btn, msg.el),
   );
   form.addEventListener("submit", async (e) => {
@@ -3196,7 +3219,12 @@ function rerunControl(pg, T, run) {
     msg.clear();
     try {
       const text = note.value.trim();
-      const res = await postJson(`/api/workflows/${encodeURIComponent(wfStart.workflow)}/runs`, { rerun: { trace: T.traceId, steps: [step] }, ...(text ? { notes: { [step]: text } } : {}) });
+      const set = { ...(model.value.trim() ? { model: model.value.trim() } : {}), ...(effort.value ? { effort: effort.value } : {}) };
+      const res = await postJson(`/api/workflows/${encodeURIComponent(wfStart.workflow)}/runs`, {
+        rerun: { trace: T.traceId, steps: [step] },
+        ...(text ? { notes: { [step]: text } } : {}),
+        ...(Object.keys(set).length ? { settings: { [step]: set } } : {}),
+      });
       if (!res || typeof res.traceId !== "string" || !res.traceId) throw new Error("The server did not return a trace id");
       pg.state.rerunNotes.delete(run.runId);
       launched.set(res.traceId, { task: typeof wfStart.task === "string" ? wfStart.task : "", workflow: wfStart.workflow });

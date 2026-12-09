@@ -936,6 +936,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       each output's changed lines with their context instead of both texts; after a `--rerun` / `--edit` the
       CLI names the command (`compare with the run it re-ran: forge trace <id> --compare rerun`), and a
       re-run's trace header links to the compare page.
+- [x] 177. Try one step on another model from the dashboard: "Run <step> again…" takes a model (the workspace's
+      model list as suggestions; placeholder: the one it ran with) and an effort for that step, for this run
+      only — the server checks them as for any run (`settings`), and the new trace tags the step "set for this
+      run". With the compare page this is issue #3's loop: re-run the review on another model, then compare.
+      E2E: a re-run with effort low is tagged so.
 
 ## Later / ideas
 

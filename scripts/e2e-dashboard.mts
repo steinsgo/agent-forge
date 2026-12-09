@@ -347,6 +347,8 @@ if (promoted && partial) {
       await ms.waitForTimeout(400);
       if (!(await control.evaluate((d) => (d as HTMLDetailsElement).open && document.activeElement === d.querySelector("textarea")))) problems.push("run again: the output's link does not open the step's control with the note focused");
       await control.locator("textarea").fill("shorter, warmer");
+      // Another effort for this step, this run only (ROADMAP 177).
+      await control.locator("select").selectOption("low");
       await control.locator("button[type=submit]").click();
       await ms.waitForURL((u: URL) => /#\/trace\//.test(u.hash) && !u.hash.includes(promoted.traceId));
       await ms.waitForTimeout(1500);
@@ -356,6 +358,8 @@ if (promoted && partial) {
       const compareLink = await ms.locator(".trace-chips a", { hasText: "compare" }).first().getAttribute("href");
       if (!compareLink?.startsWith(`#/compare?a=${encodeURIComponent(promoted.traceId)}&b=`)) problems.push(`run again: the re-run tag's compare link is ${JSON.stringify(compareLink)}`);
       if (!review.includes("Note for this run: shorter, warmer")) problems.push("run again: the review did not get its note");
+      const reTags = await ms.evaluate(() => [...document.querySelectorAll(".run-sec-head")].map((el) => el.textContent ?? ""));
+      if (!reTags.some((t) => t.includes("effort low") && t.includes("effort set for this run"))) problems.push(`run again: the review's effort for this run is not shown (${JSON.stringify(reTags)})`);
       await ms.screenshot({ path: join(shots, "trace-rerun-desktop.png") });
       // Compare (ROADMAP 173): the re-run with the run it re-ran — first in the list — the post's changes
       // marked, the reused cover the same images, the run that re-ran named on B's side.

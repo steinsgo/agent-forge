@@ -131,7 +131,10 @@ next to each Final output whose step was an agent run; it starts a
 new run in which that step and the steps that depend on it run again, while
 every other step's result — its text and its images — is taken from this run's
 trace, without a model call. The note is added to that step's prompt for this
-run only (`Note for this run: …`). The new trace says what it is a re-run of,
+run only (`Note for this run: …`); the dashboard's form also takes a model and
+an effort for that step, for this run only (`--node-model` / `--node-effort`
+in a terminal), so one step can be tried on another model and the two runs
+compared. The new trace says what it is a re-run of,
 which steps were asked for and how many notes it carries; a re-run can itself be
 re-run. From a terminal:
 
