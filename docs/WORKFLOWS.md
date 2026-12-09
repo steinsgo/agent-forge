@@ -80,15 +80,17 @@ and `--given` are for one run. `--save posts/` puts each run's outputs in a
 folder of its own (`01 <task>/`, laid out as **Download all** lays them out:
 `01 Final post.txt`, the images, `outputs.txt`); on a single run, `--save <dir>`
 writes its outputs into that folder. The folder must be new or empty
-(`--force` writes into it, replacing what an earlier save wrote there — the
-files its `outputs.txt` lists; files of your own stay). Checked before anything
+(`--force` writes into it, first removing exactly the files an earlier save
+from this workspace wrote there — forge keeps their names in `.forge/saves/`;
+any other file stays, whatever its name). Checked before anything
 runs, so a run is not paid for and then not saved: a folder that cannot be made
 or written, a link or a file where a task's folder goes, outputs to save, the
 steps `--note` and `--node-model` name. The tasks file must be UTF-8. A run that
 stops part-way keeps its progress, and the summary names the command that
-finishes it (`forge workflow run <wf> '<task>' --resume --save '<its folder>'
---force`: only the steps that did not end ok run). `--png` adds a PNG next to
-each SVG, ready to post (see below).
+finishes it (`forge workflow run <wf> --resume --save '<its folder>' --force
+--provider … -- '<task>'`: the list's provider and run flags, the task after
+`--` so one that starts with `-` is not read as a flag; only the steps that did
+not end ok run). `--png` adds a PNG next to each SVG, ready to post (see below).
 
 **PNG files from the command line.** `--png` (with `--save` on `forge workflow
 run` and `forge trace`, and on `forge render`) draws each SVG as a PNG at the
@@ -96,8 +98,11 @@ image's size, as the dashboard's Download PNG does, with a Chrome, Chromium or
 Edge already on the computer: `FORGE_CHROME_BIN` (a path, or a name on PATH)
 picks one, `FORGE_CHROME_ARGS` adds flags; otherwise forge looks for
 `google-chrome`, `chromium`, `msedge` … on PATH and where macOS and Windows
-install them (`forge doctor` says which one it found). The browser is found
-before anything runs (none: an error saying so). Each image is a headless run of its own with a throwaway profile; the SVG
+install them (`forge doctor` says which one it found, and warns about a snap
+Chromium, which cannot read forge's temporary files). The browser is found
+before anything runs (none: an error saying so). An image under 300 px tall is
+drawn in a taller window and cut to its height (headless Chrome draws only a
+strip of a short window). Each image is a headless run of its own with a throwaway profile; the SVG
 is shown through an `<img>`, so no script in it runs and nothing outside it
 loads; the browser's environment has no keys. Text is drawn with that
 computer's fonts — CJK text needs a CJK font installed. Run as root (a
@@ -517,8 +522,8 @@ forge render cover --title "新品" --logo assets/logo.png
 
 Files are written as `cover.svg` or `cards-1.svg`, `cards-2.svg`, … in `--out`
 (default: the current folder); an existing file is not replaced without
-`--force`, which also removes the `cards-N.svg` an earlier drawing with more
-cards left there. Flags win over a `--spec`'s fields; `--json` prints what was written.
+`--force`, which also removes the `cards-N.svg` (and `cards-N.png`) an earlier
+drawing with more cards left there. Flags win over a `--spec`'s fields; `--json` prints what was written.
 `--png` writes `cover.png` / `cards-1.png` … next to them, drawn by a local
 Chrome, Chromium or Edge (all drawn before anything is written, so a failure
 leaves the folder as it was); without it, a PNG an earlier `--png` drawing left

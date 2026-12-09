@@ -4,7 +4,7 @@ import { loadAgentDefinitions } from "../agents/definitions.js";
 import { BACKENDS, detectBackends, parseBackendModel, type BackendId } from "../backends/index.js";
 import { loadBudgetPolicy } from "../budget/index.js";
 import { errorMessage } from "../core/errors.js";
-import { lstat, readFile } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { fileMcpTrustStore, mcpConfigDigest, parseMcpConfigText } from "../mcp/index.js";
 import { hasAnthropicCredentials } from "../providers/anthropic.js";
 import { isOpenAIHost, OPENAI_PREFIX, OpenAICompatibleProvider, openAIOptionsFromEnv } from "../providers/openai-compatible.js";
@@ -144,12 +144,16 @@ export const doctorCommand: Command = {
     if (workflows.workflows.some((w) => w.nodes.some((n) => n.render) || (w.outputs ?? []).some((o) => o.type === "image"))) {
       try {
         const browser = await findBrowser(io.env);
+        // A snap browser (Ubuntu's chromium) has a /tmp of its own: it cannot read the pages forge writes there.
+        const snap = browser ? /[\\/]snap[\\/]/.test(await realpath(browser.bin).catch(() => browser.bin)) : false;
         add(
           "png",
-          browser ? "ok" : "warn",
-          browser
-            ? `--png (PNG files next to the SVGs saved) draws with ${browser.bin}`
-            : "no Chrome, Chromium or Edge found: --png (PNG files next to the SVGs saved) needs one, or FORGE_CHROME_BIN; the dashboard's Download PNG works without",
+          !browser || snap ? "warn" : "ok",
+          !browser
+            ? "no Chrome, Chromium or Edge found: --png (PNG files next to the SVGs saved) needs one, or FORGE_CHROME_BIN; the dashboard's Download PNG works without"
+            : snap
+              ? `${browser.bin} is a snap, which cannot read forge's temporary files: set FORGE_CHROME_BIN to a Chrome that is not a snap for --png`
+              : `--png (PNG files next to the SVGs saved) draws with ${browser.bin}`,
         );
       } catch (err) {
         add("png", "fail", errorMessage(err));

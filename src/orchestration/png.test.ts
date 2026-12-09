@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FAKE_CHROME, fakeChromeEnv, pngSize } from "./__fixtures__/fake-chrome-env.js";
-import { findBrowser, pngDrawer, requirePngDrawer, svgSize } from "./png.js";
+import { cropPngRows, findBrowser, pngDrawer, requirePngDrawer, svgSize } from "./png.js";
 
 // --png: SVG images drawn as PNG by a headless Chrome, Chromium or Edge — here a stand-in script.
 
@@ -56,6 +56,16 @@ describe("pngDrawer", () => {
     expect(run?.args.some((a) => a.startsWith("--user-data-dir=") && a.includes("forge-png-"))).toBe(true);
     // As root Chrome starts only without its sandbox (containers); otherwise the sandbox stays on.
     expect(run?.args.includes("--no-sandbox")).toBe(process.getuid?.() === 0);
+  });
+
+  it("draws a short image in a taller window and cuts it to its height (R25)", async () => {
+    const log = join(dir, "log.jsonl");
+    const env = fakeChromeEnv({ FAKE_CHROME_LOG: log });
+    const png = await pngDrawer((await findBrowser(env))!, env).draw(SVG, 600, 120);
+    expect(pngSize(png)).toEqual([600, 120]);
+    const [run] = (await readFile(log, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { args: string[] });
+    expect(run?.args).toContain("--window-size=600,300");
+    expect(cropPngRows(new Uint8Array([1, 2, 3]), 10)).toBeUndefined();
   });
 
   it("says why when the browser draws nothing, and stops one that hangs", async () => {

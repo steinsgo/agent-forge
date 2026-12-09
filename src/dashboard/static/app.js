@@ -5524,7 +5524,10 @@ function renderCompare({ a, b }) {
   // could only stand in for with text is still the same output. Unlabelled outputs declared twice on one step
   // in one run (its text and its images) are told apart by kind — as compare.ts pairs them.
   const twice = (s, node) => (Array.isArray(s.start.outputs) ? s.start.outputs : []).filter((d) => d && d.node === node && !d.label).length > 1;
-  const key = (x) => JSON.stringify([x.label || x.node, !x.label && (twice(a, x.node) || twice(b, x.node)) ? x.type : ""]);
+  // A label two outputs of one run share: told apart by their step.
+  const shared = (s, label) => (Array.isArray(s.start.outputs) ? s.start.outputs : []).filter((d) => d && d.label === label).length > 1;
+  const sharedLabel = (x) => Boolean(x.label && (shared(a, x.label) || shared(b, x.label)));
+  const key = (x) => JSON.stringify([x.label || x.node, !x.label && (twice(a, x.node) || twice(b, x.node)) ? x.type : "", sharedLabel(x) ? x.node : ""]);
   // A row per output: each run's entry, or its first stand-in; a row per stand-in when both runs stood in
   // for it with the same several steps, paired by the step it came from.
   const pairs = [];
@@ -5544,7 +5547,7 @@ function renderCompare({ a, b }) {
   const reusedFrom = (s, x, o, ox) => x?.ev?.detail === "restored from checkpoint" && x.from === ox?.from && s.start.rerunOf?.traceId === o.T.traceId;
   const rows = pairs.map(({ xa, xb, standIn }) => {
     const x = xa ?? xb;
-    const title = `${x.label || x.node}${standIn ? ` (stand-in from ${standIn})` : ""}`;
+    const title = `${x.label || x.node}${sharedLabel(x) ? ` (${x.node})` : ""}${standIn ? ` (stand-in from ${standIn})` : ""}`;
     const reused = reusedFrom(b, xb, a, xa) ? " (B reused A's: not run again)" : reusedFrom(a, xa, b, xb) ? " (A reused B's: not run again)" : "";
     let cells;
     let summary = "";

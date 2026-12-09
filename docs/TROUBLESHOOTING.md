@@ -217,6 +217,8 @@ computers draw it with their own fonts.
 The browser started but wrote no file; the end of its message follows. The SVG
 and the other outputs are saved all the same, and `outputs.txt` notes the PNG
 that is missing. In a container, a browser that cannot start usually lacks its
-system libraries. As root, forge adds `--no-sandbox` itself (Chrome does not
-start as root with its sandbox). `the browser took longer than 60 s` means it
+system libraries. Ubuntu's `chromium` is a snap, which has a `/tmp` of its own
+and cannot read the page forge writes there: point `FORGE_CHROME_BIN` at a
+Chrome that is not a snap (`forge doctor` warns about this). As root, forge
+adds `--no-sandbox` itself (Chrome does not start as root with its sandbox). `the browser took longer than 60 s` means it
 hung, and forge stopped it and the processes it started.

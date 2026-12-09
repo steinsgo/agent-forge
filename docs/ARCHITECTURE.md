@@ -235,6 +235,7 @@ out when forge cannot tell (a local model behind an OpenAI-style server).
   runs.jsonl         one summary per finished run
   traces/<id>.jsonl  every event of a trace
   artifacts/<id>/    images a workflow's steps made (rendered covers and cards, collected files), per trace
+  saves/             the files each `--save` folder got, so `--force` removes exactly those
   memory/            memory operation log
   eval-runs/<suite>/ one JSON file per eval run (runtime data)
 ```

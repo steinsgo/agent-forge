@@ -40,6 +40,11 @@ describe("forge render --png", () => {
     await writeFile(join(dir, "post.md"), "- one\n- two\n- three\n- four\n- five\n- six\n- seven");
     const cards = JSON.parse((await withEnv(["render", "cards", "--text", "post.md", "--png", "--json"], fakeChromeEnv())).stdout.join("\n")) as { files: string[] };
     expect(cards.files.map((f) => f.slice(dir.length + 1))).toEqual(["cards-1.svg", "cards-2.svg", "cards-1.png", "cards-2.png"]);
+    // Fewer cards drawn again with --force, without --png: the PNGs past the new count go with their SVGs (R25).
+    await writeFile(join(dir, "one.md"), "- just one point");
+    const fewer = await withEnv(["render", "cards", "--text", "one.md", "--force"], fakeChromeEnv());
+    expect((await readdir(dir)).filter((f) => f.startsWith("cards-")).sort()).toEqual(["cards-1.png", "cards-1.svg"]);
+    expect(fewer.stderr.join("\n")).toContain("removed cards-2.svg, cards-2.png");
     // Drawn again without --png: the PNG left from before is not this drawing.
     const again = await withEnv(["render", "cover", "--title", "Autumn", "--force"], fakeChromeEnv());
     expect(again.stderr).toEqual(["note: cover.png is from an earlier drawing, not this one (--png draws it again)"]);

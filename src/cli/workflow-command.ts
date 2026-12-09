@@ -405,7 +405,8 @@ async function runTaskList(args: CommandArgs, io: Io, def: WorkflowFile, taskPar
     const cp = fileCheckpoint(checkpointPath(resolvePaths(args, io).forgeDir, def.name, r.task), { workflow: def.name, task: r.task });
     if (!progressWorthKeeping(await cp.load(), await cp.loadGiven(), await cp.loadNotes())) continue;
     const folder = folders[i];
-    unfinished.push({ task: r.task, command: `forge workflow run ${def.name} ${shellQuote(r.task)} --resume${folder ? ` --save ${shellQuote(folder)} --force` : ""}${carried ? ` ${carried}` : ""}` });
+    // The task last, after "--": one that starts with "-" (a list written as "- item") is not read as a flag.
+    unfinished.push({ task: r.task, command: `forge workflow run ${def.name} --resume${folder ? ` --save ${shellQuote(folder)} --force` : ""}${carried ? ` ${carried}` : ""} -- ${shellQuote(r.task)}` });
   }
   if (args.values["json"]) printJson(io, results);
   else {

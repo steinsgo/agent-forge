@@ -156,6 +156,14 @@ describe("compareRuns rows after the twenty-fourth review", () => {
     expect(c.outputs[0]?.diff?.map((d) => `${d.op}${d.line}`)).toEqual(["-facts", "+the report"]);
   });
 
+  it("tells apart two outputs that share a label by their step (R25)", () => {
+    const outputs = [{ node: "research", type: "text", fallback: [], label: "Post" }, { node: "write", type: "text", fallback: [], label: "Post" }];
+    const a = run(0, outputs, [node(1, "research", { output: "short" }), node(2, "write", { output: "long" })]);
+    const b = run(20, outputs, [node(21, "research", { output: "short" }), node(22, "write", { output: "longer" })]);
+    const c = compareRuns({ traceId: "trace_a", events: a }, { traceId: "trace_b", events: b });
+    expect(c.outputs.map((o) => [o.label, o.same])).toEqual([["Post (research)", true], ["Post (write)", false]]);
+  });
+
   it("keeps an unlabelled image output on one row when a run could only stand in for it with text", () => {
     const outputs = [{ node: "cover", type: "image", fallback: ["spec"] }];
     const a = run(0, outputs, [node(1, "spec", { output: '{"title":"T"}' }), node(2, "cover", { artifacts: [{ path: "trace_a/cover.svg", mime: "image/svg+xml", bytes: 10 }] })]);

@@ -1,5 +1,7 @@
-import { lstat, mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { lstat, mkdir, readdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { assertRealDirs, writeFileAtomic } from "../storage/safe-write.js";
 import { errorMessage, ValidationError } from "../core/errors.js";
 import type { ForgeEvent } from "../core/events.js";
 import { readArtifact } from "../orchestration/artifacts.js";
@@ -77,16 +79,18 @@ export async function saveOutputs(
 ): Promise<string[]> {
   await mkdir(dir, { recursive: true });
   if (!force && (await readdir(dir)).length) throw new ValidationError(`${dir} is not empty (--force writes into it)`);
+  const real = await realpath(dir);
+  const list = savedListPath(paths, real);
   if (force) {
-    // What an earlier save wrote here (the numbered files its outputs.txt lists) goes first: a partial stand-in
-    // left next to this run's final text would read as part of it. Other files are left as they are.
-    const before = await readFile(join(dir, "outputs.txt"), "utf8").catch(() => undefined);
-    if (before !== undefined) {
-      for (const name of await readdir(dir)) {
-        if (!/^\d{2,3} /.test(name) || !before.includes(name)) continue;
-        const s = await lstat(join(dir, name)).catch(() => undefined);
-        if (s && !s.isDirectory()) await unlink(join(dir, name));
-      }
+    // Exactly the files an earlier save from this workspace wrote here go first (forge keeps their names under
+    // .forge/saves): a partial stand-in left next to this run's final text would read as part of it. Any other
+    // file in the folder stays, whatever its name.
+    const before = await readFile(list, "utf8").then((t) => JSON.parse(t) as unknown, () => undefined);
+    const names = before && typeof before === "object" && (before as { dir?: unknown }).dir === real && Array.isArray((before as { files?: unknown }).files) ? ((before as { files: unknown[] }).files) : [];
+    for (const name of names) {
+      if (typeof name !== "string" || name !== outputFileName(name) || name === "." || name === "..") continue;
+      const s = await lstat(join(dir, name)).catch(() => undefined);
+      if (s && !s.isDirectory()) await unlink(join(dir, name));
     }
   }
   const written: string[] = [];
@@ -136,7 +140,16 @@ export async function saveOutputs(
       : "SVG images are saved as SVG: --png adds a PNG of each (drawn by Chrome, Chromium or Edge), as the dashboard's Download all (.zip) does.",
   );
   await put("outputs.txt", `${lines.join("\n")}\n`);
+  // What this save wrote, for a later save into the same folder with --force (never a link followed in .forge).
+  await assertRealDirs(paths.root, dirname(list));
+  await mkdir(dirname(list), { recursive: true });
+  await writeFileAtomic(list, `${JSON.stringify({ dir: real, traceId, files: written })}\n`);
   return written;
+}
+
+/** Where the names of the files a save wrote into `dir` (its real path) are kept. */
+function savedListPath(paths: WorkspacePaths, dir: string): string {
+  return join(paths.forgeDir, "saves", `${createHash("sha256").update(dir).digest("hex").slice(0, 32)}.json`);
 }
 
 /** `forge trace <id> --outputs [--save dir]`: a past workflow run's final outputs, resolved as at the end of the run. */

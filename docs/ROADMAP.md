@@ -1015,6 +1015,18 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       not run (`stepsRunning`: notes and settings are checked against the steps that really run, resume too);
       "Make cards" on a second stand-in opened the first one's text; the eval comparison's "compare outputs"
       shows a passing attempt next to a failing one when a case changed; docs on the 2,000-edit cap.
+- [x] 184. Fix the twenty-fifth review (an independent read of 182 and 183: 6 findings, 1 high, each reproduced
+      with a script). High: `--force` removed any `NN …` file whose name appeared anywhere in outputs.txt — your
+      own files too (a CSV the text named, a file whose name was a prefix of an output's); now forge records the
+      exact names each save wrote (`.forge/saves/`) and removes only those, never a path. Medium: a task list's
+      finish command failed for a task starting with "-" and dropped `--provider` (the task now comes after
+      `--`, with the list's provider and run flags); PNGs of images 100–200 px tall were mostly transparent
+      (drawn in a window at least 300 px tall, then cut: checked with Chrome 158 from 40 to 301 px). Low: a
+      snap Chromium cannot read forge's temporary files (named in the error, warned by `forge doctor`; not
+      tested on a real snap); two outputs sharing a label hid one on the compare page (told apart by step);
+      `forge render --force` left `cards-N.png` past a shorter drawing. Known, not fixed: a browser killed at
+      the timeout can leave `org.chromium.*` in the temp folder, and a very long TMPDIR makes Chrome fail with
+      a cryptic "zygote" message.
 
 ## Later / ideas
 

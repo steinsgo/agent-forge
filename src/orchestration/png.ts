@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { access, constants, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { access, constants, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -82,7 +83,77 @@ export async function findBrowser(env: Env): Promise<{ bin: string; args: string
 
 /** Whether these bytes start like a PNG file. */
 function isPng(data: Uint8Array): boolean {
-  return data.length > 24 && [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((b, i) => data[i] === b);
+  return data.length > 24 && PNG_SIGNATURE.every((b, i) => data[i] === b);
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+/** Headless Chrome draws only a strip of a window under about 200 px tall: shorter images get a taller window, then are cut. */
+const MIN_WINDOW_HEIGHT = 300;
+
+function pngChunk(type: string, data: Uint8Array): Buffer {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, "latin1");
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])) >>> 0, 0);
+  return Buffer.concat([head, data, crc]);
+}
+
+/**
+ * The top `height` rows of a PNG as Chrome writes them (8-bit RGB or RGBA, not interlaced); undefined for any
+ * other kind. Rows are unfiltered (PNG's five filters) and written back unfiltered.
+ */
+export function cropPngRows(png: Uint8Array, height: number): Uint8Array | undefined {
+  const buf = Buffer.from(png);
+  if (!isPng(buf)) return undefined;
+  let ihdr: Buffer | undefined;
+  const idat: Buffer[] = [];
+  for (let pos = 8; pos + 12 <= buf.length; ) {
+    const len = buf.readUInt32BE(pos);
+    const type = buf.toString("latin1", pos + 4, pos + 8);
+    const data = buf.subarray(pos + 8, pos + 8 + len);
+    if (type === "IHDR") ihdr = data;
+    else if (type === "IDAT") idat.push(data);
+    else if (type === "IEND") break;
+    pos += 12 + len;
+  }
+  if (!ihdr) return undefined;
+  const w = ihdr.readUInt32BE(0);
+  const h = ihdr.readUInt32BE(4);
+  const bpp = ihdr[9] === 6 ? 4 : ihdr[9] === 2 ? 3 : 0;
+  if (ihdr[8] !== 8 || !bpp || ihdr[12] !== 0) return undefined;
+  if (height >= h) return png;
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = w * bpp;
+  if (raw.length < height * (stride + 1)) return undefined;
+  const out = Buffer.alloc(height * (stride + 1));
+  let prev = Buffer.alloc(stride);
+  for (let y = 0; y < height; y++) {
+    const at = y * (stride + 1);
+    const filter = raw[at];
+    const cur = Buffer.alloc(stride);
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? (cur[x - bpp] as number) : 0;
+      const b = prev[x] as number;
+      const c = x >= bpp ? (prev[x - bpp] as number) : 0;
+      let p = 0;
+      if (filter === 1) p = a;
+      else if (filter === 2) p = b;
+      else if (filter === 3) p = (a + b) >> 1;
+      else if (filter === 4) {
+        const pa = Math.abs(b - c);
+        const pb = Math.abs(a - c);
+        const pc = Math.abs(a + b - 2 * c);
+        p = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      cur[x] = ((raw[at + 1 + x] as number) + p) & 0xff;
+    }
+    cur.copy(out, at + 1); // filter byte 0: none
+    prev = cur;
+  }
+  const head = Buffer.from(ihdr);
+  head.writeUInt32BE(height, 4);
+  return new Uint8Array(Buffer.concat([Buffer.from(PNG_SIGNATURE), pngChunk("IHDR", head), pngChunk("IDAT", deflateSync(out)), pngChunk("IEND", Buffer.alloc(0))]));
 }
 
 /**
@@ -122,7 +193,7 @@ export function pngDrawer(browser: { bin: string; args: readonly string[] }, env
           "--disable-background-networking",
           "--disable-component-update",
           "--force-device-scale-factor=1",
-          `--window-size=${w},${h}`,
+          `--window-size=${w},${Math.max(h, MIN_WINDOW_HEIGHT)}`,
           "--default-background-color=00000000",
           `--user-data-dir=${join(dir, "profile")}`,
           `--screenshot=${out}`,
@@ -133,9 +204,13 @@ export function pngDrawer(browser: { bin: string; args: readonly string[] }, env
         const png = await readFile(out).catch(() => undefined);
         if (!png || !isPng(png)) {
           const why = stderr.split("\n").map((l) => l.trim()).filter((l) => l && !/component_updater|^Written to file/i.test(l)).pop();
-          throw new Error(`the browser drew no PNG${why ? `: ${why.slice(0, 300)}` : ""}`);
+          const snap = /[\\/]snap[\\/]/.test(await realpath(browser.bin).catch(() => browser.bin));
+          throw new Error(`the browser drew no PNG${why ? `: ${why.slice(0, 300)}` : ""}${snap ? ` (a snap browser cannot read forge's temporary files: set FORGE_CHROME_BIN to a Chrome that is not a snap)` : ""}`);
         }
-        return new Uint8Array(png);
+        if (h >= MIN_WINDOW_HEIGHT) return new Uint8Array(png);
+        const cut = cropPngRows(png, h);
+        if (!cut) throw new Error(`the browser drew a PNG forge cannot cut to ${h} px`);
+        return cut;
       } finally {
         await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
       }

@@ -247,7 +247,10 @@ export function compareRuns(first: { traceId: string; events: readonly ForgeEven
   // By label (or step), not kind: an image output a run could only stand in for with text is the same output.
   // Unlabelled outputs declared twice on one step in one run (its text and its images) are told apart by kind.
   const twice = (s: Side, node: string) => (s.start.outputs ?? []).filter((d) => d.node === node && !d.label).length > 1;
-  const key = (o: ResolvedOutput) => JSON.stringify([o.label ?? o.node, !o.label && (twice(A, o.node) || twice(B, o.node)) ? o.type : ""]);
+  // A label two outputs of one run share (allowed): told apart by their step.
+  const shared = (s: Side, label: string) => (s.start.outputs ?? []).filter((d) => d.label === label).length > 1;
+  const sharedLabel = (o: ResolvedOutput) => Boolean(o.label && (shared(A, o.label) || shared(B, o.label)));
+  const key = (o: ResolvedOutput) => JSON.stringify([o.label ?? o.node, !o.label && (twice(A, o.node) || twice(B, o.node)) ? o.type : "", sharedLabel(o) ? o.node : ""]);
   // A row per output: each run's entry, or its first stand-in. When both runs stood in for it with the same
   // several steps, a row per stand-in, paired by the step it came from.
   const pairs: { oa: ResolvedOutput | undefined; ob: ResolvedOutput | undefined; standIn: string }[] = [];
@@ -278,7 +281,7 @@ export function compareRuns(first: { traceId: string; events: readonly ForgeEven
         ? oa?.text !== undefined && oa.text === ob?.text
         : Boolean(reused) || (files(oa).length > 0 && JSON.stringify(oa?.artifacts?.map((f) => f.path)) === JSON.stringify(ob?.artifacts?.map((f) => f.path)));
     // A row per stand-in says which one it is.
-    const label = `${o.label ?? o.node}${standIn ? ` (stand-in from ${standIn})` : ""}`;
+    const label = `${o.label ?? o.node}${sharedLabel(o) ? ` (${o.node})` : ""}${standIn ? ` (stand-in from ${standIn})` : ""}`;
     return { label, node: o.node, type: o.type, a: state(oa), b: state(ob), same, ...(reused ? { reused } : {}), ...(diff ? { diff } : {}) };
   });
   return {

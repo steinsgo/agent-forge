@@ -108,7 +108,7 @@ docs/            ROADMAP, ARCHITECTURE, ECOSYSTEM, SKILLS, WORKFLOWS, EVALS, PRO
   use `ScriptedProvider` and temp dirs. Fixtures live in `__fixtures__/`
   (excluded from the build).
 - Runtime state lives in `.forge/` (agents/, skills/, workflows/, evals/, budgets.json,
-  mcp.json, pricing.json are config; ledger/runs/traces/memory/checkpoints/eval-runs/artifacts are runtime data).
+  mcp.json, pricing.json are config; ledger/runs/traces/memory/checkpoints/eval-runs/artifacts/saves are runtime data).
 - Token numbers are estimates unless they come from the provider's usage or
   `AnthropicTokenCounter`; label estimates. Never use tiktoken for Claude counts.
 - Default model id `claude-opus-5-5`; model ids/prices live only in

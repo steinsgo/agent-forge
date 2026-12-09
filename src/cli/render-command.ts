@@ -140,6 +140,14 @@ export const renderCommand: Command = {
       else await writeFile(join(dir, f.name), f.svg, { flag: "wx" });
     }
     const stale = present.filter((name) => !files.some((f) => f.name === name));
+    // With --force and without --png, the PNGs of cards past this drawing's count (an earlier --png drawing's) go
+    // with their SVGs: they would read as part of it.
+    if (force && !v["png"] && template === "cards") {
+      for (const b of bases.slice(images)) {
+        const s = await lstat(join(dir, `${b}.png`)).catch(() => undefined);
+        if (s && !s.isDirectory()) stale.push(`${b}.png`);
+      }
+    }
     for (const name of stale) await unlink(join(dir, name));
     if (stale.length) notes.push(`removed ${stale.join(", ")}: left from an earlier drawing with more cards`);
     // Without --png, a PNG an earlier --png drawing left next to an SVG drawn now shows the old image.
