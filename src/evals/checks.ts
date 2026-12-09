@@ -36,6 +36,14 @@ export interface EvalCheckResult {
   detail: string;
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** Characters as a reader counts them: an emoji (with its modifiers) or a CJK character is one. */
+export function charCount(text: string): number {
+  let n = 0;
+  for (const _ of graphemes.segment(text)) n++;
+  return n;
+}
+
 /** All tokens a case processed: input, cache reads and writes, output. */
 export function totalTokens(u: Usage): number {
   return totalInputTokens(u) + u.outputTokens;
@@ -63,6 +71,9 @@ export function describeCheck(c: EvalCheck): string {
     case "maxTurns":
     case "maxSeconds":
       return `${c.kind} ${c.value}`;
+    case "maxChars":
+    case "minChars":
+      return `${c.kind} ${c.value}${c.output ? ` (${c.output})` : ""}`;
     case "status":
       return `status ${c.value}`;
     case "finalOutputs":
@@ -122,6 +133,18 @@ export function evaluateCheck(c: Exclude<EvalCheck, { kind: "judge" }>, o: EvalO
       return result(o.turns <= c.value, `took ${o.turns}`);
     case "maxSeconds":
       return result(o.durationMs <= c.value * 1000, `took ${(o.durationMs / 1000).toFixed(1)}s`);
+    case "maxChars":
+    case "minChars": {
+      let text = o.output;
+      if (c.output) {
+        const x = o.outputs?.find((y) => y.label === c.output || y.node === c.output);
+        if (!x) return result(false, o.outputs ? `${c.output} is not among this run's outputs` : "the run declared no outputs");
+        if (x.type !== "text" || typeof x.text !== "string") return result(false, `${c.output} is ${x.type === "text" ? x.status : "not a text output"}`);
+        text = x.text;
+      }
+      const n = charCount(text.trim());
+      return result(c.kind === "maxChars" ? n <= c.value : n >= c.value, `${n} ${n === 1 ? "character" : "characters"}`);
+    }
     case "status":
       return result(o.status === c.value, `ended ${o.status}`);
     case "finalOutputs": {

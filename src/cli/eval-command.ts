@@ -138,7 +138,7 @@ export const evalCommand: Command = {
     'eval [list | run <suite> | history <suite> | show <suite> [run] | compare <suite> [base] [head] | add <suite> --from-trace <id|latest> [--id case]] [--case id] [--agent name] [--model id] [--judge-model id] [--context preset] [--skills on,off,preload] [--provider …] [--access mode] [--repeat N] [--concurrency N] [--max-cost usd] [--timeout sec] [--label text] [--junit file] [--baseline run|file.json] [--max-cost-increase pct] [--max-token-increase pct] [--yes]',
   summary: "Run eval suites (.forge/evals/*.yaml): pass rate, cost and tokens per case; compare runs",
   help:
-    `A suite is a list of tasks with checks (contains, notContains, equals, regex, toolCalled, toolNotCalled, maxCostUsd, maxTokens, maxTurns, maxSeconds, status, judge); see ${docPath("EVALS.md")}.\n` +
+    `A suite is a list of tasks with checks (contains, notContains, equals, regex, toolCalled, toolNotCalled, maxCostUsd, maxTokens, maxTurns, maxSeconds, maxChars, minChars, status, finalOutputs, judge); see ${docPath("EVALS.md")}.\n` +
     "run: runs every case (or --case id, repeatable) and saves the result to .forge/eval-runs/<suite>/; exits 1 unless every case passed.\n" +
     "  --model a,b, --context x,y and/or --skills on,off run the suite once per combination and print them side by side (cheapest at the best pass rate first named).\n" +
     "  --skills: on = as the agent definitions say, off = no skills at all, preload = also preload the skill that clearly matches each task.\n" +

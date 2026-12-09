@@ -37,6 +37,9 @@ export type EvalCheck =
   | { kind: "maxTokens"; value: number }
   | { kind: "maxTurns"; value: number }
   | { kind: "maxSeconds"; value: number }
+  /** The answer's length in characters as a reader counts them (an emoji or a CJK character is one); `output`: one declared text output of a workflow case. */
+  | { kind: "maxChars"; value: number; output?: string }
+  | { kind: "minChars"; value: number; output?: string }
   | { kind: "status"; value: EvalRunStatus }
   /** A workflow case: these declared outputs (or "all") ended final — not partial, not missing. */
   | { kind: "finalOutputs"; names: string[] | "all" }
@@ -87,13 +90,15 @@ export interface EvalSuite {
 }
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const CHECK_KINDS: readonly EvalCheckKind[] = ["contains", "notContains", "equals", "regex", "toolCalled", "toolNotCalled", "maxCostUsd", "maxTokens", "maxTurns", "maxSeconds", "status", "finalOutputs", "judge"];
+const CHECK_KINDS: readonly EvalCheckKind[] = ["contains", "notContains", "equals", "regex", "toolCalled", "toolNotCalled", "maxCostUsd", "maxTokens", "maxTurns", "maxSeconds", "maxChars", "minChars", "status", "finalOutputs", "judge"];
 /** Keys allowed next to a check's own key. */
 const MODIFIERS: Partial<Record<EvalCheckKind, readonly string[]>> = {
   contains: ["ignoreCase"],
   notContains: ["ignoreCase"],
   equals: ["ignoreCase"],
   regex: ["flags"],
+  maxChars: ["output"],
+  minChars: ["output"],
 };
 
 type Obj = Record<string, unknown>;
@@ -151,6 +156,12 @@ export function parseCheck(raw: unknown, at: string): EvalCheck {
     case "maxTokens":
     case "maxTurns":
       return { kind, value: positive(v, at2, true) };
+    case "maxChars":
+    case "minChars": {
+      const output = raw["output"];
+      if (output !== undefined && (typeof output !== "string" || !output.trim())) throw new ValidationError(`${at}.output must be a declared output's label or step id`);
+      return { kind, value: positive(v, at2, true), ...(typeof output === "string" ? { output: output.trim() } : {}) };
+    }
     case "status":
       if (typeof v !== "string" || !(RUN_STATUSES as readonly string[]).includes(v)) throw new ValidationError(`${at2} must be one of ${RUN_STATUSES.join(", ")}`);
       return { kind, value: v as EvalRunStatus };

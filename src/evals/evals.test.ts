@@ -157,6 +157,19 @@ describe("checks", () => {
     expect(check({ maxTurns: 1 })).toMatchObject({ pass: false, detail: "maxTurns 1: took 2" });
     expect(check({ maxSeconds: 1.5 }).pass).toBe(true);
     expect(check({ maxSeconds: 1 })).toMatchObject({ pass: false, detail: "maxSeconds 1: took 1.5s" });
+    // Characters as a reader counts them: an emoji (even a family of four) or a CJK character is one.
+    expect(check({ maxChars: 29 })).toMatchObject({ pass: true, detail: "maxChars 29: 29 characters" });
+    expect(check({ maxChars: 3 }, { output: " 👨‍👩‍👧‍👦好！\n" })).toMatchObject({ pass: true, detail: "maxChars 3: 3 characters" });
+    expect(check({ minChars: 30 })).toMatchObject({ pass: false, detail: "minChars 30: 29 characters" });
+    // One declared text output of a workflow case, by label or step id.
+    const outputs = [{ node: "review", label: "Final post", type: "text" as const, status: "final" as const, text: "短文" }, { node: "cover", type: "image" as const, status: "final" as const }];
+    expect(check({ maxChars: 2, output: "Final post" }, { outputs })).toMatchObject({ pass: true, detail: "maxChars 2 (Final post): 2 characters" });
+    expect(check({ minChars: 3, output: "review" }, { outputs }).pass).toBe(false);
+    expect(check({ maxChars: 9, output: "cover" }, { outputs })).toMatchObject({ pass: false, detail: "maxChars 9 (cover): cover is not a text output" });
+    expect(check({ maxChars: 9, output: "Title" }, { outputs })).toMatchObject({ pass: false, detail: "maxChars 9 (Title): Title is not among this run's outputs" });
+    expect(() => parseCheck({ maxChars: 1.5 }, "t")).toThrow(/positive integer/);
+    expect(() => parseCheck({ minChars: 5, output: "" }, "t")).toThrow(/t\.output must be/);
+    expect(() => parseCheck({ contains: "x", output: "Final post" }, "t")).toThrow();
     expect(check({ status: "max_turns" }, { status: "max_turns" }).pass).toBe(true);
     expect(check({ status: "ok" }, { status: "error" })).toMatchObject({ pass: false, detail: "status ok: ended error" });
   });

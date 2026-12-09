@@ -118,6 +118,8 @@ Each `expect` item is a mapping with exactly one of these keys. Lists mean
 | `maxTokens: 20000` | input + output + cache read + cache write tokens of the whole trace |
 | `maxTurns: 5` | model calls of the top-level agent |
 | `maxSeconds: 30` | wall-clock time of the case |
+| `maxChars: 1000` | the answer is at most this many characters as a reader counts them (an emoji or a CJK character is one; spaces around it are not counted); `output: Final post` checks one declared text output of a [workflow case](#testing-a-workflow) instead |
+| `minChars: 200` | at least this many (an empty or cut-off answer fails); `output:` as for `maxChars` |
 | `status: ok` | how the run ended: `ok`, `error`, `budget_exceeded`, `max_turns`, `aborted` |
 | `finalOutputs: all` or `[Final post, cover]` | a [workflow case](#testing-a-workflow): those declared outputs (by label or step id), or all of them, came out final — not partial, not missing |
 | `judge: rubric` | a model grades the answer against the rubric (PASS/FAIL plus a reason) |
@@ -162,6 +164,8 @@ cases:
     task: "Spring launch of agent-forge (brief: one post, one cover)"
     expect:
       - finalOutputs: all          # the post and the cover, not stand-ins
+      - maxChars: 1000             # the platform's limit for the post
+        output: Final post
       - notContains: ["TODO", "lorem"]
       - maxCostUsd: 0.50
       - judge: "Reads as a finished social post, not a draft"

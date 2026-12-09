@@ -901,6 +901,11 @@ Ordered work queue. Take the first unchecked item; each item = code + tests +
       a re-run took over from the other run labelled reused. Entry: **Compare with…** on the Final outputs card
       (the run it re-ran first, then the newest 20 of that workflow), Swap A and B. E2E on the re-run the
       script makes: the note's text marked as added, the reused cover labelled, no horizontal scroll at 390 px.
+- [x] 174. Eval checks `maxChars` / `minChars`: a post workflow can be held to a platform's length limit. Counted
+      as a reader counts characters (graphemes: an emoji, even a ZWJ family, or a CJK character is one; the
+      answer trimmed); `output: <label or step>` checks one declared text output of a workflow case (an image
+      output, a missing one or a run without outputs fails with the reason). Docs: the checks table and the
+      workflow example (`maxChars: 1000` on the Final post).
 
 ## Later / ideas
 
